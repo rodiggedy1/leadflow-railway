@@ -5,6 +5,7 @@
  * the record has it (`sent`), else the start the summary kept. Display only.
  */
 import { actionStep, type SavedAction } from "./doneReceiptModel";
+import type { FoldInfo } from "./CardFold";
 
 export type ActionLine = {
   text: string;
@@ -47,4 +48,33 @@ export function actionLines(metadata: unknown): ActionLine[] {
     lines.push(line);
   }
   return lines.slice(0, MAX_LINES);
+}
+
+/** Things that change something or reach someone (not lookups). */
+const DOING_TOOLS = new Set([...Array.from(SENT_TOOLS), "add_note", "set_reminder", "send_payment_link", "get_eta", "call_person", "change_booking",
+  "book_cleaning", "update_customer_details", "complete_task", "ask_teammate"]);
+
+function requestAt(metadata: unknown): number | null {
+  let parsed: unknown = metadata;
+  if (typeof metadata === "string") { try { parsed = JSON.parse(metadata); } catch { return null; } }
+  const value = parsed && typeof parsed === "object" ? (parsed as { requestAt?: unknown }).requestAt : null;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The green "done" line under an AI teammate's chat reply (owner-approved 2026-12-23, like the demo's "Shout-out delivered"):
+ * only when they did something (not only looked things up), everything worked and nothing is left for a person or a
+ * reminder. Headline: what they did; small: who and how long since they were asked. Display only.
+ */
+export function chatWrapUp(metadata: unknown, author: string, repliedAt: number | null): FoldInfo | null {
+  const doing: string[] = [];
+  for (const action of savedActions(metadata)) {
+    const step = actionStep(action);
+    if (!step) continue;
+    if (step.kind === "you" || step.kind === "wait") return null;
+    if (action.ok && DOING_TOOLS.has(action.tool) && !doing.includes(step.text)) doing.push(step.text);
+  }
+  if (!doing.length) return null;
+  const summary = doing.length > 1 ? `${doing[0]} and ${doing.length - 1} more` : doing[0]!;
+  return { state: "handled", summary, team: [author], startedAt: requestAt(metadata), doneAt: repliedAt, note: "" };
 }

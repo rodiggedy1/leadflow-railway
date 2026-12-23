@@ -731,3 +731,11 @@
 .bb-root .bb-board-side.ccc-live .ccc-live-link-chip:hover { border-color: #b7d0c2; background: #e2eee7; color: #244a3a; }
 .bb-root .bb-board .ccc-live-link-chip svg,
 .bb-root .bb-board-side.ccc-live .ccc-live-link-chip svg { color: #4f7a66; }
+
+/* Board messages drawn like the approved demo (owner, 2026-12-23: "the demo text is slightly bolder"): the Mac's normal
+   text rendering (the board's "antialiased" setting draws it thinner) and the demo's 15.5px size. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message p,
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-group-message-right p,
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered-line { font-size: 15.5px; line-height: 1.55; }

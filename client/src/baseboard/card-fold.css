@@ -40,3 +40,6 @@
   .bb-fold-line .bb-fold-small { display: none; }
 }
 .bb-thread-wrapup { padding: 10px 2px 4px; }
+
+/* Under a teammate's chat reply (owner-approved 2026-12-23): same green line, a little space above it. */
+.bb-chat-wrapup { padding: 12px 0 2px; max-width: 760px; }

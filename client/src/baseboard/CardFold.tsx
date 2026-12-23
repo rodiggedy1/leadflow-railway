@@ -14,12 +14,14 @@ const FOLD_ANIMATION_MS = 450;
 
 /** `closedBy`: the person who closed it, when a person did (else "no one needed to step in"). */
 export type FoldInfo = { state: FoldState; summary: string | null; team: readonly string[]; startedAt: number | null; doneAt: number | null;
-  closedBy?: string | null };
+  closedBy?: string | null;
+  /** Replaces "no one needed to step in" ("" leaves it out), e.g. under a teammate's chat reply. */
+  note?: string };
 
 /** The green line on its own (also at the bottom of a finished card's thread). Looks like the approved demo. */
 export function WrapUpLine({ info, folded, onToggle }: { info: FoldInfo; folded?: boolean; onToggle?: () => void }) {
   const team = Array.from(new Set(info.team.filter(Boolean)));
-  const small = [foldSmall(team, info.startedAt, info.doneAt), info.closedBy ? `closed by ${info.closedBy}` : "no one needed to step in"].filter(Boolean).join(" · ");
+  const small = [foldSmall(team, info.startedAt, info.doneAt), info.note !== undefined ? info.note : info.closedBy ? `closed by ${info.closedBy}` : "no one needed to step in"].filter(Boolean).join(" · ");
   const body = <>
     <Check className="bb-fold-check" aria-hidden="true" />
     {team.length ? <span className="bb-fold-faces">{team.slice(0, 4).map(name => <Face key={name} name={name} agent />)}</span> : null}

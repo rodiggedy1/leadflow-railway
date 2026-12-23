@@ -8,6 +8,7 @@
 .bb-act.is-failed .bb-act-line { background: #f8efe6; border-color: #ecd9c2; color: #7a5220; }
 .bb-act.is-failed .bb-act-line svg { color: #946126; }
 /* A sent text: the exact words, quoted, with a small caption of who it went to. */
-.bb-act-quote { margin: 4px 0 2px; border-left: 3px solid #deded9; padding: 2px 0 4px 14px; color: #292a28; font-size: 15px;
-  line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bb-act-quote small { display: block; margin-top: 6px; font-size: 13px; color: #858582; white-space: normal; }
+/* As in the demo (owner, 2026-12-23): a touch smaller and softer than the message, with tighter lines, so it reads as a quote. */
+.bb-act-quote { margin: 8px 0 2px; border-left: 3px solid #e1e1dd; padding: 2px 0 2px 11px; color: #55554f; font-size: 14.5px;
+  line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-act-quote small { display: block; margin-top: 2px; font-size: 12px; color: #858582; white-space: normal; }

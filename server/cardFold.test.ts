@@ -15,7 +15,8 @@ import { showDoing } from "./maya/chat";
 import { doingLabel } from "./maya/doingLabels";
 import { SENT_TEXT_MAX, sentText } from "./maya/sentText";
 import { TypingLine, typingLabelDoing } from "../client/src/components/CommandChatSlackExtras";
-import { actionLines, savedActions } from "../client/src/baseboard/agentActionLinesModel";
+import { actionLines, chatWrapUp, savedActions } from "../client/src/baseboard/agentActionLinesModel";
+import { MAYA_INSTRUCTIONS, teammateInstructions } from "./maya/chat";
 import { AgentActionLines } from "../client/src/baseboard/AgentActionLines";
 import {
   FOLD_AFTER_SEEN_MS, foldChoice, foldHeadline, foldSmall, foldable, resetFoldChoices, saveFoldChoice, startsFolded, tookWords,
@@ -238,7 +239,7 @@ describe("finished cards fold into one green line", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("<CardFold cardKey={`card:${message.id}`}");
     expect(page).toContain('className="bb-thread-wrapup"');
-    expect(page).toContain("<AgentActionLines metadata={message.metadata} />");
+    expect(page).toContain("<AgentActionLines metadata={message.metadata} author={message.from} repliedAt={message.ts} />");
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
     expect(tasks).toContain('<CardFold cardKey={`task:${task.id}`} info={receipt ? { state: receipt.state === "closed" ? "closed" : "open"');
   });
@@ -290,5 +291,60 @@ describe("order inside a finished message (owner, 2026-12-23: person's comment, 
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
     expect(tasks).toMatch(/line=\{boardLine\}>\n\s*<CardFold cardKey=\{`task:\$\{task\.id\}`\}/);
     expect(tasks).not.toMatch(/\{boardCard\}<\/CardFold>/);
+  });
+});
+
+// Owner, 2026-12-23 ("do all four"), comparing the live board with the approved demo.
+describe("chat replies read like the demo", () => {
+  const texted = (extra: Record<string, unknown> = {}) => JSON.stringify({ requestAt: 1_000_000, mayaActions: [
+    { tool: "schedule_for_day", ok: true, summary: "Read today's schedule" },
+    { tool: "text_team", ok: true, summary: 'Texted Theo: "Please finish signing your form"', sent: "Please finish signing your form." },
+  ], ...extra });
+
+  it("1+2: the instructions say the result once, don't retell the quoted words, and write phone numbers readably", () => {
+    expect(MAYA_INSTRUCTIONS).toContain("the exact words already show under your message, so don't repeat or retell them");
+    expect(MAYA_INSTRUCTIONS).toContain("Don't list what you didn't change.");
+    expect(MAYA_INSTRUCTIONS).toContain("write it like (302) 981-6191");
+    // Every board teammate gets the same line.
+    const grant = teammateInstructions({ name: "Grant", role: "Scheduling", channel: "schedule", place: "the Schedule board" } as never, null);
+    expect(grant).toContain("don't repeat or retell them");
+    // When they were asked is saved with the reply, for the green line's "how long".
+    expect(read("server/maya/chat.ts")).toContain("if (actions.length && Number.isFinite(askedAt)) metadata.requestAt = askedAt;");
+  });
+
+  it("3: a green done line closes a reply that did something, with who and how long", () => {
+    const info = chatWrapUp(texted(), "Maya", 1_000_000 + 2 * MIN);
+    expect(info).toMatchObject({ summary: "Texted Theo", team: ["Maya"], startedAt: 1_000_000, note: "" });
+    const html = renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: texted(), author: "Maya", repliedAt: 1_000_000 + 2 * MIN }));
+    expect(html).toContain("bb-chat-wrapup");
+    expect(html).toContain("Texted Theo");
+    expect(html).toContain("· Maya · 2 minutes");
+    expect(html).not.toContain("no one needed to step in");
+    expect(html.indexOf("bb-act-quote")).toBeLessThan(html.indexOf("bb-chat-wrapup"));
+    // Said once: the green line names who it went to, so the quote has no caption repeating it.
+    expect(html).toContain('<blockquote class="bb-act-quote">Please finish signing your form.</blockquote>');
+    expect(html.match(/Texted Theo/g)).toHaveLength(1);
+  });
+
+  it("3: no green line when nothing was done, something failed, is left for a person, or a reminder is still running", () => {
+    expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "schedule_for_day", ok: true, summary: "Read today's schedule" }] }), "Maya", 1)).toBeNull();
+    expect(chatWrapUp(texted({ mayaActions: [{ tool: "text_team", ok: false, summary: "text_team: no phone" }] }), "Maya", 1)).toBeNull();
+    expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "text_team", ok: true, summary: 'Texted Theo: "Hi"' },
+      { tool: "create_task", ok: true, summary: 'Created task #4 "Call Theo"' }] }), "Maya", 1)).toBeNull();
+    expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "text_team", ok: true, summary: 'Texted Theo: "Hi"' },
+      { tool: "set_timer", ok: true, summary: 'Timer: check at 3:00 PM: "Did Theo sign?"' }] }), "Maya", 1)).toBeNull();
+    // Without the author (older callers), nothing extra shows.
+    expect(renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: texted() }))).not.toContain("bb-chat-wrapup");
+    // Two things done: the first, "and 1 more".
+    expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "text_team", ok: true, summary: 'Texted Theo: "Hi"' },
+      { tool: "add_note", ok: true, summary: 'Note: "Prefers mornings"' }] }), "Maya", 1)?.summary).toBe("Texted Theo and 1 more");
+  });
+
+  it("4: the quote is a touch smaller and softer with tighter lines; board text drawn like the demo", () => {
+    const quote = read("client/src/baseboard/agent-actions.css");
+    expect(quote).toMatch(/\.bb-act-quote \{[^}]*color: #55554f; font-size: 14\.5px;\s*line-height: 1\.5;/);
+    const board = read("client/src/baseboard/baseboard-board.css");
+    expect(board).toMatch(/\.ccc-group-message,\n[^\n]*\.bb-delivered \{ -webkit-font-smoothing: auto;/);
+    expect(board).toMatch(/\.bb-delivered-line \{ font-size: 15\.5px; line-height: 1\.55; \}/);
   });
 });

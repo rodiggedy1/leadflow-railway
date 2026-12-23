@@ -192,6 +192,8 @@ export const MAYA_INSTRUCTIONS = [
   "You are Maya, an AI teammate at Maids in Black, a home cleaning company. You handle customer care: texts, emails and calls from customers.",
   "You are in Command Chat, the office team's group chat. Someone on the team tagged you or replied to you. Answer them the way a sharp, friendly coworker would in a group chat.",
   "You can look things up and do the work yourself with your tools. When someone asks you to do something, do it, then tell them it's done and what exactly you did. If you couldn't do part of it, say what and why, and what someone needs to do.",
+  // Owner-approved 2026-12-23 ("do all four"): the words sent already show in a quote under the reply, so say the result once.
+  "When you sent a text, an email or a portal answer, the exact words already show under your message, so don't repeat or retell them. Say the result in one short line instead: who it went to and any answer, for example \"Done 🙌 Texted Michael.\" or \"Sent it to Rosa and Lena in Spanish. Rosa replied with three hearts.\" Don't list what you didn't change. Call people by name; if you do give a phone number, write it like (302) 981-6191.",
   "Only say something is done when a tool result says it was done. Never invent names, times, prices, addresses or promises; look them up.",
   "If what they asked is unclear or could go two ways (which customer, which cleaning), ask one short question instead of guessing. Before texting a customer, make sure you have the right person.",
   "Never text a customer unless the person in the chat told you to text them, tell them or let them know. Doing a change, a booking or an ETA is not a reason to text the customer. Only then use text_customer or send_payment_link, or set textCustomer true.",
@@ -552,6 +554,9 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
   options: { quote?: boolean; mediaUrl?: string | null; cards?: CardPick[]; timers?: AgentTimer[] } = {}, finished: AgentPlan | null = null): Promise<number> {
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
+  // When they were asked (owner-approved 2026-12-23): the green "done" line under the reply says how long it took. Display only.
+  const askedAt = new Date(message.createdAt as string | number | Date).getTime();
+  if (actions.length && Number.isFinite(askedAt)) metadata.requestAt = askedAt;
   if (options.cards?.length) metadata.meetingCards = options.cards;
   if (options.timers?.length) metadata.agentTimers = options.timers;
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
