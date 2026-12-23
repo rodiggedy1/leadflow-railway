@@ -130,3 +130,20 @@ describe("thread fixes (owner, 2026-12-23)", () => {
     expect(css).toContain(".bb-root:has(> .bb-board-side .bb-thread-panel) > .bb-main { min-width: 380px; }");
   });
 });
+
+describe("board threads show teammates' answers, and agent posts can be threaded (owner, 2026-12-23)", () => {
+  const page = readFileSync(new URL("../client/src/pages/CommandChatExactLive.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../client/src/baseboard/baseboard-thread.css", import.meta.url), "utf8");
+  it("an open thread refreshes on its own board's signal, not only Command Chat's", () => {
+    expect(page).toContain('(!updatedChannel || updatedChannel === "command" || updatedChannel === roomChannel) && signalMayChangeThread(openThread, threadParentId)');
+  });
+  it("agent cards, alerts and task cards on a board carry Reply in thread, reactions and the replies line", () => {
+    const chat = page.slice(page.indexOf("const cardChat = <>"), page.indexOf("if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION)"));
+    expect(chat).toContain('className="ccc-live-thread-action" onClick={onThread}');
+    expect(chat).toContain("<ThreadSummaryButton");
+    expect(chat).toContain("ccc-live-reaction-strip");
+    expect(page).toContain("</CardFold>{cardChat}</BoardDelivered>");
+    expect(page).toContain('<ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} />{boardLook && <div className="bb-card-host-chat">{cardChat}</div>}');
+    expect(css).toContain(".bb-card-host:hover .bb-delivered-tools");
+  });
+});

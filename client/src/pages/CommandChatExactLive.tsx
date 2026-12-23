@@ -2403,7 +2403,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
         liveRefresh.request("dm-conversation", () => utils.opsChat.directMessageConversation.invalidate());
       }
       const openThread = threadId;
-      if (openThread !== null && (!updatedChannel || updatedChannel === "command") && signalMayChangeThread(openThread, threadParentId)) {
+      // A board's open thread also refreshes on its own board's signal, e.g. Grant answering in a Schedule thread (owner, 2026-12-23).
+      if (openThread !== null && (!updatedChannel || updatedChannel === "command" || updatedChannel === roomChannel) && signalMayChangeThread(openThread, threadParentId)) {
         liveRefresh.request(`thread:${openThread}`, () => utils.opsChat.getThreadReplies.invalidate({ parentId: openThread }));
       }
     },
@@ -2880,16 +2881,24 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   } : null;
   // Maya in Command Chat (owner-approved 2026-12-19): when her AI could not answer, a small note says so.
   if (message.quickAction === MAYA_FAILED_ACTION) return <div id={`ccc-command-message-${message.id}`} className="ccc-message ccc-message-system bb-maya-failed"><span><Activity />{message.body}<time>{formatTime(message.ts)}</time></span></div>;
+  // Agent cards and alerts get the same reactions, replies and hover buttons as everyone's messages, so anyone can open a
+  // thread on them and bring a teammate in (owner-approved 2026-12-23). The follow-through line already opens the thread.
+  const cardReactions = Object.entries(reactions);
+  const cardChat = <>
+    {cardReactions.length > 0 && <div className="ccc-live-reaction-strip">{cardReactions.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
+    {message.replyCount > 0 && !followThrough && !followDone && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
+    <div className="ccc-live-message-tools ccc-live-hover-tools bb-delivered-tools" role="toolbar" aria-label="Message actions"><button type="button" onClick={() => onReaction("👍")}>👍</button><ReactionPicker onPick={onReaction} /><button type="button" className="ccc-live-quote-reply-action" onClick={onReply} aria-label="Reply" title="Reply with a quote"><Reply /></button><button type="button" className="ccc-live-thread-action" onClick={onThread} aria-label="Thread" title="Reply in thread"><MessageSquareText /></button><PinMessageButton messageId={message.id} /></div>
+  </>;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     // Finished cards fold into one green line (owner-approved 2026-12-23, @/baseboard/CardFold).
     // The message stays; under it the green line, and the card opens below the line (owner, 2026-12-23).
-    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
+    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`} className="bb-card-host">
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>
       <CardFold cardKey={`card:${message.id}`} info={followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
         startedAt: followDone.startedAt, doneAt: followDone.at } : null}>{card}{followDone
         ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
-        : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardFold></BoardDelivered></div>;
+        : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardFold>{cardChat}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.
@@ -2930,7 +2939,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} />);
     if (!boardAlert && system) return wrap(poster(BOARD_PERSONAS.felix), renderMessageBody(message.body), null);
   }
-  if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /></div>;
+  if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}{...(boardLook ? { className: "bb-card-host" } : {})}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} />{boardLook && <div className="bb-card-host-chat">{cardChat}</div>}</div>;
   // Payment declined card (owner-approved 2026-12-16): Retry and the card link, in this page's alert-card style.
   if (message.quickAction === "payment_recovery") return <div id={`ccc-command-message-${message.id}`}><LivePaymentRecoveryCard message={message} /></div>;
   // Launch27 change by a migrated customer (owner, 2026-12-16): the customer, booking and buttons, in this page's alert-card style.

@@ -155,3 +155,17 @@
   .bb-root .bb-board-side .bb-thread-add { padding: 0 9px; font-size: 0; gap: 0; }
   .bb-root .bb-board-side .bb-thread-add svg { width: 17px; height: 17px; }
 }
+
+/* Agent cards, alerts and task cards on a board: the same hover buttons as everyone's messages (react, reply, reply in thread,
+   pin), at the card's top-right corner (owner-approved 2026-12-23: "open a thread and respond to a post from the agents"). */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host { position: relative; max-width: 760px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host .ccc-live-reaction-strip { margin-top: 6px; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host-chat { padding-left: 54px; }
+@media (hover: hover) {
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host .bb-delivered-tools { position: absolute; z-index: 8; top: -14px; right: 0; flex-wrap: nowrap; gap: 1px; margin: 0; padding: 3px; opacity: 0; pointer-events: none; transform: translateY(3px); transition: opacity .12s ease, transform .12s ease; }
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host .bb-delivered-tools .ccc-live-reaction-grid { left: auto; right: 0; }
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:hover .bb-delivered-tools,
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:focus-within .bb-delivered-tools,
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host .bb-delivered-tools:has(.ccc-live-reaction-grid) { opacity: 1; pointer-events: auto; transform: none; }
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:hover, .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:focus-within { z-index: 9; }
+}
