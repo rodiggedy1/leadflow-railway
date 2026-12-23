@@ -60,6 +60,8 @@ import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as boardRooms from "./boardRooms";
+import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
+import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
 import * as boardRouting from "./boardRouting";
 import { boardAgentLine, boardCardLine, boardNoteLine } from "./boardAgentLines";
 import { MAX_BOARD_CARD_NOTE, applyBoardCardAction } from "./boardCardActions";
@@ -973,6 +975,44 @@ export const opsChatRouter = router({
       }
 
       return { success: true, messageId: newMessageId, superAlertTargets: superAlertTargets ?? [] };
+    }),
+
+  /**
+   * Thread teammates (owner-approved 2026-12-23): "Add teammate" / "Remove" in a board thread (and Maya in Command Chat).
+   * Posts "Grant joined the thread" / "Grant left the thread" in the thread (metadata.threadTeammate; no table). After a
+   * join, the teammate reads the thread and answers its latest message in the background.
+   */
+  threadTeammate: opsChatProcedure
+    .input(z.object({
+      parentId: z.number().int().positive(),
+      name: z.string().min(1).max(64),
+      action: z.enum(["joined", "left"]),
+      authorName: z.string().min(1).max(128),
+    }))
+    .mutation(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new Error("DB unavailable");
+      const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, threadParentId: opsChatMessages.threadParentId,
+        cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread })
+        .from(opsChatMessages).where(eq(opsChatMessages.id, input.parentId)).limit(1);
+      if (!parent || parent.threadParentId || parent.cleanerJobId != null || parent.dmThread) throw new TRPCError({ code: "BAD_REQUEST", message: "That thread was not found." });
+      const channel = parent.channel ?? "";
+      const team = channel === "command" ? ["Maya"] : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
+      const name = team.find((member) => member.toLowerCase() === input.name.trim().toLowerCase());
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: `${input.name} is not on this board.` });
+      const [insertResult] = await db.insert(opsChatMessages).values({
+        channel, authorName: name, authorRole: "system",
+        body: threadTeammateLine(name, input.action),
+        metadata: JSON.stringify({ [THREAD_TEAMMATE_KEY]: { name, action: input.action, by: input.authorName } }),
+        threadParentId: parent.id,
+      });
+      const lineId = (insertResult as any).insertId as number;
+      broadcastOpsUpdate("new_message", { channel, threadParentId: parent.id });
+      if (input.action === "joined") {
+        void import("./maya/live").then((maya) => maya.answerThreadJoinLive(lineId))
+          .catch((error) => console.error("[Maya] thread join could not start:", error instanceof Error ? error.message : error));
+      }
+      return { success: true, messageId: lineId };
     }),
 
   /**

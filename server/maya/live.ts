@@ -3,7 +3,7 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
+import { answerAsMaya, answerThreadJoin, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
 import { createMayaTools } from "./tools";
 import { startAgentTyping, startAgentWorking } from "../chatTyping";
@@ -42,6 +42,17 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
     await answerAsMaya(live.db, messageId, live.deps);
   } catch (error) {
     console.error(`[Maya] message ${messageId} stopped:`, error instanceof Error ? error.message : error);
+  }
+}
+
+/** Add teammate (owner-approved 2026-12-23): the added teammate answers the thread's latest message. */
+export async function answerThreadJoinLive(lineId: number): Promise<void> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return;
+    await answerThreadJoin(live.db, lineId, live.deps);
+  } catch (error) {
+    console.error(`[Maya] thread join ${lineId} stopped:`, error instanceof Error ? error.message : error);
   }
 }
 

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BbShell } from "./BbShell";
+import { BoardSideResizer } from "./BoardThread";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
@@ -124,6 +125,7 @@ function BoardBody(props: Props) {
         <BoardTasksPanel onClose={closeTasks} teams={teams} />
       ) : props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
+          <BoardSideResizer />
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
       ) : undefined}>

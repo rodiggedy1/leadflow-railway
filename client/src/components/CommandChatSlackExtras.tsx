@@ -441,7 +441,8 @@ export type CommandChatExtras = {
   pinnedMessageIds: ReadonlyMap<number, number>;
   onPinMessage: (messageId: number) => void;
   onUnpin: (pinId: number) => void;
-  onOpenPhoto: (url: string) => void;
+  /** `group`: the other photos of the same message, so the viewer can step through them. */
+  onOpenPhoto: (url: string, group?: string[]) => void;
   onNotice: (message: string) => void;
   threadMedia: string[];
   setThreadMedia: (update: (current: string[]) => string[]) => void;

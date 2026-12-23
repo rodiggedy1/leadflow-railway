@@ -16,6 +16,7 @@
  * When her AI fails: a small note under the message says so (never a made-up reply); the log has the reason.
  */
 import type Anthropic from "@anthropic-ai/sdk";
+import { threadMembers, threadTeammateEvent } from "../../shared/threadTeammates";
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
@@ -85,12 +86,19 @@ export function tagsMaya(body: string): boolean {
 
 /** Whether Maya answers this new message. `around` holds the message it quote-replies, its thread's first message and the
  * thread message right before it (whichever apply). */
-export function mayaShouldAnswer(message: ChatRow, around: { repliedTo?: ChatRow | null; threadParent?: ChatRow | null; previousInThread?: ChatRow | null }): boolean {
+export function mayaShouldAnswer(message: ChatRow, around: ThreadAround): boolean {
   if (message.channel !== COMMAND || message.cleanerJobId != null || message.dmThread) return false;
   if (message.authorRole === "system" || isMayaMessage(message) || message.quickAction === MAYA_FAILED_ACTION) return false;
   if (!message.body.trim()) return false;
   if (tagsMaya(message.body)) return true;
   if (isMayaMessage(around.repliedTo)) return true;
+  // Thread teammates (owner-approved 2026-12-23): once Maya is in a thread she answers every message there with no @,
+  // except one that @'s only people.
+  if (message.threadParentId && around.threadRows) {
+    if (tagsSomeone(message.body)) return false;
+    // Membership decides alone, so after "Maya left the thread" she waits for an @ again.
+    return threadMembers(around.threadRows.map(memberRow), [MAYA_NAME]).length > 0;
+  }
   if (message.threadParentId && (isMayaMessage(around.threadParent) || isMayaMessage(around.previousInThread))) return true;
   return false;
 }
@@ -102,10 +110,24 @@ export function boardChatTeammates(channel: string | null | undefined): Teammate
   return board.team.map((member) => ({ name: member.name, role: member.role, channel, place: `the ${board.label} board` }));
 }
 
+/** What answering needs to know about where a message sits: the message it quote-replies, its thread's first message, the
+ * thread message right before it, and (for thread teammates) the thread so far, first message first. */
+export type ThreadAround = { repliedTo?: ChatRow | null; threadParent?: ChatRow | null; previousInThread?: ChatRow | null; threadRows?: ChatRow[] };
+
+/** "@Someone" anywhere in the text (a person or a teammate). */
+export function tagsSomeone(body: string): boolean {
+  return /(^|[^\w@])@[A-Za-z]/.test(body);
+}
+
+function memberRow(row: ChatRow) {
+  // A teammate's own posts make it a member; a person's post only does through an @.
+  return { from: row.authorRole === "agent" ? row.authorName : "", body: row.body, metadata: row.metadata ?? null };
+}
+
 /** Which AI teammates answer this new message: Maya in Command Chat (mayaShouldAnswer); on a board, everyone of its
  * three who is tagged, else the one it quote-replies, else the one right before it in the thread (or who started it).
  * An AI teammate's own message never starts another one (no AI-to-AI loops). */
-export function teammatesToAnswer(message: ChatRow, around: { repliedTo?: ChatRow | null; threadParent?: ChatRow | null; previousInThread?: ChatRow | null }): Teammate[] {
+export function teammatesToAnswer(message: ChatRow, around: ThreadAround): Teammate[] {
   if (message.channel === COMMAND) return mayaShouldAnswer(message, around) ? [MAYA_TEAMMATE] : [];
   const team = boardChatTeammates(message.channel);
   if (!team.length || message.cleanerJobId != null || message.dmThread) return [];
@@ -115,6 +137,24 @@ export function teammatesToAnswer(message: ChatRow, around: { repliedTo?: ChatRo
   const author = (row: ChatRow | null | undefined) => team.find((mate) => isTeammateMessage(row, mate.name));
   const repliedTo = author(around.repliedTo);
   if (repliedTo) return [repliedTo];
+  // Thread teammates (owner-approved 2026-12-23): a teammate in the thread (posted there, @'d there or added) answers
+  // with no @. A message that @'s only people is left to them. With two or more in the thread, only one answers: the
+  // one who spoke last.
+  if (message.threadParentId && around.threadRows) {
+    if (tagsSomeone(message.body)) return [];
+    const members = threadMembers(around.threadRows.map(memberRow), team.map((mate) => mate.name));
+    if (members.length) {
+      let speaker = members[0];
+      for (let index = around.threadRows.length - 1; index >= 0; index -= 1) {
+        const row = around.threadRows[index];
+        if (row.authorRole === "agent" && members.includes(row.authorName)) { speaker = row.authorName; break; }
+      }
+      const mate = team.find((member) => member.name === speaker);
+      if (mate) return [mate];
+    }
+    // Nobody in the thread (or everyone was removed): wait for an @.
+    return [];
+  }
   if (message.threadParentId) {
     const inThread = author(around.previousInThread) ?? author(around.threadParent);
     if (inThread) return [inThread];
@@ -155,8 +195,8 @@ async function threadRows(db: Db, parentId: number): Promise<ChatRow[]> {
 export async function readMayaConversation(db: Db, message: ChatRow): Promise<ChatRow[]> {
   if (message.threadParentId) {
     const parent = await readRow(db, message.threadParentId);
-    const replies = (await threadRows(db, message.threadParentId)).filter((row) => row.id <= message.id);
-    return [...(parent ? [parent] : []), ...replies.filter((row) => row.id !== message.id), message];
+    const replies = (await threadRows(db, message.threadParentId)).filter((row) => row.id <= message.id && !threadTeammateEvent(row.metadata));
+    return [...(parent && parent.id !== message.id ? [parent] : []), ...replies.filter((row) => row.id !== message.id), message];
   }
   const chain: ChatRow[] = [message];
   let next = message.replyToId;
@@ -683,12 +723,15 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
   const repliedTo = message.replyToId ? await readRow(db, message.replyToId) : null;
   let threadParent: ChatRow | null = null;
   let previousInThread: ChatRow | null = null;
+  let threadSoFar: ChatRow[] | undefined;
   if (message.threadParentId) {
     threadParent = await readRow(db, message.threadParentId);
     const earlier = (await threadRows(db, message.threadParentId)).filter((row) => row.id < message.id);
-    previousInThread = earlier[earlier.length - 1] ?? threadParent;
+    const spoken = earlier.filter((row) => !threadTeammateEvent(row.metadata));
+    previousInThread = spoken[spoken.length - 1] ?? threadParent;
+    threadSoFar = [...(threadParent ? [threadParent] : []), ...earlier];
   }
-  let teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread });
+  let teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread, threadRows: threadSoFar });
   if (!teammates.length) {
     const planMate = await planFollowUpTeammate(db, message).catch(() => null);
     if (planMate) teammates = [planMate];
@@ -700,6 +743,36 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     if (await answerAs(db, message, teammate, deps) === "failed") outcome = "failed";
   }
   return outcome;
+}
+
+/**
+ * Add teammate (owner-approved 2026-12-23): right after "Grant joined the thread", Grant reads the thread and answers its
+ * latest message from a person (the first message when nobody has replied yet). Nothing when that message is already
+ * answered by them, or when the line is not a join line.
+ */
+export async function answerThreadJoin(db: Db, lineId: number, deps: MayaDeps): Promise<"answered" | "failed" | "skipped"> {
+  const line = await readRow(db, lineId);
+  const event = threadTeammateEvent(line?.metadata ?? null);
+  if (!line || !event || event.action !== "joined" || !line.threadParentId) return "skipped";
+  const parent = await readRow(db, line.threadParentId);
+  if (!parent || parent.cleanerJobId != null || parent.dmThread) return "skipped";
+  const teammate = parent.channel === COMMAND
+    ? (event.name === MAYA_NAME ? MAYA_TEAMMATE : null)
+    : boardChatTeammates(parent.channel).find((mate) => mate.name === event.name) ?? null;
+  if (!teammate) return "skipped";
+  const spoken = [parent, ...(await threadRows(db, parent.id)).filter((row) => row.id < line.id && !threadTeammateEvent(row.metadata))];
+  const last = spoken[spoken.length - 1];
+  if (isTeammateMessage(last, teammate.name)) return "skipped";
+  let target: ChatRow | null = null;
+  for (let index = spoken.length - 1; index >= 0; index -= 1) {
+    const row = spoken[index];
+    if (row.authorRole !== "agent" && row.authorRole !== "system" && row.body.trim()) { target = row; break; }
+  }
+  if (!target) return "skipped";
+  if (!await deps.switchOn()) return "skipped";
+  // The answer goes in the thread even when the message it answers is the thread's first message.
+  const inThread: ChatRow = target.threadParentId ? target : { ...target, threadParentId: parent.id };
+  return answerAs(db, inThread, teammate, deps);
 }
 
 async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps): Promise<"answered" | "failed"> {

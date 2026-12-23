@@ -335,7 +335,7 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);');
     expect(page).toContain('function commandAttachmentUrl(url: string)');
     expect(page).toContain('onOpenPhoto={setLightboxUrl}');
-    expect(page).toContain('<PhotoLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />');
+    expect(page).toContain('<PhotoLightbox urls={lightbox.urls} index={lightbox.index}');
     expect(page).toContain('function PhotoLightbox({ url, onClose }');
     expect(page).toContain('onClick={() => onOpenPhoto(url)}');
     expect(page).not.toContain('<a href={url} target="_blank" rel="noreferrer" key={url}>');

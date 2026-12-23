@@ -1,0 +1,138 @@
+/* Board thread pane (owner-approved 2026-12-23, "more like Hyperagent"). Boards only: every rule sits under .bb-root, and the
+   pane rules under .bb-board-side, so the Command Chat page keeps its own thread look. */
+
+/* The pane: half of the board area, sliding in; the drag handle on its left edge. */
+.bb-root .bb-board-side { position: relative; flex: 1 1 0; width: auto; min-width: 360px; animation: bb-side-in .2s ease-out; }
+@keyframes bb-side-in { from { transform: translateX(28px); opacity: .5; } }
+.bb-root .bb-side-resizer { position: absolute; z-index: 5; top: 0; bottom: 0; left: -4px; width: 9px; cursor: col-resize; touch-action: none; }
+.bb-root .bb-side-resizer::after { content: ""; position: absolute; top: 50%; left: 3px; width: 3px; height: 40px; margin-top: -20px; border-radius: 2px; background: #cfcfc9; opacity: 0; transition: opacity .15s; }
+.bb-root .bb-side-resizer:hover::after, .bb-root .bb-side-resizer:focus-visible::after, .bb-root .bb-side-resizer.is-dragging::after { opacity: 1; }
+.bb-root .bb-side-resizer:focus-visible { outline: 2px solid #315a49; outline-offset: -2px; }
+
+/* The thread fills the pane and never grows past it (a long title is cut with "…"). */
+.bb-root .bb-board-side .bb-thread-panel { flex: 1 1 0; min-width: 0; width: 100%; }
+
+/* Header: title, board and reply count, teammates, Add teammate, "…" and close. */
+.bb-root .bb-board-side .bb-thread-header { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 10px 18px 10px 22px; border-bottom: 1px solid #ecece9; background: #ffffff; }
+.bb-root .bb-board-side .bb-thread-back { display: none; }
+.bb-root .bb-board-side .bb-thread-titles { flex: 1 1 auto; min-width: 0; }
+.bb-root .bb-board-side .bb-thread-titles strong { display: block; overflow: hidden; color: #242522; font-size: 17px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-titles small { display: block; overflow: hidden; margin-top: 2px; color: #6f706b; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.bb-root .bb-board-side .bb-thread-members { display: inline-flex; margin-right: 2px; }
+.bb-root .bb-board-side .bb-thread-members img { width: 30px; height: 30px; margin-left: -8px; border: 2px solid #ffffff; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board-side .bb-thread-members img:first-child { margin-left: 0; }
+.bb-root .bb-board-side .bb-thread-add { display: inline-flex; align-items: center; gap: 6px; width: auto; height: 34px; padding: 0 12px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #242522; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-add svg { width: 15px; height: 15px; }
+.bb-root .bb-board-side .bb-thread-icon { display: grid; flex: 0 0 34px; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #333333; }
+.bb-root .bb-board-side .bb-thread-icon svg { width: 17px; height: 17px; }
+.bb-root .bb-board-side .bb-thread-add:hover, .bb-root .bb-board-side .bb-thread-icon:hover { background: #f4f4f1; }
+.bb-root .bb-board-side .bb-thread-menuwrap { position: relative; }
+.bb-root .bb-board-side .bb-thread-menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; min-width: 200px; padding: 6px; border: 1px solid #e3e3de; border-radius: 12px; background: #ffffff; box-shadow: 0 14px 34px rgba(36, 37, 34, .14); }
+.bb-root .bb-board-side .bb-thread-menu > p { margin: 0; padding: 7px 10px 5px; color: #6f706b; font-size: 12px; font-weight: 600; }
+.bb-root .bb-board-side .bb-thread-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: #242522; font-size: 14px; text-align: left; }
+.bb-root .bb-board-side .bb-thread-menu > button:hover { background: #f4f4f1; }
+.bb-root .bb-board-side .bb-thread-menu > button > svg { width: 16px; height: 16px; color: #555651; }
+.bb-root .bb-board-side .bb-thread-team-menu { width: 290px; }
+.bb-root .bb-board-side .bb-thread-team-menu img { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board-side .bb-thread-team-menu span { flex: 1 1 auto; min-width: 0; }
+.bb-root .bb-board-side .bb-thread-team-menu b { display: block; font-size: 14px; font-weight: 600; }
+.bb-root .bb-board-side .bb-thread-team-menu small { display: block; color: #6f706b; font-size: 12px; }
+.bb-root .bb-board-side .bb-thread-team-menu em { display: inline-flex; align-items: center; gap: 4px; color: #315a49; font-size: 12.5px; font-style: normal; font-weight: 600; }
+.bb-root .bb-board-side .bb-thread-team-menu em.is-remove { color: #9a3b2e; }
+.bb-root .bb-board-side .bb-thread-team-menu em svg { width: 14px; height: 14px; }
+
+/* Messages: no bubbles. Big round faces, bold names, grey times, 15px text. */
+.bb-root .bb-board-side .ccc-live-thread-panel .ccc-live-thread-messages { position: relative; gap: 22px; padding: 24px 26px 30px; }
+.bb-root .bb-board-side .ccc-live-thread-entry,
+.bb-root .bb-board-side .ccc-live-thread-entry.is-mine { grid-template-columns: 40px minmax(0, 1fr); gap: 13px; }
+.bb-root .bb-board-side .ccc-live-thread-entry.is-mine > .ccc-group-avatar { order: 0; }
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-group-avatar { width: 40px; height: 40px; border: 0; border-radius: 50%; background: #eeefed; color: #315a49; font-size: 13px; font-weight: 700; object-fit: cover; }
+.bb-root .bb-board-side .ccc-live-thread-entry > div > div:first-child { display: flex; align-items: baseline; gap: 8px; justify-content: flex-start; }
+.bb-root .bb-board-side .ccc-live-thread-entry strong { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .bb-board-side .ccc-live-thread-entry time { color: #77786f; font-size: 12.5px; }
+.bb-root .bb-board-side .ccc-live-thread-entry p,
+.bb-root .bb-board-side .ccc-live-thread-entry.is-mine p,
+.bb-root .bb-board-side .ccc-live-thread-entry.is-root p { margin: 3px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #242522; font-size: 15px; line-height: 1.55; text-align: left; }
+.bb-root .bb-board-side .ccc-live-thread-entry.is-mine .ccc-live-thread-tools { justify-content: flex-start; }
+.bb-root .bb-board-side .ccc-live-thread-tools { gap: 6px; margin-top: 8px; }
+.bb-root .bb-board-side .ccc-live-thread-tools button { height: 28px; padding: 0 10px; border: 1px solid #e3e3de; border-radius: 999px; background: #ffffff; color: #444540; font-size: 13px; }
+/* React / Edit / Delete appear when the pointer is on a message (Slack-style); reactions already given stay visible. */
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-entry { position: relative; }
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-tools:not(:has(.ccc-live-reaction-count)) { position: absolute; z-index: 3; top: 4px; right: 10px; margin: 0; padding: 3px; border: 1px solid #e3e3de; border-radius: 10px; background: #ffffff; box-shadow: 0 6px 18px rgba(36, 37, 34, .10); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-tools:not(:has(.ccc-live-reaction-count)) button { border-color: transparent; }
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-tools:has(.ccc-live-reaction-count) > :not(.ccc-live-reaction-count) { visibility: hidden; }
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-entry:is(:hover, :focus-within) .ccc-live-thread-tools { opacity: 1; pointer-events: auto; }
+.bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-entry:is(:hover, :focus-within) .ccc-live-thread-tools > * { visibility: visible; }
+@media (hover: none) { .bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-tools:not(:has(.ccc-live-reaction-count)) { position: static; padding: 0; border: 0; box-shadow: none; opacity: 1; pointer-events: auto; } .bb-root .bb-board-side .bb-thread-panel .ccc-live-thread-tools > * { visibility: visible; } }
+.bb-root .bb-board-side .ccc-live-thread-tools button svg { width: 14px; height: 14px; }
+.bb-root .bb-board-side .ccc-live-thread-tools .ccc-live-reaction-count { border-color: #c9dccf; background: #f1f6f2; color: #244a3b; font-weight: 600; }
+
+/* Photos: big, side by side, rounded; a click opens the viewer. */
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media { gap: 10px; margin-top: 10px; }
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media button { height: 200px; padding: 0; overflow: hidden; border: 1px solid #ecece9; border-radius: 14px; background: #f1f0ec; cursor: zoom-in; }
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media img { display: block; width: auto; min-width: 120px; max-width: 300px; height: 100%; object-fit: cover; }
+.bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media button:hover { filter: brightness(.96); }
+
+/* The "3 replies" line, the joined/left lines, "Jump to newest". */
+.bb-root .bb-board-side .bb-thread-divider { display: flex; align-items: center; gap: 12px; color: #6f706b; font-size: 13px; }
+.bb-root .bb-board-side .bb-thread-divider::before, .bb-root .bb-board-side .bb-thread-divider::after { content: ""; flex: 1; height: 1px; background: #ecece9; }
+.bb-root .bb-board-side .bb-thread-joinline { display: flex; align-items: center; justify-content: center; gap: 8px; color: #6f706b; font-size: 13px; }
+.bb-root .bb-board-side .bb-thread-joinline img { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board-side .bb-thread-joinline svg { width: 14px; height: 14px; color: #315a49; }
+.bb-root .bb-board-side .bb-thread-scrollwrap { position: relative; display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+.bb-root .bb-board-side .bb-thread-jump { position: absolute; z-index: 4; left: 50%; bottom: 12px; transform: translateX(-50%); height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: #242522; color: #ffffff; font-size: 13px; font-weight: 600; box-shadow: 0 8px 22px rgba(36, 37, 34, .22); }
+
+/* Composer: one big rounded box, attach on the left, @names in blue, Send on the right. */
+.bb-root .bb-board-side .ccc-live-thread-panel > footer.bb-thread-composer { display: block; padding: 10px 20px 20px; border-top: 0; background: #ffffff; }
+.bb-root .bb-board-side .bb-thread-composer-box { position: relative; padding: 12px 14px 10px; border: 1px solid #dcdcd6; border-radius: 18px; background: #ffffff; box-shadow: 0 2px 12px rgba(36, 37, 34, .05); }
+.bb-root .bb-board-side .bb-thread-composer-box:focus-within { border-color: #9fb9aa; box-shadow: 0 0 0 3px rgba(49, 90, 73, .1); }
+.bb-root .bb-board-side .bb-thread-composer-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.bb-root .bb-board-side .bb-thread-composer-row .ccc-live-dm-attach { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid #deded9; border-radius: 50%; background: #ffffff; color: #555651; }
+.bb-root .bb-board-side .bb-thread-composer-row .ccc-live-dm-attach svg { width: 16px; height: 16px; }
+.bb-root .bb-board-side .bb-thread-composer-hint { flex: 1 1 auto; min-width: 0; overflow: hidden; color: #6f706b; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-send { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px; border: 0; border-radius: 10px; background: #315a49; color: #ffffff; font-size: 13.5px; font-weight: 600; }
+.bb-root .bb-board-side .bb-thread-send:disabled { opacity: .45; }
+.bb-root .bb-board-side .bb-thread-send svg { width: 15px; height: 15px; }
+.bb-root .bb-board-side .bb-thread-composer .ccc-live-attachments { margin-bottom: 8px; }
+.bb-root .bb-board-side .bb-thread-composer .ccc-live-thread-mention-picker { left: 20px; bottom: calc(100% - 4px); }
+.bb-root .bb-mention-field { position: relative; }
+.bb-root .bb-mention-field > .bb-mention-mirror,
+.bb-root .bb-mention-field > textarea { box-sizing: border-box; width: 100%; min-height: 48px; max-height: 200px; margin: 0; padding: 2px 2px; border: 0; font: inherit; font-size: 15px; line-height: 1.5; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; }
+.bb-root .bb-mention-field > .bb-mention-mirror { position: absolute; inset: 0; overflow: hidden; color: #242522; pointer-events: none; }
+.bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea { position: relative; display: block; resize: none; overflow-y: auto; border: 0; border-radius: 0; outline: none; background: transparent; color: transparent; caret-color: #242522; box-shadow: none; }
+.bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea::placeholder { color: #8a8a85; }
+.bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea::selection { background: rgba(31, 111, 214, .2); color: transparent; }
+.bb-root .bb-mention-hl { color: #1f6fd6; }
+
+/* The board message whose thread is open. */
+/* The open thread's first message is highlighted in the feed by a rule the board page adds for that message (CommandChatExactLive). */
+
+/* Bigger photos in the board feed too. */
+.bb-root .bb-board .ccc-live-message-media { gap: 10px; }
+.bb-root .bb-board .ccc-live-message-media button { width: auto; height: 200px; border-radius: 14px; }
+.bb-root .bb-board .ccc-live-message-media img { width: auto; min-width: 120px; max-width: 300px; height: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; }
+
+/* The photo viewer's arrows and count. */
+.ccc-live-photo-lightbox > .ccc-live-photo-prev, .ccc-live-photo-lightbox > .ccc-live-photo-next { top: 50%; right: auto; width: 46px; height: 46px; margin-top: -23px; }
+.ccc-live-photo-lightbox > .ccc-live-photo-prev { left: 22px; }
+.ccc-live-photo-lightbox > .ccc-live-photo-next { left: auto; right: 22px; }
+.ccc-live-photo-lightbox > .ccc-live-photo-count { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); color: #ffffff; font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) { .bb-root .bb-board-side { animation: none; } }
+
+/* Phones: the thread takes the whole width, with a back arrow. */
+@media (max-width: 720px) {
+  .bb-root .bb-board-side { flex: 1 1 auto !important; min-width: 0; }
+  .bb-root.bb-has-aside:has(.bb-board-side .bb-thread-panel) .bb-sidebar { display: none; }
+  .bb-root .bb-side-resizer { display: none; }
+  .bb-root .bb-board-side .bb-thread-back { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #242522; }
+  .bb-root .bb-board-side .bb-thread-back svg { width: 20px; height: 20px; }
+  .bb-root .bb-board-side .bb-thread-close, .bb-root .bb-board-side .bb-thread-members { display: none; }
+  .bb-root .bb-board-side .bb-thread-header { padding: 8px 10px; gap: 6px; }
+  .bb-root .bb-board-side .bb-thread-add { padding: 0 9px; font-size: 0; gap: 0; }
+  .bb-root .bb-board-side .bb-thread-add svg { width: 17px; height: 17px; }
+  .bb-root .bb-board-side .ccc-live-thread-panel .ccc-live-thread-messages { padding: 18px 14px; }
+  .bb-root .bb-board-side .ccc-live-thread-panel > footer.bb-thread-composer { padding: 8px 10px 14px; }
+  .bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-message-media button { height: 150px; }
+}
