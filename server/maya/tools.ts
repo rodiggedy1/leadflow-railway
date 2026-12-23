@@ -515,6 +515,13 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!bookingId) return fail(name, "Give the LeadFlow booking id.");
         const [{ createPaymentLink, sendPaymentLink }, { sendSms }] = await Promise.all([import("../bookingPaymentLink"), import("../openphone")]);
         const link = await createPaymentLink(db, bookingId);
+        // Never a second card link in a day, whoever sent the first (owner, 2026-12-23).
+        const { recentCardLinkText } = await import("./paymentLinkRepeat");
+        const earlier = link.customerPhone ? await recentCardLinkText(db, link.customerPhone, now()) : null;
+        if (earlier) {
+          const when = new Date(earlier.at).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" });
+          return fail(name, `Not sent: ${link.customerName} already got a card link ${when} (from ${earlier.by}). Don't send another; staff can resend it from the Booking CRM if needed.`);
+        }
         const own = text(input.text);
         const body = own ? (own.includes("{link}") ? own.replace("{link}", link.url) : `${own}\n${link.url}`) : link.message;
         // Sent with the existing sender, and added to the customer's conversation as Maya (her name and picture).

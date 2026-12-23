@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
   attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
-  createLink: vi.fn(), sendLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
+  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
 vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED" } }));
@@ -23,6 +23,7 @@ vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeo
 vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
+vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
 
 import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
@@ -39,6 +40,7 @@ beforeEach(() => {
   fakes.sendSms.mockResolvedValue({ success: true, messageId: "MSG_INVENTED" });
   fakes.append.mockResolvedValue(undefined);
   fakes.callerSession.mockResolvedValue({ id: 501, name: "Dana Reyes" });
+  fakes.recentLink.mockResolvedValue(null);
 });
 
 describe("Maya's tools: what she can do", () => {
@@ -169,6 +171,21 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     await send({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
     expect(fakes.sendSms).toHaveBeenCalledWith({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
     expect(fakes.append).toHaveBeenCalledWith(expect.objectContaining({ recipientPhone: "+12025550101", message: "Hi Dana, link", senderName: "Maya", openPhoneMessageId: "MSG_INVENTED" }));
+  });
+  it("never sends a second card link in a day, whoever sent the first (owner, 2026-12-23)", async () => {
+    fakes.createLink.mockResolvedValue({ token: "tok", url: "https://x/add-payment/bp1_y", message: "default", customerName: "Dana", customerPhone: "+12025550101" });
+    fakes.recentLink.mockResolvedValue({ at: Date.parse("2026-12-19T14:47:00Z"), by: "Jo Staff" });
+    const { run } = await tools();
+    const result = await run("send_payment_link", { bookingId: 44 });
+    expect(fakes.recentLink).toHaveBeenCalledWith(db, "+12025550101", Date.parse("2026-12-19T15:00:00Z"));
+    expect(fakes.sendLink).not.toHaveBeenCalled();
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    expect(result.action).toMatchObject({ ok: false });
+    expect(JSON.stringify(result.output)).toMatch(/already got a card link Sat 9:47 AM \(from Jo Staff\)/);
+    // No earlier link: it goes out as before.
+    fakes.recentLink.mockResolvedValue(null);
+    await run("send_payment_link", { bookingId: 44 });
+    expect(fakes.sendLink).toHaveBeenCalledTimes(1);
   });
   it("starts the existing Get ETA (staff asked, so a pause doesn't stop it)", async () => {
     fakes.eta.mockResolvedValue("asked");

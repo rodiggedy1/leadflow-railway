@@ -62,7 +62,7 @@ run("Step 2: the customer card (local TiDB, read-only)", { timeout: 120_000 }, (
     const card = (status: string) => ({ paymentStatus: status, cardBrand: "mastercard", cardLast4: "5555" });
     expect(paymentWords({ paymentStatus: "authorized", paymentMethod: "card" }, card("authorized"))).toBe("Mastercard ending 5555, pre-authorized for the cleaning (charged after it's done)");
     expect(paymentWords({ paymentStatus: "captured", paymentMethod: "card" }, card("captured"))).toBe("paid (Mastercard ending 5555)");
-    expect(paymentWords({ paymentStatus: "failed", paymentMethod: "card" }, card("failed"))).toBe("Mastercard ending 5555 failed: a new card is needed");
+    expect(paymentWords({ paymentStatus: "failed", paymentMethod: "card" }, card("failed"))).toBe("Mastercard ending 5555 was declined. If the customer says their bank has cleared it, don't send the card link again: thank them, say we'll try the card again, and make a task for staff to retry it");
     expect(paymentWords({ paymentStatus: "captured", paymentMethod: "cashapp" }, null)).toBe("paid with Cash App");
     expect(paymentWords({ paymentStatus: "not_started", paymentMethod: "invoice" }, null)).toBe("pays by invoice (no card on file)");
     expect(paymentWords({ paymentStatus: "not_started", paymentMethod: "card" }, { paymentStatus: "not_started", cardBrand: null, cardLast4: null })).toBe("no card on file yet");

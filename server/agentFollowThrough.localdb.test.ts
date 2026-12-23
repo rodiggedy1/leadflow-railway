@@ -216,6 +216,18 @@ run("after the card, on a real local TiDB", () => {
     for (const id of [handled, claimed, withChange]) expect(await thread(id)).toHaveLength(0);
   });
 
+  it("a card link already texted today (from anyone) is found, so an agent doesn't send another (owner, 2026-12-23)", async () => {
+    const { recentCardLinkText } = await import("./maya/paymentLinkRepeat");
+    const link = "Add a card here: https://example.invalid/add-payment/bp1_invented";
+    const history = [{ role: "assistant", content: "Hi!", ts: NOW - 30 * 60_000, senderName: "Instinct" },
+      { role: "assistant", content: link, ts: NOW - 10 * 60_000, senderName: "Jo Staff" }];
+    await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, messageHistory, updatedAt) VALUES (?, ?, 'cs-inbound', ?, ?)",
+      ["+13025550188", "Syd Invented", JSON.stringify(history), new Date(NOW - 5 * 60_000)]);
+    expect(await recentCardLinkText(db, "(302) 555-0188", NOW)).toEqual({ at: NOW - 10 * 60_000, by: "Jo Staff" });
+    expect(await recentCardLinkText(db, "(302) 555-0188", NOW + 25 * 60 * 60_000)).toBeNull(); // a day later
+    expect(await recentCardLinkText(db, "(302) 555-0189", NOW)).toBeNull(); // another customer
+  });
+
   it("the task copy of a Changed in Launch27 card is not picked up; the card is (owner, 2026-12-22)", async () => {
     const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", ["+13025550171", "Lea Orr", "[]"]);
     const watchCard = await card("launch27_change", 2 * 60_000);
