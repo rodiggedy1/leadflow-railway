@@ -26,7 +26,7 @@ import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
-import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
+import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
 import { answerKey, askTeammateTool, chainOutcome, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -396,7 +396,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
     const state: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     const timers = base.timers?.();
-    await finishCard(db, replyId, trigger, { state, text: result.text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
+    // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
+    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
     refresh();
     await after();

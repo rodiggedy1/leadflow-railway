@@ -16,7 +16,7 @@ import { doingLabel } from "./maya/doingLabels";
 import { SENT_TEXT_MAX, sentText } from "./maya/sentText";
 import { TypingLine, typingLabelDoing } from "../client/src/components/CommandChatSlackExtras";
 import { actionLines, chatWrapUp, savedActions } from "../client/src/baseboard/agentActionLinesModel";
-import { MAYA_INSTRUCTIONS, teammateInstructions } from "./maya/chat";
+import { MAYA_INSTRUCTIONS, splitDoneTitle, teammateInstructions } from "./maya/chat";
 import { AgentActionLines } from "../client/src/baseboard/AgentActionLines";
 import {
   FOLD_AFTER_SEEN_MS, foldChoice, foldHeadline, foldSmall, foldable, resetFoldChoices, saveFoldChoice, startsFolded, tookWords,
@@ -302,12 +302,15 @@ describe("chat replies read like the demo", () => {
   ], ...extra });
 
   it("1+2: the instructions say the result once, don't retell the quoted words, and write phone numbers readably", () => {
-    expect(MAYA_INSTRUCTIONS).toContain("the exact words already show under your message, so don't repeat or retell them");
+    expect(MAYA_INSTRUCTIONS).toContain("the exact words already show under your message, so don't paste or retell them");
+    expect(MAYA_INSTRUCTIONS).toContain("Say the result in one short sentence with a little context");
+    expect(MAYA_INSTRUCTIONS).toContain('add one last line that starts with "Done:" and gives the outcome in 2 to 5 words');
     expect(MAYA_INSTRUCTIONS).toContain("Don't list what you didn't change.");
     expect(MAYA_INSTRUCTIONS).toContain("write it like (302) 981-6191");
     // Every board teammate gets the same line.
     const grant = teammateInstructions({ name: "Grant", role: "Scheduling", channel: "schedule", place: "the Schedule board" } as never, null);
-    expect(grant).toContain("don't repeat or retell them");
+    expect(grant).toContain("don't paste or retell them");
+    expect(grant).toContain("It shows on the green done line under your message");
     // When they were asked is saved with the reply, for the green line's "how long".
     expect(read("server/maya/chat.ts")).toContain("if (actions.length && Number.isFinite(askedAt)) metadata.requestAt = askedAt;");
   });
@@ -346,5 +349,33 @@ describe("chat replies read like the demo", () => {
     const board = read("client/src/baseboard/baseboard-board.css");
     expect(board).toMatch(/\.ccc-group-message,\n[^\n]*\.bb-delivered \{ -webkit-font-smoothing: auto;/);
     expect(board).toMatch(/\.bb-delivered-line \{ font-size: 15\.5px; line-height: 1\.55; \}/);
+  });
+});
+
+// Owner, 2026-12-23: "i prefer how this has a bit of context ... and there is a bit of context on the green bar vs just texted theo".
+describe("a bit of context on the green bar", () => {
+  it("the agent's last 'Done: …' line becomes the green bar's title and leaves the message", () => {
+    expect(splitDoneTitle("Done 🙌 I reminded Theo to finish signing his form.\nDone: Theo nudged to sign")).toEqual(
+      { text: "Done 🙌 I reminded Theo to finish signing his form.", title: "Theo nudged to sign" });
+    expect(splitDoneTitle("All set.\n**Done:** Late team handled.")).toEqual({ text: "All set.", title: "Late team handled" });
+    // No such line, a "Done:" in the middle, or nothing else in the message: left exactly as written.
+    expect(splitDoneTitle("Done 🙌 Texted Theo.")).toEqual({ text: "Done 🙌 Texted Theo.", title: null });
+    expect(splitDoneTitle("Done: Theo nudged\nAnything else?")).toEqual({ text: "Done: Theo nudged\nAnything else?", title: null });
+    expect(splitDoneTitle("Done: just this")).toEqual({ text: "Done: just this", title: null });
+    const chat = read("server/maya/chat.ts");
+    expect(chat).toContain("if (actions.length && done.title) metadata.doneTitle = done.title;");
+    // Card follow-through takes the line off too (the card keeps its own summary).
+    expect(read("server/maya/followThrough.ts")).toContain("text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null");
+  });
+
+  it("the green bar shows their title, with the quote keeping who it went to", () => {
+    const metadata = JSON.stringify({ requestAt: 1_000_000, doneTitle: "Theo nudged to sign", mayaActions: [
+      { tool: "text_team", ok: true, summary: 'Texted Theo: "Please finish signing"', sent: "Please finish signing your form." }] });
+    const html = renderToStaticMarkup(React.createElement(AgentActionLines, { metadata, author: "Maya", repliedAt: 1_000_000 + 2 * MIN }));
+    expect(html).toContain("Theo nudged to sign");
+    expect(html).toContain("· Maya · 2 minutes");
+    expect(html).toContain("<small>Texted Theo</small>");
+    // Without a title (older replies, or the agent left it out): what they did, as before.
+    expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "text_team", ok: true, summary: 'Texted Theo: "Hi"' }] }), "Maya", 1)?.summary).toBe("Texted Theo");
   });
 });

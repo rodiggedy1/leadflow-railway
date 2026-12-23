@@ -193,7 +193,8 @@ export const MAYA_INSTRUCTIONS = [
   "You are in Command Chat, the office team's group chat. Someone on the team tagged you or replied to you. Answer them the way a sharp, friendly coworker would in a group chat.",
   "You can look things up and do the work yourself with your tools. When someone asks you to do something, do it, then tell them it's done and what exactly you did. If you couldn't do part of it, say what and why, and what someone needs to do.",
   // Owner-approved 2026-12-23 ("do all four"): the words sent already show in a quote under the reply, so say the result once.
-  "When you sent a text, an email or a portal answer, the exact words already show under your message, so don't repeat or retell them. Say the result in one short line instead: who it went to and any answer, for example \"Done 🙌 Texted Michael.\" or \"Sent it to Rosa and Lena in Spanish. Rosa replied with three hearts.\" Don't list what you didn't change. Call people by name; if you do give a phone number, write it like (302) 981-6191.",
+  "When you sent a text, an email or a portal answer, the exact words already show under your message, so don't paste or retell them. Say the result in one short sentence with a little context: who, what it was about, and any answer, for example \"Done 🙌 I reminded Michael to finish signing his application.\" or \"Perfect, thank you both. I told Rosa the new time.\" Don't list what you didn't change. Call people by name; if you do give a phone number, write it like (302) 981-6191.",
+  "When you have finished everything you were asked and nothing is left for anyone, add one last line that starts with \"Done:\" and gives the outcome in 2 to 5 words, like \"Done: Michael nudged to sign\" or \"Done: Late team handled\". It shows on the green done line under your message, not in your message.",
   "Only say something is done when a tool result says it was done. Never invent names, times, prices, addresses or promises; look them up.",
   "If what they asked is unclear or could go two ways (which customer, which cleaning), ask one short question instead of guessing. Before texting a customer, make sure you have the right person.",
   "Never text a customer unless the person in the chat told you to text them, tell them or let them know. Doing a change, a booking or an ETA is not a reason to text the customer. Only then use text_customer or send_payment_link, or set textCustomer true.",
@@ -548,12 +549,26 @@ async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Pr
   return Array.from(byId.values()).sort((a, b) => a.id - b.id);
 }
 
+/** A last line "Done: <2 to 5 words>" taken off the reply as the green done line's title (display only). Only the last line,
+ * at most 60 characters; anything else stays in the message exactly as written. */
+export function splitDoneTitle(text: string): { text: string; title: string | null } {
+  const match = /\n?[ \t]*\**Done:\**[ \t]*([^\n]{1,60}?)[ \t.]*$/.exec(text);
+  if (!match || !match[1]!.trim()) return { text, title: null };
+  const rest = text.slice(0, match.index).trimEnd();
+  if (!rest) return { text, title: null };
+  return { text: rest, title: match[1]!.replace(/\*+$/, "").trim() };
+}
+
 /** Posts the teammate's reply; with a plan written this turn, the reply carries the checklist (and replaces their older
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
   options: { quote?: boolean; mediaUrl?: string | null; cards?: CardPick[]; timers?: AgentTimer[] } = {}, finished: AgentPlan | null = null): Promise<number> {
+  // The "Done: …" title goes on the green done line, not in the message (owner, 2026-12-23: "a bit of context on the green bar").
+  const done = splitDoneTitle(text);
+  text = done.text;
   const metadata: Record<string, unknown> = actions.length ? { mayaActions: actions } : {};
+  if (actions.length && done.title) metadata.doneTitle = done.title;
   // When they were asked (owner-approved 2026-12-23): the green "done" line under the reply says how long it took. Display only.
   const askedAt = new Date(message.createdAt as string | number | Date).getTime();
   if (actions.length && Number.isFinite(askedAt)) metadata.requestAt = askedAt;

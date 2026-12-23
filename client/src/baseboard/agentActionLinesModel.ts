@@ -54,10 +54,13 @@ export function actionLines(metadata: unknown): ActionLine[] {
 const DOING_TOOLS = new Set([...Array.from(SENT_TOOLS), "add_note", "set_reminder", "send_payment_link", "get_eta", "call_person", "change_booking",
   "book_cleaning", "update_customer_details", "complete_task", "ask_teammate"]);
 
-function requestAt(metadata: unknown): number | null {
+function metaField(metadata: unknown, key: "requestAt" | "doneTitle"): unknown {
   let parsed: unknown = metadata;
   if (typeof metadata === "string") { try { parsed = JSON.parse(metadata); } catch { return null; } }
-  const value = parsed && typeof parsed === "object" ? (parsed as { requestAt?: unknown }).requestAt : null;
+  return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>)[key] : null;
+}
+function requestAt(metadata: unknown): number | null {
+  const value = metaField(metadata, "requestAt");
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
@@ -75,6 +78,8 @@ export function chatWrapUp(metadata: unknown, author: string, repliedAt: number 
     if (action.ok && DOING_TOOLS.has(action.tool) && !doing.includes(step.text)) doing.push(step.text);
   }
   if (!doing.length) return null;
-  const summary = doing.length > 1 ? `${doing[0]} and ${doing.length - 1} more` : doing[0]!;
+  // Their own short outcome ("Michael nudged to sign") when they wrote one; else what they did.
+  const title = metaField(metadata, "doneTitle");
+  const summary = typeof title === "string" && title.trim() ? title.trim() : doing.length > 1 ? `${doing[0]} and ${doing.length - 1} more` : doing[0]!;
   return { state: "handled", summary, team: [author], startedAt: requestAt(metadata), doneAt: repliedAt, note: "" };
 }
