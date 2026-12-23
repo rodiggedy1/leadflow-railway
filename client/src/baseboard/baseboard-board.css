@@ -225,7 +225,7 @@
 .bb-root .bb-board .cct-card .cct-open,
 .bb-root .bb-board .cct-card .cct-conversation-link { color: #315a49; }
 .bb-root .bb-board .cct-card .cct-primary { border: 1px solid #315a49; border-radius: 9px; background: #315a49; color: #ffffff; }
-.bb-root .bb-board .cct-card button:not(.cct-primary):not(.cct-open):not(.cct-conversation-link):not(.bcd-btn):not(.bcd-link) { border-color: #deded9; background: #ffffff; color: #333333; }
+.bb-root .bb-board .cct-card button:not(.cct-primary):not(.cct-open):not(.cct-conversation-link):not(.bcd-btn):not(.bcd-link):not(.bb-fold-line) { border-color: #deded9; background: #ffffff; color: #333333; }
 .bb-root .bb-board-tasks .cct-queue,
 .bb-root .bb-board-tasks [class*="cct-queue"] { background: transparent; color: #292a28; }
 .bb-root .bb-board-tasks .cct-feedback { color: #6f706b; }

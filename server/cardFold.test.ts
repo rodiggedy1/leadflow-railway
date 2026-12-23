@@ -256,3 +256,13 @@ describe("nothing else changes", () => {
     expect(model).toContain("localStorage");
   });
 });
+
+describe("the green line looks the same on task cards (owner, 2026-12-23: 'still some are white')", () => {
+  it("the board's white-button rule for task cards leaves the green line alone", () => {
+    const css = read("client/src/baseboard/baseboard-board.css");
+    const rule = css.split("\n").find(line => line.startsWith(".bb-root .bb-board .cct-card button:not("));
+    expect(rule).toBeTruthy();
+    expect(rule).toContain(":not(.bb-fold-line)");
+    expect(rule).toContain("background: #ffffff");
+  });
+});
