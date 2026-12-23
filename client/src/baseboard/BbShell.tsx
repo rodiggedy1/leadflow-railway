@@ -28,6 +28,7 @@ import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardN
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useOpsStream } from "@/hooks/useOpsStream";
+import { liveRefresh } from "./liveRefresh";
 import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } from "./boardNumbersRefresh";
 import "./baseboard.css";
 
@@ -253,7 +254,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
   const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
-  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => { void utils.opsChat.boardUnreadCounts.invalidate(); });
+  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
   useOpsStream({
     onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },

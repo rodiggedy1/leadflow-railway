@@ -59,6 +59,7 @@ import { trpc } from "@/lib/trpc";
 import { TeamAvailabilityButton } from "./CommandChatTeamAvailability";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { useOpsStream } from "@/hooks/useOpsStream";
+import { liveRefresh, signalMayChangeThread } from "@/baseboard/liveRefresh";
 import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
@@ -2350,46 +2351,61 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     setUnreadMentionIds(mentionMessages.filter((message) => message.id > lastSeenId).map((message) => message.id));
   }, [mentionMessages, mentionStorageKey]);
 
+  // Live signals reload only what they can change, spread over 0–3 seconds and gathered into one refresh per screen
+  // (owner-approved 2026-12-23, ../baseboard/liveRefresh). Urgent alerts and anything a person does still reload at once.
+  const refreshFeed = () => liveRefresh.request(`feed:${channel}`, () => utils.opsChat.listChannelMessages.invalidate({ channel }));
+  const refreshTaskLists = () => {
+    // Only the task lists a new card can change (not who is signed in, recordings or the booking-source list).
+    liveRefresh.request("tasks:list", () => utils.claudeCustomerTasks.list.invalidate());
+    liveRefresh.request("tasks:versions", () => utils.claudeCustomerTasks.bookingActionVersions.invalidate());
+    liveRefresh.request("tasks:visits", () => utils.claudeCustomerTasks.bookingActionVisits.invalidate());
+  };
   useOpsStream({
-    onNewMessage: (updatedChannel) => {
-      if (!updatedChannel || updatedChannel === channel) void utils.opsChat.listChannelMessages.invalidate({ channel });
+    onNewMessage: (updatedChannel, _jobId, threadParentId) => {
+      if (!updatedChannel || updatedChannel === channel) refreshFeed();
       if (!updatedChannel || updatedChannel === "command") {
-        void utils.claudeCustomerTasks.invalidate();
-        void utils.bookings.todayStats.invalidate();
-        if (selectedAgentPerformanceId !== null) void utils.commandCenter.getAgentPerformance.invalidate();
+        refreshTaskLists();
+        liveRefresh.request("today-stats", () => utils.bookings.todayStats.invalidate());
+        if (selectedAgentPerformanceId !== null) liveRefresh.request("agent-performance", () => utils.commandCenter.getAgentPerformance.invalidate());
       }
-      void utils.opsChat.listActiveThreads.invalidate();
-      void utils.opsChat.getChannelCounts.invalidate();
-      // A teammate's reply just landed: their "typing" goes away now, not at the next 3-second check (owner-approved 2026-12-20).
-      void utils.opsChat.getTyping.invalidate();
+      liveRefresh.request("active-threads", () => utils.opsChat.listActiveThreads.invalidate());
+      liveRefresh.request("channel-counts", () => utils.opsChat.getChannelCounts.invalidate());
+      // A teammate's reply just landed: their "typing" goes away (owner-approved 2026-12-20).
+      liveRefresh.request("typing", () => utils.opsChat.getTyping.invalidate());
       // Command Chat (owner-approved 2026-12-12): private messages say only "something changed"; each person reloads their own.
       if (updatedChannel === "dm") {
-        void utils.opsChat.directMessageInbox.invalidate();
-        void utils.opsChat.directMessageConversation.invalidate();
+        liveRefresh.request("dm-inbox", () => utils.opsChat.directMessageInbox.invalidate());
+        liveRefresh.request("dm-conversation", () => utils.opsChat.directMessageConversation.invalidate());
       }
-      if (threadId !== null && (!updatedChannel || updatedChannel === "command")) void utils.opsChat.getThreadReplies.invalidate({ parentId: threadId });
+      const openThread = threadId;
+      if (openThread !== null && (!updatedChannel || updatedChannel === "command") && signalMayChangeThread(openThread, threadParentId)) {
+        liveRefresh.request(`thread:${openThread}`, () => utils.opsChat.getThreadReplies.invalidate({ parentId: openThread }));
+      }
     },
     onLeadUpdate: () => {
-      void utils.commandCenter.listCommandChatInbox.invalidate();
-      if (leftTeamSmsSessionIds.length) void utils.commandCenter.listInboundTeamSmsEvents.invalidate({ sessionIds: leftTeamSmsSessionIds });
-      if (selectedSmsConversation) void utils.leads.getCsConversation.invalidate({ sessionId: selectedSmsConversation.id });
+      liveRefresh.request("sms-inbox", () => utils.commandCenter.listCommandChatInbox.invalidate());
+      const teamSmsSessionIds = leftTeamSmsSessionIds;
+      if (teamSmsSessionIds.length) liveRefresh.request("team-sms", () => utils.commandCenter.listInboundTeamSmsEvents.invalidate({ sessionIds: teamSmsSessionIds }));
+      const openConversationId = selectedSmsConversation?.id;
+      if (openConversationId) liveRefresh.request(`sms-conversation:${openConversationId}`, () => utils.leads.getCsConversation.invalidate({ sessionId: openConversationId }));
     },
     onGmailNewMessages: () => {
-      void utils.opsChat.listEmailInboxThreads.invalidate();
-      if (selectedEmailThreadId) {
-        void utils.gmail.getThread.invalidate({ threadId: selectedEmailThreadId });
-        void utils.opsChat.getEmailDraftByThreadId.invalidate({ threadId: selectedEmailThreadId });
+      liveRefresh.request("email-inbox", () => utils.opsChat.listEmailInboxThreads.invalidate());
+      const openEmailThreadId = selectedEmailThreadId;
+      if (openEmailThreadId) {
+        liveRefresh.request(`email-thread:${openEmailThreadId}`, () => utils.gmail.getThread.invalidate({ threadId: openEmailThreadId }));
+        liveRefresh.request(`email-draft:${openEmailThreadId}`, () => utils.opsChat.getEmailDraftByThreadId.invalidate({ threadId: openEmailThreadId }));
       }
     },
     onReactionUpdate: () => {
       if (reactionIds.length) void reactionsMutation.mutateAsync({ messageIds: reactionIds }).then((result) => setReactionRows(result.reactions));
     },
-    onReminderUpdate: () => void utils.opsChat.listChannelMessages.invalidate({ channel }),
+    onReminderUpdate: () => refreshFeed(),
     onSuperAlert: () => {
       void utils.opsChat.getPendingSuperAlerts.invalidate();
       void utils.opsChat.getSuperAlertMessageIds.invalidate({ channel });
     },
-    onTaskUpdate: () => { void utils.claudeCustomerTasks.invalidate(); void utils.opsChat.listChannelMessages.invalidate({ channel }); },
+    onTaskUpdate: () => { refreshTaskLists(); refreshFeed(); },
     onConnected: () => {
       void utils.claudeCustomerTasks.invalidate();
       // While the feed is still waiting for this first connection it has not fetched yet, so this is a no-op and

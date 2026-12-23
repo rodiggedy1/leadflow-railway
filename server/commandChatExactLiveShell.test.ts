@@ -18,7 +18,7 @@ describe("Command Chat exact live shell", () => {
     expect(page).not.toContain('bookingNote');
     expect(page).toContain('onSuccess: (result) =>');
     expect(page).toContain('if (result.manualHeaderBooking) { void utils.bookings.todayStats.invalidate(); void utils.commandCenter.getAgentPerformance.invalidate(); }');
-    expect(page).toContain('if (selectedAgentPerformanceId !== null) void utils.commandCenter.getAgentPerformance.invalidate();');
+    expect(page).toContain('if (selectedAgentPerformanceId !== null) liveRefresh.request("agent-performance", () => utils.commandCenter.getAgentPerformance.invalidate());');
     expect(opsChatRouter).toContain('markLeadBooked: opsChatProcedure');
     expect(opsChatRouter).toContain('unbookLead: opsChatProcedure');
     expect(opsChatRouter).toContain('manualHeaderBooking: hasManualHeaderBooking');

@@ -218,7 +218,7 @@ describe("private messages", () => {
   it("live updates never carry who or what; each person reloads only their own messages", () => {
     expect(router).toContain('broadcastOpsUpdate("new_message", { channel: "dm" });');
     expect(page).toContain('if (updatedChannel === "dm") {');
-    expect(page).toContain("void utils.opsChat.directMessageInbox.invalidate();");
+    expect(page).toContain('liveRefresh.request("dm-inbox", () => utils.opsChat.directMessageInbox.invalidate());');
   });
   it("the thread viewer refuses private messages to anyone outside the conversation", () => {
     const threadReplies = router.slice(router.indexOf("  getThreadReplies: opsChatProcedure"), router.indexOf("const mapMsg = (m: typeof parent)"));
