@@ -1,0 +1,11 @@
+/* Header photos while an agent works (owner-approved 2026-12-23, from the "agents talking" demo): one hop when they start,
+   an outline in their colour, and a small dark label above saying what they're doing. Display only. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face .ccc-live-presence-trigger { transition: border-color .25s, box-shadow .25s; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face.is-working .ccc-live-presence-trigger { border-color: var(--bb-agent-c, #315a49); box-shadow: 0 0 0 2px var(--bb-agent-c, #315a49); animation: bb-face-hop .6s cubic-bezier(.2, .9, .3, 1.3); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-face-doing { position: absolute; top: 0; left: 50%; z-index: 3; transform: translate(-50%, -62%); box-shadow: 0 2px 6px rgba(0, 0, 0, .14); width: max-content; max-width: 220px; overflow: hidden; padding: 4px 10px; border-radius: 8px; background: #2e2e2c; color: #ffffff; font-size: 12.5px; font-weight: 500; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; animation: bb-face-doing-in .2s ease-out; }
+@keyframes bb-face-hop { 0% { transform: none; } 35% { transform: translateY(-7px) scale(1.06); } 65% { transform: translateY(1px); } 100% { transform: none; } }
+@keyframes bb-face-doing-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent.bb-ai-face.is-working .ccc-live-presence-trigger,
+  .bb-root .bb-board.ccc-live.ccc-widget-app .bb-face-doing { animation: none; }
+}
