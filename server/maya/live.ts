@@ -3,8 +3,7 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, runPlanStep, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
-import { markInterruptedSteps } from "./plans";
+import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
 import { createMayaTools } from "./tools";
 import { startAgentTyping, startAgentWorking } from "../chatTyping";
@@ -67,10 +66,8 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       return section ? `${base}\n\n${section}` : base;
     },
     // A call in a running plan wakes the teammate when it ends (owner-approved 2026-12-19, ./plans).
-    tools: (message, teammate, planRun) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },
-      continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); }, planRun }),
-    // One step per turn (owner-approved 2026-12-23, ./plans): the next step starts a few seconds after the last one.
-    schedulePlanStep: (run) => { setTimeout(() => { void run(); }, PLAN_STEP_GAP_MS); },
+    tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },
+      continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); } }),
     broadcast: (event, data) => broadcastOpsUpdate(event as never, data as never),
     push: (input) => sendPushToAll(input as never),
     // Timers (owner-approved 2026-12-20, ./timers): each one starts in the app once the reply that holds it is posted.
@@ -87,31 +84,6 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       skipIds: rows.map((row) => row.id), nowMs: Date.now() }),
   };
   return { db, deps };
-}
-
-const PLAN_STEP_GAP_MS = 3_000;
-
-/** Retry step / Skip step on a plan's checklist (./plans Phase 3): starts the step the button made ready. Never throws. */
-export async function runPlanStepLive(planId: number): Promise<void> {
-  try {
-    const live = await liveMayaDeps();
-    if (!live) return;
-    await runPlanStep(live.db, planId, live.deps);
-  } catch (error) {
-    console.error(`[Agent plan] plan ${planId} step stopped:`, error instanceof Error ? error.message : error);
-  }
-}
-
-/** The every-minute check (scheduled jobs): a plan step a restart cut off waits for Retry or Skip. Never throws. */
-export async function markInterruptedPlanStepsLive(): Promise<number> {
-  try {
-    const live = await liveMayaDeps();
-    if (!live) return 0;
-    return await markInterruptedSteps(live.db, Date.now(), live.deps.broadcast);
-  } catch (error) {
-    console.error("[Agent plan] minute check stopped:", error instanceof Error ? error.message : error);
-    return 0;
-  }
 }
 
 /** The teammate who set a timer (the author of the reply it is saved on), in the chat it was set in. */

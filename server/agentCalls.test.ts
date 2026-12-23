@@ -215,8 +215,7 @@ describe("live wiring and the AI Calls page", () => {
     const reply = answer.indexOf("await postReply(db, message, teammate, result.text");
     expect(reply).toBeGreaterThan(0);
     expect(answer.indexOf("await after();", reply)).toBeGreaterThan(reply);
-    // One step per turn (owner-approved 2026-12-23): a plan step's progress is saved first, then the failure note, then the call.
-    expect(answer).toContain("if (!result.ok) { await planTurnEnded(tools, result.reason, who); const failed = await fail(result.reason, result.actions); await after(); return failed; }");
+    expect(answer).toContain("if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }");
   });
   it("the AI Calls page keeps its 3 minutes and its own check (moved into checkAiCall unchanged)", () => {
     const router = read("leadflowCallMatrixRouter.ts");

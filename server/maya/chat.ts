@@ -19,8 +19,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
-import { activePlanFor, claimNextStep, endStepTurn, loadPlanById, messagesSincePlan, newPlan, planBody, planStepNote, savePlan, updatePlan, type AgentPlan } from "./plans";
-import { randomUUID } from "node:crypto";
+import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
@@ -515,19 +514,13 @@ export async function mayaSwitchOn(read?: (key: string, fallback: string) => Pro
   } catch { return true; }
 }
 
-/** A turn started for one step of a plan (./plans Phase 3): the step is already claimed for it. */
-export type PlanRun = { runId: string; planRowId: number; step: number };
-
 export type MayaDeps = MayaPostDeps & {
   switchOn(): Promise<boolean>;
   client(): MayaClient | null;
   model: string;
   /** Builds the system prompt (the teammate's instructions + Instinct's reading rules + company knowledge). */
   system(teammate: Teammate): Promise<string>;
-  tools(message: ChatRow, teammate: Teammate, planRun?: PlanRun): Promise<MayaTools>;
-  /** One step per turn (owner-approved 2026-12-23, ./plans): starts the plan's next step a few seconds later, in the
-   * background. Without it (tests) the next step runs straight away. */
-  schedulePlanStep?(run: () => Promise<void>): void;
+  tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
   /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
   armTimers?(messageId: number, timers: AgentTimer[]): void;
   /** Shows the teammate typing in `channelKey` until the returned stop() (owner-approved 2026-12-20, ../chatTyping). */
@@ -574,8 +567,6 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   planProposal?: () => string[] | null;
   /** The plan the teammate finished this turn: its checklist, all ticked, goes under their reply. */
   finishedPlan?: () => AgentPlan | null;
-  /** End of the turn for a plan step (./plans Phase 3): saves how it ended; returns the plan when its next step starts now. */
-  planTurnEnded?: (failReason: string | null) => Promise<{ planId: number } | null>;
   /** The PDFs the teammate attached this turn (./documents): in the reply's file list. */
   documents?: () => string | null;
   /** The cards the teammate picked this turn with show_records (./meetingCards): kept with the reply for the meeting screen. */
@@ -731,14 +722,12 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run, onTool: showDoing(stopTyping) });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
-  if (!result.ok) { await planTurnEnded(tools, result.reason, who); const failed = await fail(result.reason, result.actions); await after(); return failed; }
+  if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
   const timers = tools.timers?.();
   stopTyping();
   const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
   armReplyTimers(deps, replyId, timers);
-  const next = await planTurnEnded(tools, null, who);
   await after();
-  if (next) await queuePlanStep(db, next.planId, deps);
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
 }
@@ -748,99 +737,37 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
  * carries on with the next steps, then posts what they did (a plain message, like their call result). Never throws.
  */
 export async function continueAfterCall(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, note: string): Promise<"answered" | "failed" | "skipped"> {
-  return wakeTeammate(db, message, teammate, deps, note);
-}
-
-/** Saves how a plan step's turn ended (./plans Phase 3). Never throws. */
-async function planTurnEnded(tools: MayaTools, failReason: string | null, who: string): Promise<{ planId: number } | null> {
-  try { return await tools.planTurnEnded?.(failReason) ?? null; } catch (error) {
-    console.warn(`${who} plan progress not saved:`, error instanceof Error ? error.message : error);
-    return null;
-  }
-}
-
-/** The plan's next step starts by itself (a few seconds later in the app). Never throws. */
-async function queuePlanStep(db: Db, planId: number, deps: MayaDeps): Promise<void> {
-  const run = async () => { await runPlanStep(db, planId, deps).catch((error) => console.error(`[Agent plan] plan ${planId} next step stopped:`, error instanceof Error ? error.message : error)); };
-  if (deps.schedulePlanStep) { try { deps.schedulePlanStep(run); } catch (error) { console.error(`[Agent plan] plan ${planId} next step not started:`, error); } return; }
-  await run();
-}
-
-/** The teammate who wrote a plan (its message's author), in that chat. */
-export function planTeammate(row: Pick<ChatRow, "channel" | "authorName">): Teammate | null {
-  const channel = row.channel ?? COMMAND;
-  if (channel === COMMAND) return row.authorName === MAYA_TEAMMATE.name ? MAYA_TEAMMATE : null;
-  return boardChatTeammates(channel).find((mate) => mate.name === row.authorName) ?? null;
-}
-
-/**
- * One step per turn (owner-approved 2026-12-23, ./plans): the plan's next step, in its own turn. The step is claimed first
- * (so it runs once even if two starts race), the teammate is told to do only that step, and when they tick it the next
- * one starts by itself. Never throws.
- */
-export async function runPlanStep(db: Db, planId: number, deps: MayaDeps): Promise<"answered" | "failed" | "skipped"> {
-  const loaded = await loadPlanById(db, planId);
-  const planRow = loaded ? await readRow(db, planId) : null;
-  if (!loaded || !planRow) return "skipped";
-  const teammate = planTeammate(planRow);
-  if (!teammate) return "skipped";
-  const runId = randomUUID();
-  const claimed = await updatePlan(db, planId, (plan) => claimNextStep(plan, runId, Date.now()), deps.broadcast);
-  if (!claimed.ok) { console.info(`[Agent plan] plan ${planId}: next step not started (${claimed.error})`); return "skipped"; }
-  const step = claimed.plan.current!.step;
-  const request = await readRow(db, claimed.plan.requestId ?? null) ?? planRow;
-  return wakeTeammate(db, request, teammate, deps, planStepNote(claimed.plan, step - 1), { runId, planRowId: planId, step });
-}
-
-/**
- * Wakes the teammate in a conversation with a note (after a call, a timer, or for a plan's next step) and posts what they
- * did (a plain message, like their call result). Never throws.
- */
-async function wakeTeammate(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, note: string, planRun?: PlanRun): Promise<"answered" | "failed" | "skipped"> {
   const who = `[${teammate.name} plan]`;
   let stopTyping: AgentTyping = () => undefined;
-  let tools: MayaTools | null = null;
-  // A step claimed for this turn that never got going: it is failed with why, so it waits for Retry or Skip.
-  const releaseStep = async (reason: string) => {
-    if (!planRun) return;
-    await updatePlan(db, planRun.planRowId, (plan) => endStepTurn(plan, planRun.runId, reason, Date.now(), false), deps.broadcast).catch(() => undefined);
-  };
   try {
-    if (!await deps.switchOn()) { await releaseStep("the AI teammates are switched off"); return "skipped"; }
+    if (!await deps.switchOn()) return "skipped";
     stopTyping = startTyping(deps, message, teammate);
     const client = deps.client();
-    if (!client) { console.warn(`${who} no Claude key is set; the plan stops here.`); await releaseStep("no Claude key is set"); return "failed"; }
+    if (!client) { console.warn(`${who} no Claude key is set; the plan stops after the call.`); return "failed"; }
     const system = await deps.system(teammate);
     const rows = await conversationFor(db, message, teammate);
     const turns = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
     const last = turns[turns.length - 1];
     if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
     else turns.push({ role: "user", content: note });
-    tools = await deps.tools(message, teammate, planRun);
-    const turnTools = tools;
-    const result = await runMayaTurn({ client, model: deps.model, system, tools: turnTools.definitions, conversation: turns, runTool: turnTools.run, onTool: showDoing(stopTyping) });
-    const after = async () => { try { await turnTools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+    const tools = await deps.tools(message, teammate);
+    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping) });
+    const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) {
-      console.warn(`${who} could not carry on: ${result.reason}`);
-      await planTurnEnded(turnTools, result.reason, who);
+      console.warn(`${who} could not carry on after the call: ${result.reason}`);
       stopTyping();
       await postMayaFailure(db, message, deps, teammate, result.reason, result.actions).catch(() => undefined);
       await after();
       return "failed";
     }
-    const timers = turnTools.timers?.();
+    const timers = tools.timers?.();
     stopTyping();
-    const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, turnTools.planProposal?.() ?? null, { quote: false, mediaUrl: turnTools.documents?.() ?? null, cards: turnTools.cards?.(), timers }, turnTools.finishedPlan?.() ?? null);
+    const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers }, tools.finishedPlan?.() ?? null);
     armReplyTimers(deps, replyId, timers);
-    const next = await planTurnEnded(turnTools, null, who);
     await after();
-    stopTyping();
-    if (next) await queuePlanStep(db, next.planId, deps);
     return "answered";
   } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
-    console.error(`${who} stopped:`, why);
-    if (tools) await planTurnEnded(tools, why, who); else await releaseStep(why);
+    console.error(`${who} stopped:`, error instanceof Error ? error.message : error);
     return "failed";
   } finally {
     stopTyping();

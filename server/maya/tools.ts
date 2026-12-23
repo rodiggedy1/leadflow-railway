@@ -53,8 +53,7 @@ import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } 
 import { sentText } from "./sentText";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
-import { activePlanFor, afterCallNote, claimNextStep, cleanSteps, endStepTurn, loadPlanById, nextStepReady, recordStepAction, savePlan, stepDoneBlocker, tickPlan, updatePlan, type AgentPlan, type PlanStepStatus } from "./plans";
-import { randomUUID } from "node:crypto";
+import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
 import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
@@ -172,11 +171,11 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         date: string("Everyone with a cleaning on this date, YYYY-MM-DD (from the schedule, the same as schedule_for_day)."),
         teams: { type: "array", items: { type: "string" }, description: "Or: these teams by name. [\"all\"] means every active team." },
       }, required: ["title", "text"] } },
-    { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do step 1 only and tick it with tick_step: each next step starts by itself in its own turn, one step per turn. If they change something, write the plan again. A one-step request needs no plan.",
+    { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
       input_schema: { type: "object", properties: {
         steps: { type: "array", items: { type: "string" }, description: "The steps in order, one short line each, for example \"Call Casey Lark: Team Alba is outside\", \"Text Team Alba what Casey says\", \"Remind Rohan at 4 to check it's done\"." },
       }, required: ["steps"] } },
-    { name: "tick_step", description: "Tick off the step of your plan you are doing (its checklist updates for everyone): done only once what it needed has worked; failed or skipped with a short note why; waiting while a call you started is under way (when the call ends you're told how it went). Then stop: write one short line, and the next step starts by itself. If a step needs an answer from the person who asked, ask them and tick nothing.",
+    { name: "tick_step", description: "Tick off a step of your plan (its checklist updates for everyone): done once it's done; failed or skipped with a short note why; waiting while a call you started is under way (when the call ends you're told how it went and carry on with the next steps). If a step needs an answer from the person who asked, ask them and wait.",
       input_schema: { type: "object", properties: {
         step: integer("The step number (1 is the first)."),
         result: { type: "string", enum: ["done", "failed", "skipped", "waiting"], description: "What happened." },
@@ -281,8 +280,6 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   calls?: Partial<Parameters<typeof startAgentCall>[4]>;
   /** Wakes the teammate after a call in a running plan, with what happened (./chat continueAfterCall). */
   continueAfterCall?: (note: string) => Promise<void>;
-  /** A turn started for one step of a plan (./plans, Phase 3): that step is already claimed for this turn. */
-  planRun?: { runId: string; planRowId: number; step: number };
   /** Tests only: where PDFs are made and stored (./documents; the chat's file storage otherwise). */
   document?: DocumentStore;
 };
@@ -296,8 +293,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[]; timers: () => AgentTimer[];
-  planTurnEnded: (failReason: string | null) => Promise<{ planId: number } | null> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; cards: () => CardPick[]; timers: () => AgentTimer[] }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -331,11 +327,6 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const teammateName = deps.teammate?.name ?? MAYA_ACTOR.name;
   const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
-  // One step per turn (owner-approved 2026-12-23, ./plans Phase 3): the step this turn is doing, claimed on its first
-  // action (or before the turn when the step started by itself), and whether it has been ticked.
-  const runId = deps.planRun?.runId ?? randomUUID();
-  let claim: { rowId: number; step: number } | null = deps.planRun ? { rowId: deps.planRun.planRowId, step: deps.planRun.step } : null;
-  let tickedThisTurn = false;
   /** PDFs attached to this reply (./documents). */
   const attached: StoredDocument[] = [];
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. */
@@ -915,26 +906,16 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           next: `Don't do any step yet. In your reply, tell ${message.authorName} this is your plan and ask them to OK it. The checklist is shown under your reply, so don't list the steps again.` } };
       }
       case "tick_step": {
-        if (!claim) return { output: { error: "You have no plan in progress here." } };
-        const stepNumber = Number(input.step);
-        if (stepNumber !== claim.step) return { output: { error: `You're on step ${claim.step} of your plan: tick that one.` } };
-        const status = text(input.result) as PlanStepStatus;
-        const saved = await updatePlan(db, claim.rowId, (plan) => {
-          if (!plan.current || plan.current.runId !== runId) return { error: plan.state === "stopped" ? `The plan was stopped${plan.stoppedBy ? ` by ${plan.stoppedBy}` : ""}.` : "This step isn't yours to tick any more." };
-          const blocker = status === "done" ? stepDoneBlocker(plan.steps[stepNumber - 1]!) : null;
-          if (blocker) return { error: `Not ticked: ${blocker}. A step is only done when what it needed worked: try again, or tick it failed with why.` };
-          const ticked = tickPlan(plan, stepNumber, status, text(input.note) || null);
-          return ticked.ok ? ticked.plan : { error: ticked.error };
-        }, broadcast);
-        if (!saved.ok) return { output: { error: saved.error } };
-        tickedThisTurn = true;
-        const ticked = { plan: saved.plan };
-        const step = ticked.plan.steps[stepNumber - 1]!;
+        const active = await activePlanFor(db, planPlace, teammateName);
+        if (!active) return { output: { error: "You have no plan in progress here." } };
+        const ticked = tickPlan(active.plan, Number(input.step), text(input.result) as PlanStepStatus, text(input.note) || null);
+        if (!ticked.ok) return { output: { error: ticked.error } };
+        await savePlan(db, active.row, ticked.plan, broadcast);
+        const step = ticked.plan.steps[Number(input.step) - 1]!;
         const allTicked = ticked.plan.state === "finished";
         finished = allTicked ? ticked.plan : null;
         return { output: { ticked: true, plan: ticked.plan.steps.map((current, index) => `${index + 1}. ${current.status}: ${current.text}`), finished: allTicked,
-          next: allTicked ? `Every step is ticked. Your plan's checklist, all ticked, is shown under your reply, so don't list the steps again: tell ${message.authorName} it's done, plus anything they still need to know or decide.`
-            : `Stop here: write one short line about this step. The next step starts by itself.` },
+          ...(allTicked ? { next: `Every step is ticked. Your plan's checklist, all ticked, is shown under your reply, so don't list the steps again: tell ${message.authorName} it's done, plus anything they still need to know or decide.` } : {}) },
           action: { tool: name, ok: true, summary: `Step ${input.step} ${step.status}: ${step.text}` } };
       }
       case "my_duties": {
@@ -993,69 +974,27 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   // attach_document only adds a PDF to the reply, so it is not an action either.
   const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
-  /** One step per turn (./plans Phase 3): null when the tool may go ahead, else why not. Claims the next step of the
-   * requester's running plan on the turn's first action; once the step is ticked, nothing more is done this turn. */
-  const planGate = async (tool: string): Promise<string | null> => {
-    if (claim) {
-      const fresh = await loadPlanById(db, claim.rowId);
-      if (!fresh || fresh.plan.current?.runId !== runId) {
-        return fresh?.plan.state === "stopped" ? `Not done: ${fresh.plan.stoppedBy ?? "someone"} stopped the plan. Don't do more of it.` : "Not done: this step of the plan isn't yours any more.";
-      }
-      return tickedThisTurn ? `Not done: step ${claim.step} is ticked. Stop here and write your short update: the next step starts by itself.` : null;
-    }
-    const active = await activePlanFor(db, planPlace, teammateName).catch(() => null);
-    if (!active) return null;
-    if (active.plan.requester !== message.authorName) {
-      // Someone else's request: as before (acting on a plan awaiting the OK marks it running).
-      if (active.plan.state === "awaiting_ok") await savePlan(db, active.row, { ...active.plan, state: "running" }, broadcast);
-      return null;
-    }
-    const claimed = await updatePlan(db, active.row.id, (plan) => claimNextStep(plan, runId, now()), broadcast);
-    // No step to claim (one failed and waits for its buttons, or another reply is on it): other work goes ahead as before,
-    // outside the plan; only ticking the plan is refused.
-    if (!claimed.ok) return tool === "tick_step" ? `Not ticked: ${claimed.error}` : null;
-    claim = { rowId: active.row.id, step: claimed.plan.current!.step };
-    return null;
-  };
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
     if (!toolAllowed(name, pages)) return { output: notOnBoard(name, pages) };
     // Listing their morning duties is a lookup; adding or removing one is a change.
     const acts = !READ_ONLY.includes(name) && !PLAN_TOOLS.includes(name) && !(name === "my_duties" && text(input.action) === "list");
-    let result: MayaToolResult;
     try {
       // The owner's rule (2026-12-19): the plan is shown and OK'd before anything is done.
       if (acts && proposed) return fail(name, "Wait for their OK first: your plan is shown to them with your reply, and nothing is done until they OK it.");
       if (acts || name === "tick_step") {
-        const refused = await planGate(name);
-        if (refused) return acts ? fail(name, refused) : { output: { error: refused } };
+        // Acting on a plan that was awaiting the OK: the person OK'd it, so it is now running.
+        const active = await activePlanFor(db, planPlace, teammateName).catch(() => null);
+        if (active && active.plan.state === "awaiting_ok") await savePlan(db, active.row, { ...active.plan, state: "running" }, broadcast);
       }
-      result = await run(name, input);
+      return await run(name, input);
     } catch (error) {
       const why = errorOf(error);
-      result = acts ? fail(name, why) : { output: { error: why } };
+      return acts ? fail(name, why) : { output: { error: why } };
     }
-    // Saved after each action: what the step did (Phase 3).
-    if (acts && claim && result.action) {
-      const action = result.action;
-      const rowId = claim.rowId;
-      await updatePlan(db, rowId, (plan) => recordStepAction(plan, runId, { tool: name, ok: action.ok, summary: action.summary }, now()), broadcast)
-        .catch((error) => console.warn(`[Agent plan] progress of plan ${rowId} not saved:`, errorOf(error)));
-    }
-    return result;
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
-  /** End of the turn (./plans Phase 3): the step is no longer being done; an un-ticked step whose turn failed, or whose
-   * action failed, is marked failed. Returns the plan when its next step can start by itself. */
-  const planTurnEnded = async (failReason: string | null): Promise<{ planId: number } | null> => {
-    if (!claim) return null;
-    const rowId = claim.rowId;
-    const ended = await updatePlan(db, rowId, (plan) => endStepTurn(plan, runId, failReason, now(), tickedThisTurn), broadcast).catch(() => null);
-    if (!ended || !ended.ok) return null;
-    // Only after a tick: a step that asked the requester something waits for their answer.
-    return tickedThisTurn && ended.plan.queuedAtMs && nextStepReady(ended.plan) ? { planId: rowId } : null;
-  };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice(), timers: () => timersSet.slice(), planTurnEnded };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), cards: () => shown.slice(), timers: () => timersSet.slice() };
 }
 
 /** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */

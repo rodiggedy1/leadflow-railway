@@ -153,8 +153,7 @@ describe("the report", () => {
     expect(view?.details).toBe(details);
     expect(agentMorningFromMetadata(JSON.stringify({ agentMorning: { intro: "Morning", checks: [{ text: "A", ok: true }] } }))?.details).toBeNull();
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    // One step per turn (owner-approved 2026-12-23): a plan's checklist gets its message id for its buttons; a morning update gets none.
-    expect(page).toContain('<AgentPlanSteps plan={agentPlan} planId={agentPlanFromMetadata(message.metadata) ? message.id : undefined} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}');
+    expect(page).toContain('<AgentPlanSteps plan={agentPlan} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}');
   });
   it("duties in the chat (owner-approved 2026-12-20): ask about any duty, or for a summary, any time; nothing added without duties", () => {
     expect(dutiesInstructions(null)).toBe("");
