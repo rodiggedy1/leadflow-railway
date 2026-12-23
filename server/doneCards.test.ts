@@ -202,3 +202,21 @@ describe("follow-through saved actions reach the card (display only)", () => {
     expect(chat).toContain("if (result.action) actions.push({ ...result.action, at: Date.now() });");
   });
 });
+
+describe("Instinct closes a fully finished booking change (owner, 2026-12-23)", () => {
+  it("only a possible fee, a possible schedule conflict or money on a cancelled booking keeps the task open", async () => {
+    const { isStaffWarning } = await import("./instinct/bookingAutopilot");
+    expect(isStaffWarning("Fee check: Within 24 hours of the visit: the $70 late-reschedule fee may apply.")).toBe(true);
+    expect(isStaffWarning("Possible schedule conflict: Team A is marked unavailable on Fri, Jan 2.")).toBe(true);
+    expect(isStaffWarning("Money on this booking is left as it is.")).toBe(true);
+    for (const line of ["Rescheduled Fri → Sat at 2:00 PM.", "Note: Short gap to the next cleaning.", "On the schedule as Unassigned.", "Booked without a saved card (none on file)."])
+      expect(isStaffWarning(line)).toBe(false);
+  });
+  it("Maya's own runs close in her name; the card wording says Closed when an AI closed it", () => {
+    const tools = fs.readFileSync(path.resolve(__dirname, "maya/tools.ts"), "utf8");
+    expect(tools).toContain("senderName: ACTOR.name, closer: { ...ACTOR } });");
+    const card = fs.readFileSync(path.resolve(__dirname, "../client/src/components/ClaudeCustomerTasks.tsx"), "utf8");
+    expect(card).toContain('bookingChangeStatus(booking.data, task.status === "done", task.status === "done" && /^[a-z]+-ai$/.test(task.completedBy?.id ?? ""));');
+  });
+});
+

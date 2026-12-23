@@ -112,7 +112,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await view(id)).record).toMatchObject({ status: "proposed", revision: 1 }); expect((await view(id)).record.autopilot).toBeUndefined();
   });
 
-  it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted; the task stays open for staff review", async () => {
+  it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted; nothing left and no warning, so Instinct marks the task done", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 6 }), newDate = addDays(c.nextDate, 3), quote = "move my cleaning three days later at 2pm";
     const { id, sessionId } = await request(c, `Hi, can we ${quote}?`, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "14:00", evidenceQuote: quote });
     const f = fakes();
@@ -124,8 +124,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
       autopilot: { outcome: "resolved", remaining: [], completedAt: expect.any(Number) } });
     expect(record.autopilot!.done.join(" ")).toMatch(/Rescheduled .+ → .+ at 2:00 PM\. Verified: .+ Confirmation sent to the customer: “Hi Nora/);
     expect(record.history.map(h => h.action)).toEqual(expect.arrayContaining(["executed", "verified", "confirmation_sent", "auto_resolved"]));
-    // Never closed automatically (owner, 2026-11-29): under Open, unclaimed, awaiting staff review.
-    expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null, completedBy: null, completedAt: null });
+    // Fully done, no warning (owner, 2026-12-23): marked done by Instinct, the same as Mark done.
+    expect(await taskOf(id)).toMatchObject({ status: "done", owner: { id: "leadflow-ai", name: "LeadFlow AI" }, completedBy: { id: "leadflow-ai", name: "LeadFlow AI" }, completedAt: expect.any(Number) });
+    expect((await taskOf(id)).activity.map(a => a.action)).toEqual(expect.arrayContaining(["claimed", "completed"]));
     expect(record.history.at(-1)).toMatchObject({ action: "auto_resolved", note: "Completed by AI — awaiting staff review" });
     expect((await historyOf(sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "Instinct", content: f.texts[0].content, fromNumberId: "PN-line-2" });
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(1); // once only
@@ -194,6 +195,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(g.texts.map(t => t.to)).toEqual([c2.phone]);
     expect((await view(b.id)).record.autopilot!.remaining.join(" ")).toMatch(/Team Three \(Fictional\) was not texted: Team Three \(Fictional\) has no phone number on file/);
     expect((await jobOf(c2.next)).customerNotes).toContain("Please use the side door.");
+    expect((await taskOf(a.id)).status).toBe("done"); // all done: closed by Instinct
+    expect((await taskOf(b.id)).status).toBe("unclaimed"); // something left for staff: stays open
     // A cleaning on a later day: saved and confirmed to the customer, the team is not texted, and the card says why.
     const c3 = await customer();
     const d = await request(c3, `From now on ${quote}.`, { type: "update_instructions", ...base(c3.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
@@ -224,6 +227,25 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await runBookingAutopilot(db, a.id, { ...f.deps, textCustomer: true, senderName: "Maya" })).toBe("resolved");
     expect(f.texts.map(t => t.to)).toEqual(["+13025550901", c.phone]);
     expect((await historyOf(a.sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "Maya", content: f.texts[1].content });
+  });
+  it("Maya ran it (closer given): the finished task is marked done in Maya's name", async () => {
+    const quote = "please use the side door";
+    const c = await customer({ nextInDays: 0 });
+    const a = await request(c, `From now on ${quote}.`, { type: "update_instructions", ...base(c.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, a.id, { ...f.deps, textCustomer: true, senderName: "Maya", closer: { id: "maya-ai", name: "Maya" } })).toBe("resolved");
+    expect(await taskOf(a.id)).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" } });
+  });
+  it("finished, but a staff member claimed the task meanwhile: their task is never taken or closed", async () => {
+    const quote = "please use the side door";
+    const c = await customer({ nextInDays: 0 });
+    const a = await request(c, `From now on ${quote}.`, { type: "update_instructions", ...base(c.nextDate, quote), scope: "visit", instructions: "Please use the side door." });
+    const staff = { id: "staff-7", name: "Dana Example" };
+    const { createClaudeCustomerTasksStore } = await import("./claudeCustomerTasksStore");
+    await createClaudeCustomerTasksStore(db as any).claimTask(a.id, staff);
+    const f = fakes();
+    expect(await runBookingAutopilot(db, a.id, f.deps)).toBe("resolved");
+    expect(await taskOf(a.id)).toMatchObject({ status: "claimed", owner: staff, completedBy: null });
   });
   it("INSTRUCTIONS while the team is on the way or already working (owner, 2026-12-05: never a requirement): saved, team texted, customer confirmed", async () => {
     for (const [jobStatus, started] of [["on_the_way", false], ["in_progress", true]] as const) {
@@ -331,23 +353,33 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await db.select().from(bookings).where(eq(bookings.id, c2.b)))[0].status).toBe("cancelled");
     expect(await runBookingAutopilot(db, team.id, f.deps)).toBe("off");
     expect(f.texts).toHaveLength(2);
-    for (const id of [skip.id, cancel.id]) expect(await taskOf(id)).toMatchObject({ status: "unclaimed", completedBy: null });
+    for (const id of [skip.id, cancel.id]) expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "leadflow-ai" } });
+    expect(await taskOf(team.id)).toMatchObject({ status: "unclaimed", completedBy: null }); // not run: stays with staff
   });
 
-  it("reviewing a completed AI task with the existing Claim and Mark done never executes or sends anything again", async () => {
+  it("closing a completed AI task never executes or sends anything again; a task kept open is still closed with the existing Claim and Mark done", async () => {
     const c = await customer(), quote = "Can we skip that cleaning?";
     const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
     const f = fakes();
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "leadflow-ai" } });
     const before = JSON.stringify((await view(id)).record), job = JSON.stringify(await jobOf(c.next));
-    const store = createClaudeCustomerTasksStore(db as any), ana = { id: "11", name: "Ana" };
-    await store.claimTask(id, ana);
-    const done = await store.completeTask(id, undefined, ana);
-    expect(done).toMatchObject({ status: "done", owner: ana, completedBy: ana });
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("off");
     expect(JSON.stringify((await view(id)).record)).toBe(before); // the booking change record is untouched
     expect(JSON.stringify(await jobOf(c.next))).toBe(job);
-    expect(await runBookingAutopilot(db, id, f.deps)).toBe("off");
     expect(f.texts).toHaveLength(1); // only the AI's one confirmation, never again
+    // A warning keeps it open (a known schedule conflict): staff close it the usual way, and nothing runs again.
+    const c2 = await customer({ recurrence: "one-time", nextInDays: 9 }), newDate = addDays(c2.nextDate, 2), quote2 = "move it two days later, same time";
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const open = await request(c2, quote2, { type: "reschedule_visit", visitDate: c2.nextDate, newDate, newTime: "10:00", evidenceQuote: quote2 });
+    const g = fakes();
+    expect(await runBookingAutopilot(db, open.id, g.deps)).toBe("resolved");
+    expect((await taskOf(open.id)).status).toBe("unclaimed");
+    const store = createClaudeCustomerTasksStore(db as any), ana = { id: "11", name: "Ana" };
+    await store.claimTask(open.id, ana);
+    expect(await store.completeTask(open.id, undefined, ana)).toMatchObject({ status: "done", owner: ana, completedBy: ana });
+    expect(await runBookingAutopilot(db, open.id, g.deps)).toBe("off");
+    expect(g.texts).toHaveLength(1);
   });
 
   // Owner, 2026-12-01 (#8): Instinct does its part; the customer's other requests become a separate staff task, and this
@@ -368,7 +400,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(secondary.items.map(item => [item.title, item.completedBy])).toEqual([["Add fridge cleaning next time", null], ["Send me last month's receipt", null]]);
     expect(main.items.every(item => item.completedBy !== null)).toBe(true);
     expect(main.items.slice(1).every(item => item.completedBy?.name === "LeadFlow AI")).toBe(true);
-    expect(main.status).toBe("unclaimed"); // still reviewed and marked done by staff
+    expect(main.status).toBe("done"); // the booking part is done; the other requests are open in their own task
     expect(f.texts).toHaveLength(1);
     // Once only: running again creates nothing more.
     expect(await actions.moveLeftoverItemsToNewTask(db as any, id, { id: "leadflow-ai", name: "LeadFlow AI" })).toBeNull();

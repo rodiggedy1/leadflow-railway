@@ -444,7 +444,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const done = task.status === "done";
   // Launch27 or unclear booking: always "Manual action required", never an automated or verified status.
   const manual = useManualBookingChange(task, booking.data);
-  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === "done");
+  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === "done", task.status === "done" && /^[a-z]+-ai$/.test(task.completedBy?.id ?? ""));
   const record = booking.data?.record ?? null;
   // Instinct handled it (fully or partly) or couldn't: its own compact card while collapsed (display only, same data).
   const instinct = manual || !booking.data ? null : instinctOutcome(task, booking.data);

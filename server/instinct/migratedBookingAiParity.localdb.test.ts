@@ -159,7 +159,7 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       expect(record.history.map(h => h.action), c.kind).toEqual(expect.arrayContaining(["executed", "verified", "confirmation_sent"]));
       expect(f.texts.filter(t => t.to === c.phone), c.kind).toHaveLength(1);
       expect(f.texts.find(t => t.to === c.phone)!.content, c.kind).toMatch(/moved to .+ at 2:00 PM/);
-      expect((await taskOf(id)).status, c.kind).not.toBe("done");                                   // open for staff review
+      expect((await taskOf(id)).status, c.kind).toBe("done");                                       // fully done: closed by Instinct
       expect((await crm(c)).find(a => a.jobId === c.next), c.kind).toMatchObject({ date: newDate, time: "14:00" });
       expect(await dayBoard(newDate), c.kind).toContain(c.next);
       expect(await dayBoard(c.nextDate), c.kind).not.toContain(c.next);
@@ -194,7 +194,7 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       expect(await portalJobIds(c.nextDate, c.nextDate), c.kind).not.toContain(c.next);
       expect((await jobOf(c.next)).bookingStatus, c.kind).toBe("cancelled");                     // the Day Board shows it as cancelled
       expect(f.texts.filter(t => t.to === c.phone), c.kind).toHaveLength(1);
-      expect((await taskOf(id)).status, c.kind).not.toBe("done");
+      expect((await taskOf(id)).status, c.kind).toBe("done");
       outcomes.push({ outcome, status: (await view(id)).record.status });
     }
     expect(outcomes[1]).toEqual(outcomes[0]);
@@ -211,7 +211,7 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       expect((await jobOf(c.next)).bookingStatus, c.kind).toBe("cancelled");
       expect(await portalJobIds(c.nextDate, c.nextDate), c.kind).not.toContain(c.next);
       expect(f.texts.filter(t => t.to === c.phone), c.kind).toHaveLength(1);
-      expect((await taskOf(id)).status, c.kind).not.toBe("done");
+      expect((await taskOf(id)).status, c.kind).toBe("done");
       outcomes.push({ outcome, status: (await view(id)).record.status });
     }
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
@@ -238,7 +238,7 @@ run("AI SMS tasks: migrated bookings are handled exactly like original LeadFlow 
       const { cleanerPortalReadOnlyRouter } = await import("../cleanerPortalReadOnlyRouter");
       const week = await cleanerPortalReadOnlyRouter.createCaller({ req: { headers: { cookie: `cleaner_session_id=${token}` } }, res: {} } as any).getMyJobsWeek();
       expect(week.find(job => job.portalJobKey === `leadflow:${c.next}`)?.customerNotes, c.kind).toContain("Please use the side door.");
-      expect((await taskOf(id)).status, c.kind).not.toBe("done");
+      expect((await taskOf(id)).status, c.kind).toBe("done");
       outcomes.push({ outcome, teamTexted: f.texts.some(t => t.to === "+13025550931"), remaining: record.autopilot?.remaining,
         notTodayNote: record.autopilot?.done.includes(TEAM_TEXT_NOT_TODAY_NOTE) });
     }
