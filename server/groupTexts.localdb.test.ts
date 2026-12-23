@@ -454,4 +454,57 @@ run("Group texts on a real local TiDB", () => {
     const again = await createGroupTextDraft(db, { channel: "schedule", agent: "Grant", title: "x", textEn: "Hi", people: [...people(3), ...people(3)] });
     expect(again.people).toBe(3);
   });
+  it("15. customers (owner-approved 2026-12-23): two one by one are fine, a 3rd is refused; the group text picks every customer booked that day, one text each, nobody twice", async () => {
+    clock = T0;
+    fakes.sendSms.mockClear();
+    await pool.query("DELETE FROM leadflow_jobs");
+    // Invented Christmas bookings: Kit Rowan has two cleanings, one is cancelled, one has no phone saved.
+    await pool.query(`INSERT INTO leadflow_jobs (origin, jobDate, customerName, customerPhone, bookingStatus, bookingId) VALUES
+      ('launch27', '2026-12-25', 'Kit Rowan', '(202) 555-0141', 'scheduled', 9101), ('launch27', '2026-12-25', 'Kit Rowan', '202-555-0141', 'scheduled', 9102),
+      ('launch27', '2026-12-25', 'Jules Arden', '(202) 555-0142', 'scheduled', 9103), ('launch27', '2026-12-25', 'Marlo Pike', '(202) 555-0143', 'scheduled', 9104),
+      ('launch27', '2026-12-25', 'Cass Vey', '(202) 555-0144', 'cancelled', 9105), ('launch27', '2026-12-25', 'Ned Quill', NULL, 'scheduled', 9106),
+      ('launch27', '2026-12-26', 'Other Day', '(202) 555-0145', 'scheduled', 9107)`);
+    const ask = "@Grant text everyone booked on Christmas that we're closed";
+    const [asked]: any = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('schedule', 'Robin Vale', 'office', ?)", [ask]);
+    const message: ChatRow = { id: Number(asked.insertId), channel: "schedule", cleanerJobId: null, dmThread: null, authorName: "Robin Vale", authorRole: "office",
+      body: ask, quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date(T0) };
+    const { run: tool, placeGroupTexts } = await createMayaTools(db, message, { nowMs: () => clock, teammate: { name: "Grant", role: "Office", channel: "schedule", place: "the Schedule board" },
+      post: { broadcast: vi.fn(), push: vi.fn(async () => undefined) } });
+    const closed = "Hi {name}! We don't offer service on Christmas. Which day works instead?";
+
+    // Two customers one by one: sent. The third: refused, with group_text named.
+    expect((await tool("text_customer", { phone: "(202) 555-0142", customerName: "Jules Arden", text: closed.replace("{name}", "Jules") })).action).toMatchObject({ ok: true });
+    expect((await tool("text_customer", { phone: "(202) 555-0143", customerName: "Marlo Pike", text: closed.replace("{name}", "Marlo") })).action).toMatchObject({ ok: true });
+    const third = await tool("text_customer", { phone: "(202) 555-0141", customerName: "Kit Rowan", text: closed.replace("{name}", "Kit") });
+    expect(JSON.stringify(third.output)).toMatch(/3rd customer.*group_text.*customers/);
+    expect(fakes.sendSms).toHaveBeenCalledTimes(2);
+    // Texting one of the same two again is still allowed (it isn't a 3rd person).
+    expect((await tool("text_customer", { phone: "202-555-0142", text: "One more thing, Jules." })).action).toMatchObject({ ok: true });
+
+    // The group text for everyone booked that day.
+    const result = await tool("group_text", { title: "Closed on Christmas", text: closed, who: "customers", date: "2026-12-25" });
+    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("Drafted a group text to 1 person") });
+    expect(JSON.stringify(result.output)).toContain("Ned Quill (no phone saved)");
+    await placeGroupTexts(null);
+    const [cards]: any = await pool.query("SELECT metadata FROM ops_chat_messages WHERE authorName = 'Grant'");
+    const id = JSON.parse(cards[0].metadata).groupText.id as number;
+    const onCard = await loadRecipients(db, id);
+    expect(onCard.map((person) => [person.name, person.included, person.note?.startsWith("Texted one by one") ? "already" : person.note]).sort()).toEqual([
+      ["Jules Arden", false, "already"], ["Kit Rowan", true, "2 cleanings"], ["Marlo Pike", false, "already"]]);
+    expect(fakes.sendSms).toHaveBeenCalledTimes(3);
+
+    // Send: only Kit Rowan gets it, once, with their first name. Nobody already texted gets it again.
+    const quo = fakeQuo();
+    await sendGroupText(db, id, "Robin Vale", depsWith(quo.send));
+    await groupTextJobsIdle();
+    expect(Array.from(quo.delivered.entries())).toEqual([["+12025550141", 1]]);
+    expect(quo.bodies.get("+12025550141")).toBe("Hi Kit! We don't offer service on Christmas. Which day works instead?");
+
+    // Named customers work too, and teams are untouched by who "customers".
+    const named = await tool("group_text", { title: "Closed", text: closed, who: "customers", customers: [{ name: "Other Day", phone: "(202) 555-0145" }, { name: "Bad", phone: "12" }] });
+    expect(named.action).toMatchObject({ ok: true });
+    expect(JSON.stringify(named.output)).toContain("Bad (not a US phone)");
+    expect((await tool("group_text", { title: "Closed", text: closed, who: "customers" })).action).toMatchObject({ ok: false });
+    await pool.query("DELETE FROM leadflow_jobs");
+  });
 });

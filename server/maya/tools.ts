@@ -95,7 +95,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
     { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
       input_schema: { type: "object", properties: {} } },
-    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first.",
+    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. Before texting anyone, count every customer the person asked you to text: if it's 3 or more (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" for all of them from the start, never text_customer one by one.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
     { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
@@ -163,13 +163,16 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         text: string("The text."),
       }, required: ["text"] } },
     // Group texts (owner-approved 2026-12-23, ../groupTexts): the AI drafts, a person presses Send, a job sends.
-    { name: "group_text", description: "Draft ONE group text to many teams or cleaners at once (for example \"text all teams working today\" or \"ask every team if they can work Saturday\"), whenever the same message goes to 3 or more of them: count them first and use this from the start for all of them. It doesn't send anything: it puts a card under your reply with who gets it, and a person presses Send there. Then the app sends it to each person once, one a second, and the card shows who got it and their answers (Yes / No / Other). Never text them one by one with text_team, and don't ask for an OK first: the card is the OK. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's first name.",
+    { name: "group_text", description: "Draft ONE group text to many teams, cleaners or customers at once (for example \"text all teams working today\", \"ask every team if they can work Saturday\" or \"text every customer booked on Christmas\"), whenever the same message goes to 3 or more of them: count them first and use this from the start for all of them. For customers set who to \"customers\": pick them by date (every customer with a cleaning that day, one text each even with two cleanings) or list them with their phones; they get the English text from the customer service line, and their answers come to Instinct as usual. It doesn't send anything: it puts a card under your reply with who gets it, and a person presses Send there. Then the app sends it to each person once, one a second, and the card shows who got it and their answers (Yes / No / Other). Never text them one by one with text_team or text_customer, and don't ask for an OK first: the card is the OK. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's or customer's first name.",
       input_schema: { type: "object", properties: {
         title: string("A few words for the card, e.g. \"Working tomorrow?\"."),
         text: string("The text in English."),
         text_es: string("The same text in Spanish, for Spanish-speaking teams. Left out: they get the English text."),
-        date: string("Everyone with a cleaning on this date, YYYY-MM-DD (from the schedule, the same as schedule_for_day)."),
+        date: string("Everyone with a cleaning on this date, YYYY-MM-DD (from the schedule, the same as schedule_for_day): their teams, or with who \"customers\" the customers."),
         teams: { type: "array", items: { type: "string" }, description: "Or: these teams by name. [\"all\"] means every active team." },
+        who: { type: "string", enum: ["teams", "customers"], description: "Teams and cleaners (the default) or customers." },
+        customers: { type: "array", items: { type: "object", properties: { name: string("The customer's name."), phone: phoneProp }, required: ["phone"] },
+          description: "With who \"customers\": these customers (or as well as everyone on date)." },
       }, required: ["title", "text"] } },
     { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
       input_schema: { type: "object", properties: {
@@ -334,6 +337,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
    * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
+  /** Customers texted with text_customer this turn (owner-approved 2026-12-23): a third one means use group_text with
+   * who "customers", and the ones already texted go on its card as already texted. */
+  const customersTextedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
   /** Group texts drafted this turn: the first goes under the teammate's reply (owner-approved 2026-12-23). */
   const draftedGroupTexts: Array<{ id: number; title: string; ticked: number }> = [];
   const phoneKey = (phone: string) => phone.replace(/\D/g, "").slice(-10);
@@ -478,8 +484,13 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone) return fail(name, "That isn't a US phone number.");
         if (!body) return fail(name, "The text is empty.");
         if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        // Owner-approved 2026-12-23: one by one is for one or two customers; a third is a group text (one card, one press).
+        if (!customersTextedThisTurn.has(phoneKey(phone)) && customersTextedThisTurn.size >= 2) {
+          return { output: { error: `Not sent: that would be the 3rd customer texted one by one. For 3 or more customers, use group_text now with who "customers" for everyone else: it drafts one group text a person sends with one press. The ${customersTextedThisTurn.size} already texted this turn go on its card as already texted, so nobody gets it twice.` } };
+        }
         const sent = await sendText(phone, body, text(input.customerName) || null);
         if (!sent.ok) return fail(name, sent.error);
+        customersTextedThisTurn.set(phoneKey(phone), { phone, name: text(input.customerName) || phone, language: "en", at: now() });
         return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);
       }
       case "change_booking": {
@@ -850,53 +861,91 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (english.length > 1600 || (spanish?.length ?? 0) > 1600) return fail(name, "The text is too long (1600 characters at most).");
         if (!deps.post) return fail(name, "Group texts can't be drafted here.");
         const date = text(input.date);
-        const wanted = Array.isArray(input.teams) ? input.teams.map((one) => text(one)).filter(Boolean) : [];
-        if (!date && !wanted.length) return fail(name, "Say who gets it: a date (everyone with a cleaning that day) or the teams.");
         if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(name, "Give the date as YYYY-MM-DD.");
-        const teams = await teamsWithLanguage();
-        const picked = new Map<string, { teamName: string; phone: string | null; language: string; cleanings: number }>();
-        const add = (team: { teamName: string; phone: string | null; language: string }, cleanings = 0) => {
-          const current = picked.get(team.teamName.toLowerCase());
-          picked.set(team.teamName.toLowerCase(), { ...team, cleanings: (current?.cleanings ?? 0) + cleanings });
-        };
-        let unassigned = 0;
-        const notFound: string[] = [];
-        if (date) {
-          const [{ leadflowJobs }, { and, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
-          // The Day Board's own filter, as schedule_for_day uses it.
-          const rows = await db.select({ teamName: leadflowJobs.teamName }).from(leadflowJobs)
-            .where(and(eq(leadflowJobs.jobDate, date), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"])));
-          for (const row of rows as Array<{ teamName: string | null }>) {
-            const teamName = (row.teamName ?? "").trim();
-            if (!teamName) { unassigned += 1; continue; }
-            const team = teams.find((one) => one.teamName.trim().toLowerCase() === teamName.toLowerCase());
-            if (team) add(team, 1); else if (!notFound.includes(teamName)) notFound.push(teamName);
-          }
-        }
-        if (wanted.some((one) => one.toLowerCase() === "all")) teams.forEach((team) => add(team));
-        else for (const one of wanted) {
-          const matches = matchTeams(teams, one);
-          if (matches.length === 1) add(matches[0]!);
-          else if (matches.length > 1) return fail(name, `"${one}" could be ${matches.map((team) => team.teamName).join(", ")}. Which one?`);
-          else notFound.push(one);
-        }
         const people: Array<{ phone: string; name: string; language: string; note: string | null; included: boolean; sentAtMs: number | null }> = [];
         const notReachable: string[] = [];
-        for (const team of Array.from(picked.values())) {
-          const phone = team.phone ? await phoneOf(team.phone) : null;
-          if (!phone) { notReachable.push(`${team.teamName} (no phone saved)`); continue; }
-          const already = textedThisTurn.get(phoneKey(phone));
-          people.push({ phone, name: team.teamName, language: team.language, included: !already, sentAtMs: already?.at ?? null,
-            note: already ? textedOneByOne(already.at) : team.cleanings ? `${team.cleanings} ${team.cleanings === 1 ? "cleaning" : "cleanings"}` : null });
+        let unassigned = 0;
+        if (text(input.who).toLowerCase() === "customers") {
+          // Customers (owner-approved 2026-12-23): everyone with a cleaning that day (the Day Board's own filter), one text
+          // each even with two cleanings, and/or the customers named. They get the English text from the customer line.
+          const named = Array.isArray(input.customers) ? input.customers as Array<Record<string, unknown>> : [];
+          if (!date && !named.length) return fail(name, "Say which customers: a date (every customer with a cleaning that day) or the customers with their phones.");
+          const picked = new Map<string, { phone: string; name: string; cleanings: number }>();
+          const noPhone: string[] = [];
+          if (date) {
+            const [{ leadflowJobs }, { and, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+            const rows = await db.select({ customerName: leadflowJobs.customerName, customerPhone: leadflowJobs.customerPhone }).from(leadflowJobs)
+              .where(and(eq(leadflowJobs.jobDate, date), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"])));
+            for (const row of rows as Array<{ customerName: string | null; customerPhone: string | null }>) {
+              const who = (row.customerName ?? "").trim() || "A customer";
+              const phone = row.customerPhone ? await phoneOf(row.customerPhone) : null;
+              if (!phone) { if (!noPhone.includes(who)) noPhone.push(who); continue; }
+              const current = picked.get(phoneKey(phone));
+              picked.set(phoneKey(phone), { phone, name: current?.name ?? who, cleanings: (current?.cleanings ?? 0) + 1 });
+            }
+          }
+          for (const one of named) {
+            const who = text(one?.name);
+            const phone = await phoneOf(one?.phone);
+            if (!phone) { notReachable.push(`${who || text(one?.phone) || "A customer"} (not a US phone)`); continue; }
+            if (!picked.has(phoneKey(phone))) picked.set(phoneKey(phone), { phone, name: who || phone, cleanings: 0 });
+          }
+          for (const missing of noPhone) notReachable.push(`${missing} (no phone saved)`);
+          for (const customer of Array.from(picked.values())) {
+            const already = customersTextedThisTurn.get(phoneKey(customer.phone));
+            people.push({ phone: customer.phone, name: customer.name, language: "en", included: !already, sentAtMs: already?.at ?? null,
+              note: already ? textedOneByOne(already.at) : customer.cleanings ? `${customer.cleanings} ${customer.cleanings === 1 ? "cleaning" : "cleanings"}` : null });
+          }
+          for (const [key, texted] of Array.from(customersTextedThisTurn.entries())) {
+            if (people.some((person) => phoneKey(person.phone) === key)) continue;
+            people.push({ phone: texted.phone, name: texted.name, language: "en", included: false, sentAtMs: texted.at, note: textedOneByOne(texted.at) });
+          }
+          if (!people.length) return fail(name, notReachable.length ? `Nobody to text: ${notReachable.join("; ")}.` : "Nobody matches (no customer has a cleaning that day).");
+        } else {
+          const wanted = Array.isArray(input.teams) ? input.teams.map((one) => text(one)).filter(Boolean) : [];
+          if (!date && !wanted.length) return fail(name, "Say who gets it: a date (everyone with a cleaning that day) or the teams.");
+          const teams = await teamsWithLanguage();
+          const picked = new Map<string, { teamName: string; phone: string | null; language: string; cleanings: number }>();
+          const add = (team: { teamName: string; phone: string | null; language: string }, cleanings = 0) => {
+            const current = picked.get(team.teamName.toLowerCase());
+            picked.set(team.teamName.toLowerCase(), { ...team, cleanings: (current?.cleanings ?? 0) + cleanings });
+          };
+          const notFound: string[] = [];
+          if (date) {
+            const [{ leadflowJobs }, { and, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+            // The Day Board's own filter, as schedule_for_day uses it.
+            const rows = await db.select({ teamName: leadflowJobs.teamName }).from(leadflowJobs)
+              .where(and(eq(leadflowJobs.jobDate, date), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"])));
+            for (const row of rows as Array<{ teamName: string | null }>) {
+              const teamName = (row.teamName ?? "").trim();
+              if (!teamName) { unassigned += 1; continue; }
+              const team = teams.find((one) => one.teamName.trim().toLowerCase() === teamName.toLowerCase());
+              if (team) add(team, 1); else if (!notFound.includes(teamName)) notFound.push(teamName);
+            }
+          }
+          if (wanted.some((one) => one.toLowerCase() === "all")) teams.forEach((team) => add(team));
+          else for (const one of wanted) {
+            const matches = matchTeams(teams, one);
+            if (matches.length === 1) add(matches[0]!);
+            else if (matches.length > 1) return fail(name, `"${one}" could be ${matches.map((team) => team.teamName).join(", ")}. Which one?`);
+            else notFound.push(one);
+          }
+          for (const team of Array.from(picked.values())) {
+            const phone = team.phone ? await phoneOf(team.phone) : null;
+            if (!phone) { notReachable.push(`${team.teamName} (no phone saved)`); continue; }
+            const already = textedThisTurn.get(phoneKey(phone));
+            people.push({ phone, name: team.teamName, language: team.language, included: !already, sentAtMs: already?.at ?? null,
+              note: already ? textedOneByOne(already.at) : team.cleanings ? `${team.cleanings} ${team.cleanings === 1 ? "cleaning" : "cleanings"}` : null });
+          }
+          // Anyone texted one by one this turn but not picked here still goes on the card (owner-approved 2026-12-23):
+          // one card with everyone, each with their status. They are never texted again by the card.
+          for (const [key, texted] of Array.from(textedThisTurn.entries())) {
+            if (people.some((person) => phoneKey(person.phone) === key)) continue;
+            people.push({ phone: texted.phone, name: texted.name, language: texted.language, included: false, sentAtMs: texted.at, note: textedOneByOne(texted.at) });
+          }
+          for (const missing of notFound) notReachable.push(`${missing} (not an active team)`);
+          if (!people.length) return fail(name, notReachable.length ? `Nobody to text: ${notReachable.join("; ")}.` : "Nobody matches (no team has a cleaning that day).");
         }
-        // Anyone texted one by one this turn but not picked here still goes on the card (owner-approved 2026-12-23):
-        // one card with everyone, each with their status. They are never texted again by the card.
-        for (const [key, texted] of Array.from(textedThisTurn.entries())) {
-          if (people.some((person) => phoneKey(person.phone) === key)) continue;
-          people.push({ phone: texted.phone, name: texted.name, language: texted.language, included: false, sentAtMs: texted.at, note: textedOneByOne(texted.at) });
-        }
-        for (const missing of notFound) notReachable.push(`${missing} (not an active team)`);
-        if (!people.length) return fail(name, notReachable.length ? `Nobody to text: ${notReachable.join("; ")}.` : "Nobody matches (no team has a cleaning that day).");
         const { createGroupTextDraft, GROUP_TEXT_MAX_PEOPLE } = await import("../groupTexts");
         if (people.length > GROUP_TEXT_MAX_PEOPLE) return fail(name, `That's ${people.length} people; a group text goes to ${GROUP_TEXT_MAX_PEOPLE} at most.`);
         const draft = await createGroupTextDraft(db, { channel: planPlace.channel, agent: teammateName, requestedBy: message.authorName, requestMessageId: message.id,
