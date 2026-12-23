@@ -12,6 +12,8 @@ export type DoneStep = {
   change?: { day: string; from: string; to: string } | null;
   at: number | null;
   kind: DoneStepKind;
+  /** Which teammate did it, when several worked on the card (agents asking each other, owner-approved 2026-12-23). */
+  by?: string | null;
 };
 
 /** An AI teammate's id on tasks and records (Maya "maya-ai", a board teammate "<name>-ai", Instinct's own "leadflow-ai"). */
@@ -112,7 +114,7 @@ export function closingStep(task: { status: string; completedAt: number | null; 
 }
 
 /** A teammate's saved action ({ tool, ok, summary }, server/maya/chat.ts). */
-export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null };
+export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null };
 
 const HIDDEN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
 const QUOTED = /^(.*?):\s*"([\s\S]*)"$/;
@@ -121,12 +123,18 @@ const firstWords = (text: string, words = 2) => text.split(/\s+/).slice(0, words
 /** One saved action in plain words, with its time (null for the bookkeeping ones nobody needs to see). */
 export function actionStep(action: SavedAction): DoneStep | null {
   const step = actionWords(action);
-  return step ? { ...step, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null } : null;
+  return step ? { ...step, ...(action.by ? { by: action.by } : {}), at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null } : null;
 }
 
 function actionWords(action: SavedAction): DoneStep | null {
   if (!action || typeof action.tool !== "string" || typeof action.summary !== "string" || HIDDEN_TOOLS.has(action.tool)) return null;
   const summary = action.summary.trim();
+  // Asking a teammate: "Asked Grant" with what they asked; an ask that wasn't sent (a limit) isn't something they did.
+  if (action.tool === "ask_teammate") {
+    if (!action.ok) return null;
+    const ask = /^Asked (.*?):\s*([\s\S]*)$/.exec(summary);
+    return { text: ask ? `Asked ${ask[1]}` : summary, detail: ask?.[2] ? `“${ask[2]}”` : null, at: null, kind: "done" };
+  }
   if (!action.ok) return { text: `Didn't work: ${summary}`, at: null, kind: "you" };
   const quoted = QUOTED.exec(summary);
   switch (action.tool) {
@@ -169,7 +177,7 @@ export function followThroughSteps(actions: readonly SavedAction[] | null | unde
     if (!step) continue;
     if (step.kind === "closing") { closing = step; continue; }
     const last = steps[steps.length - 1];
-    if (last && last.text === step.text && last.detail === step.detail) continue;
+    if (last && last.text === step.text && last.detail === step.detail && (last.by ?? null) === (step.by ?? null)) continue;
     steps.push(step);
   }
   // Only lookups (Grant comparing a Launch27 change, for example): the teammate's own one line is what they did.
@@ -196,12 +204,14 @@ export function shouldCelebrate(doneAt: number | null, nowMs: number, seen: Read
 export type TaskReceipt = {
   agent: string; state: "closed" | "handled" | "you"; title: string; steps: DoneStep[];
   startedAt: number; closedAt: number | null; closer: string | null;
+  /** Every teammate who worked on it, in order (just the one, usually). */
+  team: string[];
 };
 type ReceiptTask = {
   title: string; status: string; receivedAt: number; completedAt: number | null; completedBy: { id: string; name: string } | null;
   items: ReadonlyArray<{ title: string; completedAt: number | null }>;
 };
-type ReceiptFollowThrough = { name: string; state: string; summary: string | null; at: number; startedAt: number; actions: SavedAction[] };
+type ReceiptFollowThrough = { name: string; state: string; summary: string | null; at: number; startedAt: number; actions: SavedAction[]; team?: string[] };
 
 /**
  * Whether an AI teammate did this task's work, and what the card says about it. Only the AI's own work counts: a booking
@@ -240,5 +250,6 @@ export function taskReceipt(task: ReceiptTask, input: {
   const headline = record && byInstinct ? bookingChangeHeadline(record, input.first) : null;
   const summary = followed && followed.state !== "needs_you" && followed.summary && followed.summary.length <= 90 ? followed.summary : null;
   return { agent: agentName, state, title: state === "you" ? task.title : headline ?? summary ?? task.title, steps,
-    startedAt: task.receivedAt, closedAt: done ? task.completedAt : null, closer };
+    startedAt: task.receivedAt, closedAt: done ? task.completedAt : null, closer,
+    team: followed?.team && followed.team.length > 1 ? followed.team : [agentName] };
 }

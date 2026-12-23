@@ -1,50 +1,99 @@
 import { createContext, useContext } from "react";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { Face } from "./BoardCard";
+import { listNames } from "./agentHandoffsModel";
 
 /**
  * After the card (owner-approved 2026-12-22, server/maya/followThrough.ts): when an AI teammate picked a card up on their
  * own, a small line under the card says how it went: "Handled by Felix", "Needs you", or that they're on it. The full
  * message (what they did) is in the card's thread. Display only.
  */
-export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed";
-/** `actions` and `startedAt` (done cards, owner-approved 2026-12-23): what they did, for the "What Maya did" list. */
+export type FollowThroughState = "working" | "asked" | "handled" | "needs_you" | "checked" | "failed";
+type FollowAction = { tool: string; ok: boolean; summary: string; at: number | null; by?: string };
+/**
+ * `actions` and `startedAt` (done cards, owner-approved 2026-12-23): what they did, for the "What Maya did" list.
+ * `team` and `askedName` (agents asking each other, owner-approved 2026-12-23): every teammate who worked on the card, in
+ * order, and who was asked while the card waits for them. One teammate: `team` is just them.
+ */
 export type FollowThroughInfo = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number;
-  actions: Array<{ tool: string; ok: boolean; summary: string; at: number | null }> };
-const STATES: readonly FollowThroughState[] = ["working", "handled", "needs_you", "checked", "failed"];
+  actions: FollowAction[]; team: string[]; askedName?: string | null };
+const STATES: readonly FollowThroughState[] = ["working", "asked", "handled", "needs_you", "checked", "failed"];
+type Entry = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number; actions: FollowAction[]; handoff: boolean };
+type FeedMessage = { threadParentId: number | null; role: string; from: string; metadata: string | null; ts: number };
 
-/** The teammate's message on each card (by card id), from the feed's messages (the thread messages come with it). */
-export function followThroughByCard(messages: ReadonlyArray<{ threadParentId: number | null; role: string; from: string; metadata: string | null; ts: number }>): Map<number, FollowThroughInfo> {
-  const byCard = new Map<number, FollowThroughInfo>();
+/**
+ * The teammates' messages on each card (by card id), from the feed's messages (the thread messages come with it), as one
+ * line: someone working → "on it"; the last word an ask nobody has picked up yet → "asked"; anything left for a person →
+ * needs you; otherwise handled (or checked). A card with one teammate reads exactly as before.
+ */
+export function followThroughByCard(messages: ReadonlyArray<FeedMessage>): Map<number, FollowThroughInfo> {
+  const entries = new Map<number, Entry[]>();
+  const asks = new Map<number, Array<{ to: string; at: number }>>();
   for (const message of messages) {
-    if (!message.threadParentId || message.role !== "agent" || !message.metadata?.includes("agentFollowThrough")) continue;
+    if (!message.threadParentId || message.role !== "agent" || !message.metadata?.includes("agentFollowThrough") && !message.metadata?.includes("agentHandoff")) continue;
     try {
-      const parsed = JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown }; mayaActions?: unknown };
+      const parsed = JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown; handoff?: unknown };
+        mayaActions?: unknown; agentHandoff?: { cardId?: unknown; to?: unknown } };
+      const ask = parsed.agentHandoff;
+      if (ask && typeof ask.cardId === "number" && typeof ask.to === "string") {
+        asks.set(ask.cardId, [...(asks.get(ask.cardId) ?? []), { to: ask.to, at: message.ts }]);
+        continue;
+      }
       const value = parsed.agentFollowThrough;
       const cardId = typeof value?.cardId === "number" ? value.cardId : null;
       const state = STATES.includes(value?.state as FollowThroughState) ? value!.state as FollowThroughState : null;
       if (!cardId || !state) continue;
       const at = typeof value?.at === "number" && Number.isFinite(value.at) ? value.at : message.ts;
-      const previous = byCard.get(cardId);
-      if (previous && previous.at > at) continue;
       const actions = (Array.isArray(parsed.mayaActions) ? parsed.mayaActions : []).flatMap((item: unknown) => {
         const action = item as { tool?: unknown; ok?: unknown; summary?: unknown; at?: unknown } | null;
         return action && typeof action.tool === "string" && typeof action.summary === "string"
           ? [{ tool: action.tool, ok: action.ok !== false, summary: action.summary, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null }] : [];
       });
-      byCard.set(cardId, { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at,
-        startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions });
+      entries.set(cardId, [...(entries.get(cardId) ?? []), { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at,
+        startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions, handoff: Boolean(value?.handoff && typeof value.handoff === "object") }]);
     } catch { /* not a follow-through message */ }
   }
+  const byCard = new Map<number, FollowThroughInfo>();
+  entries.forEach((list, cardId) => {
+    const sorted = list.slice().sort((a, b) => a.startedAt - b.startedAt || a.at - b.at);
+    // The teammate who picked the card up last (a later message under a portal card starts again), and the answers after them.
+    let rootIndex = 0;
+    sorted.forEach((entry, index) => { if (!entry.handoff) rootIndex = index; });
+    const chain = sorted.slice(rootIndex);
+    const root = chain[0]!;
+    if (chain.length === 1 && root.state !== "asked") {
+      byCard.set(cardId, { name: root.name, state: root.state, summary: root.summary, at: root.at, startedAt: root.startedAt, actions: root.actions, team: [root.name] });
+      return;
+    }
+    const team = chain.map(entry => entry.name).filter((name, index, all) => all.indexOf(name) === index);
+    const actions = chain.flatMap(entry => entry.actions.map(action => ({ ...action, by: entry.name })));
+    const at = Math.max(...chain.map(entry => entry.at));
+    const base = { name: root.name, startedAt: root.startedAt, actions, team, at };
+    const working = chain.find(entry => entry.state === "working");
+    const last = chain[chain.length - 1]!;
+    const stuck = chain.find(entry => entry.state === "needs_you" || entry.state === "failed");
+    if (working) byCard.set(cardId, { ...base, name: working.name, state: "working", summary: null });
+    else if (last.state === "asked") {
+      const asked = (asks.get(cardId) ?? []).filter(ask => ask.at >= last.startedAt).map(ask => ask.to);
+      byCard.set(cardId, { ...base, name: last.name, state: stuck ? stuck.state : "asked", summary: stuck?.summary ?? last.summary, askedName: asked[asked.length - 1] ?? null });
+    } else if (stuck) byCard.set(cardId, { ...base, state: stuck.state, summary: stuck.summary });
+    else byCard.set(cardId, { ...base, state: chain.every(entry => entry.state === "checked") ? "checked" : "handled",
+      summary: [...chain].reverse().find(entry => entry.summary)?.summary ?? null });
+  });
   return byCard;
 }
+
+/** "Felix", "Felix and Grant", "Felix, Grant and Maya". */
+const names = (team: readonly string[]) => listNames(team);
 
 /** What the line says. */
 export function followThroughText(info: FollowThroughInfo): { label: string; tone: "ok" | "warn" | "busy" } {
   const first = info.name.split(/\s+/)[0] || info.name;
+  const team = info.team?.length ? info.team : [info.name];
   if (info.state === "working") return { label: `${first} is on it…`, tone: "busy" };
-  if (info.state === "handled") return { label: `Handled by ${first}`, tone: "ok" };
-  if (info.state === "checked") return { label: `Checked by ${first}`, tone: "ok" };
+  if (info.state === "asked") return { label: info.askedName ? `${first} asked ${info.askedName.split(/\s+/)[0]}…` : `${first} asked a teammate…`, tone: "busy" };
+  if (info.state === "handled") return { label: `Handled by ${names(team)}`, tone: "ok" };
+  if (info.state === "checked") return { label: `Checked by ${names(team)}`, tone: "ok" };
   if (info.state === "needs_you") return { label: `${first}: needs you`, tone: "warn" };
   return { label: `${first} couldn't finish this one`, tone: "warn" };
 }
@@ -56,9 +105,11 @@ export function FollowThroughLine({ cardId, onOpen }: { cardId: number; onOpen?:
   if (!info) return null;
   const { label, tone } = followThroughText(info);
   const Icon = tone === "busy" ? Loader2 : tone === "ok" ? CheckCircle2 : AlertCircle;
+  // Several teammates on the card: their faces side by side (the one asked joins while they're being asked).
+  const faces = info.state === "asked" && info.askedName ? [info.name, info.askedName] : tone === "ok" && info.team?.length > 1 ? info.team : [info.name];
   const body = <>
     <Icon className={tone === "busy" ? "animate-spin" : undefined} aria-hidden="true" />
-    <Face name={info.name} agent />
+    {faces.length > 1 ? <span className="bb-follow-faces">{faces.map(name => <Face key={name} name={name} agent />)}</span> : <Face name={info.name} agent />}
     <b>{label}</b>
     {info.summary && tone !== "busy" ? <span className="bb-follow-summary">· {info.summary}</span> : null}
   </>;

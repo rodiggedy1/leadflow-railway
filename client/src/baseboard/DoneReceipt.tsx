@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { BoardCard, CardLink, cardClock, Face, firstName } from "./BoardCard";
 import { DONE_MOMENT_WINDOW_MS, doneWord, followThroughSteps, shouldCelebrate, tookText, type DoneStep } from "./doneReceiptModel";
 import type { FollowThroughInfo } from "./followThroughLine";
+import { listNames } from "./agentHandoffsModel";
 import "./done-receipt.css";
 
 export type ReceiptState = "closed" | "handled" | "wait" | "you";
@@ -98,13 +99,14 @@ function Stamp({ colour, burst }: { colour: string; burst: boolean }) {
 }
 
 /** The pill at the top: what state the card is in, and who / when / how long. */
-function statusLine(state: ReceiptState, name: string, closedAt: number | null, startedAt: number | null, closer: string | null, verb: string): { label: string; note: string | null } {
+function statusLine(state: ReceiptState, name: string, closedAt: number | null, startedAt: number | null, closer: string | null, verb: string, team: readonly string[] = []): { label: string; note: string | null } {
   const first = firstName(name) || name;
+  const all = team.length > 1 ? listNames(team) : first;
   if (state === "closed") {
-    const by = closer ?? first;
+    const by = closer ?? all;
     return { label: "Done", note: [`${verb} by ${by}`, closedAt ? cardClock(closedAt) : null, closer ? null : tookText(startedAt, closedAt)].filter(Boolean).join(" · ") };
   }
-  if (state === "handled") return { label: `Handled by ${first}`, note: "Task still open" };
+  if (state === "handled") return { label: `Handled by ${all}`, note: "Task still open" };
   if (state === "wait") return { label: "Waiting", note: `${first} will check back` };
   return { label: "Over to you", note: `${first} did what an agent can` };
 }
@@ -129,12 +131,15 @@ export type DoneCardProps = {
   verb?: string;
   /** The teammate who did it is the one who posted the card: a check on their photo and their word when it lands. */
   senderDone?: boolean;
+  /** Several teammates worked on it (agents asking each other, owner-approved 2026-12-23): all their names and faces. */
+  team?: string[];
 };
 
-export function DoneCard({ momentKey, agent, state, icon, title, sub, label, steps, startedAt, closedAt, closer = null, footer, extra, attached = false, verb = "Closed", senderDone = false }: DoneCardProps) {
+export function DoneCard({ momentKey, agent, state, icon, title, sub, label, steps, startedAt, closedAt, closer = null, footer, extra, attached = false, verb = "Closed", senderDone = false, team = [] }: DoneCardProps) {
   const closed = state === "closed";
   const { ref, phase } = useDoneMoment(momentKey, closedAt, closed, steps.length);
-  const status = statusLine(state, agent.name, closedAt, startedAt, closer, verb);
+  const status = statusLine(state, agent.name, closedAt, startedAt, closer, verb, team);
+  const several = team.length > 1;
   const first = firstName(agent.name) || agent.name;
   const className = ["bdr-card", `is-${state}`, phase === "ready" ? "is-ready" : "", phase === "playing" || phase === "slam" ? "is-playing" : "",
     phase === "slam" ? "is-slam" : "", phase === "slam" || phase === "settled" ? "is-played" : ""].filter(Boolean).join(" ");
@@ -148,10 +153,11 @@ export function DoneCard({ momentKey, agent, state, icon, title, sub, label, ste
         {status.note ? <small>{status.note}</small> : null}</div>}>
       {closed ? <Stamp colour={colourOf(agent.name)} burst={phase === "slam"} /> : null}
       <div className="bdr-did">
-        <div className="bdr-did-label"><Face name={agent.name} agent photo={agent.photo} />What {first} did</div>
+        <div className="bdr-did-label">{several ? <span className="bdr-faces">{team.map(name => <Face key={name} name={name} agent photo={name === agent.name ? agent.photo : undefined} />)}</span>
+          : <Face name={agent.name} agent photo={agent.photo} />}What {several ? listNames(team) : first} did</div>
         <ol className="bdr-steps">{steps.map((step, index) => <li key={index} className={`is-${step.kind}`} style={delay(120 + index * STEP_GAP)}>
           <Tick kind={step.kind} />
-          <div className="bdr-what">{step.text}
+          <div className="bdr-what">{several && step.by ? <b className="bdr-who">{firstName(step.by) || step.by}</b> : null}{step.text}
             {step.change ? <span className="bdr-chip">{step.change.day}&nbsp; <s>{step.change.from}</s> → <b>{step.change.to}</b></span> : null}
             {step.detail ? <small>{step.detail}</small> : null}</div>
           {step.at ? <time dateTime={new Date(step.at).toISOString()}>{cardClock(step.at)}</time> : <span />}
@@ -178,10 +184,12 @@ export function FollowThroughDone({ info, cardId, onOpen, senderDone = false }: 
   const steps = followThroughSteps(info.actions, info.at, info.summary).filter(step => step.kind !== "closing");
   if (state === "closed") steps.push({ text: info.state === "checked" ? "Checked it and finished the card" : "Finished the card", at: info.at, kind: "closing" });
   else if (info.summary && !steps.some(step => step.text === info.summary)) steps.push({ text: info.summary, at: info.at, kind: "you" });
-  const title = state === "closed" ? info.summary ?? `${first} handled this` : `${first} needs a person for this one`;
-  return <DoneCard attached senderDone={senderDone} momentKey={`card:${cardId}`} agent={{ name: info.name }} state={state} verb="Finished" label={`${first}'s follow-up`}
-    icon={<Face name={info.name} agent />} title={title} sub={state === "closed" ? `${first} followed up on this card` : "Still open"}
+  const team = info.team?.length > 1 ? info.team : [];
+  const who = team.length ? listNames(team) : first;
+  const title = state === "closed" ? info.summary ?? `${who} handled this` : `${first} needs a person for this one`;
+  return <DoneCard attached senderDone={senderDone} team={team} momentKey={`card:${cardId}`} agent={{ name: info.name }} state={state} verb="Finished" label={team.length ? "Teammates' follow-up" : `${first}'s follow-up`}
+    icon={<Face name={info.name} agent />} title={title} sub={state === "closed" ? `${who} followed up on this card` : "Still open"}
     steps={steps} startedAt={info.startedAt} closedAt={state === "closed" ? info.at : null}
-    footer={<>{state === "closed" ? <ClosedBy name={info.name} at={info.at} verb="finished" /> : <span className="bdr-by"><span><b>Needs a person</b> <small>· still open</small></span></span>}
+    footer={<>{state === "closed" ? <ClosedBy name={team.length ? team[team.length - 1]! : info.name} at={info.at} verb="finished" /> : <span className="bdr-by"><span><b>Needs a person</b> <small>· still open</small></span></span>}
       {onOpen ? <div className="bdr-links"><CardLink onClick={onOpen}>See the thread</CardLink></div> : null}</>} />;
 }

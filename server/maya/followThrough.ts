@@ -10,6 +10,11 @@
  * - Exactly once per card: the teammate's message in the card's thread is saved first with a unique key (follow:<card id>),
  *   so two servers, or two checks, can never both pick up the same card. The key never changes afterwards (how it went is
  *   saved on the message itself), so a card is never picked up a second time.
+ * - Agents asking each other (owner-approved 2026-12-23, server/maya/handoffs.ts): while working a card, a teammate can ask
+ *   another for the part that's in their area (ask_teammate). The ask is saved in the card's thread; the asked teammate
+ *   answers there right after (or at the next every-minute check after a restart). At most 3 asks per card, nobody on the
+ *   card asked again, 10 minutes to pick it up or it's over to a person. When the chain ends with nothing left for a person,
+ *   a task an AI teammate claimed is closed in their name.
  * - Only new cards (between 45 seconds and 30 minutes old; the wait lets Instinct's own automatic changes finish first). Cards
  *   a person already claimed or finished, and finished tasks, are left alone. It follows the AI teammates' on/off switch.
  * - No new table and no change to the cards themselves: the state lives in the teammate's thread message.
@@ -20,7 +25,10 @@ import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
+import { agentTypingKey } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
+import { answerKey, askTeammateTool, chainOutcome, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
+  handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -69,8 +77,9 @@ export const FOLLOW_THROUGH_MAX_AGE_MS = 30 * 60_000;
 export const FOLLOW_THROUGH_BATCH = 1;
 export const FOLLOW_KEY_PREFIX = "follow:";
 
-export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed";
-export const FOLLOW_THROUGH_STATES: readonly FollowThroughState[] = ["working", "handled", "needs_you", "checked", "failed"];
+/** asked (owner-approved 2026-12-23, ./handoffs): the teammate did their part and asked another teammate for the rest. */
+export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed" | "asked";
+export const FOLLOW_THROUGH_STATES: readonly FollowThroughState[] = ["working", "handled", "needs_you", "checked", "failed", "asked"];
 
 /** The unique key of the teammate's message on a card: follow:<card id>. It never changes, so the card is never taken twice. */
 export function followKey(cardId: number): string {
@@ -190,6 +199,9 @@ export function easternTime(ms: number): string {
   return new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+/** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request. */
+export const CARD_PERMISSION_NOTE = "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.";
+
 /** What the teammate is told when they pick up a card. */
 export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
@@ -200,7 +212,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     `Card details: ${cardDetails(card.metadata)}`,
     ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
-    "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.",
+    CARD_PERMISSION_NOTE,
     "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act. Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
     "",
     FOLLOW_THROUGH_PLAYBOOK,
@@ -208,6 +220,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     FOLLOW_THROUGH_LEAVE_FOR_PERSON,
     "",
     "A TASK CARD (Instinct's task with a checklist): claim it first (claim_task, task id = the card id), then work through each item; tick each one you finished (complete_task_item); when every item is done, complete_task. Leave the others open (a person can take the task over from you).",
+    "ANOTHER TEAMMATE'S AREA: if a part of this card is clearly another AI teammate's area (see ask_teammate) and you haven't done it, you can ask them for that part instead of leaving it for a person. Do the rest yourself.",
     "WHEN YOU'RE DONE: call finish_card once: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). Then write your message: it goes under the card. One to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
   ].join("\n");
 }
@@ -300,8 +313,9 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[] }): Promise<void> {
-  const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now() } };
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null }): Promise<void> {
+  const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
+    ...(input.handoff ? { handoff: input.handoff } : {}) } };
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
   await db.update(opsChatMessages).set({ body: input.text.slice(0, 8000), metadata: JSON.stringify(metadata) })
@@ -317,21 +331,34 @@ async function threadSoFar(db: Db, card: CardRow): Promise<Array<Pick<ChatRow, "
   return [...(Array.isArray(parent) ? parent : []), ...(Array.isArray(rows) ? rows : []).filter((row: { id: number; body: string }) => row.id !== card.id && row.body !== "On it…")];
 }
 
-/** One card: claim, wake the teammate, save how it went. Never throws. */
-export async function followThroughCard(db: Db, card: CardRow, deps: FollowThroughDeps): Promise<FollowThroughState | "taken" | "skipped"> {
-  const teammate = followThroughTeammate(card.quickAction);
-  if (!teammate) return "skipped";
-  const replyId = await claimCard(db, card, teammate);
-  if (!replyId) return "taken";
-  const channel = card.channel ?? COMMAND;
-  const threadParentId = card.threadParentId ?? card.id;
+/** On a teammate's message that answers another teammate's ask (./handoffs): who asked, and the ask. */
+export type HandoffMeta = { from: string; to: string; askId: number; timedOut?: boolean };
+
+type Work = {
+  /** What they picked up: the card (or a later portal message under it), or the ask they answer. */
+  trigger: CardRow;
+  /** The card itself (the thread's first message). */
+  root: CardRow;
+  teammate: Teammate;
+  replyId: number;
+  note: string;
+  handoff: HandoffMeta | null;
+};
+
+/** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws.
+ * `asks` are the teammates they asked (./handoffs), to start once they are finished. */
+async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ state: FollowThroughState; asks: number[] }> {
+  const { trigger, root, teammate, replyId, handoff } = work;
+  const channel = trigger.channel ?? COMMAND;
+  const threadParentId = root.id;
   // One screen refresh per card, when it's finished (every refresh reloads the task list on every open screen).
   const refresh = () => { try { deps.broadcast("new_message", { channel, threadParentId }); } catch { /* screen refresh only */ } };
+  const asks: number[] = [];
   const fail = async (reason: string) => {
-    console.warn(`[After the card] ${teammate.name} could not finish card ${card.id}: ${reason}`);
-    await finishCard(db, replyId, card, { state: "failed", text: "I couldn't finish this one, so it's waiting for a person.", summary: reason.slice(0, 200) }).catch(() => undefined);
+    console.warn(`[After the card] ${teammate.name} could not finish card ${trigger.id}: ${reason}`);
+    await finishCard(db, replyId, trigger, { state: "failed", text: "I couldn't finish this one, so it's waiting for a person.", summary: reason.slice(0, 200), handoff }).catch(() => undefined);
     refresh();
-    return "failed" as const;
+    return { state: "failed" as const, asks };
   };
   try {
     const client = deps.client();
@@ -339,9 +366,12 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
     const system = await deps.system(teammate);
     // The tools work as if the card's own author asked, in the card's thread: a timer or a call the teammate starts wakes
     // them later in that thread (where their message is), not in the board's main chat.
-    const request: ChatRow = { ...card, id: replyId, threadParentId: card.threadParentId ?? card.id, quickAction: null, metadata: null, replyToId: null };
+    const request: ChatRow = { ...trigger, id: replyId, threadParentId, quickAction: null, metadata: null, replyToId: null };
     const base = await deps.tools(request, teammate);
-    const extra = deps.cardTools ? await deps.cardTools(card, teammate) : { definitions: [], run: async () => ({ output: { error: "Unknown tool." } }) };
+    const extra = deps.cardTools ? await deps.cardTools(trigger, teammate) : { definitions: [], run: async () => ({ output: { error: "Unknown tool." } }) };
+    // Asking a teammate (owner-approved 2026-12-23, ./handoffs): only while the card has asks left.
+    const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
+    const ask = createAskTeammate(db, root, teammate, { broadcast: deps.broadcast }, (askId) => { asks.push(askId); });
     let finished: { outcome: "handled" | "needs_you"; summary: string } | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     const runTool: MayaToolRunner = async (name, input) => {
@@ -351,43 +381,148 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
         finished = { outcome, summary };
         return { output: { saved: true }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
+      if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
-    const thread = await threadSoFar(db, card);
-    const context = deps.boardContext ? await deps.boardContext(card, teammate, [card]).catch(() => null) : null;
-    const note = followThroughNote(card, thread, teammate);
-    const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
-    const result = await runMayaTurn({ client, model: deps.model, system, tools: [...cardToolDefinitions(base.definitions), ...extra.definitions, FINISH_CARD_TOOL], conversation, runTool });
+    const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
+    const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${work.note}` : work.note }];
+    const tools = [...cardToolDefinitions(base.definitions), ...extra.definitions, ...(canAsk ? [askTeammateTool(teammate.name)] : []), FINISH_CARD_TOOL];
+    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool });
     const after = async () => { try { await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
     const outcome = finished as { outcome: "handled" | "needs_you"; summary: string } | null;
-    const state: FollowThroughState = outcome?.outcome ?? "checked";
+    // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
+    const state: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     const timers = base.timers?.();
-    await finishCard(db, replyId, card, { state, text: result.text, summary: outcome?.summary ?? null, actions: result.actions, timers });
+    await finishCard(db, replyId, trigger, { state, text: result.text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
     refresh();
     await after();
-    console.info(`[After the card] ${teammate.name} ${state} card ${card.id} (${card.quickAction}) with ${result.actions.length} actions`);
-    return state;
+    console.info(`[After the card] ${teammate.name} ${state} card ${root.id} (${root.quickAction ?? "ask"}) with ${result.actions.length} actions${asks.length ? `, asked ${asks.length}` : ""}`);
+    return { state, asks };
   } catch (error) {
     return await fail(error instanceof Error ? error.message : String(error));
   }
 }
 
+/** One card: claim, wake the teammate, save how it went, then start the teammates they asked. Never throws. */
+export async function followThroughCard(db: Db, card: CardRow, deps: FollowThroughDeps): Promise<FollowThroughState | "taken" | "skipped"> {
+  const teammate = followThroughTeammate(card.quickAction);
+  if (!teammate) return "skipped";
+  const replyId = await claimCard(db, card, teammate);
+  if (!replyId) return "taken";
+  const thread = await threadSoFar(db, card).catch(() => []);
+  const root = card.threadParentId ? (await readCard(db, card.threadParentId).catch(() => null)) ?? card : card;
+  const { state, asks } = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate), handoff: null });
+  if (asks.length) await runHandoffs(db, deps, root.id, asks);
+  return state;
+}
+
+async function readCard(db: Db, id: number): Promise<CardRow | null> {
+  const rows = await db.select(ROW).from(opsChatMessages).where(eq(opsChatMessages.id, id)).limit(1) as CardRow[];
+  return Array.isArray(rows) && rows[0] ? rows[0] : null;
+}
+
+/** The asked teammate takes the ask: their "On it…" reply is saved first with the ask's answer key (so once only). */
+export async function claimAsk(db: Db, ask: { id: number; channel: string | null; threadParentId: number | null }, handoff: AgentHandoff, teammate: Teammate): Promise<number | null> {
+  try {
+    const result = await db.insert(opsChatMessages).values({
+      channel: ask.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: "On it…",
+      threadParentId: ask.threadParentId ?? handoff.cardId, activeDedupKey: answerKey(ask.id),
+      metadata: JSON.stringify({ agentFollowThrough: { cardId: handoff.cardId, triggerId: ask.id, state: "working", at: Date.now(), handoff: { from: handoff.from, to: handoff.to, askId: ask.id } } }),
+    });
+    const id = insertId(result);
+    return id > 0 ? id : null;
+  } catch {
+    // The answer key is taken: another server picked it up, or the 10 minutes ran out.
+    return null;
+  }
+}
+
+/** One ask: the asked teammate picks it up and works it (and may ask on). Returns the asks they made. Never throws. */
+async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promise<number[]> {
+  try {
+    const ask = await readCard(db, askId);
+    const handoff = ask ? handoffFromMetadata(ask.metadata) : null;
+    const teammate = handoff ? handoffTeammate(handoff.to) : null;
+    if (!ask || !handoff || !teammate) return [];
+    const root = await readCard(db, handoff.cardId);
+    if (!root) return [];
+    const replyId = await claimAsk(db, ask, handoff, teammate);
+    if (!replyId) return [];
+    const stopTyping = (() => { try { return deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name) ?? (() => undefined); } catch { return () => undefined; } })();
+    try {
+      const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
+      const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
+      const note = handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, CARD_PERMISSION_NOTE, FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk);
+      const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId } });
+      return asks;
+    } finally { stopTyping(); }
+  } catch (error) {
+    console.error("[Hand-off] stopped:", error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
+/** Works the asks one after the other (each teammate can ask on, up to the card's limit), then settles the card. */
+export async function runHandoffs(db: Db, deps: FollowThroughDeps, cardId: number, askIds: number[]): Promise<void> {
+  const queue = [...askIds];
+  // The card's limit (3 asks) bounds this; the count is a second guard.
+  for (let step = 0; queue.length && step < HANDOFF_MAX_PER_CARD * 2; step++) {
+    queue.push(...await answerAsk(db, deps, queue.shift()!));
+  }
+  await settleCard(db, deps, cardId);
+}
+
+/** When every ask on the card is answered: a task with nothing left for a person is closed (./handoffs closeHandledTask). */
+export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcast">, cardId: number): Promise<"going" | "handled" | "needs_you" | "none"> {
+  try {
+    const outcome = await chainOutcome(db, cardId);
+    if (outcome !== "handled") return outcome;
+    const card = await readCard(db, cardId);
+    if (!card) return outcome;
+    const names = await db.select({ authorName: opsChatMessages.authorName }).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ authorName: string }>;
+    const closed = await closeHandledTask(db, card, Array.from(new Set((Array.isArray(names) ? names : []).map((row) => row.authorName))));
+    if (closed === "closed") { try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ } }
+    return outcome;
+  } catch (error) {
+    console.error("[Hand-off] card not settled:", error instanceof Error ? error.message : error);
+    return "none";
+  }
+}
+
 /** Cards this server is working on now (a teammate can take a minute or two; the next check doesn't wait for them). */
 const inFlight = new Set<number>();
-/** The every-minute check: starts the new cards waiting, a few at a time, and returns how many it started. The work runs
- * in the background (each card is claimed first, so a card is never picked up twice). Never throws. */
+/** The every-minute check: asks past their 10 minutes become "Needs you"; asks waiting (after a restart) are picked up;
+ * then the new cards, a few at a time. Returns how many it started. The work runs in the background (each card and each ask
+ * is claimed first, so nothing is picked up twice). Never throws. */
 export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, nowMs: number): Promise<number> {
   try {
-    if (inFlight.size >= FOLLOW_THROUGH_BATCH) return 0;
     if (!await deps.switchOn()) return 0;
+    const { pickUp, overdue } = await waitingAsks(db, nowMs).catch(() => ({ pickUp: [], overdue: [] }));
+    for (const ask of overdue) {
+      if (inFlight.has(ask.handoff.cardId)) continue;
+      if (await saveTimeout(db, ask, nowMs)) {
+        await settleCard(db, deps, ask.handoff.cardId);
+        try { deps.broadcast("new_message", { channel: ask.channel ?? COMMAND, threadParentId: ask.handoff.cardId }); } catch { /* screen refresh only */ }
+      }
+    }
+    if (inFlight.size >= FOLLOW_THROUGH_BATCH) return 0;
+    let started = 0;
+    for (const ask of pickUp) {
+      if (inFlight.size >= FOLLOW_THROUGH_BATCH) break;
+      if (inFlight.has(ask.handoff.cardId)) continue;
+      inFlight.add(ask.handoff.cardId); started += 1;
+      void runHandoffs(db, deps, ask.handoff.cardId, [ask.id]).catch(() => undefined).finally(() => { inFlight.delete(ask.handoff.cardId); });
+    }
+    if (inFlight.size >= FOLLOW_THROUGH_BATCH) return started;
     const cards = (await cardsToFollowThrough(db, nowMs)).filter((card) => !inFlight.has(card.id)).slice(0, FOLLOW_THROUGH_BATCH - inFlight.size);
     for (const card of cards) {
       inFlight.add(card.id);
       void followThroughCard(db, card, deps).catch(() => "failed" as const).finally(() => { inFlight.delete(card.id); });
     }
-    return cards.length;
+    return started + cards.length;
   } catch (error) {
     console.error("[After the card] check stopped:", error instanceof Error ? error.message : error);
     return 0;

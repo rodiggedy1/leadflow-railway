@@ -551,7 +551,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       : canOpenConversation ? <CardLink onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>{"email" in task ? "Open the email thread" : "Open the conversation"}</CardLink> : null}
     <CardLink onClick={open}>Open task</CardLink>
   </div>;
-  const receiptCard = receipt ? <DoneCard momentKey={`task:${task.id}`} agent={{ name: receipt.agent, photo: receiptPhoto }} state={receipt.state}
+  const receiptCard = receipt ? <DoneCard momentKey={`task:${task.id}`} agent={{ name: receipt.agent, photo: receiptPhoto }} state={receipt.state} team={receipt.team}
     senderDone={receipt.state === "closed" && !receipt.closer && receipt.agent === announcer.name}
     label={`Task: ${task.title}`} icon={cardIcon} title={receipt.title}
     sub={<>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>}

@@ -172,6 +172,10 @@ button.bb-follow-line { cursor: pointer; }
 button.bb-follow-line:hover b { text-decoration: underline; }
 .bb-follow-line > svg { width: 16px; height: 16px; flex: none; }
 .bb-follow-line .bcd-face { width: 20px; height: 20px; font-size: 9px; }
+/* Agents asking each other (owner-approved 2026-12-23): several teammates' faces, overlapping. */
+.bb-follow-faces { display: inline-flex; flex: none; }
+.bb-follow-faces .bcd-face { box-shadow: 0 0 0 2px var(--bcd-card, #fff); }
+.bb-follow-faces .bcd-face + .bcd-face { margin-left: -6px; }
 .bb-follow-line b { font-weight: 600; color: var(--bcd-text, #111827); }
 .bb-follow-line.is-ok > svg { color: var(--bcd-green, #15803d); }
 .bb-follow-line.is-warn > svg, .bb-follow-line.is-warn b { color: var(--bcd-amber, #b45309); }
