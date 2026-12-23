@@ -22,7 +22,8 @@ import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
-import { agentTypingKey } from "../chatTyping";
+import { agentTypingKey, type AgentTyping } from "../chatTyping";
+import { doingLabel } from "./doingLabels";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -227,8 +228,10 @@ export function teammateInstructions(teammate: Teammate, persona?: { role: strin
 }
 
 export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
-/** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card. */
-export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number };
+/** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card.
+ * `sent` (owner-approved 2026-12-23): the exact words of a text, email or portal reply that went out, shown in a quote
+ * under the agent's message (the summary keeps only the start). Display only: nothing reads it to decide anything. */
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string };
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
@@ -254,7 +257,9 @@ function withNewestCached(messages: Anthropic.MessageParam[]): Anthropic.Message
 /** One request: the AI reads, calls tools, and writes Maya's reply. At most MAYA_MAX_STEPS AI calls that use tools; past that,
  * a tool call is answered "step limit reached" and the next call has tools switched off so she writes what she has. */
 export async function runMayaTurn(input: { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
-  conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number }): Promise<MayaTurnResult> {
+  conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number;
+  /** Told each tool just before it runs (owner-approved 2026-12-23: "Grant is checking the schedule…"). Display only. */
+  onTool?: (name: string, input: Record<string, unknown>) => void }): Promise<MayaTurnResult> {
   const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
   const messages = input.conversation.slice();
   const actions: MayaActionRecord[] = [];
@@ -295,6 +300,7 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
       }
       const raw = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
       let result: MayaToolResult;
+      try { input.onTool?.(call.name, raw); } catch { /* display only */ }
       try {
         result = await input.runTool(call.name, raw);
       } catch (error) {
@@ -455,7 +461,7 @@ export type MayaDeps = MayaPostDeps & {
   /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
   armTimers?(messageId: number, timers: AgentTimer[]): void;
   /** Shows the teammate typing in `channelKey` until the returned stop() (owner-approved 2026-12-20, ../chatTyping). */
-  typing?(channelKey: string, name: string): () => void;
+  typing?(channelKey: string, name: string): AgentTyping;
   /** Board memory (owner-approved 2026-12-21, ./boardMemory): what happened on the teammate's board lately, read before
    * they answer. `rows` is the conversation they are answering (left out of the recent activity). */
   boardContext?(message: ChatRow, teammate: Teammate, rows: ChatRow[]): Promise<string | null>;
@@ -476,8 +482,13 @@ async function recentActivityFor(deps: MayaDeps, message: ChatRow, teammate: Tea
   }
 }
 
+/** While they type, what they're doing: the label for each tool as it starts (./doingLabels). Display only. */
+export function showDoing(typing: AgentTyping): (name: string, input: Record<string, unknown>) => void {
+  return (name, input) => { const label = doingLabel(name, input); if (label) typing.doing?.(label); };
+}
+
 /** The teammate "types" where their reply will appear while they work on it; stop() once it (or the failure note) posts. */
-function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): () => void {
+function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): AgentTyping {
   try {
     return deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name) ?? (() => undefined);
   } catch {
@@ -589,7 +600,7 @@ async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: Maya
   try { return await answerWhileTyping(db, message, teammate, deps, stopTyping); } finally { stopTyping(); }
 }
 
-async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, stopTyping: () => void): Promise<"answered" | "failed"> {
+async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, stopTyping: AgentTyping): Promise<"answered" | "failed"> {
   const who = teammate.name === MAYA_NAME && teammate.channel === COMMAND ? "[Maya]" : `[${teammate.name} on #${teammate.channel}]`;
   const startedAt = Date.now();
   const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
@@ -606,7 +617,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run });
+  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run, onTool: showDoing(stopTyping) });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }
@@ -625,7 +636,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
  */
 export async function continueAfterCall(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, note: string): Promise<"answered" | "failed" | "skipped"> {
   const who = `[${teammate.name} plan]`;
-  let stopTyping: () => void = () => undefined;
+  let stopTyping: AgentTyping = () => undefined;
   try {
     if (!await deps.switchOn()) return "skipped";
     stopTyping = startTyping(deps, message, teammate);
@@ -638,7 +649,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
     else turns.push({ role: "user", content: note });
     const tools = await deps.tools(message, teammate);
-    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run });
+    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping) });
     const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) {
       console.warn(`${who} could not carry on after the call: ${result.reason}`);

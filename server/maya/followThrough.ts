@@ -25,8 +25,8 @@ import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
-import { agentTypingKey } from "../chatTyping";
-import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
+import { agentTypingKey, type AgentTyping } from "../chatTyping";
+import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
 import { answerKey, askTeammateTool, chainOutcome, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -343,6 +343,8 @@ type Work = {
   replyId: number;
   note: string;
   handoff: HandoffMeta | null;
+  /** Their "typing" in the thread, when shown: told what they're doing as each tool starts (display only). */
+  typing?: AgentTyping;
 };
 
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws.
@@ -387,7 +389,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${work.note}` : work.note }];
     const tools = [...cardToolDefinitions(base.definitions), ...extra.definitions, ...(canAsk ? [askTeammateTool(teammate.name)] : []), FINISH_CARD_TOOL];
-    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool });
+    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}) });
     const after = async () => { try { await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
     const outcome = finished as { outcome: "handled" | "needs_you"; summary: string } | null;
@@ -450,12 +452,12 @@ async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promis
     if (!root) return [];
     const replyId = await claimAsk(db, ask, handoff, teammate);
     if (!replyId) return [];
-    const stopTyping = (() => { try { return deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name) ?? (() => undefined); } catch { return () => undefined; } })();
+    const stopTyping: AgentTyping = (() => { try { return deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name) ?? (() => undefined); } catch { return () => undefined; } })();
     try {
       const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
       const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
       const note = handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, CARD_PERMISSION_NOTE, FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk);
-      const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId } });
+      const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId }, typing: stopTyping });
       return asks;
     } finally { stopTyping(); }
   } catch (error) {

@@ -9,6 +9,7 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
+import { sentText } from "./sentText";
 import { teammateIdentity } from "./tools";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,7 +26,7 @@ export type CardToolDeps = {
 };
 
 const fail = (tool: string, error: string): MayaToolResult => ({ output: { error }, action: { tool, ok: false, summary: error } });
-const done = (tool: string, output: unknown, summary: string): MayaToolResult => ({ output, action: { tool, ok: true, summary } });
+const done = (tool: string, output: unknown, summary: string, sent?: string): MayaToolResult => ({ output, action: { tool, ok: true, summary, ...(sent ? { sent: sentText(sent) } : {}) } });
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 
@@ -114,7 +115,7 @@ export async function createCardTools(db: Db, card: ChatRow, teammate: Teammate,
             ? { notificationStatus: "sent", notificationMessageId: result.messageId ?? null, notificationError: null, notificationSentAt: new Date() }
             : { notificationStatus: "failed", notificationError: result.error ?? "SMS send failed" }).where(eq(leadflowBookingMessages.id, messageId));
           if (!result.success) return fail(name, `Saved in the portal, but the text didn't send: ${result.error ?? "unknown error"}`);
-          return done(name, { sent: true }, `Answered in the portal: "${body.slice(0, 120)}"`);
+          return done(name, { sent: true }, `Answered in the portal: "${body.slice(0, 120)}"`, body);
         }
         case "reply_by_email": {
           const body = text(input.text).slice(0, 5000);
@@ -125,7 +126,7 @@ export async function createCardTools(db: Db, card: ChatRow, teammate: Teammate,
             return sendGmailReply({ threadId: email.threadId, to: email.to, subject: email.subject, bodyHtml: customerEmailReplyHtml(email.text), inReplyToMessageId: email.inReplyToMessageId, automaticReply: true });
           });
           await send({ threadId: thread.threadId, to: thread.to, subject: thread.subject, text: body, ...(thread.rfcMessageId ? { inReplyToMessageId: thread.rfcMessageId } : {}) });
-          return done(name, { sent: true }, `Emailed ${thread.to}: "${body.slice(0, 120)}"`);
+          return done(name, { sent: true }, `Emailed ${thread.to}: "${body.slice(0, 120)}"`, body);
         }
         default:
           return { output: { error: `Unknown tool ${name}.` } };

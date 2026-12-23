@@ -1,0 +1,50 @@
+/**
+ * Under an AI teammate's message (owner-approved 2026-12-23): one line per thing they actually did ("Texted Dana Whitfield",
+ * "Set a reminder"), read from the actions saved on the message (`mayaActions`), worded as the done receipt words them
+ * (./doneReceiptModel). Texts, emails and portal answers also show the exact words sent, in a quote: the full text when
+ * the record has it (`sent`), else the start the summary kept. Display only.
+ */
+import { actionStep, type SavedAction } from "./doneReceiptModel";
+
+export type ActionLine = {
+  text: string;
+  /** Something that didn't work: shown so, never hidden. */
+  failed: boolean;
+  /** A short detail after the line (a reminder's words, what was asked). */
+  detail: string | null;
+  /** The exact words sent (texts, emails, portal answers), for the quote box. */
+  quote: string | null;
+};
+
+const SENT_TOOLS = new Set(["text_customer", "text_team", "reply_in_portal", "reply_by_email"]);
+const MAX_LINES = 8;
+
+const unquote = (value: string | null | undefined) => (value ?? "").replace(/^[“"]|[”"]$/g, "").trim();
+
+/** The saved actions on a message's metadata (none when it has no record, or it can't be read). */
+export function savedActions(metadata: unknown): SavedAction[] {
+  let parsed: unknown = metadata;
+  if (typeof metadata === "string") {
+    try { parsed = JSON.parse(metadata); } catch { return []; }
+  }
+  const list = parsed && typeof parsed === "object" ? (parsed as { mayaActions?: unknown }).mayaActions : null;
+  return Array.isArray(list) ? list.filter((item): item is SavedAction => Boolean(item) && typeof item === "object"
+    && typeof (item as SavedAction).tool === "string" && typeof (item as SavedAction).summary === "string") : [];
+}
+
+export function actionLines(metadata: unknown): ActionLine[] {
+  const lines: ActionLine[] = [];
+  for (const action of savedActions(metadata)) {
+    const step = actionStep(action);
+    if (!step) continue;
+    const failed = step.kind === "you" && !action.ok;
+    const sent = SENT_TOOLS.has(action.tool) && action.ok;
+    const fullText = typeof action.sent === "string" && action.sent.trim() ? action.sent.trim() : null;
+    const quote = sent ? fullText ?? (unquote(step.detail) || null) : null;
+    const line: ActionLine = { text: step.text, failed, detail: sent ? null : unquote(step.detail) || null, quote };
+    const last = lines[lines.length - 1];
+    if (last && last.text === line.text && last.detail === line.detail && last.quote === line.quote) continue;
+    lines.push(line);
+  }
+  return lines.slice(0, MAX_LINES);
+}

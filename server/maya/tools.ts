@@ -50,6 +50,7 @@
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
+import { sentText } from "./sentText";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
@@ -258,7 +259,7 @@ export function boardChannel(label: string): string | null {
 
 const errorOf = (error: unknown) => error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300);
 const fail = (tool: string, error: string): MayaToolResult => ({ output: { error }, action: { tool, ok: false, summary: error } });
-const done = (tool: string, output: unknown, summary: string): MayaToolResult => ({ output, action: { tool, ok: true, summary } });
+const done = (tool: string, output: unknown, summary: string, sent?: string): MayaToolResult => ({ output, action: { tool, ok: true, summary, ...(sent ? { sent: sentText(sent) } : {}) } });
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const positive = (value: unknown) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 
@@ -462,7 +463,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
         const sent = await sendText(phone, body, text(input.customerName) || null);
         if (!sent.ok) return fail(name, sent.error);
-        return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`);
+        return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);
       }
       case "change_booking": {
         const phone = await phoneOf(input.phone);
@@ -815,7 +816,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!to) return fail(name, `${who}'s phone isn't a US number.`);
         const sent = await sendText(to, body, who);
         if (!sent.ok) return fail(name, sent.error);
-        return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`);
+        return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`, body);
       }
       case "plan_steps": {
         const steps = cleanSteps(input.steps);

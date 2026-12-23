@@ -1,0 +1,254 @@
+// Owner-approved 2026-12-23 ("1. 2 3 4" + "after reading a completed card it collapses to one of the single line green
+// versions that could be opened up"): action lines under agent messages, the exact words sent in a quote, a green wrap-up
+// line, "Grant is checking the schedule…" while they work, and finished cards folding into one green line.
+// Offline, invented data only. Display only: nothing here changes what an agent does or sends.
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/trpc", () => ({ trpc: {} }));
+
+import { startAgentTyping, typersFor, typingStore } from "./chatTyping";
+import { showDoing } from "./maya/chat";
+import { doingLabel } from "./maya/doingLabels";
+import { SENT_TEXT_MAX, sentText } from "./maya/sentText";
+import { TypingLine, typingLabelDoing } from "../client/src/components/CommandChatSlackExtras";
+import { actionLines, savedActions } from "../client/src/baseboard/agentActionLinesModel";
+import { AgentActionLines } from "../client/src/baseboard/AgentActionLines";
+import {
+  FOLD_AFTER_SEEN_MS, foldChoice, foldHeadline, foldSmall, foldable, resetFoldChoices, saveFoldChoice, startsFolded, tookWords,
+} from "../client/src/baseboard/cardFoldModel";
+import { CardFold, WrapUpLine } from "../client/src/baseboard/CardFold";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const MIN = 60_000;
+
+// A small in-memory stand-in for the browser's localStorage.
+const store = new Map<string, string>();
+beforeEach(() => {
+  store.clear();
+  vi.stubGlobal("React", React); // the shared board pieces use the page's React
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, String(value)); },
+    removeItem: (key: string) => { store.delete(key); },
+  });
+  resetFoldChoices();
+});
+afterEach(() => { typingStore.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+describe("idea 4: typing says what they're doing", () => {
+  it("each tool has a short fixed label; texts and calls name the person by first name only", () => {
+    expect(doingLabel("schedule_for_day", {})).toBe("checking the schedule");
+    expect(doingLabel("text_customer", { customerName: "Dana Whitfield", phone: "5550100", text: "Hi" })).toBe("texting Dana");
+    expect(doingLabel("text_customer", { phone: "5550100", text: "Hi" })).toBe("texting the customer");
+    expect(doingLabel("ask_teammate", { teammate: "Grant", question: "?" })).toBe("asking Grant");
+    expect(doingLabel("finish_card", {})).toBe("wrapping up");
+    expect(doingLabel("no_such_tool", {})).toBeNull();
+  });
+
+  it("the words the AI chose for the text never reach the label (only the tool and a name)", () => {
+    const label = doingLabel("text_customer", { customerName: "Dana", text: "Your code is 4417 and the key is under the mat" });
+    expect(label).toBe("texting Dana");
+    expect(doingLabel("text_team", { team: "A very long team name that keeps going and going" })!.length).toBeLessThanOrEqual(40);
+  });
+
+  it("the label rides on the typing signal, in memory only; without one the signal looks exactly as before", () => {
+    const typing = startAgentTyping("thread:7", "Grant Ellis");
+    expect(typersFor("thread:7", "staff-1")).toEqual({ typers: ["Grant Ellis"], agents: ["Grant Ellis"] });
+    typing.doing?.("checking the schedule");
+    expect(typersFor("thread:7", "staff-1")).toEqual({ typers: ["Grant Ellis"], agents: ["Grant Ellis"], doing: { "Grant Ellis": "checking the schedule" } });
+    typing.doing?.(null);
+    expect(typersFor("thread:7", "staff-1").doing).toBeUndefined();
+    typing();
+    typing.doing?.("too late");
+    expect(typersFor("thread:7", "staff-1")).toEqual({ typers: [], agents: [] });
+  });
+
+  it("showDoing passes each tool call's label to the typing signal and ignores tools without one", () => {
+    const seen: Array<string | null> = [];
+    const typing = Object.assign(() => undefined, { doing: (label: string | null) => { seen.push(label); } });
+    const onTool = showDoing(typing);
+    onTool("upcoming_visits", {});
+    onTool("unknown_tool", {});
+    onTool("call_person", { personName: "Sam Ortiz" });
+    expect(seen).toEqual([doingLabel("upcoming_visits", {}), "calling Sam"]);
+    expect(seen[0]).toBeTruthy();
+  });
+
+  it("the screen says it only when one agent is typing; otherwise the usual words", () => {
+    expect(typingLabelDoing(["Grant Ellis"], { "Grant Ellis": "checking the schedule" })).toBe("Grant is checking the schedule…");
+    expect(typingLabelDoing(["Grant Ellis"], {})).toBe("Grant is typing…");
+    expect(typingLabelDoing(["Grant Ellis", "Jordan Lee"], { "Grant Ellis": "checking the schedule" })).toBe("Grant and Jordan are typing…");
+    const html = renderToStaticMarkup(React.createElement(TypingLine, { typers: ["Grant Ellis"], agents: ["Grant Ellis"], doing: { "Grant Ellis": "texting Dana" } }));
+    expect(html).toContain("<em>Grant is texting Dana</em>");
+  });
+
+  it("a label can never stop or change an agent's work (the hook is wrapped and only shows words)", () => {
+    const chat = read("server/maya/chat.ts");
+    expect(chat).toMatch(/try \{ input\.onTool\?\.\(call\.name, raw\); \} catch \{/);
+    expect(chat).toContain("onTool: showDoing(stopTyping)");
+  });
+});
+
+describe("idea 3: the exact words sent", () => {
+  it("the full text is kept on the action record; a very long email is cut with …", () => {
+    expect(sentText("Hi Dana, you're all set for Thursday at 12:30.")).toBe("Hi Dana, you're all set for Thursday at 12:30.");
+    const long = "x".repeat(SENT_TEXT_MAX + 50);
+    expect(sentText(long)).toHaveLength(SENT_TEXT_MAX);
+    expect(sentText(long).endsWith("…")).toBe(true);
+  });
+
+  it("the summaries the agents and the done receipt already read are unchanged (still cut at 160)", () => {
+    const tools = read("server/maya/tools.ts");
+    expect(tools).toContain('`Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);');
+    const followTools = read("server/maya/followThroughTools.ts");
+    expect(followTools).toMatch(/sent \? \{ sent: sentText\(sent\) \} : \{\}/);
+  });
+});
+
+describe("idea 1: one line per thing they did, under their message", () => {
+  const meta = (actions: unknown[]) => JSON.stringify({ mayaActions: actions });
+
+  it("texts show their line and the exact words; the full text beats the 160-character summary", () => {
+    const full = `Hi Dana, ${"we moved Thursday to 12:30 and Riley's team will be there. ".repeat(4)}Thanks!`;
+    const lines = actionLines(meta([{ tool: "text_customer", ok: true, summary: `Texted Dana Whitfield: "${full.slice(0, 160)}"`, sent: full }]));
+    expect(lines).toEqual([{ text: "Texted Dana Whitfield", failed: false, detail: null, quote: full }]);
+  });
+
+  it("an older record without the full text still shows the start the summary kept", () => {
+    const lines = actionLines(meta([{ tool: "text_team", ok: true, summary: 'Texted Team Riley: "Running 10 min late?"' }]));
+    expect(lines[0]).toMatchObject({ text: "Texted Team Riley", quote: "Running 10 min late?" });
+  });
+
+  it("something that didn't work is shown as such, never hidden", () => {
+    const lines = actionLines(meta([{ tool: "text_customer", ok: false, summary: "That isn't a US phone number." }]));
+    expect(lines).toEqual([{ text: "Didn't work: That isn't a US phone number.", failed: true, detail: null, quote: null }]);
+  });
+
+  it("bookkeeping steps are left out, repeats are dropped, and bad metadata shows nothing", () => {
+    const lines = actionLines(meta([
+      { tool: "claim_task", ok: true, summary: "Claimed" },
+      { tool: "set_reminder", ok: true, summary: 'Reminder: "Call Dana back"' },
+      { tool: "set_reminder", ok: true, summary: 'Reminder: "Call Dana back"' },
+      { tool: "finish_card", ok: true, summary: "Handled" },
+    ]));
+    expect(lines.map(line => line.text)).toEqual(["Set a reminder"]);
+    expect(actionLines("not json")).toEqual([]);
+    expect(actionLines(null)).toEqual([]);
+    expect(savedActions(JSON.stringify({ mayaActions: [null, 3, { tool: "x" }] }))).toEqual([]);
+  });
+
+  it("renders grey check lines and a quote box; nothing at all for a message without actions", () => {
+    const html = renderToStaticMarkup(React.createElement(AgentActionLines, {
+      metadata: meta([{ tool: "text_customer", ok: true, summary: 'Texted Dana: "See you at 12:30"', sent: "See you at 12:30" },
+        { tool: "add_note", ok: false, summary: "Booking not found" }]),
+    }));
+    expect(html).toContain("bb-act-lines");
+    expect(html).toContain("See you at 12:30");
+    expect(html).toContain("is-failed");
+    expect(renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: null }))).toBe("");
+  });
+});
+
+describe("finished cards fold into one green line", () => {
+  const opened = Date.now();
+
+  it("only done cards fold: handled, checked or closed; never needs-you, working, asked or failed", () => {
+    for (const state of ["handled", "checked", "closed"]) expect(foldable(state)).toBe(true);
+    for (const state of ["needs_you", "you", "working", "asked", "failed", "open", null, undefined]) expect(foldable(state)).toBe(false);
+  });
+
+  it("a card finished before you opened the page starts folded; one that finishes while you watch starts open", () => {
+    expect(startsFolded("handled", opened - 30 * MIN, opened)).toBe(true);
+    expect(startsFolded("handled", opened + 2_000, opened)).toBe(true);
+    expect(startsFolded("handled", opened + 60_000, opened)).toBe(false);
+    expect(startsFolded("needs_you", opened - 30 * MIN, opened)).toBe(false);
+    expect(FOLD_AFTER_SEEN_MS).toBe(3_000);
+  });
+
+  it("the line reads the agent's own summary, the team and how long it took", () => {
+    expect(foldHeadline("Handled: Moved Dana to Thursday 12:30 and told Team Riley")).toBe("Moved Dana to Thursday 12:30 and told Team Riley");
+    expect(foldHeadline(null)).toBe("Done");
+    expect(foldHeadline("x".repeat(300))).toHaveLength(120);
+    expect(foldSmall(["Maya", "Grant", "Felix"], opened, opened + 2 * MIN)).toBe("3 agents · 2 minutes");
+    expect(foldSmall(["Felix Moreau"], opened, opened + 20_000)).toBe("Felix · under a minute");
+    expect(tookWords(opened, opened + 65 * MIN)).toBe("1 h 5 min");
+    expect(tookWords(null, opened)).toBe("");
+  });
+
+  it("your open/fold click is remembered in this browser only", () => {
+    expect(foldChoice("card:9")).toBeNull();
+    saveFoldChoice("card:9", "open");
+    expect(foldChoice("card:9")).toBe("open");
+    expect(JSON.parse(store.get("bb-card-fold-v1")!)).toEqual({ "card:9": "open" });
+    saveFoldChoice("card:9", "folded");
+    expect(foldChoice("card:9")).toBe("folded");
+  });
+
+  const info = (over: Record<string, unknown> = {}) => ({ state: "handled", summary: "Moved Dana to Thursday", team: ["Maya", "Grant"],
+    startedAt: opened - 40 * MIN, doneAt: opened - 38 * MIN, ...over });
+  const fold = (props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(CardFold,
+    { cardKey: "card:1", info: info(), ...props } as never, React.createElement("div", { className: "the-card" }, "Full card")));
+
+  it("a card finished earlier shows only its green line, closed, with a button to open it", () => {
+    const html = fold({});
+    expect(html).not.toContain("Full card");
+    expect(html).toContain("bb-fold-line");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Moved Dana to Thursday");
+    expect(html).toContain("2 agents · 2 minutes");
+    expect(html).toContain("Open card");
+  });
+
+  it("opened by you: the whole card shows, with the green line under it to fold it again", () => {
+    saveFoldChoice("card:1", "open");
+    const html = fold({});
+    expect(html).toContain("Full card");
+    expect(html).toContain('aria-expanded="true"');
+  });
+
+  it("needs-you, working and unknown cards are untouched: just the card, no line", () => {
+    expect(fold({ info: info({ state: "needs_you" }) })).toBe('<div class="the-card">Full card</div>');
+    expect(fold({ info: info({ state: "working" }) })).toBe('<div class="the-card">Full card</div>');
+    expect(fold({ info: null })).toBe('<div class="the-card">Full card</div>');
+  });
+
+  it("a card that just finished stays open first (it folds after a few seconds on screen)", () => {
+    const html = fold({ info: info({ doneAt: Date.now() + 60_000 }) });
+    expect(html).toContain("Full card");
+    expect(html).toContain('aria-expanded="true"');
+  });
+
+  it("the thread's wrap-up line is the same green line, without a button", () => {
+    const html = renderToStaticMarkup(React.createElement(WrapUpLine, { info: info() }));
+    expect(html).toContain("is-static");
+    expect(html).not.toContain("<button");
+    expect(html).toContain("Moved Dana to Thursday");
+  });
+
+  it("wired into the board's done cards, the task done cards and the thread panel", () => {
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(page).toContain("<CardFold cardKey={`card:${message.id}`}");
+    expect(page).toContain('className="bb-thread-wrapup"');
+    expect(page).toContain("<AgentActionLines metadata={message.metadata} />");
+    const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
+    expect(tasks).toContain('<CardFold cardKey={`task:${task.id}`} info={receipt ? { state: receipt.state === "closed" ? "closed" : "open"');
+  });
+});
+
+describe("nothing else changes", () => {
+  it("no database schema or migration change against the hand-offs branch", () => {
+    const changed = execSync("git diff --name-only def4e7cc2e13399e13340f9e975bc1e753170044 -- drizzle server/versioned-migrations shared", { cwd: new URL("..", import.meta.url) }).toString().trim();
+    expect(changed).toBe("");
+  });
+
+  it("the fold keeps its memory in the browser only (no server call)", () => {
+    const model = read("client/src/baseboard/cardFoldModel.ts");
+    const component = read("client/src/baseboard/CardFold.tsx");
+    expect(model + component).not.toMatch(/trpc|fetch\(/);
+    expect(model).toContain("localStorage");
+  });
+});

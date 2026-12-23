@@ -114,7 +114,7 @@ export function closingStep(task: { status: string; completedAt: number | null; 
 }
 
 /** A teammate's saved action ({ tool, ok, summary }, server/maya/chat.ts). */
-export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null };
+export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null; sent?: string | null };
 
 const HIDDEN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
 const QUOTED = /^(.*?):\s*"([\s\S]*)"$/;

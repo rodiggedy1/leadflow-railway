@@ -325,9 +325,11 @@ export function useTypingSender(channelKey: string) {
   return { typed, stop };
 }
 
-/** Who else is typing here, and which of them are AI teammates working on an answer (owner-approved 2026-12-20). */
-export type TypingNow = { names: readonly string[]; agents: readonly string[] };
+/** Who else is typing here, and which of them are AI teammates working on an answer (owner-approved 2026-12-20);
+ * `doing`: what each AI teammate is doing right now, by name ("checking the schedule"; owner-approved 2026-12-23). */
+export type TypingNow = { names: readonly string[]; agents: readonly string[]; doing?: Readonly<Record<string, string>> };
 const NO_TYPERS: readonly string[] = [];
+const NO_DOING: Readonly<Record<string, string>> = {};
 
 /** Who else is typing here; checked every 3 seconds while the page is visible (and right away when a message arrives). */
 export function useTypers(channelKey: string, enabled = true): TypingNow {
@@ -339,7 +341,15 @@ export function useTypers(channelKey: string, enabled = true): TypingNow {
     staleTime: 0,
     trpc: { context: { batch: "background" } },
   });
-  return useMemo(() => ({ names: data?.typers ?? NO_TYPERS, agents: data && "agents" in data ? data.agents : NO_TYPERS }), [data]);
+  return useMemo(() => ({ names: data?.typers ?? NO_TYPERS, agents: data && "agents" in data ? data.agents : NO_TYPERS,
+    doing: data && "doing" in data && data.doing ? data.doing : NO_DOING }), [data]);
+}
+
+/** "Grant is checking the schedule…" when the one typing is an AI teammate who said what they're doing; otherwise the usual label. */
+export function typingLabelDoing(typers: readonly string[], doing: Readonly<Record<string, string>> = NO_DOING) {
+  const names = Array.from(new Set(typers.map((name) => name.trim()).filter(Boolean)));
+  const label = names.length === 1 ? doing[names[0]!]?.trim() : "";
+  return label ? `${names[0]!.split(" ")[0]} is ${label}…` : typingLabel(typers);
 }
 
 export function typingLabel(typers: readonly string[]) {
@@ -358,9 +368,9 @@ function typingInitials(name: string) {
  * "Maya is typing" (owner-approved 2026-12-20 design): the faces of who is typing (AI teammates keep their rounded square,
  * people the circle) beside a soft green bubble with moving dots, in place of the old dark pill.
  */
-export function TypingLine({ typers, agents = NO_TYPERS, photoFor }: { typers: readonly string[]; agents?: readonly string[];
-  photoFor?: (name: string) => string | null | undefined }) {
-  const label = typingLabel(typers);
+export function TypingLine({ typers, agents = NO_TYPERS, doing = NO_DOING, photoFor }: { typers: readonly string[]; agents?: readonly string[];
+  doing?: Readonly<Record<string, string>>; photoFor?: (name: string) => string | null | undefined }) {
+  const label = typingLabelDoing(typers, doing);
   const faces = Array.from(new Set(typers.map((name) => name.trim()).filter(Boolean))).slice(0, 3);
   return <div className="ccc-live-typing-line" aria-live="polite">{label && <span>
     <span className="ccc-live-typing-faces" aria-hidden="true">{faces.map((name) => {

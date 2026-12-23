@@ -166,8 +166,8 @@ describe("the new typing bubble", () => {
 
   it("is used on the boards, in threads and in private messages, and clears as soon as a reply lands", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("<TypingLine typers={commandTypers.names} agents={commandTypers.agents} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} />");
-    expect(page).toContain("<TypingLine typers={typers.names} agents={typers.agents} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} />");
+    expect(page).toContain("<TypingLine typers={commandTypers.names} agents={commandTypers.agents} doing={commandTypers.doing} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} />");
+    expect(page).toContain("<TypingLine typers={typers.names} agents={typers.agents} doing={typers.doing} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} />");
     expect(page).toContain("void utils.opsChat.getTyping.invalidate();");
     expect(read("client/src/components/CommandChatSlack.tsx")).toContain("<TypingLine typers={typers.names} agents={typers.agents}");
     const css = read("client/src/pages/command-chat-exact-live.css");
