@@ -3,6 +3,15 @@
 
 /* The pane: half of the board area, sliding in; the drag handle on its left edge. */
 .bb-root .bb-board-side { position: relative; flex: 1 1 0; width: auto; min-width: 360px; animation: bb-side-in .2s ease-out; }
+/* A thread opens at half the whole window, like Hyperagent (owner, 2026-12-23: "theirs takes up half the screen window");
+   it gives way so the board keeps at least 380px (the drag handle's own limit). Smaller windows keep the earlier split.
+   The drag handle and double-click work as before. */
+/* With a thread open the board column is narrower, so its own typing box uses the column's width (it kept 176px aside). */
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .bb-board-composer { width: calc(100% - 32px); margin-left: 16px; margin-right: 16px; }
+@media (min-width: 1021px) {
+  .bb-root .bb-board-side:has(.bb-thread-panel) { flex: 0 1 50vw; }
+  .bb-root:has(> .bb-board-side .bb-thread-panel) > .bb-main { min-width: 380px; }
+}
 @keyframes bb-side-in { from { transform: translateX(28px); opacity: .5; } }
 .bb-root .bb-side-resizer { position: absolute; z-index: 5; top: 0; bottom: 0; left: -4px; width: 9px; cursor: col-resize; touch-action: none; }
 .bb-root .bb-side-resizer::after { content: ""; position: absolute; top: 50%; left: 3px; width: 3px; height: 40px; margin-top: -20px; border-radius: 2px; background: #cfcfc9; opacity: 0; transition: opacity .15s; }
@@ -100,6 +109,9 @@
 .bb-root .bb-mention-field > .bb-mention-mirror,
 .bb-root .bb-mention-field > textarea { box-sizing: border-box; width: 100%; min-height: 48px; max-height: 200px; margin: 0; padding: 2px 2px; border: 0; font: inherit; font-size: 15px; line-height: 1.5; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word; }
 .bb-root .bb-mention-field > .bb-mention-mirror { position: absolute; inset: 0; overflow: hidden; color: #242522; pointer-events: none; }
+/* The typing box keeps exactly the size of the text drawn over it, so the cursor stays on the words (owner, 2026-12-23:
+   "the line for the cursor is off"; a general board rule had made the box 14px under 15px text). */
+.bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea { padding: 2px; font-size: 15px; line-height: 1.5; letter-spacing: normal; }
 .bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea { position: relative; display: block; resize: none; overflow-y: auto; border: 0; border-radius: 0; outline: none; background: transparent; color: transparent; caret-color: #242522; box-shadow: none; }
 .bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea::placeholder { color: #8a8a85; }
 .bb-root .bb-board-side .ccc-live-thread-panel .bb-mention-field > textarea::selection { background: rgba(31, 111, 214, .2); color: transparent; }

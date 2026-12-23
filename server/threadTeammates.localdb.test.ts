@@ -103,4 +103,26 @@ run("thread teammates on a real local TiDB", () => {
     expect(await answerThreadJoin(db as any, stranger, deps)).toBe("skipped");
     expect(script).toEqual([]);
   });
+  it("never silent (owner, 2026-12-23): something unexpected breaks while Grant answers in a thread, so the failure note goes in the thread, once", async () => {
+    const parent = await post({ author: "Jo Park", body: "@Grant can you pull the list of clients booked on the 25th?" });
+    const ask = await post({ author: "Jo Park", body: "@Grant can you chat here?", parent });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken: MayaDeps = { ...deps, client: () => { throw new Error("invented outage"); } };
+    expect(await answerAsMaya(db as any, ask, broken)).toBe("failed");
+    const rows = await thread(parent);
+    const notes = rows.filter((row) => row.authorRole === "system" && row.authorName === "Grant");
+    expect(notes).toHaveLength(1);
+    expect(notes[0].body).toBe("Grant couldn't answer this one (something broke on our side while answering: try again in a minute).");
+    expect(notes[0].body).not.toContain("invented outage");
+    expect(String(errors.mock.calls.flat().join(" "))).toContain("invented outage");
+    errors.mockRestore();
+
+    // A normal answer afterwards still works and adds no note.
+    script.push("Sure, I'm here.");
+    const again = await post({ author: "Jo Park", body: "@Grant try again?", parent });
+    expect(await answerAsMaya(db as any, again, deps)).toBe("answered");
+    const after = await thread(parent);
+    expect(after.filter((row) => row.authorRole === "system" && row.authorName === "Grant")).toHaveLength(1);
+    expect(after[after.length - 1]).toMatchObject({ authorName: "Grant", authorRole: "agent", body: "Sure, I'm here." });
+  });
 });

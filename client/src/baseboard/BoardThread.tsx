@@ -138,6 +138,12 @@ export function MentionTextarea({ value, names, textareaRef, ...rest }: { value:
   const mirrorRef = useRef<HTMLDivElement>(null);
   const parts = mentionParts(value, names);
   const sync = () => { if (mirrorRef.current && textareaRef.current) mirrorRef.current.scrollTop = textareaRef.current.scrollTop; };
+  // The box grows with the message up to its max height (owner, 2026-12-23), so a third line doesn't hide the first one.
+  useLayoutEffect(() => {
+    const box = textareaRef.current;
+    if (box) { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; }
+    sync();
+  }, [value]);
   useLayoutEffect(sync);
   return (
     <div className="bb-mention-field">
@@ -159,7 +165,7 @@ function storedWidth() {
 }
 
 /**
- * The drag handle on the pane's left edge. The pane opens at half the board area; dragging sets a width that is kept
+ * The drag handle on the pane's left edge. The pane opens at half the window; dragging sets a width that is kept
  * for next time (this browser only). Double-click puts it back to half. Arrow keys move it too.
  */
 export function BoardSideResizer() {

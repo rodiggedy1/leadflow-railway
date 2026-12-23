@@ -3,7 +3,8 @@
 // members answer with no @ unless the message @'s only people; only one answers. Offline, invented data only.
 import { describe, expect, it } from "vitest";
 import { THREAD_TEAMMATE_KEY, mentionsName, threadMembers, threadTeammateEvent, threadTeammateLine } from "../shared/threadTeammates";
-import { mayaShouldAnswer, tagsSomeone, teammatesToAnswer, type ChatRow } from "./maya/chat";
+import { failedText, mayaShouldAnswer, tagsSomeone, teammatesToAnswer, UNEXPECTED_FAILURE, type ChatRow } from "./maya/chat";
+import { readFileSync } from "node:fs";
 
 const SCHEDULE_TEAM = ["Grant", "Kai", "Sofia", "Maya"];
 const event = (name: string, action: "joined" | "left") => JSON.stringify({ [THREAD_TEAMMATE_KEY]: { name, action, by: "Jo Park" } });
@@ -111,5 +112,21 @@ describe("Maya in Command Chat threads", () => {
   it("not in the thread: she waits for an @", () => {
     expect(mayaShouldAnswer(cRow({ id: 9, body: "Can you book Friday?" }), { threadParent: cParent, previousInThread: cParent, threadRows: [cParent] })).toBe(false);
     expect(mayaShouldAnswer(cRow({ id: 9, body: "@Maya can you book Friday?" }), { threadParent: cParent, previousInThread: cParent, threadRows: [cParent] })).toBe(true);
+  });
+});
+
+describe("thread fixes (owner, 2026-12-23)", () => {
+  const css = readFileSync(new URL("../client/src/baseboard/baseboard-thread.css", import.meta.url), "utf8");
+  it("an unexpected error gets a plain failure note, without the error itself", () => {
+    expect(failedText({ name: "Grant", role: "Scheduling lead", channel: "schedule", place: "the Schedule board" }, UNEXPECTED_FAILURE))
+      .toBe("Grant couldn't answer this one (something broke on our side while answering: try again in a minute).");
+  });
+  it("the thread typing box has the same size as the text drawn over it, so the cursor stays on the words", () => {
+    expect(css).toMatch(/\.ccc-live-thread-panel \.bb-mention-field > textarea \{ padding: 2px; font-size: 15px; line-height: 1\.5;/);
+    expect(css).toMatch(/\.bb-mention-field > textarea \{ box-sizing: border-box; width: 100%; min-height: 48px; max-height: 200px; margin: 0; padding: 2px 2px; border: 0; font: inherit; font-size: 15px; line-height: 1\.5;/);
+  });
+  it("a thread opens at half the window on a wide screen and the board keeps 380px", () => {
+    expect(css).toContain(".bb-root .bb-board-side:has(.bb-thread-panel) { flex: 0 1 50vw; }");
+    expect(css).toContain(".bb-root:has(> .bb-board-side .bb-thread-panel) > .bb-main { min-width: 380px; }");
   });
 });

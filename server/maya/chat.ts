@@ -544,6 +544,7 @@ export function plainFailureReason(reason: string | undefined): string | null {
   }
   if (reason === "the answer was cut off") return "the answer was too long to finish: ask for a shorter answer or a PDF";
   if (reason === "the AI declined to answer") return "the AI declined to answer";
+  if (reason === UNEXPECTED_FAILURE) return "something broke on our side while answering: try again in a minute";
   return null;
 }
 
@@ -775,16 +776,31 @@ export async function answerThreadJoin(db: Db, lineId: number, deps: MayaDeps): 
   return answerAs(db, inThread, teammate, deps);
 }
 
+/** The reason given when something unexpected broke while a teammate was answering (the error itself is in the log). */
+export const UNEXPECTED_FAILURE = "unexpected error";
+
 async function answerAs(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps): Promise<"answered" | "failed"> {
   const stopTyping = startTyping(deps, message, teammate);
-  try { return await answerWhileTyping(db, message, teammate, deps, stopTyping); } finally { stopTyping(); }
+  // Never silent (owner-approved 2026-12-23): anything unexpected that stops the answer before the reply or the failure note
+  // is posted still puts the failure note under the message. The error itself goes to the log only.
+  const progress = { posted: false };
+  try { return await answerWhileTyping(db, message, teammate, deps, stopTyping, progress); }
+  catch (error) {
+    const who = teammate.name === MAYA_NAME && teammate.channel === COMMAND ? "[Maya]" : `[${teammate.name} on #${teammate.channel}]`;
+    console.error(`${who} stopped on message ${message.id}:`, error instanceof Error ? error.stack ?? error.message : error);
+    stopTyping();
+    if (!progress.posted) await postMayaFailure(db, message, deps, teammate, UNEXPECTED_FAILURE).catch((noteError) => console.error(`${who} failure note not saved:`, noteError));
+    return "failed";
+  } finally { stopTyping(); }
 }
 
-async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, stopTyping: AgentTyping): Promise<"answered" | "failed"> {
+async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, deps: MayaDeps, stopTyping: AgentTyping,
+  progress: { posted: boolean } = { posted: false }): Promise<"answered" | "failed"> {
   const who = teammate.name === MAYA_NAME && teammate.channel === COMMAND ? "[Maya]" : `[${teammate.name} on #${teammate.channel}]`;
   const startedAt = Date.now();
   const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
     console.warn(`${who} could not answer message ${message.id}: ${reason}${actions.length ? `; done before that: ${actions.map((a) => `${a.tool}:${a.ok ? "ok" : "failed"}`).join(", ")}` : ""}`);
+    progress.posted = true;
     stopTyping();
     await postMayaFailure(db, message, deps, teammate, reason, actions).catch((error) => console.error(`${who} failure note not saved:`, error));
     return "failed" as const;
@@ -804,6 +820,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const timers = tools.timers?.();
   stopTyping();
   const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null }, tools.finishedPlan?.() ?? null);
+  progress.posted = true;
   await tools.placeGroupTexts?.(replyId);
   armReplyTimers(deps, replyId, timers);
   await after();
