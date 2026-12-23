@@ -127,7 +127,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     // Never closed automatically (owner, 2026-11-29): under Open, unclaimed, awaiting staff review.
     expect(await taskOf(id)).toMatchObject({ status: "unclaimed", owner: null, completedBy: null, completedAt: null });
     expect(record.history.at(-1)).toMatchObject({ action: "auto_resolved", note: "Completed by AI — awaiting staff review" });
-    expect((await historyOf(sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "LeadFlow AI", content: f.texts[0].content, fromNumberId: "PN-line-2" });
+    expect((await historyOf(sessionId)).at(-1)).toMatchObject({ role: "assistant", senderName: "Instinct", content: f.texts[0].content, fromNumberId: "PN-line-2" });
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(1); // once only
   });
 
@@ -387,7 +387,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     const lost = fakes(ALL_ON, () => ({ success: false, error: "socket hang up" }));
     expect(await runBookingAutopilot(db, b.id, lost.deps)).toBe("open");
     expect((await view(b.id)).record).toMatchObject({ confirmation: { status: "sending" }, autopilot: { remaining: [expect.stringContaining("may have been sent")] } });
-    expect((await historyOf(b.sessionId)).some((turn: any) => turn.senderName === "LeadFlow AI")).toBe(false); // not added unless accepted
+    expect((await historyOf(b.sessionId)).some((turn: any) => turn.senderName === "Instinct")).toBe(false); // not added unless accepted
     const c3 = await customer();
     const c = await request(c3, quote, { type: "skip_visit", ...base(c3.nextDate, quote) });
     await actions.editBookingAction(db, c.id, { revision: 1, request: (await view(c.id)).record.request }, { id: "11", name: "Ana" });

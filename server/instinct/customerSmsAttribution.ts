@@ -17,7 +17,19 @@ const decode = (value: unknown) => typeof value === "string" ? JSON.parse(value)
 /** Display only: a recorded automatic acceptance, not Quo's userId or message
  * wording, proves authorship. Preserve the saved history and every send rule.
  * One batch for only this response's sessions/provider IDs; no per-turn query. */
+/** Display only (owner, 2026-12-23): booking-change confirmations Instinct's changes sent were saved as "LeadFlow AI";
+ * they are shown as Instinct. The saved history is not changed. */
+export function showLeadFlowAiAsInstinct(rawHistory: string): string {
+  if (!rawHistory.includes('"LeadFlow AI"')) return rawHistory;
+  try {
+    const turns = JSON.parse(rawHistory);
+    if (!Array.isArray(turns)) return rawHistory;
+    return JSON.stringify(turns.map(turn => turn && turn.role === "assistant" && turn.senderName === "LeadFlow AI" ? { ...turn, senderName: "Instinct" } : turn));
+  } catch { return rawHistory; }
+}
+
 export async function projectAcceptedCustomerSmsSenders(db: ReadDb, sessions: Session[], rawHistory: string): Promise<string> {
+  rawHistory = showLeadFlowAiAsInstinct(rawHistory);
   const history = customerSmsHistory(rawHistory);
   if (!history) return rawHistory;
   const phones = new Map(sessions.filter(session => Number.isSafeInteger(session.id) && session.id > 0 && session.leadPhone)

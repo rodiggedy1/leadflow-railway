@@ -241,6 +241,9 @@ export async function teamConflictsOn(db: BookingActionDb, input: { teamId: numb
   return found;
 }
 
+/** The name the confirmation text shows in the conversation (owner, 2026-12-23: it is Instinct's text, not "LeadFlow AI"). */
+const INSTINCT_NAME = "Instinct";
+
 /** The existing confirmation reservation, sent from the line the customer texted and added to the conversation like
  * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. After an AI phone call (owner,
  * 2026-12-03): sent from the main business line to the caller's own number, and added to their text conversation if any. */
@@ -263,7 +266,7 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
   }
   if (begun.sessionId) try {
     const now = Date.now();
-    const entry = { role: "assistant", content: begun.text, ts: now, senderName: deps.senderName ?? AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
+    const entry = { role: "assistant", content: begun.text, ts: now, senderName: deps.senderName ?? INSTINCT_NAME, ...(result.messageId ? { opMsgId: result.messageId } : {}),
       ...(fromNumberId ? { fromNumberId, receivingPhoneNumberId: fromNumberId } : {}), to: [task.customerPhone] };
     await db.execute(sql`UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(${JSON.stringify(entry)} AS JSON)),
       lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${begun.sessionId}`);
