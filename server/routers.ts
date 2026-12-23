@@ -51,6 +51,7 @@ import { leadflowScheduleCallsRouter } from "./leadflowScheduleCallsRouter";
 import { opsChatRouter } from "./opsChatRouter";
 import { morningUpdateRouter } from "./morningUpdateRouter";
 import { agentTimerRouter } from "./agentTimerRouter";
+import { groupTextRouter } from "./groupTextRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
@@ -7656,6 +7657,8 @@ Return JSON with exactly these fields:
   morningUpdate: morningUpdateRouter,
   // The Cancel button under an AI teammate's timer (owner-approved 2026-12-20).
   agentTimer: agentTimerRouter,
+  // Group texts drafted by an AI teammate, sent by a job when a person presses Send (owner-approved 2026-12-23).
+  groupText: groupTextRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,

@@ -48,6 +48,7 @@ const FIXED: Record<string, string> = {
   post_on_board: "posting on a board",
   attach_document: "writing up a document",
   finish_card: "wrapping up",
+  group_text: "drafting a group text",
 };
 
 /** The words after "Grant is …", or null to keep plain "typing" (an unknown tool). */

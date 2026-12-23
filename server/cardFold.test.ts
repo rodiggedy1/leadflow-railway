@@ -248,7 +248,10 @@ describe("finished cards fold into one green line", () => {
 describe("nothing else changes", () => {
   it("no database schema or migration change against the hand-offs branch", () => {
     const changed = execSync("git diff --name-only def4e7cc2e13399e13340f9e975bc1e753170044 -- drizzle server/versioned-migrations shared", { cwd: new URL("..", import.meta.url) }).toString().trim();
-    expect(changed).toBe("");
+    // The only schema change since: the two group-text tables (owner-approved 2026-12-23), new tables only.
+    expect(changed.split("\n").filter(Boolean).sort()).toEqual(["server/versioned-migrations/0092_create_group_texts.postconditions.json",
+      "server/versioned-migrations/0092_create_group_texts.sql", "server/versioned-migrations/0093_create_group_text_recipients.postconditions.json",
+      "server/versioned-migrations/0093_create_group_text_recipients.sql", "server/versioned-migrations/manifest.json"]);
   });
 
   it("the fold keeps its memory in the browser only (no server call)", () => {

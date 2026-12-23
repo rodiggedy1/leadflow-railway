@@ -175,7 +175,17 @@ export async function readMayaConversation(db: Db, message: ChatRow): Promise<Ch
 export function conversationTurns(rows: ChatRow[], teammate: Teammate = MAYA_TEAMMATE): Anthropic.MessageParam[] {
   const turns: Anthropic.MessageParam[] = [];
   for (const row of rows) {
-    if (row.quickAction === MAYA_FAILED_ACTION) continue;
+    if (row.quickAction === MAYA_FAILED_ACTION) {
+      // A failed turn of this teammate that already did things (owner-approved 2026-12-23, after texts went out twice):
+      // they see what was done, so asking again never repeats it.
+      const done = row.authorName === teammate.name ? doneBeforeFailure(row.metadata) : [];
+      if (!done.length) continue;
+      const text = `(My earlier reply was not posted: my AI call failed partway. Already done before it stopped, so don't do these again:\n${done.map((line) => `- ${line}`).join("\n")})`;
+      const last = turns[turns.length - 1];
+      if (last && last.role === "assistant") last.content = `${last.content as string}\n\n${text}`;
+      else turns.push({ role: "assistant", content: text });
+      continue;
+    }
     const mine = isTeammateMessage(row, teammate.name);
     const text = mine ? row.body : `${row.authorName} (${easternWhen(ms(row.createdAt))}): ${row.body}`;
     if (!text.trim()) continue;
@@ -257,10 +267,24 @@ function withNewestCached(messages: Anthropic.MessageParam[]): Anthropic.Message
   return [...messages.slice(0, -1), { ...last, content: blocks } as Anthropic.MessageParam];
 }
 
+/** The wait before the one extra try after a temporary AI error. */
+export const AI_RETRY_WAIT_MS = 2_000;
+
+/** A temporary AI error worth one more try: overloaded or busy (429, 529), a server error (500-504), a timeout or a dropped
+ * connection. A bad request, a refusal or a missing key is not: trying again gives the same answer. */
+export function isTemporaryAiError(error: unknown): boolean {
+  const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : null;
+  if (status !== null) return status === 408 || status === 429 || status === 529 || (status >= 500 && status <= 504);
+  const text = `${(error as { name?: unknown })?.name ?? ""} ${error instanceof Error ? error.message : String(error)}`;
+  return /overloaded|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|connection error|APIConnection|fetch failed|network/i.test(text);
+}
+
 /** One request: the AI reads, calls tools, and writes Maya's reply. At most MAYA_MAX_STEPS AI calls that use tools; past that,
  * a tool call is answered "step limit reached" and the next call has tools switched off so she writes what she has. */
 export async function runMayaTurn(input: { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
   conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number;
+  /** Wait before the one extra try after a temporary AI error (default AI_RETRY_WAIT_MS; tests pass 0). */
+  retryWaitMs?: number;
   /** Told each tool just before it runs (owner-approved 2026-12-23: "Grant is checking the schedule…"). Display only. */
   onTool?: (name: string, input: Record<string, unknown>) => void }): Promise<MayaTurnResult> {
   const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
@@ -274,12 +298,22 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
     let response: Anthropic.Message;
+    const request = () => input.client.create({
+      model: input.model, max_tokens: MAX_TOKENS, system, tools: input.tools, messages: withNewestCached(messages),
+      output_config: { effort: "medium" },
+      ...(toolsOff ? { tool_choice: { type: "none" as const } } : {}),
+    } as Anthropic.MessageCreateParamsNonStreaming);
     try {
-      response = await input.client.create({
-        model: input.model, max_tokens: MAX_TOKENS, system, tools: input.tools, messages: withNewestCached(messages),
-        output_config: { effort: "medium" },
-        ...(toolsOff ? { tool_choice: { type: "none" as const } } : {}),
-      } as Anthropic.MessageCreateParamsNonStreaming);
+      try {
+        response = await request();
+      } catch (error) {
+        // One more try after a temporary error (owner-approved 2026-12-23): "overloaded", a timeout or a dropped connection
+        // no longer ends the whole request. Nothing was done by the failed call, so trying it again repeats nothing.
+        if (!isTemporaryAiError(error)) throw error;
+        console.warn(`[Maya] temporary AI error, trying once more: ${error instanceof Error ? error.message : String(error)}`);
+        await new Promise((resolve) => setTimeout(resolve, input.retryWaitMs ?? AI_RETRY_WAIT_MS));
+        response = await request();
+      }
     } catch (error) {
       return { ok: false, reason: `AI call failed: ${error instanceof Error ? error.message : String(error)}`, steps: step, actions };
     }
@@ -419,10 +453,36 @@ export async function postMayaMessage(db: Db, message: ChatRow, body: string, de
   return id;
 }
 
-/** The note under the message when her AI failed (a system note, never written as if Maya said it). */
-export async function postMayaFailure(db: Db, message: ChatRow, deps: MayaPostDeps, teammate: Teammate = MAYA_TEAMMATE, reason?: string): Promise<void> {
+/** The actions of a failed turn that did go through, as saved on its failure note (metadata.doneBeforeFailure). */
+export function doneBeforeFailure(metadata: string | null | undefined): string[] {
+  if (!metadata) return [];
+  try {
+    const parsed = JSON.parse(metadata) as { doneBeforeFailure?: unknown };
+    return Array.isArray(parsed.doneBeforeFailure) ? parsed.doneBeforeFailure.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
+  } catch { return []; }
+}
+
+/** How many done actions the note itself lists; the rest are counted ("and 3 more"). The full list stays in its metadata. */
+const FAILURE_NOTE_DONE_SHOWN = 8;
+
+/** The failure note's words: unchanged when nothing was done; otherwise it also says what was already done
+ * (owner-approved 2026-12-23), so nobody asks for it again thinking nothing happened. */
+export function failureNoteBody(teammate: Teammate, reason: string | undefined, done: string[]): string {
+  const base = failedText(teammate, reason);
+  if (!done.length) return base;
+  const shown = done.slice(0, FAILURE_NOTE_DONE_SHOWN).map((line) => (line.length > 90 ? `${line.slice(0, 87)}...` : line));
+  const more = done.length > shown.length ? `, and ${done.length - shown.length} more` : "";
+  return `${base} Already done before it stopped: ${shown.join("; ")}${more}.`;
+}
+
+/** The note under the message when her AI failed (a system note, never written as if Maya said it). Actions that went
+ * through before the failure are listed on it and saved with it (owner-approved 2026-12-23). */
+export async function postMayaFailure(db: Db, message: ChatRow, deps: MayaPostDeps, teammate: Teammate = MAYA_TEAMMATE, reason?: string,
+  actions: MayaActionRecord[] = []): Promise<void> {
+  const done = actions.filter((action) => action.ok && action.summary.trim()).map((action) => action.summary.trim());
   await db.insert(opsChatMessages).values({
-    channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failedText(teammate, reason), quickAction: MAYA_FAILED_ACTION,
+    channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failureNoteBody(teammate, reason, done), quickAction: MAYA_FAILED_ACTION,
+    ...(done.length ? { metadata: JSON.stringify({ doneBeforeFailure: done }) } : {}),
     threadParentId: message.threadParentId ?? null, replyToId: message.id, replyToBody: message.body.slice(0, 512), replyToAuthor: message.authorName,
   });
   deps.broadcast("new_message", { channel: teammate.channel, threadParentId: message.threadParentId ?? undefined });
@@ -537,18 +597,38 @@ async function planFollowUpTeammate(db: Db, message: ChatRow): Promise<Teammate 
 
 /** What the teammate reads: the message's thread or quote-reply chain and, when they have a plan in progress for the
  * person who wrote it (main chat), the plan's own conversation and what was said since (their OK, updates, call results). */
+/** How far back a teammate's failed turns that already did things are shown to them in the main chat. */
+export const FAILED_WORK_LOOKBACK_MS = 6 * 60 * 60 * 1000;
+
+/** This teammate's recent failure notes in this chat that list work already done (owner-approved 2026-12-23), newest 5.
+ * They're added to what the teammate reads, so a new message asking again ("did you fail? text them again") never repeats it. */
+async function recentFailedWork(db: Db, message: ChatRow, teammate: Teammate): Promise<ChatRow[]> {
+  try {
+    const rows = await db.select(SELECT).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.channel, teammate.channel), isNull(opsChatMessages.threadParentId), isNull(opsChatMessages.dmThread),
+        eq(opsChatMessages.quickAction, MAYA_FAILED_ACTION), eq(opsChatMessages.authorName, teammate.name), lt(opsChatMessages.id, message.id)))
+      .orderBy(desc(opsChatMessages.id)).limit(5) as ChatRow[];
+    const since = ms(message.createdAt) - FAILED_WORK_LOOKBACK_MS;
+    return (Array.isArray(rows) ? rows : []).filter((row) => ms(row.createdAt) >= since && doneBeforeFailure(row.metadata).length > 0);
+  } catch { return []; }
+}
+
 async function conversationFor(db: Db, message: ChatRow, teammate: Teammate): Promise<ChatRow[]> {
   const base = await readMayaConversation(db, message);
   if (message.threadParentId) return base;
+  const failedWork = await recentFailedWork(db, message, teammate);
+  const merged = (...lists: ChatRow[][]) => {
+    const byId = new Map<number, ChatRow>();
+    for (const row of lists.flat()) byId.set(row.id, row);
+    return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+  };
   const active = await activePlanFor(db, { channel: teammate.channel, threadParentId: null }, teammate.name).catch(() => null);
-  if (!active || (active.plan.requester !== message.authorName)) return base;
+  if (!active || (active.plan.requester !== message.authorName)) return failedWork.length ? merged(failedWork, base) : base;
   const planRow = await readRow(db, active.row.id);
-  if (!planRow) return base;
+  if (!planRow) return failedWork.length ? merged(failedWork, base) : base;
   const before = await readMayaConversation(db, planRow);
   const since = await messagesSincePlan<ChatRow>(db, SELECT, { ...active.row, requestId: active.plan.requestId }, [teammate.name, active.plan.requester]);
-  const byId = new Map<number, ChatRow>();
-  for (const row of [...before, ...since, ...base]) byId.set(row.id, row);
-  return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+  return merged(before, since, failedWork, base);
 }
 
 /** A last line "Done: <2 to 5 words>" taken off the reply as the green done line's title (display only). Only the last line,
@@ -628,7 +708,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const fail = async (reason: string, actions: MayaActionRecord[] = []) => {
     console.warn(`${who} could not answer message ${message.id}: ${reason}${actions.length ? `; done before that: ${actions.map((a) => `${a.tool}:${a.ok ? "ok" : "failed"}`).join(", ")}` : ""}`);
     stopTyping();
-    await postMayaFailure(db, message, deps, teammate, reason).catch((error) => console.error(`${who} failure note not saved:`, error));
+    await postMayaFailure(db, message, deps, teammate, reason, actions).catch((error) => console.error(`${who} failure note not saved:`, error));
     return "failed" as const;
   };
   const client = deps.client();
@@ -676,7 +756,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     if (!result.ok) {
       console.warn(`${who} could not carry on after the call: ${result.reason}`);
       stopTyping();
-      await postMayaFailure(db, message, deps, teammate, result.reason).catch(() => undefined);
+      await postMayaFailure(db, message, deps, teammate, result.reason, result.actions).catch(() => undefined);
       await after();
       return "failed";
     }

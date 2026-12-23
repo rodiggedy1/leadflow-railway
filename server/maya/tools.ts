@@ -156,12 +156,21 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         team: { type: "string", description: "Only this team's ratings. Left out: every team." } } } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
-    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation.",
+    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation. To text 3 or more teams or cleaners with the same message, use group_text instead (it drafts one group text a person sends with one press).",
       input_schema: { type: "object", properties: {
         team: string("The team's name."),
         phone: string("Or: a cleaner's phone (from find_team_member)."),
         text: string("The text."),
       }, required: ["text"] } },
+    // Group texts (owner-approved 2026-12-23, ../groupTexts): the AI drafts, a person presses Send, a job sends.
+    { name: "group_text", description: "Draft ONE group text to many teams or cleaners at once (for example \"text all teams working today\" or \"ask every team if they can work Saturday\"), whenever the same message goes to 3 or more of them. It doesn't send anything: it posts a card on this board with who gets it, and a person presses Send there. Then the app sends it to each person once, one a second, and the card shows who got it and their answers (Yes / No / Other). Never text them one by one with text_team, and don't ask for an OK first: the card is the OK. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's first name.",
+      input_schema: { type: "object", properties: {
+        title: string("A few words for the card, e.g. \"Working tomorrow?\"."),
+        text: string("The text in English."),
+        text_es: string("The same text in Spanish, for Spanish-speaking teams. Left out: they get the English text."),
+        date: string("Everyone with a cleaning on this date, YYYY-MM-DD (from the schedule, the same as schedule_for_day)."),
+        teams: { type: "array", items: { type: "string" }, description: "Or: these teams by name. [\"all\"] means every active team." },
+      }, required: ["title", "text"] } },
     { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
       input_schema: { type: "object", properties: {
         steps: { type: "array", items: { type: "string" }, description: "The steps in order, one short line each, for example \"Call Casey Lark: Team Alba is outside\", \"Text Team Alba what Casey says\", \"Remind Rohan at 4 to check it's done\"." },
@@ -320,6 +329,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
   /** PDFs attached to this reply (./documents). */
   const attached: StoredDocument[] = [];
+  /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. */
+  const textedThisTurn = new Set<string>();
+  const phoneKey = (phone: string) => phone.replace(/\D/g, "").slice(-10);
   const makeDocument = async (title: string, body: string) => {
     const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(now()));
     return (deps.document ?? storeDocument)(title.slice(0, 120), body, `${teammateName} · ${place} · ${day}`);
@@ -814,9 +826,77 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           who = cleaner;
         }
         if (!to) return fail(name, `${who}'s phone isn't a US number.`);
+        // Rule A (owner-approved 2026-12-23): one by one is for one or two; a third is a group text (one press, nobody twice).
+        if (!textedThisTurn.has(phoneKey(to)) && textedThisTurn.size >= 2) {
+          return { output: { error: `Not sent: that would be the 3rd team or cleaner texted one by one. For 3 or more, use group_text: it drafts one group text a person sends with one press (the ${textedThisTurn.size} already texted this turn are left out of it automatically).` } };
+        }
         const sent = await sendText(to, body, who);
         if (!sent.ok) return fail(name, sent.error);
+        textedThisTurn.add(phoneKey(to));
         return done(name, { sent: true, to: who }, `Texted ${who}: "${body.slice(0, 160)}"`, body);
+      }
+      case "group_text": {
+        const title = text(input.title).slice(0, 120);
+        const english = text(input.text);
+        const spanish = text(input.text_es) || null;
+        if (!title || !english) return fail(name, "Give the group text a title and the text.");
+        if (english.length > 1600 || (spanish?.length ?? 0) > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        if (!deps.post) return fail(name, "Group texts can't be drafted here.");
+        const date = text(input.date);
+        const wanted = Array.isArray(input.teams) ? input.teams.map((one) => text(one)).filter(Boolean) : [];
+        if (!date && !wanted.length) return fail(name, "Say who gets it: a date (everyone with a cleaning that day) or the teams.");
+        if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(name, "Give the date as YYYY-MM-DD.");
+        const teams = await teamsWithLanguage();
+        const picked = new Map<string, { teamName: string; phone: string | null; language: string; cleanings: number }>();
+        const add = (team: { teamName: string; phone: string | null; language: string }, cleanings = 0) => {
+          const current = picked.get(team.teamName.toLowerCase());
+          picked.set(team.teamName.toLowerCase(), { ...team, cleanings: (current?.cleanings ?? 0) + cleanings });
+        };
+        let unassigned = 0;
+        const notFound: string[] = [];
+        if (date) {
+          const [{ leadflowJobs }, { and, eq, notInArray }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
+          // The Day Board's own filter, as schedule_for_day uses it.
+          const rows = await db.select({ teamName: leadflowJobs.teamName }).from(leadflowJobs)
+            .where(and(eq(leadflowJobs.jobDate, date), notInArray(leadflowJobs.bookingStatus, ["cancelled", "rescheduled", "missing_from_launch27"])));
+          for (const row of rows as Array<{ teamName: string | null }>) {
+            const teamName = (row.teamName ?? "").trim();
+            if (!teamName) { unassigned += 1; continue; }
+            const team = teams.find((one) => one.teamName.trim().toLowerCase() === teamName.toLowerCase());
+            if (team) add(team, 1); else if (!notFound.includes(teamName)) notFound.push(teamName);
+          }
+        }
+        if (wanted.some((one) => one.toLowerCase() === "all")) teams.forEach((team) => add(team));
+        else for (const one of wanted) {
+          const matches = matchTeams(teams, one);
+          if (matches.length === 1) add(matches[0]!);
+          else if (matches.length > 1) return fail(name, `"${one}" could be ${matches.map((team) => team.teamName).join(", ")}. Which one?`);
+          else notFound.push(one);
+        }
+        const people: Array<{ phone: string; name: string; language: string; note: string | null; included: boolean }> = [];
+        const notReachable: string[] = [];
+        for (const team of Array.from(picked.values())) {
+          const phone = team.phone ? await phoneOf(team.phone) : null;
+          if (!phone) { notReachable.push(`${team.teamName} (no phone saved)`); continue; }
+          const already = textedThisTurn.has(phoneKey(phone));
+          people.push({ phone, name: team.teamName, language: team.language, included: !already,
+            note: already ? "Texted a moment ago, so left out" : team.cleanings ? `${team.cleanings} ${team.cleanings === 1 ? "cleaning" : "cleanings"}` : null });
+        }
+        for (const missing of notFound) notReachable.push(`${missing} (not an active team)`);
+        if (!people.length) return fail(name, notReachable.length ? `Nobody to text: ${notReachable.join("; ")}.` : "Nobody matches (no team has a cleaning that day).");
+        const { createGroupTextDraft, setCardMessage, GROUP_TEXT_MAX_PEOPLE } = await import("../groupTexts");
+        if (people.length > GROUP_TEXT_MAX_PEOPLE) return fail(name, `That's ${people.length} people; a group text goes to ${GROUP_TEXT_MAX_PEOPLE} at most.`);
+        const draft = await createGroupTextDraft(db, { channel: planPlace.channel, agent: teammateName, requestedBy: message.authorName, requestMessageId: message.id,
+          title, textEn: english, textEs: spanish, people, notReachable }, { nowMs: now });
+        const ticked = people.filter((person) => person.included).length;
+        const { postMayaMessage } = await import("./chat");
+        const me = { name: teammateName, role: "", channel: planPlace.channel, place };
+        const card = await postMayaMessage(db, message, `Group text ready for you to check: "${title}" to ${ticked} ${ticked === 1 ? "person" : "people"}. Nothing is sent until someone presses Send.`,
+          deps.post, { groupText: { id: draft.id } }, me);
+        await setCardMessage(db, draft.id, card);
+        return done(name, { drafted: true, people: ticked, notReachable, unassignedCleanings: unassigned,
+          next: `Nothing is sent yet. Tell ${message.authorName} the group text card is ready to check and send. Don't text these people one by one.` },
+          `Drafted a group text to ${ticked} ${ticked === 1 ? "person" : "people"}: "${english.slice(0, 160)}"`);
       }
       case "plan_steps": {
         const steps = cleanSteps(input.steps);

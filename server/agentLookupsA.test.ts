@@ -43,7 +43,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 describe("reading stays separate from acting", () => {
   // The actions every teammate had before Phase 2. Reading more must never add or remove one.
   const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
-    "complete_task", "add_note", "call_person", "set_reminder", "text_team", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
+    "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.

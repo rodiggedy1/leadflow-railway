@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "table": "group_texts",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "channel", "columnType": "varchar(64)", "nullable": false },
+    { "name": "requestMessageId", "columnType": "bigint", "nullable": true },
+    { "name": "cardMessageId", "columnType": "bigint", "nullable": true },
+    { "name": "agent", "columnType": "varchar(64)", "nullable": false },
+    { "name": "requestedBy", "columnType": "varchar(255)", "nullable": true },
+    { "name": "title", "columnType": "varchar(255)", "nullable": false },
+    { "name": "textEn", "columnType": "text", "nullable": false },
+    { "name": "textEs", "columnType": "text", "nullable": true },
+    { "name": "notReachable", "columnType": "text", "nullable": true },
+    { "name": "status", "columnType": "varchar(16)", "nullable": false },
+    { "name": "sentBy", "columnType": "varchar(255)", "nullable": true },
+    { "name": "createdAtMs", "columnType": "bigint unsigned", "nullable": false },
+    { "name": "sendStartedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "heartbeatAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "finishedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "summaryPostedAtMs", "columnType": "bigint unsigned", "nullable": true }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "ix_gt_status", "columns": ["status"], "unique": false }
+  ]
+}

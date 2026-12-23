@@ -687,6 +687,22 @@
       "sha256": "9909097c4947943f72dadf2289274f060551f7faa2ff4acccf13168309d1a683",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0091_create_board_agent_lines.postconditions.json"
+    },
+    {
+      "id": "0092_create_group_texts",
+      "mode": "create-table",
+      "sqlFile": "0092_create_group_texts.sql",
+      "sha256": "6ec10c97a7bd4587760c37f880727e93d0886ec5a12baf1a97131be8f69e8b94",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0092_create_group_texts.postconditions.json"
+    },
+    {
+      "id": "0093_create_group_text_recipients",
+      "mode": "create-table",
+      "sqlFile": "0093_create_group_text_recipients.sql",
+      "sha256": "eebba80da7099b0ce5b8848df4393fc0bf5be4d3a2319398173331a46a9636b8",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0093_create_group_text_recipients.postconditions.json"
     }
   ]
 }

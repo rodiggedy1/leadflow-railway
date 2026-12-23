@@ -28,7 +28,7 @@ const toolsOn = (channel: string, db: unknown = noDb) => createMayaTools(db, ask
 const names = async (channel: string) => (await toolsOn(channel)).definitions.map((tool) => tool.name);
 
 const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
-  "complete_task", "add_note", "call_person", "set_reminder", "text_team", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
+  "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document", "post_on_board"];
 
 beforeEach(() => { vi.clearAllMocks(); });
 
