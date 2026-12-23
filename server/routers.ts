@@ -52,6 +52,7 @@ import { opsChatRouter } from "./opsChatRouter";
 import { morningUpdateRouter } from "./morningUpdateRouter";
 import { agentTimerRouter } from "./agentTimerRouter";
 import { groupTextRouter } from "./groupTextRouter";
+import { agentPlanRouter } from "./agentPlanRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
@@ -7659,6 +7660,7 @@ Return JSON with exactly these fields:
   agentTimer: agentTimerRouter,
   // Group texts drafted by an AI teammate, sent by a job when a person presses Send (owner-approved 2026-12-23).
   groupText: groupTextRouter,
+  agentPlan: agentPlanRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,

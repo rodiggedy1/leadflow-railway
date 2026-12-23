@@ -40,8 +40,10 @@ describe("the plan itself", () => {
     for (const step of [1, 2]) plan = (tickPlan(plan, step, "done") as { plan: typeof plan }).plan;
     expect(plan.state).toBe("running");
     plan = (tickPlan(plan, 3, "failed", "no phone saved") as { plan: typeof plan }).plan;
-    expect(plan.state).toBe("finished");
+    // Phase 3 (owner-approved 2026-12-23): a failed step keeps the plan open for Retry step or Skip step.
+    expect(plan.state).toBe("running");
     expect(planLines(plan)).toBe("✅ Call Casey Lark: Team Alba is outside\n✅ Text Team Alba what Casey says\n⚠️ Remind Rohan at 4 to check it's done (no phone saved)");
+    expect((tickPlan(plan, 3, "skipped") as { plan: typeof plan }).plan.state).toBe("finished");
     expect(tickPlan(plan, 4, "done")).toMatchObject({ ok: false, error: "There is no step 4; the plan has 3." });
     expect(tickPlan(plan, 1, "maybe" as never)).toMatchObject({ ok: false });
   });
@@ -61,7 +63,7 @@ describe("the plan itself", () => {
     expect(note).toContain("[The call to Casey Lark has ended. Outcome: completed. She's coming down.]");
     expect(note).toContain("User: Coming down");
     expect(note).toContain("⏳ Call Casey Lark: Team Alba is outside");
-    expect(note).toContain("tell @Rohan Gilkes what you did");
+    expect(note).toContain("tell @Rohan Gilkes in one short line how it went. Don't start the next step: it starts by itself.");
   });
 });
 
@@ -86,7 +88,7 @@ describe("the page shows the list", () => {
   it("under the teammate's words in the board's chat (no card)", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("const agentPlan = agentPlanFromMetadata(message.metadata) ?? agentMorningFromMetadata(message.metadata);");
-    expect(page).toContain("<AgentPlanSteps plan={agentPlan} />");
+    expect(page).toContain("<AgentPlanSteps plan={agentPlan} planId={agentPlanFromMetadata(message.metadata) ? message.id : undefined} />");
     // The "all done" message: the teammate's words, then the same list with every box ticked (owner, 2026-12-19).
     expect(page).toContain("const planDone = agentPlan ? null : agentPlanDoneFromMetadata(message.metadata);");
     expect(page).toContain("<p>{renderMessageBody(message.body, mentionPattern)}</p><AgentPlanSteps plan={planDone} />");
@@ -112,7 +114,7 @@ describe("the tools: plan first, OK, then the steps", () => {
     }
     expect((await tools.run("plan_steps", { steps: ["only one"] })).output).toMatchObject({ error: expect.any(String) });
   });
-  it("the AI is told how: plan first for two or more things, wait for the OK, tick each step, carry on after a call", async () => {
+  it("the AI is told how: plan first for two or more things, wait for the OK, one step per turn, tick each step", async () => {
     const { definitions } = await createMayaTools(noDb, message, {});
     const plan = definitions.find((tool) => tool.name === "plan_steps")!.description!;
     expect(plan).toContain("two or more things to do");
@@ -120,7 +122,10 @@ describe("the tools: plan first, OK, then the steps", () => {
     expect(plan).toContain("asks them to OK it");
     expect(plan).toContain("A one-step request needs no plan.");
     const tick = definitions.find((tool) => tool.name === "tick_step")!.description!;
-    expect(tick).toContain("when the call ends you're told how it went and carry on with the next steps");
+    expect(tick).toContain("when the call ends you're told how it went");
+    expect(tick).toContain("done only once what it needed has worked");
+    expect(tick).toContain("Then stop: write one short line, and the next step starts by itself.");
+    expect(plan).toContain("do step 1 only and tick it with tick_step: each next step starts by itself in its own turn, one step per turn.");
   });
 });
 

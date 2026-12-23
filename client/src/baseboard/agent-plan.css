@@ -11,3 +11,12 @@
 .bb-agent-plan .bb-agent-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* A morning update's full write-up under its list (owner-approved 2026-12-20): line breaks kept as written. */
 .bb-agent-plan-details { margin-top: 10px; white-space: pre-wrap; }
+/* One step per turn (owner-approved 2026-12-23): Retry step / Skip step / Stop plan under a running plan, scoped. */
+.bb-agent-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; max-width: 520px; }
+.bb-agent-plan-actions button { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(0, 0, 0, 0.18); background: transparent; color: inherit; cursor: pointer; }
+.bb-agent-plan-actions button:disabled { opacity: 0.5; cursor: default; }
+.bb-agent-plan-actions button.is-quiet { opacity: 0.7; }
+.bb-agent-plan-actions .bb-agent-plan-confirm { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(220, 38, 38, 0.08); color: #b91c1c; font-size: 12.5px; }
+.bb-agent-plan-actions .bb-agent-plan-confirm span { flex: 1 1 220px; }
+.bb-agent-plan-actions .bb-agent-plan-error { flex: 1 1 100%; margin: 0; font-size: 12px; color: #b91c1c; }
+.bb-agent-plan-stopped { margin: 6px 0 0; font-size: 12px; opacity: 0.65; }

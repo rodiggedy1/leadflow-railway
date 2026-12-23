@@ -603,6 +603,15 @@ export function startInternalCron(): void {
     } catch (err) {
       console.error("[InternalCron] Group texts check failed:", err);
     }
+    // AI teammates' plans (owner-approved 2026-12-23, server/maya/plans.ts): a step a restart cut off is marked
+    // "Interrupted" and waits for Retry step or Skip step; never redone on its own.
+    try {
+      const { markInterruptedPlanStepsLive } = await import("./maya/live");
+      const marked = await markInterruptedPlanStepsLive();
+      if (marked > 0) console.log(`[InternalCron] AI plan steps interrupted by a restart: ${marked}`);
+    } catch (err) {
+      console.error("[InternalCron] AI plan check failed:", err);
+    }
   }, { timezone: "America/New_York" });
 
   // ── Ops Reminder fire: every minute ────────────────────────────────────────

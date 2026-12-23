@@ -50,8 +50,8 @@ const calls = {
 const broadcast = vi.fn();
 const deps: MayaDeps = {
   switchOn: async () => true, client: () => client, model: "test-model", system: async () => "You are Maya.",
-  tools: (message, teammate) => createMayaTools(db, message, { teammate, nowMs: () => NOW, post: { broadcast: deps.broadcast, push: deps.push }, calls,
-    continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); } }),
+  tools: (message, teammate, planRun) => createMayaTools(db, message, { teammate, nowMs: () => NOW, post: { broadcast: deps.broadcast, push: deps.push }, calls,
+    continueAfterCall: async (note) => { await continueAfterCall(db, message, teammate, deps, note); }, planRun }),
   broadcast, push: vi.fn(async () => undefined),
 };
 
@@ -123,17 +123,29 @@ run("agent plans on a real local TiDB", () => {
     expect(watched).toHaveLength(1);
   });
 
-  it("3. when the call ends she is woken with how it went, carries on, ticks every step and says she's done", async () => {
+  it("3. when the call ends she is woken with how it went, ticks it, then each next step runs in its own turn until she's done", async () => {
     script.push(
       toolUse("tick_step", { step: 1, result: "done", note: "she's coming down, driveway is free" }),
+      // One step per turn (owner-approved 2026-12-23): anything more after the tick is refused in that turn.
+      toolUse("text_team", { team: "Alba", text: "Casey is coming down now. You can park in the driveway." }),
+      said("Casey's coming down 👍"),
+      // Step 2 starts by itself, in its own turn.
       toolUse("text_team", { team: "Alba", text: "Casey is coming down now. You can park in the driveway." }),
       toolUse("tick_step", { step: 2, result: "done" }),
+      said("Texted Team Alba."),
+      // Then step 3.
       toolUse("set_reminder", { text: "check Casey Lark's cleaning is done", at: "2026-12-19 16:00" }),
       toolUse("tick_step", { step: 3, result: "done" }),
       said("All done @Rohan 🙌 Texted Team Alba and set your reminder for 4:00 PM."));
     await watched.shift()!();
+    // The text tried after the tick in the woken turn was refused; it went once, in step 2's own turn.
+    expect(JSON.stringify(aiCalls.at(-7).messages.at(-1))).toContain("step 1 is ticked. Stop here");
+    expect(fakes.sendSms).toHaveBeenCalledTimes(1);
+    // Steps 2 and 3 were each started with "do only this step".
+    expect(JSON.stringify(aiCalls.at(-6).messages.at(-1))).toContain("Do only step 2");
+    expect(JSON.stringify(aiCalls.at(-3).messages.at(-1))).toContain("Do only step 3");
     // What she was told: the call's outcome and transcript, and her plan as it stood.
-    const woke = JSON.stringify(aiCalls.at(-6).messages.at(-1));
+    const woke = JSON.stringify(aiCalls.at(-9).messages.at(-1));
     expect(woke).toContain("The call to Casey Lark has ended");
     expect(woke).toContain("park in the driveway");
     expect(woke).toContain("Your plan now reads");
@@ -145,16 +157,23 @@ run("agent plans on a real local TiDB", () => {
     const { row, plan } = await planOf();
     expect(plan?.state).toBe("finished");
     expect(row.body).toBe("Here's my plan, @Rohan Gilkes. OK to go ahead?\n\n✅ Call Casey Lark: Team Alba is outside (she's coming down, driveway is free)\n✅ Text Team Alba what Casey says\n✅ Remind Rohan at 4 to check it's done");
-    // In the chat, in order: the request, the plan, the OK, "on it", the call result (with its recording), "all done".
+    // In the chat, in order: the request, the plan, the OK, "on it", the call result (with its recording), a line for
+    // step 1, a line for step 2, "all done".
     const all = await messages();
-    expect(all.map((m) => m.authorName)).toEqual(["Rohan Gilkes", "Maya", "Rohan Gilkes", "Maya", "Maya", "Maya"]);
+    expect(all.map((m) => m.authorName)).toEqual(["Rohan Gilkes", "Maya", "Rohan Gilkes", "Maya", "Maya", "Maya", "Maya", "Maya"]);
     expect(JSON.parse(all[4].metadata).agentCall).toMatchObject({ personName: "Casey Lark", outcome: "completed" });
     expect(all[4].body).toMatch(/^@Rohan Gilkes I called Casey Lark/);
-    expect(all[5].body).toBe("All done @Rohan Gilkes 🙌 Texted Team Alba and set your reminder for 4:00 PM.");
-    expect(all[5].replyToId).toBeNull();
+    expect(all[5].body).toBe("Casey's coming down 👍");
+    expect(all[6].body).toBe("Texted Team Alba.");
+    expect(all[7].body).toBe("All done @Rohan Gilkes 🙌 Texted Team Alba and set your reminder for 4:00 PM.");
+    expect(all[7].replyToId).toBeNull();
     // Owner, 2026-12-19: "the after ui should just be the before ui with the boxes with green checks": the "all done"
     // message carries the plan's list, every box ticked; she was told it's shown, so she doesn't list the steps again.
-    expect(JSON.parse(all[5].metadata).agentPlanDone).toEqual({ steps: plan!.steps });
+    expect(JSON.parse(all[7].metadata).agentPlanDone).toEqual({ steps: plan!.steps });
+    // Saved progress: what each step did is on the plan.
+    expect(plan!.steps[1].actions).toEqual([expect.objectContaining({ tool: "text_team", ok: true, attempt: 1 })]);
+    expect(plan!.steps[2].actions).toEqual([expect.objectContaining({ tool: "set_reminder", ok: true, attempt: 1 })]);
+    expect(plan!.current ?? null).toBeNull();
     expect(plan!.steps.map((s) => s.status)).toEqual(["done", "done", "done"]);
     expect(JSON.stringify(aiCalls.at(-1).messages)).toContain("so don't list the steps again");
     // The call result and "on it" messages carry no list.
