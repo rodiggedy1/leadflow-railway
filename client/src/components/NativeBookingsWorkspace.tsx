@@ -1776,29 +1776,7 @@ export default function NativeBookingsWorkspace({
           </div>
           {view === "bookings" && (
             <>
-              <button
-                type="button"
-                className="bookings-filter-button"
-                disabled={syncLeadflowJobsDate.isPending}
-                onClick={() =>
-                  syncLeadflowJobsDate.mutate(
-                    { date },
-                    {
-                      onSuccess: result => {
-                        setImportSummary(
-                          `Launch27 ${result.date}: ${result.active} active jobs; ${result.created} added; ${result.updated} updated; ${result.sourceMissing} marked no longer in Launch27; ${result.alreadyPresent} already present.`
-                        );
-                        void leadflowJobsQuery.refetch();
-                      },
-                    }
-                  )
-                }
-              >
-                <CalendarDays />
-                {syncLeadflowJobsDate.isPending
-                  ? "Syncing…"
-                  : `Sync ${displayDate(date)}`}
-              </button>
+              {/* The "Sync <day>" button is hidden (owner, 2026-12-23, after a sync preceded a database outage). */}
               <button
                 type="button"
                 className="bookings-filter-button"

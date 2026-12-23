@@ -2515,29 +2515,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
           </div>
           {view === "bookings" && !showCancelled && (
             <div className="bcr-toolbar-operations">
-              <button
-                type="button"
-                className="bcr-inline-action"
-                disabled={model.syncLeadflowJobsDate.isPending}
-                onClick={() =>
-                  model.syncLeadflowJobsDate.mutate(
-                    { date },
-                    {
-                      onSuccess: (result: any) => {
-                        model.setImportSummary(
-                          `Launch27 ${result.date}: ${result.active} active jobs; ${result.created} added; ${result.updated} updated; ${result.sourceMissing} marked no longer in Launch27; ${result.alreadyPresent} already present.`
-                        );
-                        void model.leadflowJobsQuery.refetch();
-                      },
-                    }
-                  )
-                }
-              >
-                <CalendarDays size={14} />
-                {model.syncLeadflowJobsDate.isPending
-                  ? "Syncing…"
-                  : `Sync ${displayDate(date)}`}
-              </button>
+              {/* The "Sync <day>" button is hidden (owner, 2026-12-23, after a sync preceded a database outage). */}
               <button
                 type="button"
                 className="bcr-inline-action"

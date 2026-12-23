@@ -343,7 +343,6 @@ In this section "Kept" means: on the old Bookings page and still on the new page
 | Refresh team & card details from Launch27 | Kept |
 | Import next 30 days (off once the first import is done) | Kept |
 | Tabs Bookings, Leads, Quotes and Cancelled | Kept |
-| Sync the selected day with Launch27 | Kept |
 | Cancel selected booking | Kept |
 | Cancelled list: open a booking or reinstate it | Kept |
 | Day buttons around the selected date and the month calendar | Kept |
@@ -364,6 +363,12 @@ In this section "Kept" means: on the old Bookings page and still on the new page
 | Previous day and next day arrows | Added |
 | Today button | Added |
 | Count of rows shown under the list | Added |
+
+### Removed at the owner's request (2026-12-23)
+
+- The "Sync <day>" button (sync the selected day with Launch27), on this page, the old Booking CRM page and the
+  bookings workspace. A day sync was followed by a database outage. The server action (`leadflowJobs.syncDate`)
+  is unchanged, and nothing runs it on a timer.
 
 ### Not built
 
