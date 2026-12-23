@@ -8,9 +8,12 @@ import "./agent-actions.css";
 export function AgentActionLines({ metadata }: { metadata: string | null | undefined }) {
   const lines = actionLines(metadata);
   if (!lines.length) return null;
-  return <div className="bb-act-lines">{lines.map((line, index) => <div key={index} className={`bb-act${line.failed ? " is-failed" : ""}`}>
-    <div className="bb-act-line">{line.failed ? <AlertCircle aria-hidden="true" /> : <Check aria-hidden="true" />}
-      <span>{line.text}{line.detail ? <small> · {line.detail}</small> : null}</span></div>
-    {line.quote ? <blockquote className="bb-act-quote">{line.quote}<small>The words that were sent</small></blockquote> : null}
-  </div>)}</div>;
+  // A text, email or portal answer shows as the words themselves in a quote, captioned with who it went to (owner's pick,
+  // 2026-12-23); everything else is a soft grey line with a check.
+  return <div className="bb-act-lines">{lines.map((line, index) => line.quote
+    ? <blockquote key={index} className="bb-act-quote">{line.quote}<small>{line.text}</small></blockquote>
+    : <div key={index} className={`bb-act${line.failed ? " is-failed" : ""}`}>
+      <div className="bb-act-line">{line.failed ? <AlertCircle aria-hidden="true" /> : <Check aria-hidden="true" />}
+        <span>{line.text}{line.detail ? <small> · {line.detail}</small> : null}</span></div>
+    </div>)}</div>;
 }

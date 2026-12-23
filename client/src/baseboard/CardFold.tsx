@@ -3,7 +3,7 @@
 // A card that still needs a person never folds. Display only (./cardFoldModel).
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { cardClock, Face } from "./BoardCard";
+import { Face } from "./BoardCard";
 import { FOLD_AFTER_SEEN_MS, foldable, foldChoice, foldHeadline, foldSmall, saveFoldChoice, startsFolded, type FoldState } from "./cardFoldModel";
 import "./card-fold.css";
 
@@ -11,22 +11,24 @@ import "./card-fold.css";
 const PAGE_OPENED_AT = Date.now();
 const FOLD_ANIMATION_MS = 450;
 
-export type FoldInfo = { state: FoldState; summary: string | null; team: readonly string[]; startedAt: number | null; doneAt: number | null };
+/** `closedBy`: the person who closed it, when a person did (else "no one needed to step in"). */
+export type FoldInfo = { state: FoldState; summary: string | null; team: readonly string[]; startedAt: number | null; doneAt: number | null;
+  closedBy?: string | null };
 
-/** The green line on its own (also at the bottom of a finished card's thread). */
+/** The green line on its own (also at the bottom of a finished card's thread). Looks like the approved demo. */
 export function WrapUpLine({ info, folded, onToggle }: { info: FoldInfo; folded?: boolean; onToggle?: () => void }) {
   const team = Array.from(new Set(info.team.filter(Boolean)));
-  const small = foldSmall(team, info.startedAt, info.doneAt);
+  const small = [foldSmall(team, info.startedAt, info.doneAt), info.closedBy ? `closed by ${info.closedBy}` : "no one needed to step in"].filter(Boolean).join(" · ");
   const body = <>
     <Check className="bb-fold-check" aria-hidden="true" />
     {team.length ? <span className="bb-fold-faces">{team.slice(0, 4).map(name => <Face key={name} name={name} agent />)}</span> : null}
     <b className="bb-fold-title">{foldHeadline(info.summary)}</b>
-    {small ? <small className="bb-fold-small">· {small}</small> : null}
-    {info.doneAt ? <time className="bb-fold-when">{cardClock(info.doneAt)}</time> : null}
+    <small className="bb-fold-small">· {small}</small>
   </>;
   if (!onToggle) return <div className="bb-fold-line is-static" role="status">{body}</div>;
-  return <button type="button" className="bb-fold-line" aria-expanded={!folded} onClick={onToggle}>
-    {body}<span className="bb-fold-toggle"><span>{folded ? "Open card" : "Fold"}</span><ChevronDown aria-hidden="true" /></span>
+  const label = folded ? "Open card" : "Fold card";
+  return <button type="button" className="bb-fold-line" aria-expanded={!folded} aria-label={`${foldHeadline(info.summary)}. ${label}`} title={label} onClick={onToggle}>
+    {body}<ChevronDown className="bb-fold-toggle" aria-hidden="true" />
   </button>;
 }
 

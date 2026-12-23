@@ -149,6 +149,9 @@ describe("idea 1: one line per thing they did, under their message", () => {
     expect(html).toContain("bb-act-lines");
     expect(html).toContain("See you at 12:30");
     expect(html).toContain("is-failed");
+    // A sent text shows as the words in a quote, captioned with who it went to, with no grey check line of its own.
+    expect(html).toMatch(/<blockquote class="bb-act-quote">See you at 12:30<small>Texted Dana<\/small><\/blockquote>/);
+    expect(html.match(/class="bb-act-line"/g)?.length).toBe(1);
     expect(renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: null }))).toBe("");
   });
 });
@@ -199,8 +202,9 @@ describe("finished cards fold into one green line", () => {
     expect(html).toContain("bb-fold-line");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("Moved Dana to Thursday");
-    expect(html).toContain("2 agents · 2 minutes");
-    expect(html).toContain("Open card");
+    expect(html).toContain("2 agents · 2 minutes · no one needed to step in");
+    expect(html).toContain('title="Open card"');
+    expect(html).not.toContain("<span>Open card</span>");
   });
 
   it("opened by you: the whole card shows, with the green line under it to fold it again", () => {
