@@ -416,7 +416,13 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!replyId) return "taken";
   const thread = await threadSoFar(db, card).catch(() => []);
   const root = card.threadParentId ? (await readCard(db, card.threadParentId).catch(() => null)) ?? card : card;
-  const { state, asks } = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate), handoff: null });
+  // Their photo at the top of the board shows them working on it (owner-approved 2026-12-23); display only.
+  const working = (() => { try { return deps.working?.(teammate.channel, teammate.name) ?? null; } catch { return null; } })();
+  let worked: { state: FollowThroughState; asks: number[] };
+  try {
+    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate), handoff: null, ...(working ? { typing: working } : {}) });
+  } finally { working?.(); }
+  const { state, asks } = worked;
   if (asks.length) await runHandoffs(db, deps, root.id, asks);
   return state;
 }
@@ -453,7 +459,7 @@ async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promis
     if (!root) return [];
     const replyId = await claimAsk(db, ask, handoff, teammate);
     if (!replyId) return [];
-    const stopTyping: AgentTyping = (() => { try { return deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name) ?? (() => undefined); } catch { return () => undefined; } })();
+    const stopTyping: AgentTyping = (() => { try { return deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name, teammate.channel) ?? (() => undefined); } catch { return () => undefined; } })();
     try {
       const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
       const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;

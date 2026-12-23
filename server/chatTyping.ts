@@ -39,8 +39,7 @@ export function clearTyping(channelKey: string, id: string): void {
 /** Everyone typing here except the one asking; `agents` lists which of them are AI teammates, `doing` what each of those is
  * doing right now (by name; only teammates who said). */
 export function typersFor(channelKey: string, exceptId: string, now = Date.now()): { typers: string[]; agents: string[]; doing?: Record<string, string> } {
-  const map = typingStore.get(channelKey);
-  if (!map) return { typers: [], agents: [] };
+  const map = typingStore.get(channelKey) ?? new Map<string, TypingEntry>();
   const typers: string[] = [];
   const agents: string[] = [];
   const doing: Record<string, string> = {};
@@ -51,6 +50,17 @@ export function typersFor(channelKey: string, exceptId: string, now = Date.now()
     if (entry.agent) agents.push(entry.name);
     if (entry.agent && entry.doing) doing[entry.name] = entry.doing;
   }
+  // A board's main chat also lists its AI teammates working anywhere on the board (threads, cards) as `agents`, for the header
+  // photos only: they are not added to `typers`, so "… is typing" under the box is unchanged.
+  if (!/^(dm|thread|working):/.test(channelKey)) {
+    const board = typingStore.get(boardWorkingKey(channelKey));
+    for (const [id, entry] of Array.from(board?.entries() ?? [])) {
+      if (entry.expiresAt < now) { board!.delete(id); continue; }
+      if (agents.includes(entry.name)) continue;
+      agents.push(entry.name);
+      if (entry.doing) doing[entry.name] = entry.doing;
+    }
+  }
   return Object.keys(doing).length ? { typers, agents, doing } : { typers, agents };
 }
 
@@ -59,9 +69,24 @@ export function agentTypingKey(message: { threadParentId: number | null }, chann
   return message.threadParentId ? `thread:${message.threadParentId}` : channel;
 }
 
+/** The board header's "who is working here" (owner-approved 2026-12-23): an AI teammate working anywhere on a board (its
+ * main chat, a thread, or a card) lights up their photo at the top of that board. Display only, in memory like typing. */
+export function boardWorkingKey(board: string): string {
+  return `working:${board}`;
+}
+
 /** Shows `name` typing in `channelKey` until the returned stop() is called (safe to call more than once); its doing(label)
- * changes what they're shown doing. */
-export function startAgentTyping(channelKey: string, name: string): AgentTyping {
+ * changes what they're shown doing. With `board`, they also show as working on that board (its header photo). */
+export function startAgentTyping(channelKey: string, name: string, board?: string | null): AgentTyping {
+  return agentSignal(board && board !== channelKey ? [channelKey, boardWorkingKey(board)] : [channelKey], name);
+}
+
+/** Working on a board without typing in any chat (a card they are following through): only the board's header photo. */
+export function startAgentWorking(board: string, name: string): AgentTyping {
+  return agentSignal([boardWorkingKey(board)], name);
+}
+
+function agentSignal(keys: readonly string[], name: string): AgentTyping {
   const id = `agent:${name}`;
   const startedAt = Date.now();
   let stopped = false;
@@ -69,7 +94,7 @@ export function startAgentTyping(channelKey: string, name: string): AgentTyping 
   const refresh = () => {
     if (stopped) return;
     if (Date.now() - startedAt >= AGENT_TYPING_MAX_MS) { stop(); return; }
-    markTyping(channelKey, id, name, AGENT_TYPING_TTL_MS, true, Date.now(), label);
+    for (const key of keys) markTyping(key, id, name, AGENT_TYPING_TTL_MS, true, Date.now(), label);
   };
   const timer = setInterval(refresh, AGENT_TYPING_REFRESH_MS);
   timer.unref?.();
@@ -77,7 +102,7 @@ export function startAgentTyping(channelKey: string, name: string): AgentTyping 
     if (stopped) return;
     stopped = true;
     clearInterval(timer);
-    clearTyping(channelKey, id);
+    for (const key of keys) clearTyping(key, id);
   }
   refresh();
   const typing: AgentTyping = stop;

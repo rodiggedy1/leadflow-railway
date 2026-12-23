@@ -464,7 +464,9 @@ export type MayaDeps = MayaPostDeps & {
   /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
   armTimers?(messageId: number, timers: AgentTimer[]): void;
   /** Shows the teammate typing in `channelKey` until the returned stop() (owner-approved 2026-12-20, ../chatTyping). */
-  typing?(channelKey: string, name: string): AgentTyping;
+  typing?(channelKey: string, name: string, board?: string | null): AgentTyping;
+  /** Working on a card with no typing line: only their photo at the top of the board (owner-approved 2026-12-23). */
+  working?(board: string, name: string): AgentTyping;
   /** Board memory (owner-approved 2026-12-21, ./boardMemory): what happened on the teammate's board lately, read before
    * they answer. `rows` is the conversation they are answering (left out of the recent activity). */
   boardContext?(message: ChatRow, teammate: Teammate, rows: ChatRow[]): Promise<string | null>;
@@ -493,7 +495,7 @@ export function showDoing(typing: AgentTyping): (name: string, input: Record<str
 /** The teammate "types" where their reply will appear while they work on it; stop() once it (or the failure note) posts. */
 function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): AgentTyping {
   try {
-    return deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name) ?? (() => undefined);
+    return deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name, teammate.channel) ?? (() => undefined);
   } catch {
     return () => undefined;
   }

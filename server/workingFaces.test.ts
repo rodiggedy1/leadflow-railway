@@ -2,7 +2,8 @@
 // start, an outline in their colour, and a label above saying what they're doing ("Texting Dana"). Display only.
 // Offline, invented names only.
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startAgentTyping, startAgentWorking, typersFor, typingStore } from "./chatTyping";
 import { agentColor, workingLabel } from "../client/src/baseboard/workingFaces";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
@@ -46,5 +47,53 @@ describe("working photos in the board header", () => {
     expect(working).toContain("@keyframes bb-face-hop");
     expect(working).toContain(".bb-face-doing { position: absolute;");
     expect(working).toContain("@media (prefers-reduced-motion: reduce)");
+  });
+});
+
+// Owner, 2026-12-23: "i tried it didn't see anything on the photos". Most agent work happens in a thread or on a card, which
+// the header never saw; now any work on a board lights up that board's header photo.
+describe("work in a thread or on a card shows on the board's header photo", () => {
+  afterEach(() => { typingStore.clear(); vi.useRealTimers(); });
+
+  it("a reply in a thread: typing in the thread, and working on the board (header only)", () => {
+    const stop = startAgentTyping("thread:42", "Maya", "command");
+    stop.doing?.("texting Dana");
+    expect(typersFor("thread:42", "me")).toEqual({ typers: ["Maya"], agents: ["Maya"], doing: { Maya: "texting Dana" } });
+    // The board's main chat: Maya in `agents` for the header photo, but no "Maya is typing" under its box.
+    expect(typersFor("command", "me")).toEqual({ typers: [], agents: ["Maya"], doing: { Maya: "texting Dana" } });
+    expect(typersFor("sales", "me")).toEqual({ typers: [], agents: [] });
+    stop();
+    expect(typersFor("command", "me")).toEqual({ typers: [], agents: [] });
+  });
+
+  it("working a card: only the board's header photo, no typing line anywhere", () => {
+    const stop = startAgentWorking("sales", "Grant");
+    stop.doing?.("checking the schedule");
+    expect(typersFor("sales", "me")).toEqual({ typers: [], agents: ["Grant"], doing: { Grant: "checking the schedule" } });
+    expect(typersFor("command", "me")).toEqual({ typers: [], agents: [] });
+    stop();
+    expect(typersFor("sales", "me")).toEqual({ typers: [], agents: [] });
+  });
+
+  it("an answer in the board's main chat is unchanged (shown once)", () => {
+    const stop = startAgentTyping("command", "Maya", "command");
+    expect(typersFor("command", "me")).toEqual({ typers: ["Maya"], agents: ["Maya"] });
+    stop();
+  });
+
+  it("goes away by itself if something stops early", () => {
+    vi.useFakeTimers();
+    startAgentWorking("command", "Maya");
+    vi.setSystemTime(Date.now() + 7_000);
+    expect(typersFor("command", "me", Date.now() + 7_000)).toEqual({ typers: [], agents: [] });
+  });
+
+  it("is wired for chat replies, hand-offs and cards", () => {
+    expect(read("server/maya/chat.ts")).toContain("deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name, teammate.channel)");
+    const follow = read("server/maya/followThrough.ts");
+    expect(follow).toContain("deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name, teammate.channel)");
+    expect(follow).toContain("deps.working?.(teammate.channel, teammate.name)");
+    expect(follow).toContain("} finally { working?.(); }");
+    expect(read("server/maya/live.ts")).toContain("working: startAgentWorking,");
   });
 });
