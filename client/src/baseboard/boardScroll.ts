@@ -58,6 +58,12 @@ export function boardDrawStart(input: { keys: readonly string[]; oldestDrawn: st
   return start;
 }
 
+/** A card you opened or folded yourself changes size on purpose: for a moment the board doesn't pull you to the bottom
+ *  (owner, 2026-12-23: "when i open a green bar it makes the page jump"). */
+let holdUntil = 0;
+export function holdBoardScroll(ms = 800, now = Date.now()) { holdUntil = now + ms; }
+export function boardScrollHeld(now = Date.now()) { return now < holdUntil; }
+
 export function isNearBottom(stream: { scrollHeight: number; scrollTop: number; clientHeight: number }) {
   return stream.scrollHeight - stream.scrollTop - stream.clientHeight < NEAR_BOTTOM_PX;
 }
@@ -167,6 +173,8 @@ export function useBoardOpenPosition(options: {
     events.forEach((name) => window.addEventListener(name, release, { passive: true, capture: true }));
     const onResize = () => {
       if (settling.current && target.current) { place.current(); return; }
+      // While a card you clicked opens or folds, leave the page where it is and just note whether you're at the bottom now.
+      if (boardScrollHeld()) { nearBottomRef.current = isNearBottom(stream); return; }
       if (nearBottomRef.current) { stream.scrollTop = stream.scrollHeight; }
     };
     const resizes = new ResizeObserver(onResize);

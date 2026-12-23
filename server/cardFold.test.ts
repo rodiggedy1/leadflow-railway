@@ -207,11 +207,13 @@ describe("finished cards fold into one green line", () => {
     expect(html).not.toContain("<span>Open card</span>");
   });
 
-  it("opened by you: the whole card shows, with the green line under it to fold it again", () => {
+  it("opened by you: the green line stays on top and the card opens below it, so the page doesn't jump", () => {
     saveFoldChoice("card:1", "open");
     const html = fold({});
     expect(html).toContain("Full card");
     expect(html).toContain('aria-expanded="true"');
+    expect(html.indexOf("bb-fold-line")).toBeLessThan(html.indexOf("Full card"));
+    expect(html).toContain("is-line-top");
   });
 
   it("needs-you, working and unknown cards are untouched: just the card, no line", () => {
@@ -264,5 +266,18 @@ describe("the green line looks the same on task cards (owner, 2026-12-23: 'still
     expect(rule).toBeTruthy();
     expect(rule).toContain(":not(.bb-fold-line)");
     expect(rule).toContain("background: #ffffff");
+  });
+});
+
+describe("opening a green line doesn't make the page jump (owner, 2026-12-23)", () => {
+  it("while a card you clicked opens or folds, the board doesn't pull you to the bottom", async () => {
+    const { holdBoardScroll, boardScrollHeld } = await import("../client/src/baseboard/boardScroll");
+    holdBoardScroll(800, 1_000);
+    expect(boardScrollHeld(1_500)).toBe(true);
+    expect(boardScrollHeld(1_801)).toBe(false);
+    const scroll = read("client/src/baseboard/boardScroll.ts");
+    expect(scroll).toMatch(/if \(boardScrollHeld\(\)\) \{ nearBottomRef\.current = isNearBottom\(stream\); return; \}/);
+    const component = read("client/src/baseboard/CardFold.tsx");
+    expect(component).toMatch(/function toggle\(\) \{\n    holdBoardScroll\(/);
   });
 });

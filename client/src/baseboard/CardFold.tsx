@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { Face } from "./BoardCard";
 import { FOLD_AFTER_SEEN_MS, foldable, foldChoice, foldHeadline, foldSmall, saveFoldChoice, startsFolded, type FoldState } from "./cardFoldModel";
+import { holdBoardScroll } from "./boardScroll";
 import "./card-fold.css";
 
 /** When this page was opened: cards finished before it start folded. */
@@ -38,6 +39,7 @@ export function CardFold({ cardKey, info, children }: { cardKey: string; info: F
   const [chosen, setChosen] = useState<"open" | "folded" | null>(() => foldChoice(cardKey));
   const [folding, setFolding] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  const [opening, setOpening] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const folded = canFold && (chosen ? chosen === "folded" : startsFolded(info!.state, info!.doneAt, PAGE_OPENED_AT));
 
@@ -47,7 +49,8 @@ export function CardFold({ cardKey, info, children }: { cardKey: string; info: F
     setTimeout(() => { setFolding(false); setChosen("folded"); }, FOLD_ANIMATION_MS);
   }
   function toggle() {
-    if (folded) { saveFoldChoice(cardKey, "open"); setChosen("open"); return; }
+    holdBoardScroll(FOLD_ANIMATION_MS + 350);
+    if (folded) { saveFoldChoice(cardKey, "open"); setChosen("open"); setOpening(true); return; }
     foldNow();
   }
 
@@ -71,11 +74,20 @@ export function CardFold({ cardKey, info, children }: { cardKey: string; info: F
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canFold, folded, chosen, cardKey]);
 
+  useEffect(() => {
+    if (!opening) return;
+    const timer = setTimeout(() => setOpening(false), FOLD_ANIMATION_MS);
+    return () => clearTimeout(timer);
+  }, [opening]);
+
   if (!canFold || !info) return <>{children}</>;
-  if (folded) return <div className="bb-fold is-folded"><WrapUpLine info={info} folded onToggle={toggle} /></div>;
-  return <div ref={boxRef} className={`bb-fold${folding ? " is-folding" : ""}`}>
-    <div className="bb-fold-body"><div className="bb-fold-inner">{children}</div></div>
-    <WrapUpLine info={info} folded={false} onToggle={toggle} />
+  // A card you opened shows its line on top and opens downward, so the line stays under your mouse. A card that has just
+  // finished (never folded yet) keeps the line under it, as in the demo, and folds up into it.
+  const lineOnTop = folded || chosen === "open";
+  const line = <WrapUpLine key="line" info={info} folded={folded} onToggle={toggle} />;
+  const body = folded ? null : <div key="body" className="bb-fold-body"><div className="bb-fold-inner">{children}</div></div>;
+  return <div ref={boxRef} className={`bb-fold${folded ? " is-folded" : ""}${folding ? " is-folding" : ""}${opening ? " is-opening" : ""}${lineOnTop ? " is-line-top" : ""}`}>
+    {lineOnTop ? [line, body] : [body, line]}
     {waiting ? <div className="bb-fold-hint"><span className="bb-fold-bar"><i /></span>Done, so it folds in a moment</div> : null}
   </div>;
 }

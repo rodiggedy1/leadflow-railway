@@ -3,6 +3,9 @@
 .bb-fold-body { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows .45s cubic-bezier(.4,0,.2,1), opacity .35s; }
 .bb-fold-inner { min-height: 0; overflow: hidden; }
 .bb-fold.is-folding .bb-fold-body { grid-template-rows: 0fr; opacity: 0; }
+/* Opening a card you clicked: it slides open below its line. */
+.bb-fold.is-opening .bb-fold-body { animation: bb-fold-open .45s cubic-bezier(.4,0,.2,1) both; }
+@keyframes bb-fold-open { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
 
 /* The board resets every button (.bb-root button: no background, border or colour), so the line's rules carry two classes.
    contain: the line never pushes the page wider; it takes the width it is given and cuts its words with … */
@@ -34,7 +37,7 @@
 
 @keyframes bb-fold-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes bb-fold-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-@media (prefers-reduced-motion: reduce) { .bb-fold-body, .bb-fold-line, .bb-fold-bar i, .bb-fold-toggle { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .bb-fold.is-opening .bb-fold-body, .bb-fold-body, .bb-fold-line, .bb-fold-bar i, .bb-fold-toggle { animation: none !important; transition: none !important; } }
 @media (max-width: 560px) {
   .bb-fold .bb-fold-line, .bb-thread-wrapup .bb-fold-line { min-height: 46px; padding: 10px 14px; gap: 10px; font-size: 15px; }
   .bb-fold > .bb-fold-line { margin-left: 0; width: 100%; }
