@@ -97,3 +97,21 @@ describe("work in a thread or on a card shows on the board's header photo", () =
     expect(read("server/maya/live.ts")).toContain("working: startAgentWorking,");
   });
 });
+
+// Owner, 2026-12-23: "still doesn't work". The 8 other boards draw their own header photos (.bb-roomface), which had
+// no working look; they now get the same one, from the same signal.
+describe("the other boards' header photos light up too", () => {
+  it("board photos use the working signal, colour and label", () => {
+    const layout = read("client/src/baseboard/CommandBoardLayout.tsx");
+    expect(layout).toContain('import { agentColor, workingLabel } from "./workingFaces";');
+    expect(layout).toContain("const doing = workingLabel(member.name, props.working?.agents ?? [], props.working?.doing);");
+    expect(layout).toContain('className={`bb-roomface${doing ? " is-working" : ""}`}');
+    expect(layout).toContain('{doing && <span className="bb-face-doing" role="status">{doing}</span>}');
+    expect(read("client/src/pages/CommandChatExactLive.tsx")).toContain("working={commandTypers}");
+  });
+  it("board photos get the outline and one hop, and no motion when reduced", () => {
+    const css = read("client/src/baseboard/working-faces.css");
+    expect(css).toMatch(/\.bb-roomface\.is-working \{[^}]*border-color: var\(--bb-agent-c[^}]*animation: bb-face-hop \.6s/);
+    expect(css).toMatch(/prefers-reduced-motion[\s\S]*\.bb-roomface\.is-working,/);
+  });
+});

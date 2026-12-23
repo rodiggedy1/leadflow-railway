@@ -152,7 +152,8 @@ describe("board page", async () => {
 
   it("has the board's name and its own three AI teammates at the top", () => {
     expect(layout).toContain('aria-label={room ? `${room.label} board` : "MIB Command board"}');
-    expect(layout).toContain('<span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>');
+    // Since 2026-12-23 the tile also lights up while that agent works (server/workingFaces.test.ts).
+    expect(layout).toContain('<span key={member.name} className={`bb-roomface${doing ? " is-working" : ""}`} title={doing ? `${member.name} · ${doing}` : `${member.name} · ${member.role}`}');
     expect(layout).toContain('<img src={member.photo} alt={member.name} />');
     expect(layout).toContain('<strong>{room.label}</strong>');
     expect(layout).toContain('<small>{team.map((member) => member.name).join(" · ")}</small>');
