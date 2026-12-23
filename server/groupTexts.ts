@@ -42,7 +42,9 @@ export type RecipientRow = {
   status: RecipientStatus; body: string | null; claimedAtMs: number | null; sentAtMs: number | null; quoMessageId: string | null; error: string | null;
   reminderStatus: RecipientStatus | null; reminderClaimedAtMs: number | null; reminderSentAtMs: number | null; reminderError: string | null;
 };
-export type DraftPerson = { phone: string; name: string; language?: string | null; note?: string | null; included?: boolean };
+/** sentAtMs: already texted one by one in the same AI turn (owner-approved 2026-12-23): on the card as sent, never texted
+ * again by the card (not ticked, no reminder), and their answer still shows. */
+export type DraftPerson = { phone: string; name: string; language?: string | null; note?: string | null; included?: boolean; sentAtMs?: number | null };
 export type GroupTextDeps = {
   send: GroupTextSender;
   nowMs?: () => number;
@@ -114,9 +116,12 @@ export async function createGroupTextDraft(db: Db, input: { channel: string; age
   if (!id) throw new Error("The group text could not be saved.");
   for (let start = 0; start < people.length; start += 100) {
     const chunk = people.slice(start, start + 100);
-    const values = sql.join(chunk.map((person) => sql`(${id}, ${person.phone}, ${person.name.slice(0, 255)}, ${(person.language || "en").slice(0, 8)},
-      ${person.included === false ? 0 : 1}, ${person.note ? person.note.slice(0, 255) : null}, 'waiting')`), sql`, `);
-    await db.execute(sql`INSERT IGNORE INTO group_text_recipients (groupTextId, phone, name, language, included, note, status) VALUES ${values}`);
+    const values = sql.join(chunk.map((person) => {
+      const already = typeof person.sentAtMs === "number" && person.sentAtMs > 0 ? person.sentAtMs : null;
+      return sql`(${id}, ${person.phone}, ${person.name.slice(0, 255)}, ${(person.language || "en").slice(0, 8)},
+      ${already || person.included === false ? 0 : 1}, ${person.note ? person.note.slice(0, 255) : null}, ${already ? "sent" : "waiting"}, ${already})`;
+    }), sql`, `);
+    await db.execute(sql`INSERT IGNORE INTO group_text_recipients (groupTextId, phone, name, language, included, note, status, sentAtMs) VALUES ${values}`);
   }
   return { id, people: people.length };
 }
@@ -303,10 +308,11 @@ export async function remindGroupText(db: Db, id: number, deps: GroupTextDeps): 
   if (!group || group.status !== "sent") return { ok: false, reason: "Reminders can go out once everyone has been texted." };
   const people = await loadRecipients(db, id);
   const replies = await readReplies(db, people, deps);
-  const quiet = people.filter((person) => person.status === "sent" && !replies.has(person.id) && person.reminderStatus === null);
+  // Only people this card texted (not someone texted one by one before it, who is on the card unticked).
+  const quiet = people.filter((person) => person.included && person.status === "sent" && !replies.has(person.id) && person.reminderStatus === null);
   if (!quiet.length) return { ok: false, reason: "Everyone has answered or was already reminded." };
   await db.execute(sql`UPDATE group_text_recipients SET reminderStatus = 'waiting' WHERE groupTextId = ${id} AND reminderStatus IS NULL
-    AND status = 'sent' AND id IN (${sql.join(quiet.map((person) => sql`${person.id}`), sql`, `)})`);
+    AND status = 'sent' AND included = 1 AND id IN (${sql.join(quiet.map((person) => sql`${person.id}`), sql`, `)})`);
   await db.execute(sql`UPDATE group_texts SET heartbeatAtMs = ${now(deps)} WHERE id = ${id}`);
   deps.changed?.(group);
   void startGroupTextJob(db, id, "reminder", deps);
@@ -316,7 +322,7 @@ export async function remindGroupText(db: Db, id: number, deps: GroupTextDeps): 
 /** While a draft: tick or untick a person, or change the words. */
 export async function setIncluded(db: Db, id: number, recipientId: number, included: boolean): Promise<ActionResult> {
   const changed = await db.execute(sql`UPDATE group_text_recipients r JOIN group_texts g ON g.id = r.groupTextId SET r.included = ${included ? 1 : 0}
-    WHERE r.id = ${recipientId} AND r.groupTextId = ${id} AND g.status = 'draft'`);
+    WHERE r.id = ${recipientId} AND r.groupTextId = ${id} AND g.status = 'draft' AND r.status = 'waiting'`);
   return affected(changed) ? { ok: true } : { ok: false, reason: "Only a draft can be changed." };
 }
 export async function editGroupText(db: Db, id: number, textEn: string, textEs: string | null): Promise<ActionResult> {
@@ -392,7 +398,7 @@ export async function groupTextView(db: Db, id: number, deps: Pick<GroupTextDeps
   }
   const noAnswer = counts.sent - yes - no - other;
   const fresh = group.finishedAtMs !== null && now(deps) - group.finishedAtMs < GROUP_TEXT_FOLLOW_MS;
-  const canRemind = group.status === "sent" && fresh && people.some((person) => person.status === "sent" && !replies.has(person.id) && person.reminderStatus === null);
+  const canRemind = group.status === "sent" && fresh && people.some((person) => person.included && person.status === "sent" && !replies.has(person.id) && person.reminderStatus === null);
   return { id: group.id, channel: group.channel, agent: group.agent, title: group.title, status: group.status, textEn: group.textEn, textEs: group.textEs,
     sentBy: group.sentBy, createdAtMs: group.createdAtMs, sendStartedAtMs: group.sendStartedAtMs, finishedAtMs: group.finishedAtMs, notReachable: group.notReachable,
     counts: { ...counts, people: people.length, ticked: people.filter((person) => person.included).length, yes, no, other, noAnswer, reminded },

@@ -285,6 +285,9 @@ async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+/** How long an unanswered Super Alert keeps popping up (owner-approved 2026-12-23). */
+export const SUPER_ALERT_SHOW_MS = 24 * 60 * 60 * 1000;
+
 export const opsChatRouter = router({
   /** Command Chat's team-availability icon (owner, 2026-12-16): days off / available / start times read from cleaners'
    * texts in the last 14 days, newest first. Read-only. */
@@ -4452,13 +4455,16 @@ Respond ONLY with valid JSON, no markdown:
       if (!db) return [];
       const callerName = ctx.opsCaller.name;
       if (!callerName) return [];
+      // Only the last 24 hours (owner-approved 2026-12-23): older unanswered ones stop popping up; nothing is changed or deleted.
+      const since = new Date(Date.now() - SUPER_ALERT_SHOW_MS);
       const rows = await db
         .select()
         .from(chatSuperAlerts)
         .where(
           and(
             eq(chatSuperAlerts.targetAgentName, callerName),
-            isNull(chatSuperAlerts.repliedAt)
+            isNull(chatSuperAlerts.repliedAt),
+            gte(chatSuperAlerts.createdAt, since)
           )
         )
         .orderBy(chatSuperAlerts.createdAt)

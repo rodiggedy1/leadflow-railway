@@ -24,9 +24,14 @@ type Person = { id: number; name: string; language: string; included: boolean; n
 
 const clock = (ms: number | null) => ms ? new Date(ms).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }) : "";
 const spanish = (language: string) => language.toLowerCase().startsWith("es");
+/** Someone texted one by one before the card (on it unticked, already sent). */
+export const alreadyTexted = (person: Pick<Person, "included" | "status">) => !person.included && person.status === "sent";
 
 /** The right-hand label for one person. */
 export function personStatus(person: Person, draft: boolean): { className: string; text: string } {
+  // Texted one by one just before the card was drafted (owner-approved 2026-12-23): already sent; the card never texts them.
+  if (alreadyTexted(person)) return person.reply ? { className: person.reply.kind, text: person.reply.kind === "yes" ? "Yes" : person.reply.kind === "no" ? "No" : "Answered" }
+    : { className: "sent", text: "Already texted ✓" };
   if (draft) return person.included ? { className: "wait", text: "Will get it" } : { className: "off", text: "Left out" };
   if (person.reply) return { className: person.reply.kind, text: person.reply.kind === "yes" ? "Yes" : person.reply.kind === "no" ? "No" : "Answered" };
   switch (person.status) {
@@ -84,13 +89,15 @@ export function GroupTextCard({ id }: { id: number }) {
   const draft = data.status === "draft";
   const english = people.filter((person) => person.included && !spanish(person.language)).length;
   const spanishCount = people.filter((person) => person.included && spanish(person.language)).length;
-  const done = c.sent + c.failed + c.unsure + c.skipped;
+  const done = people.filter((person) => person.included && ["sent", "failed", "unsure"].includes(person.status)).length;
+  const textedBefore = people.filter(alreadyTexted).length;
+  const remindable = people.filter((person) => person.included && person.status === "sent" && !person.reply && person.reminder === null).length;
   const total = draft ? c.ticked : c.people - (people.filter((person) => !person.included).length);
   const pill = draft ? { className: "draft", text: "Draft" } : data.status === "sending" ? { className: "live", text: `Sending ${Math.min(done, total)} of ${total}` }
     : data.status === "sent" ? { className: c.noAnswer === 0 && c.sent > 0 ? "done" : "live", text: c.noAnswer === 0 && c.sent > 0 ? "Everyone answered" : "Sent · collecting answers" }
     : data.status === "paused" ? { className: "stopped", text: "Paused · interrupted" }
     : data.status === "stopped" ? { className: "stopped", text: "Stopped" } : { className: "draft", text: "Cancelled" };
-  const sub = draft ? `${c.ticked} ${c.ticked === 1 ? "person" : "people"} · not sent yet`
+  const sub = draft ? `${c.ticked} ${c.ticked === 1 ? "person" : "people"} · not sent yet${textedBefore ? ` · ${textedBefore} already texted` : ""}`
     : data.status === "cancelled" ? "Nothing was sent" : `Sent by ${data.sentBy ?? "someone"} at ${clock(data.sendStartedAtMs)}`;
   const answered = c.yes + c.no + c.other;
   const pct = (n: number) => `${c.sent ? Math.round((n / c.sent) * 100) : 0}%`;
@@ -132,8 +139,8 @@ export function GroupTextCard({ id }: { id: number }) {
       <ul className="bb-gt-rows">
         {shown.map((person) => {
           const status = personStatus(person, draft);
-          return <li key={person.id} className={`bb-gt-row${draft && !person.included ? " is-off" : ""}`}>
-            {draft ? <input type="checkbox" className="bb-gt-check" checked={person.included} disabled={include.isPending} aria-label={`Send to ${person.name}`}
+          return <li key={person.id} className={`bb-gt-row${draft && !person.included && !alreadyTexted(person) ? " is-off" : ""}`}>
+            {draft && !alreadyTexted(person) ? <input type="checkbox" className="bb-gt-check" checked={person.included} disabled={include.isPending} aria-label={`Send to ${person.name}`}
               onChange={(event) => include.mutate({ id, recipientId: person.id, included: event.target.checked }, handle)} /> : <span />}
             <span className="bb-gt-name">{person.name}
               {person.reply && <span className="bb-gt-reply">“{person.reply.text}”</span>}
@@ -172,7 +179,7 @@ export function GroupTextCard({ id }: { id: number }) {
         <span className="bb-gt-safe">One text a second · 🔒 nobody gets it twice</span>
       </>}
       {data.status === "sent" && <>
-        {data.canRemind && <button type="button" className="bb-gt-btn is-primary" disabled={busy} onClick={() => remind.mutate({ id }, handle)}>{`Remind the ${c.noAnswer} who haven't answered`}</button>}
+        {data.canRemind && <button type="button" className="bb-gt-btn is-primary" disabled={busy} onClick={() => remind.mutate({ id }, handle)}>{`Remind the ${remindable} who haven't answered`}</button>}
         {c.failed > 0 && <button type="button" className="bb-gt-btn" disabled={busy} onClick={() => retry.mutate({ id }, handle)}>{`Retry the ${c.failed} not sent`}</button>}
         <span className="bb-gt-safe">🔒 Sent once{data.finishedAtMs ? ` · finished at ${clock(data.finishedAtMs)}` : ""}{c.reminded ? ` · ${c.reminded} reminded` : ""}</span>
       </>}

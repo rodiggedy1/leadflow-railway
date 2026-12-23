@@ -215,7 +215,7 @@ describe("live wiring and the AI Calls page", () => {
     const reply = answer.indexOf("await postReply(db, message, teammate, result.text");
     expect(reply).toBeGreaterThan(0);
     expect(answer.indexOf("await after();", reply)).toBeGreaterThan(reply);
-    expect(answer).toContain("if (!result.ok) { const failed = await fail(result.reason, result.actions); await after(); return failed; }");
+    expect(answer).toContain("if (!result.ok) { const failed = await fail(result.reason, result.actions); await tools.placeGroupTexts?.(null); await after(); return failed; }");
   });
   it("the AI Calls page keeps its 3 minutes and its own check (moved into checkAiCall unchanged)", () => {
     const router = read("leadflowCallMatrixRouter.ts");

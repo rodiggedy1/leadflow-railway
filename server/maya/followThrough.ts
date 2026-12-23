@@ -390,7 +390,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${work.note}` : work.note }];
     const tools = [...cardToolDefinitions(base.definitions), ...extra.definitions, ...(canAsk ? [askTeammateTool(teammate.name)] : []), FINISH_CARD_TOOL];
     const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}) });
-    const after = async () => { try { await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+    // A group text drafted on a card keeps its own card message, as before (owner-approved 2026-12-23).
+    const after = async () => { try { await base.placeGroupTexts?.(null); await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
     const outcome = finished as { outcome: "handled" | "needs_you"; summary: string } | null;
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.

@@ -273,11 +273,13 @@ run("Group texts on a real local TiDB", () => {
     const [asked]: any = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('schedule', 'Robin Vale', 'office', '@Grant text every team about the holiday hours')");
     const message: ChatRow = { id: Number(asked.insertId), channel: "schedule", cleanerJobId: null, dmThread: null, authorName: "Robin Vale", authorRole: "office",
       body: "@Grant text every team about the holiday hours", quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date(T0) };
-    const { run: tool } = await createMayaTools(db, message, { nowMs: () => clock, teammate: { name: "Grant", role: "Office", channel: "schedule", place: "the Schedule board" },
+    const { run: tool, placeGroupTexts } = await createMayaTools(db, message, { nowMs: () => clock, teammate: { name: "Grant", role: "Office", channel: "schedule", place: "the Schedule board" },
       post: { broadcast: vi.fn(), push: vi.fn(async () => undefined) } });
     const result = await tool("group_text", { title: "Holiday hours", text: "Hi {name}, we're closed on the 25th.", text_es: "Hola {name}, cerramos el 25.", teams: ["all"] });
     expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("Drafted a group text to 120 people") });
     expect(fakes.sendSms).not.toHaveBeenCalled();
+    // The card goes under the reply (owner-approved 2026-12-23); with no reply to put it on, it gets its own card message.
+    await placeGroupTexts(null);
     const [cards]: any = await pool.query("SELECT id, authorName, body, metadata FROM ops_chat_messages WHERE authorName = 'Grant'");
     expect(cards).toHaveLength(1);
     const id = JSON.parse(cards[0].metadata).groupText.id as number;
@@ -416,6 +418,34 @@ run("Group texts on a real local TiDB", () => {
     await groupTextJobsIdle();
     for (const person of await loadRecipients(db, id)) expect(quo.attempts.get(person.phone)!).toBeLessThanOrEqual(2);
   }, 120_000);
+
+  it("14. people texted one by one before the card (owner-approved 2026-12-23): on the card as sent, never texted by Send, Retry or Remind, can't be ticked, and their answer counts", async () => {
+    const before = people(2, 100).map((person) => ({ ...person, included: false, sentAtMs: T0 - 60_000, note: "Texted one by one at 9:59 AM" }));
+    const { id } = await draft(3, { people: [...people(3), ...before] });
+    expect(await statuses(id)).toEqual({ waiting: 3, sent: 2 });
+    let view = await groupTextView(db, id, { nowMs: () => clock });
+    expect(view!.counts).toMatchObject({ people: 5, ticked: 3, sent: 2 });
+    const already = view!.people.filter((person) => person.sentAtMs === T0 - 60_000);
+    expect(already.map((person) => [person.included, person.status])).toEqual([[false, "sent"], [false, "sent"]]);
+    expect(await setIncluded(db, id, already[0]!.id, true)).toMatchObject({ ok: false });
+    const quo = fakeQuo();
+    await sendGroupText(db, id, "Robin Vale", depsWith(quo.send));
+    await groupTextJobsIdle();
+    everyoneOnce(quo.delivered, 3);
+    for (const person of before) expect(quo.delivered.has(person.phone)).toBe(false);
+    expect(await statuses(id)).toEqual({ sent: 5 });
+    clock += 60_000;
+    await pool.query("INSERT INTO conversation_sessions (leadPhone, messageHistory) VALUES (?, ?)", [phoneFor(100),
+      JSON.stringify([{ role: "assistant", content: "Hi", ts: T0 - 60_000 }, { role: "user", content: "Sí", ts: clock }])]);
+    clearGroupTextReplyCache();
+    view = await groupTextView(db, id, { nowMs: () => clock });
+    expect(view!.counts).toMatchObject({ yes: 1, noAnswer: 4 });
+    const quiet = fakeQuo();
+    expect(await remindGroupText(db, id, depsWith(quiet.send))).toMatchObject({ ok: true, reminding: 3 });
+    await groupTextJobsIdle();
+    expect(Array.from(quiet.delivered.keys()).sort()).toEqual([phoneFor(0), phoneFor(1), phoneFor(2)]);
+    expect(quiet.delivered.has(phoneFor(101))).toBe(false);
+  }, 60_000);
 
   it("9. the database itself refuses a second row for the same person in a group text", async () => {
     const { id } = await draft(3);
