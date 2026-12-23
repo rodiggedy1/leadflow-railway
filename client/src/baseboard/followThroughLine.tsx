@@ -8,7 +8,9 @@ import { Face } from "./BoardCard";
  * message (what they did) is in the card's thread. Display only.
  */
 export type FollowThroughState = "working" | "handled" | "needs_you" | "checked" | "failed";
-export type FollowThroughInfo = { name: string; state: FollowThroughState; summary: string | null; at: number };
+/** `actions` and `startedAt` (done cards, owner-approved 2026-12-23): what they did, for the "What Maya did" list. */
+export type FollowThroughInfo = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number;
+  actions: Array<{ tool: string; ok: boolean; summary: string; at: number | null }> };
 const STATES: readonly FollowThroughState[] = ["working", "handled", "needs_you", "checked", "failed"];
 
 /** The teammate's message on each card (by card id), from the feed's messages (the thread messages come with it). */
@@ -17,14 +19,21 @@ export function followThroughByCard(messages: ReadonlyArray<{ threadParentId: nu
   for (const message of messages) {
     if (!message.threadParentId || message.role !== "agent" || !message.metadata?.includes("agentFollowThrough")) continue;
     try {
-      const value = (JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown } }).agentFollowThrough;
+      const parsed = JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown }; mayaActions?: unknown };
+      const value = parsed.agentFollowThrough;
       const cardId = typeof value?.cardId === "number" ? value.cardId : null;
       const state = STATES.includes(value?.state as FollowThroughState) ? value!.state as FollowThroughState : null;
       if (!cardId || !state) continue;
       const at = typeof value?.at === "number" && Number.isFinite(value.at) ? value.at : message.ts;
       const previous = byCard.get(cardId);
       if (previous && previous.at > at) continue;
-      byCard.set(cardId, { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at });
+      const actions = (Array.isArray(parsed.mayaActions) ? parsed.mayaActions : []).flatMap((item: unknown) => {
+        const action = item as { tool?: unknown; ok?: unknown; summary?: unknown; at?: unknown } | null;
+        return action && typeof action.tool === "string" && typeof action.summary === "string"
+          ? [{ tool: action.tool, ok: action.ok !== false, summary: action.summary, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null }] : [];
+      });
+      byCard.set(cardId, { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at,
+        startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions });
     } catch { /* not a follow-through message */ }
   }
   return byCard;

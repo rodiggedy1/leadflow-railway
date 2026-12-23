@@ -22,10 +22,13 @@ export function TextBubbleIcon() {
   return <svg className="bcd-sms" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#34b45a" d="M12 3C6.5 3 2 6.6 2 11c0 2.4 1.3 4.6 3.4 6.1L4.6 21l4.1-2.3c1 .2 2.1.3 3.3.3 5.5 0 10-3.6 10-8s-4.5-8-10-8z" /></svg>;
 }
 
-export function BoardCard({ icon, title, sub, tag, tagTone = "info", label, className = "", children }: {
-  icon: ReactNode; title: ReactNode; sub?: ReactNode; tag?: ReactNode; tagTone?: "info" | "warn" | "ok"; label?: string; className?: string; children?: ReactNode;
+export function BoardCard({ icon, title, sub, tag, tagTone = "info", label, className = "", top, children }: {
+  icon: ReactNode; title: ReactNode; sub?: ReactNode; tag?: ReactNode; tagTone?: "info" | "warn" | "ok"; label?: string; className?: string;
+  /** Above the title (the done card's "Done" pill, owner-approved 2026-12-23). */
+  top?: ReactNode; children?: ReactNode;
 }) {
   return <section className={`bcd-card${className ? ` ${className}` : ""}`} aria-label={label}>
+    {top}
     <header className="bcd-head">
       <span className="bcd-ico" aria-hidden="true">{icon}</span>
       <div className="bcd-head-text"><h3>{title}</h3>{sub ? <div className="bcd-head-sub">{sub}</div> : null}</div>

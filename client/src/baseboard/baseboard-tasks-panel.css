@@ -115,3 +115,9 @@
   .bb-root.bb-has-aside:has(> .bb-tasks-side) .bb-main { display: flex; }
   .bb-root .bb-tasks-side { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: min(420px, 100vw); min-width: 0; box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }
 }
+
+/* Closed today (owner-approved demo "Done cards", 2026-12-23): Everyone / AI team / People, and an AI tag on a teammate's. */
+.bb-root .bb-tp-chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 12px 4px; }
+.bb-root .bb-tp-chips button { font: inherit; font-size: 13px; border: 1px solid #e4e4e1; border-radius: 999px; padding: 3px 11px; color: #55554f; background: #fff; cursor: pointer; }
+.bb-root .bb-tp-chips button[aria-pressed="true"] { background: #2e2e2c; border-color: #2e2e2c; color: #fff; }
+.bb-root .bb-tp-aitag { font-size: 11px; font-weight: 600; color: #3f7a57; background: #edf3ee; border-radius: 5px; padding: 0 5px; margin-left: 2px; }

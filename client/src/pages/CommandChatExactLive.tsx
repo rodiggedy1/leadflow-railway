@@ -90,6 +90,7 @@ import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { CurrentBoard, boardPoster } from "@/baseboard/boardLead";
 import { FollowThroughCards, FollowThroughLine, followThroughByCard } from "@/baseboard/followThroughLine";
+import { FollowThroughDone } from "@/baseboard/DoneReceipt";
 import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
@@ -2777,6 +2778,9 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
   // On a board, an agent who isn't on its team never posts there: the board's lead does (owner-approved 2026-12-21).
   const hereBoard = useContext(CurrentBoard);
+  // Done cards (owner-approved 2026-12-23): a teammate's finished follow-up joins the bottom of the card.
+  const followThrough = useContext(FollowThroughCards)?.get(message.id) ?? null;
+  const followDone = followThrough && ["handled", "checked", "needs_you"].includes(followThrough.state) ? followThrough : null;
   const poster = (usual: { name: string; photo: string | null }) => boardPoster(hereBoard, usual);
   const mine = message.from === callerName;
   const team = message.role === "agent" && !mine;
@@ -2809,7 +2813,9 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`}>
-      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}<FollowThroughLine cardId={message.id} onOpen={onThread} /></BoardDelivered></div>;
+      <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>{card}{followDone
+        ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
+        : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
     if (message.quickAction === "payment_recovery") {
       // Card redesign (owner-approved 2026-12-18): Mabel's AI writes her line from the card; the new card frame below.

@@ -227,7 +227,8 @@ export function teammateInstructions(teammate: Teammate, persona?: { role: strin
 }
 
 export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
-export type MayaActionRecord = { tool: string; ok: boolean; summary: string };
+/** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card. */
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number };
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
@@ -300,7 +301,7 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
         result = { output: { error: error instanceof Error ? error.message : String(error) } };
         console.warn(`[Maya] tool ${call.name} failed:`, error instanceof Error ? error.message : error);
       }
-      if (result.action) actions.push(result.action);
+      if (result.action) actions.push({ ...result.action, at: Date.now() });
       const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
       results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output ?? null), ...(failed ? { is_error: true } : {}) });
     }

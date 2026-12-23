@@ -15,7 +15,9 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
-import { FollowThroughLine } from "@/baseboard/followThroughLine";
+import { FollowThroughCards, FollowThroughLine } from "@/baseboard/followThroughLine";
+import { ClosedBy, DoneCard } from "@/baseboard/DoneReceipt";
+import { taskReceipt } from "@/baseboard/doneReceiptModel";
 import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, NoLineYet } from "@/baseboard/BoardCard";
 import { BoardBookingChange } from "@/baseboard/BoardBookingChange";
 import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
@@ -408,6 +410,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const look = useTaskPopupLook();
   // On a board, the board's lead posts the card (owner, 2026-12-20), so it's someone you can tag there.
   const hereLead = boardLead(useContext(CurrentBoard));
+  // Done cards (owner-approved 2026-12-23): what a teammate did on this card on their own (from the board's messages).
+  const followThrough = useContext(FollowThroughCards)?.get(task.id) ?? null;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [expanded, setExpanded] = useState(defaultExpanded);
   // Task popup (owner-approved, 2026-12-07): a card in the list or the chat opens the whole task in a popup; inside the popup
@@ -521,10 +525,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const waitingForOk = Boolean(bookingView && bookingView.record.status === "proposed" && bookingView.record.autopilot?.outcome !== "resolved" && (!manual || manual.source === "both"));
   const boardTag = bookingLink ? "Card link sent" : status && status.tone === "warning" && !bookingView ? status.text : null;
   const openButton = <CardButton aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task</CardButton>;
-  const boardFoot = done ? <DoneLine name={task.completedBy?.name || "Staff"} at={task.completedAt} note={task.completionNote} />
-    : waitingForOk ? null
-    : <>{instinctDone && !bookingView?.record.execution ? <DoneLine label="Handled" name={announcer.name} agent photo={announcer.photo} at={handledAt ?? instinct?.record.execution?.at ?? null} /> : null}
-      <div className="bcd-foot">
+  const footButtons = <div className="bcd-foot">
         {task.status === "claimed" && task.owner ? <HasIt name={task.owner.name} /> : null}
         {openButton}
         {task.status === "unclaimed" && <CardButton primary disabled={busy || !callerId} onClick={() => void update(() => actions.claim(task.id))}>
@@ -533,9 +534,35 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
           onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>{busy ? "Taking over…" : "Take over"}</CardButton>}
         {editable && <CardButton primary disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
           onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</CardButton>}
-      </div></>;
+      </div>;
+  const boardFoot = done ? <DoneLine name={task.completedBy?.name || "Staff"} at={task.completedAt} note={task.completionNote} />
+    : waitingForOk ? null
+    : <>{instinctDone && !bookingView?.record.execution ? <DoneLine label="Handled" name={announcer.name} agent photo={announcer.photo} at={handledAt ?? instinct?.record.execution?.at ?? null} /> : null}
+      {footButtons}</>;
+  // Done cards (owner-approved demo, 2026-12-23): when an AI teammate did the work, the card becomes the done card: what
+  // happened as the title, "What Maya did" step by step, and who closed it. Same buttons while the task is still open.
+  const cardIcon = call ? <Phone aria-hidden="true" /> : "email" in task ? <GmailIcon /> : <TextBubbleIcon />;
+  const receipt = boardFeed && !waitingForOk ? taskReceipt(task, { announcer: announcer.name, record: bookingView?.record ?? null,
+    followThrough, handledAt, first, quote: excerpt ? (excerpt.length > 180 ? `${excerpt.slice(0, 177)}…` : excerpt) : null,
+    source: call ? "call" : "email" in task ? "email" : "text" }) : null;
+  const receiptPhoto = receipt && receipt.agent === announcer.name ? announcer.photo : undefined;
+  const conversationLinks = <div className="bdr-links">
+    {"call" in task ? <CustomerTaskCallEvidence task={task} />
+      : canOpenConversation ? <CardLink onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>{"email" in task ? "Open the email thread" : "Open the conversation"}</CardLink> : null}
+    <CardLink onClick={open}>Open task</CardLink>
+  </div>;
+  const receiptCard = receipt ? <DoneCard momentKey={`task:${task.id}`} agent={{ name: receipt.agent, photo: receiptPhoto }} state={receipt.state}
+    senderDone={receipt.state === "closed" && !receipt.closer && receipt.agent === announcer.name}
+    label={`Task: ${task.title}`} icon={cardIcon} title={receipt.title}
+    sub={<>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>}
+    steps={receipt.steps} startedAt={receipt.startedAt} closedAt={receipt.closedAt} closer={receipt.closer}
+    extra={<>{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
+    footer={receipt.state === "closed"
+      ? <>{receipt.closer ? <ClosedBy name={task.completedBy?.name ?? receipt.closer} at={receipt.closedAt} agent={false} />
+        : <ClosedBy name={receipt.agent} photo={receiptPhoto} at={receipt.closedAt} />}{conversationLinks}</>
+      : footButtons} /> : null;
   const boardCard = boardFeed ? <BoardDelivered name={announcer.name} photo={announcer.photo} time={feedTime(task.receivedAt)} line={boardLine}>
-    <BoardCard className={done || instinctDone ? "is-done" : undefined} label={`Task: ${task.title}`}
+    {receiptCard ?? <><BoardCard className={done || instinctDone ? "is-done" : undefined} label={`Task: ${task.title}`}
       icon={call ? <Phone aria-hidden="true" /> : "email" in task ? <GmailIcon /> : <TextBubbleIcon />}
       title={boardTitle} tag={boardTag} tagTone={bookingLink ? "ok" : "warn"}>
       <CardRows rows={[
@@ -553,7 +580,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
       {boardFoot}
     </BoardCard>
-    <FollowThroughLine cardId={task.id} />
+    <FollowThroughLine cardId={task.id} /></>}
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
     {boardCard ? boardCard

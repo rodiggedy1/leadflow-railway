@@ -109,7 +109,7 @@ run("PDFs and board posts on a real local TiDB", () => {
     expect(JSON.parse(post.mediaUrl)[0]).toMatch(/Lead-calls-Dec-20\.pdf$/);
     const reply = rows.find((row) => row.channel === "same-day-operations");
     expect(reply).toMatchObject({ authorName: "Felix", body: "Done, it's on the Sales board." });
-    expect(JSON.parse(reply.metadata).mayaActions).toEqual([{ tool: "post_on_board", ok: true, summary: expect.stringContaining("Posted on the Sales board with Lead-calls-Dec-20.pdf") }]);
+    expect(JSON.parse(reply.metadata).mayaActions).toEqual([{ tool: "post_on_board", ok: true, summary: expect.stringContaining("Posted on the Sales board with Lead-calls-Dec-20.pdf"), at: expect.any(Number) }]);
     expect(deps.broadcast).toHaveBeenCalledWith("new_message", { channel: "sales", threadParentId: undefined });
   });
 

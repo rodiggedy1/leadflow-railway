@@ -157,7 +157,7 @@ describe("the line on the card (board)", () => {
       { threadParentId: null, role: "agent", from: "Maya", ts: 1, metadata: null },
       { threadParentId: 7, role: "agent", from: "Maya", ts: 1, metadata: "not json agentFollowThrough" },
     ]);
-    expect(map.get(5)).toEqual({ name: "Felix", state: "handled", summary: "Texted Krystle", at: 100 });
+    expect(map.get(5)).toEqual({ name: "Felix", state: "handled", summary: "Texted Krystle", at: 100, startedAt: 100, actions: [] });
     expect(map.get(6)?.state).toBe("needs_you");
     expect(map.has(7)).toBe(false);
   });
