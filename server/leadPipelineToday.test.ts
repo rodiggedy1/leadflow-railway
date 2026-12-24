@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import {
-  customerTexts, leadActivity, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS,
+  customerTexts, leadActivity, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
   type PipelineLead,
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
@@ -176,6 +176,27 @@ describe("summary", () => {
     expect(sum.bookedCents).toBe(44350);
     expect(pipelineForMaya(sum).bookedToday).toBe("$444");
   });
+  it("lead cost for the day and blended cost per lead = total lead cost / all leads (owner 2026-12-24)", () => {
+    const sum = summarize([lead({ key: "a", source: "thumbtack", costCents: 2200 }), lead({ key: "b", source: "thumbtack", costCents: 4400 }),
+      lead({ key: "c", source: "website", costCents: null }), lead({ key: "d", source: "phone" }), lead({ key: "e", source: "bark", costCents: 9900 })], "2026-12-24", NOW);
+    expect(sum.costCents).toBe(6600); // Bark is left out, like its count
+    expect(pipelineForMaya(sum)).toMatchObject({ leadCostToday: "$66", costPerLead: "$17" }); // $66 / 4 leads = $16.50
+    expect(pipelineForMaya(summarize([], "2026-12-24", NOW))).toMatchObject({ leadCostToday: "$0", costPerLead: null });
+    expect([priceCents("$22.00"), priceCents("$1,250.50"), priceCents("$0.00"), priceCents("free"), priceCents(null)]).toEqual([2200, 125050, 0, null, null]);
+  });
+  it("Thumbtack lead prices come from Thumbtack's new-lead events: by phone, each lead once, today only, one read-only query", async () => {
+    const queries: string[] = [];
+    const event = (id: string, phone: string, price: string, at: number) => ({ raw_payload: JSON.stringify({ data: { negotiationID: id, leadPrice: price, customer: { phone } } }), created_at: new Date(at) });
+    const db = { execute: async (query: any) => { queries.push(JSON.stringify(query)); return [[
+      event("n1", "+12025550101", "$22.00", NOW - 60_000), event("n1", "+12025550101", "$22.00", NOW - 50_000), // the same lead twice
+      event("n2", "(202) 555-0102", "$31.50", NOW - 120_000), event("n3", "+12025550103", "$40.00", NOW - 3 * 86_400_000), // older: left out
+      { raw_payload: "{bad", created_at: new Date(NOW) }, event("n4", "", "$10.00", NOW)]]; } };
+    const costs = await thumbtackLeadCosts(db as any, NOW - 86_400_000);
+    expect(Object.fromEntries(costs)).toEqual({ "2025550101": 2200, "2025550102": 3150 });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/SELECT raw_payload, created_at FROM webhook_events/);
+    expect(queries[0]).not.toMatch(/INSERT|UPDATE|DELETE/i);
+  });
   it("what Maya reads has first names only, no phone numbers", () => {
     const view = JSON.stringify(pipelineForMaya(summarize([lead({ ring: "texting", stage: "talking" })], "2026-12-24", NOW)));
     expect(view).toContain("Dana");
@@ -240,7 +261,10 @@ describe("reading today's leads (invented rows)", () => {
     ]);
     expect(result.bookedCents).toBe(18900);
     expect(result.sources.find((s) => s.source === "thumbtack")?.count).toBe(3);
-    expect(db.seen.some((q) => /webhook_events/.test(q))).toBe(false); // lead price is no longer used
+    // Bought never depends on the lead price; Thumbtack's lead events are read last, only for the day's lead cost (owner 2026-12-24).
+    const events = db.seen.filter((q) => /webhook_events/.test(q));
+    expect(events).toHaveLength(1);
+    expect(db.seen[db.seen.length - 1]).toBe(events[0]);
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
   });
 });
@@ -279,6 +303,16 @@ describe("the card", () => {
     expect(say("call")).toBe("On a call with Maria");
     expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
   });
+  it("lead cost and cost per lead next to the big numbers (owner 2026-12-24: blended = total lead cost / total leads)", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 0, costCents: 6600, sources: [],
+      leads: ["a", "b", "c", "d", "e", "f"].map((key) => view({ key, stage: "quoted", source: "thumbtack" })) };
+    const text = renderToStaticMarkup(React.createElement(LeadPipelineView, { data })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("6 leads today");
+    expect(text).toContain("$66 lead cost");
+    expect(text).toContain("$11 per lead");
+    const none = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, costCents: 0, leads: [] } })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(none).toContain("— per lead");
+  });
   it("Ledger (design A): big numbers, one column per stage with people and notes, sources with zeros, Open Leads; no box, ticker or minimize", () => {
     const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 6 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
       leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes", source: "phone" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105", source: "thumbtack" }),
@@ -288,6 +322,8 @@ describe("the card", () => {
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(text).toContain("15 leads today");
     expect(text).toContain("$214 booked today");
+    expect(text).toContain("$0 lead cost"); // nothing paid in this data
+    expect(text).toContain("$0 per lead");
     expect(text).toContain("1 new");
     for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
     expect(text).toContain("+1 more"); // 10 people per column, then +N more

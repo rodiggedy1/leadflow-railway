@@ -102,6 +102,9 @@ run("Leads right now on a real local TiDB", () => {
     expect(Object.fromEntries(result.sources.map((s) => [s.source, s.count]))).toEqual({ thumbtack: 2, website: 1, phone: 1, google: 1, bark: 0, followups: 0, past: 0 });
     expect(result.leads.find((l) => l.name === "Gia Romano")?.bookedCents).toBe(21450);
     expect(result.bookedCents).toBe(21450);
+    // Lead cost: Ava's $22 Thumbtack lead; Hana's ($22) and Ben's are not bought, so they don't count.
+    expect(result.leads.find((l) => l.name === "Ava Quinn")?.costCents).toBe(2200);
+    expect(result.costCents).toBe(2200);
     expect(Object.fromEntries(result.stages.map((s) => [s.stage, s.count]))).toEqual({ new: 0, talking: 2, quoted: 2, booked: 1, lost: 0 });
     // Latest activity, newest first: the live call, Ava's reply, Eli calling in, Maria's price...
     expect(result.activity.slice(0, 4).map((a) => [result.leads.find((l) => l.key === a.leadKey)?.name, a.kind])).toEqual([

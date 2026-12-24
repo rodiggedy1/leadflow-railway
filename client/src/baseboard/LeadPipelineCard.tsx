@@ -22,6 +22,7 @@ export type PipelineLeadView = {
   key: string; sessionId: number; name: string; phone: string | null; source: PipelineSourceKey; stage: PipelineStageKey; ring: "call" | "texting" | null;
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   bookedCents?: number | null;
+  costCents?: number | null;
 };
 export type PipelineActivityView = { leadKey: string; kind: "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call"; atMs: number };
 
@@ -109,7 +110,7 @@ export function LeadPipelineCard() {
   </article>;
 }
 
-type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[] };
+type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; costCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[] };
 
 /** A lead's short note under their name ("Texting now", "$214", "Thumbtack · 25 min ago"). */
 export function ledgerNote(lead: PipelineLeadView, nowMs: number): string {
@@ -127,6 +128,7 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
   const leads = data?.leads ?? [];
   const nowMs = data?.generatedAtMs ?? 0;
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
+  const costCents = data?.costCents ?? leads.reduce((sum, lead) => sum + (lead.costCents ?? 0), 0);
   const sourceName = (lead: PipelineLeadView) => SOURCES.find((s) => s.key === lead.source)?.name ?? "";
 
   if (failed) return <p className="bb-ledger-note">Today's leads couldn't be loaded. It tries again in a moment.</p>;
@@ -159,6 +161,9 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       <div className="bb-ledger-big"><strong>{leads.length}</strong><span>{leads.length === 1 ? "lead today" : "leads today"}</span></div>
       <div className="bb-ledger-big is-money"><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
       <div className="bb-ledger-big is-new"><strong>{newCount}</strong><span>new</span></div>
+      {/* Lead cost (owner, 2026-12-24): what today's leads cost, and blended cost per lead = total cost / all leads today. */}
+      <div className="bb-ledger-big is-cost"><strong>{dollars(costCents)}</strong><span>lead cost</span></div>
+      <div className="bb-ledger-big is-cost"><strong>{leads.length ? dollars(costCents / leads.length) : "—"}</strong><span>per lead</span></div>
       <span className="bb-ledger-live" title={`Updated ${clock(data.generatedAtMs)}`}><i aria-hidden="true" />Live · updated {clock(data.generatedAtMs)}</span>
     </div>
     {leads.length === 0 ? <p className="bb-ledger-note">No leads yet today.</p> : <div className="bb-ledger-cols">

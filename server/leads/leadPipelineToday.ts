@@ -42,6 +42,8 @@ export type PipelineLead = {
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   /** First-cleaning total of the booking made today, when the lead booked through LeadFlow (null when unknown). */
   bookedCents: number | null;
+  /** What the lead cost us (a bought Thumbtack lead's price, in cents); null when we paid nothing or don't know. */
+  costCents?: number | null;
 };
 export type PipelineActivityKind = "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call";
 export type PipelineActivity = { leadKey: string; kind: PipelineActivityKind; atMs: number };
@@ -51,6 +53,8 @@ export type LeadPipeline = {
   date: string; generatedAtMs: number;
   /** Dollars booked today across the leads shown (first-cleaning totals, in cents). */
   bookedCents: number;
+  /** What today's leads cost (Thumbtack lead prices of the leads shown, in cents). Cost per lead = costCents / leads. */
+  costCents: number;
   sources: Array<{ source: PipelineSource; label: string; count: number }>;
   stages: Array<{ stage: PipelineStage; label: string; count: number }>;
   leads: PipelineLead[];
@@ -135,6 +139,7 @@ export function summarize(leads: PipelineLead[], date: string, nowMs: number, ac
   return {
     date, generatedAtMs: nowMs,
     bookedCents: shown.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0),
+    costCents: shown.reduce((sum, lead) => sum + (lead.costCents ?? 0), 0),
     sources: PIPELINE_SOURCES.map((source) => ({ source, label: PIPELINE_SOURCE_LABEL[source], count: shown.filter((lead) => lead.source === source).length })),
     stages: PIPELINE_STAGES.map((stage) => ({ stage, label: PIPELINE_STAGE_LABEL[stage], count: shown.filter((lead) => lead.stage === stage).length })),
     leads: shown.sort((a, b) => a.receivedAtMs - b.receivedAtMs),
@@ -154,6 +159,31 @@ const msOf = (value: unknown): number | null => {
 const text = (value: unknown, max = 255) => typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap((key) => [`+1${key}`, key, `1${key}`])));
 const easternDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+
+/** "$22.00" → 2200. Null when it is not a price. */
+export function priceCents(value: unknown): number | null {
+  const match = typeof value === "string" ? value.replace(/,/g, "").match(/\d+(?:\.\d+)?/) : null;
+  const cents = match ? Math.round(Number(match[0]) * 100) : NaN;
+  return Number.isFinite(cents) && cents >= 0 ? cents : null;
+}
+
+/** Thumbtack lead prices by phone (last 10 digits), from Thumbtack's new-lead events since `sinceMs`. Each lead once. Read only. */
+export async function thumbtackLeadCosts(db: Executor, sinceMs: number): Promise<Map<string, number>> {
+  const rows = rowsOf(await db.execute(sql`SELECT raw_payload, created_at FROM webhook_events
+    WHERE source = ${"thumbtack"} AND event_type = ${"NegotiationCreatedV4"} ORDER BY id DESC LIMIT 200`));
+  const costs = new Map<string, number>(), seen = new Set<string>();
+  for (const row of rows) {
+    const at = msOf(row.created_at);
+    if (at === null || at < sinceMs) continue;
+    let data: any;
+    try { data = JSON.parse(String(row.raw_payload))?.data; } catch { continue; }
+    const id = text(data?.negotiationID), phone = leadPhoneKey(data?.customer?.phone), cents = priceCents(data?.leadPrice);
+    if (!id || !phone || cents === null || seen.has(id)) continue;
+    seen.add(id);
+    costs.set(phone, (costs.get(phone) ?? 0) + cents);
+  }
+  return costs;
+}
 
 /** Today's start and end in New York time. */
 export function todayRange(nowMs: number): { date: string; start: number; end: number } {
@@ -214,6 +244,9 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     }
   }
 
+  // What the bought Thumbtack leads cost (owner, 2026-12-24: lead cost for the day, and blended cost per lead).
+  const costs = counted.some((group) => group.source === "thumbtack" && group.phoneKey) ? await thumbtackLeadCosts(db, start - BEFORE_LEAD_MS) : new Map<string, number>();
+
   const activity: PipelineActivity[] = [];
   const leads: PipelineLead[] = counted.flatMap((group): PipelineLead[] => {
     const first = group.rows[0], newest = group.rows[group.rows.length - 1];
@@ -241,6 +274,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       source: group.source!, stage, ring, receivedAtMs, lastTextAtMs,
       serviceType: pick("serviceType"), bedrooms: pick("bedrooms"), bathrooms: pick("bathrooms"), address: pick("address"),
       bookedCents: stage === "booked" && group.phoneKey !== null ? bookedCentsByPhone.get(group.phoneKey) ?? null : null,
+      costCents: group.source === "thumbtack" && group.phoneKey !== null ? costs.get(group.phoneKey) ?? null : null,
     }];
   });
   return summarize(leads, date, nowMs, activity);
@@ -253,6 +287,8 @@ export function pipelineForMaya(pipeline: LeadPipeline) {
     date: pipeline.date,
     total: pipeline.leads.length,
     bookedToday: `$${Math.round(pipeline.bookedCents / 100).toLocaleString("en-US")}`,
+    leadCostToday: `$${Math.round(pipeline.costCents / 100).toLocaleString("en-US")}`,
+    costPerLead: pipeline.leads.length ? `$${Math.round(pipeline.costCents / pipeline.leads.length / 100).toLocaleString("en-US")}` : null,
     bySource: Object.fromEntries(pipeline.sources.map((s) => [s.label, s.count])),
     byStage: Object.fromEntries(pipeline.stages.map((s) => [s.label, s.count])),
     onACallNow: pipeline.leads.filter((lead) => lead.ring === "call").map((lead) => firstName(lead.name)),
