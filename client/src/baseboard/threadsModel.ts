@@ -84,6 +84,41 @@ export function threadTeamFor(channel: string): readonly RoomBot[] {
   return BOARD_TEAMS[channel] ?? [];
 }
 
+// Threads redesign (owner-approved 2026-12-24 after the demo: "Build it like demo"). Display only.
+/** Each board's colour on its thread cards (stripe and label). Unknown boards use the Baseboard green. */
+const BOARD_TONES: Record<string, { color: string; bg: string }> = {
+  command: { color: "#315a49", bg: "#eef4f0" },
+  announcements: { color: "#55606e", bg: "#eef0f3" },
+  "same-day-operations": { color: "#c2553d", bg: "#fbece8" },
+  sales: { color: "#7a4fc9", bg: "#f2ecfb" },
+  renewals: { color: "#16857a", bg: "#e6f5f3" },
+  payments: { color: "#a86f1d", bg: "#fbf1e1" },
+  schedule: { color: "#2f6fd6", bg: "#eaf1fc" },
+  "outbound-sales": { color: "#b0527a", bg: "#f9ebf1" },
+  office: { color: "#6b7a2a", bg: "#f2f4e4" },
+};
+export function boardTone(channel: string): { color: string; bg: string } {
+  return BOARD_TONES[channel] ?? BOARD_TONES.command;
+}
+
+/**
+ * Which thread the page shows. The one already open stays open while it is in the list. Otherwise the first thread in
+ * the list opens, so the page is never an empty "Pick a thread" screen. A thread opened from a link (?thread=) that is
+ * not in the list at all is left as it is, so the page can say so.
+ */
+export function pickOpenThread(ordered: readonly ThreadItem[], all: readonly ThreadItem[], openId: number | null): number | null {
+  if (openId !== null && ordered.some((thread) => thread.parentId === openId)) return openId;
+  if (openId !== null && !all.some((thread) => thread.parentId === openId)) return openId;
+  return ordered[0]?.parentId ?? null;
+}
+
+/** The thread to open after this one leaves the list (marked done or reopened): the one below it, else the one above. */
+export function nextAfterLeaving(ordered: readonly ThreadItem[], parentId: number): number | null {
+  const index = ordered.findIndex((thread) => thread.parentId === parentId);
+  if (index < 0) return ordered[0]?.parentId ?? null;
+  return ordered[index + 1]?.parentId ?? ordered[index - 1]?.parentId ?? null;
+}
+
 export function replyLabel(count: number): string {
   return `${count} ${count === 1 ? "reply" : "replies"}`;
 }
