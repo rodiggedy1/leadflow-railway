@@ -4,10 +4,9 @@
  * New → Talking → Quoted → Booked / Lost, each lead as its client photo (the same photos as texts). A green ring: the
  * customer has answered and texts went back and forth in the last 15 minutes. An orange ring: Madison is on a call with
  * them now. Tapping a face opens that lead's texts. The card refreshes about every 30 seconds while it is on screen.
- * Look (owner's pick 2026-12-24, design "D · Maya says it"): no box. Maya's reply is one sentence with the counts and the faces
- * ("6 leads so far today. 1 new, 1 talking, 2 quoted, 1 booked for $214, and 1 lost"), a thin bar by stage, where the leads
- * came from, the latest change on one line, and two buttons: Call (opens that lead's texts, where the Call button is) and
- * Open Leads. No moving ticker, no minimize.
+ * Look (design "A · Ledger", built for the owner to compare with D, 2026-12-24): no box. Big numbers (leads today, booked today,
+ * new), then one column per stage with a coloured rule, the count and up to 3 people (face, name, a short note), then the
+ * sources and Open Leads. When the chat is narrow (under 620px) the columns become rows, so nothing gets squeezed.
  * Display only: it reads leadBoard.pipelineToday (server/leads/leadPipelineToday.ts) and never sends or changes anything.
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -35,7 +34,7 @@ export function leadPipelineFromMetadata(metadata: string | null | undefined): b
 }
 
 export const REFRESH_MS = 30_000;
-/** Faces shown for one stage in the sentence; the rest are a "+N" badge. */
+/** People listed under one stage; the rest are "+N more". */
 export const MAX_FACES = 3;
 
 const SOURCES: Array<{ key: PipelineSourceKey; name: string; color: string }> = [
@@ -104,82 +103,82 @@ export function LeadPipelineCard() {
   const query = trpc.leadBoard.pipelineToday.useQuery(undefined, {
     enabled: onScreen, refetchInterval: onScreen ? REFRESH_MS : false, refetchIntervalInBackground: false, refetchOnWindowFocus: onScreen, retry: 1,
   });
-  return <article ref={ref} className="bb-leadsnow" aria-label="Leads right now">
+  return <article ref={ref} className="bb-ledger" aria-label="Leads right now">
     <LeadPipelineView data={query.data ?? null} loading={query.isLoading && onScreen} failed={Boolean(query.error) && !query.data} />
   </article>;
 }
 
 type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[] };
 
+/** A lead's short note under their name ("Texting now", "$214", "Thumbtack · 25 min ago"). */
+export function ledgerNote(lead: PipelineLeadView, nowMs: number): string {
+  if (lead.ring === "call") return "On a call with Madison";
+  if (lead.ring === "texting") return "Texting now";
+  const source = SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  if (lead.stage === "booked" && lead.bookedCents) return `${dollars(lead.bookedCents)} · ${source}`;
+  return `${source} · ${ago(lead.lastTextAtMs ?? lead.receivedAtMs, nowMs)}`;
+}
+
 /** The card's picture (separate from the data so it can be checked with invented leads). */
 export function LeadPipelineView({ data, loading = false, failed = false }: { data: PipelineData | null; loading?: boolean; failed?: boolean }) {
   const open = useContext(LeadPipelineOpener);
   const leads = data?.leads ?? [];
   const nowMs = data?.generatedAtMs ?? 0;
-  const activity = (data?.activity ?? []).flatMap((item) => { const lead = leads.find((l) => l.key === item.leadKey); return lead ? [{ item, lead }] : []; });
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
-  const stageWord = (lead: PipelineLeadView) => lead.stage === "booked" && lead.bookedCents ? `booked ${dollars(lead.bookedCents)}` : STAGES.find((stage) => stage.key === lead.stage)?.label.toLowerCase() ?? "";
-  const tag = (lead: PipelineLeadView) => `${lead.name} · ${lead.ring === "call" ? "Madison on a call" : lead.ring === "texting" ? "texting now" : stageWord(lead)} · ${SOURCES.find((s) => s.key === lead.source)?.name ?? ""}`;
-  const photoOf = (lead: PipelineLeadView) => {
-    const photo = lead.phone ? getCustomerAvatarUrl(lead.phone, lead.name) : null;
-    return photo ? <img src={photo} alt="" /> : <span className="bb-leadsnow-initial">{firstName(lead.name)[0]}</span>;
-  };
-  /** A lead's face: opens their texts (or the lead's page when the page has no text drawer). */
-  const faceLink = (lead: PipelineLeadView, className: string, inside: React.ReactNode, label: string) => open
-    ? <button key={lead.key} type="button" className={className} title={tag(lead)} aria-label={`${label}. Open texts`} onClick={() => open(lead)}>{inside}</button>
-    : <a key={lead.key} className={className} title={tag(lead)} aria-label={`${label}. Open lead`} href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
-  const face = (lead: PipelineLeadView) => {
-    const ring = lead.ring === "call" ? ORANGE : lead.ring === "texting" ? GREEN : null;
-    return faceLink(lead, `bb-leadsnow-face${lead.stage === "lost" ? " is-lost" : ""}`,
-      <>{photoOf(lead)}{ring && <span className="bb-leadsnow-ring" style={{ borderColor: ring }} />}</>, tag(lead));
-  };
+  const sourceName = (lead: PipelineLeadView) => SOURCES.find((s) => s.key === lead.source)?.name ?? "";
 
-  if (failed) return <p className="bb-leadsnow-note">Today's leads couldn't be loaded. It tries again in a moment.</p>;
-  if (loading && !data) return <p className="bb-leadsnow-note">Loading today's leads…</p>;
+  if (failed) return <p className="bb-ledger-note">Today's leads couldn't be loaded. It tries again in a moment.</p>;
+  if (loading && !data) return <p className="bb-ledger-note">Loading today's leads…</p>;
   if (!data) return null;
 
-  const parts = STAGES.flatMap((stage) => {
-    const count = leads.filter((lead) => lead.stage === stage.key).length;
-    if (!count) return [];
-    const { faces, more } = stageFaces(leads, stage.key);
-    return [<span key={stage.key} className="bb-leadsnow-part">
-      <b style={{ color: stage.ink }}>{count} {stage.label.toLowerCase()}</b>
-      <span className="bb-leadsnow-faces">{faces.map(face)}{more > 0 && <span className="bb-leadsnow-more">+{more}</span>}</span>
-      {stage.key === "booked" && bookedCents > 0 && <> for <b className="bb-leadsnow-money">{dollars(bookedCents)}</b></>}
-    </span>];
-  });
-  const sentence = parts.flatMap((part, index) => index === 0 ? [part] : [index === parts.length - 1 ? (parts.length > 2 ? ", and " : " and ") : ", ", part]);
-  const counts = STAGES.map((stage) => ({ stage, count: leads.filter((lead) => lead.stage === stage.key).length })).filter((item) => item.count > 0);
-  const from = SOURCES.flatMap((source) => {
-    const count = source.key === "bark" || source.key === "followups" || source.key === "past" ? 0 : data.sources.find((item) => item.source === source.key)?.count ?? 0;
-    return count ? [`${count} ${source.name}`] : [];
-  });
-  const latest = activity[0];
-  const callLead = stageFaces(leads, "new").faces[0];
+  const person = (lead: PipelineLeadView) => {
+    const photo = lead.phone ? getCustomerAvatarUrl(lead.phone, lead.name) : null;
+    const ring = lead.ring === "call" ? ORANGE : lead.ring === "texting" ? GREEN : null;
+    const source = SOURCES.find((s) => s.key === lead.source);
+    const note = ledgerNote(lead, nowMs);
+    const inside = <>
+      <span className={`bb-ledger-face${lead.stage === "lost" ? " is-lost" : ""}`}>
+        {photo ? <img src={photo} alt="" /> : <span className="bb-ledger-initial">{firstName(lead.name)[0]}</span>}
+        {ring && <span className="bb-ledger-ring" style={{ borderColor: ring }} />}
+        {source && <span className="bb-ledger-source-dot" style={{ background: source.color }} title={source.name} />}
+      </span>
+      <span className="bb-ledger-who"><strong>{lead.name}</strong><small>{note}</small></span>
+    </>;
+    const label = `${lead.name} · ${note} · ${sourceName(lead)}`;
+    return open
+      ? <button key={lead.key} type="button" className="bb-ledger-person" title={label} aria-label={`${label}. Open texts`} onClick={() => open(lead)}>{inside}</button>
+      : <a key={lead.key} className="bb-ledger-person" title={label} aria-label={`${label}. Open lead`} href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
+  };
+  const newCount = leads.filter((lead) => lead.stage === "new").length;
+  const sourceCount = (key: PipelineSourceKey) => key === "bark" || key === "followups" || key === "past" ? 0 : data.sources.find((item) => item.source === key)?.count ?? 0;
 
   return <>
-    <p className="bb-leadsnow-sentence">
-      {leads.length === 0 ? "No leads yet today." : <><b>{leads.length} {leads.length === 1 ? "lead" : "leads"}</b> so far today. {sentence}.</>}
-    </p>
-    {counts.length > 0 && <div className="bb-leadsnow-bar" role="img" aria-label={counts.map((item) => `${item.count} ${item.stage.label.toLowerCase()}`).join(", ")}>
-      {counts.map((item) => <span key={item.stage.key} style={{ flexGrow: item.count, background: item.stage.line }} />)}
-    </div>}
-    <div className="bb-leadsnow-meta">
-      <span>{from.length > 0 ? `From ${from.join(" · ")}` : ""}</span>
-      <span className="bb-leadsnow-live" title={`Updated ${clock(data.generatedAtMs)}`}><i aria-hidden="true" />Live · updated {clock(data.generatedAtMs)}</span>
+    <div className="bb-ledger-top">
+      <div className="bb-ledger-big"><strong>{leads.length}</strong><span>{leads.length === 1 ? "lead today" : "leads today"}</span></div>
+      <div className="bb-ledger-big is-money"><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
+      <div className="bb-ledger-big is-new"><strong>{newCount}</strong><span>new</span></div>
+      <span className="bb-ledger-live" title={`Updated ${clock(data.generatedAtMs)}`}><i aria-hidden="true" />Live · updated {clock(data.generatedAtMs)}</span>
     </div>
-    {latest && (() => {
-      const w = activityWords(latest.item, latest.lead, nowMs);
-      return <div className="bb-leadsnow-latest">
-        <span className="bb-leadsnow-latest-label">Latest</span>
-        {faceLink(latest.lead, "bb-leadsnow-latest-row", <><span className="bb-leadsnow-face is-small">{photoOf(latest.lead)}</span>
-          <span>{w.before}<b>{w.name}</b>{w.after} <em>· {ago(latest.item.atMs, nowMs)}</em></span></>, `${w.before}${w.name}${w.after}`)}
-      </div>;
-    })()}
-    <div className="bb-leadsnow-actions">
-      {callLead && faceLink(callLead, "bb-leadsnow-action", <><span className="bb-leadsnow-face is-small">{photoOf(callLead)}</span>Call {firstName(callLead.name)}</>,
-        `Call ${firstName(callLead.name)}`)}
-      <a className="bb-leadsnow-action" href={LEADS_PAGE_HREF}>Open Leads</a>
+    {leads.length === 0 ? <p className="bb-ledger-note">No leads yet today.</p> : <div className="bb-ledger-cols">
+      {STAGES.map((stage) => {
+        const { faces, more } = stageFaces(leads, stage.key);
+        const count = leads.filter((lead) => lead.stage === stage.key).length;
+        return <section key={stage.key} className={`bb-ledger-col${count ? "" : " is-empty"}`} style={{ borderTopColor: stage.line, ["--bb-ledger-rule" as string]: stage.line } as React.CSSProperties} aria-label={`${count} ${stage.label.toLowerCase()}`}>
+          <h4 style={{ color: stage.ink }}><b>{count}</b> {stage.label.charAt(0) + stage.label.slice(1).toLowerCase()}
+            {stage.key === "booked" && bookedCents > 0 && <span className="bb-ledger-col-money">{dollars(bookedCents)}</span>}</h4>
+          <div className="bb-ledger-people">
+            {faces.map(person)}
+            {more > 0 && <a className="bb-ledger-more" href={LEADS_PAGE_HREF}>+{more} more</a>}
+          </div>
+        </section>;
+      })}
+    </div>}
+    <div className="bb-ledger-foot">
+      <span className="bb-ledger-sources">{SOURCES.filter((source) => source.key !== "followups" && source.key !== "past").map((source) => {
+        const count = sourceCount(source.key);
+        return <span key={source.key} className={count ? "" : "is-zero"}>{count > 0 && <i style={{ background: source.color }} aria-hidden="true" />}{count} {source.name}</span>;
+      })}</span>
+      <a className="bb-ledger-open" href={LEADS_PAGE_HREF}>Open Leads</a>
     </div>
   </>;
 }

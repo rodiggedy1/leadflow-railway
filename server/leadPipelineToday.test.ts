@@ -15,7 +15,7 @@ import {
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
-import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
+import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOTICE = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
@@ -255,7 +255,7 @@ describe("the card", () => {
     expect(leadPipelineFromMetadata("{bad")).toBe(false);
     expect(leadPipelineFromMetadata(null)).toBe(false);
   });
-  it("shows up to 3 faces per stage in the sentence, then +N, live conversations first", () => {
+  it("lists up to 3 people per stage, then +N more, live conversations first", () => {
     const leads = Array.from({ length: 10 }, (_, i) => view({ key: `k${i}`, stage: "talking", ring: i === 9 ? "texting" : null, receivedAtMs: NOW - i }));
     const packed = stageFaces(leads, "talking");
     expect(MAX_FACES).toBe(3);
@@ -277,31 +277,41 @@ describe("the card", () => {
     expect(say("call")).toBe("On a call with Maria");
     expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
   });
-  it("Maya says it (owner's pick D): one sentence with counts and faces, a bar, sources, the latest change, Call and Open Leads; no box, ticker or minimize", () => {
-    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 3 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
+  it("Ledger (design A): big numbers, one column per stage with people and notes, sources with zeros, Open Leads; no box, ticker or minimize", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 6 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
       leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes", source: "phone" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105", source: "thumbtack" }),
-        view({ key: "c", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 21400 }), view({ key: "d", stage: "lost", name: "Gus Hill", source: "thumbtack" })],
-      activity: [{ leadKey: "b", kind: "call" as const, atMs: NOW }, { leadKey: "a", kind: "texted" as const, atMs: NOW - 2 * 60_000 }] };
+        view({ key: "c", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 21400 }), view({ key: "d", stage: "lost", name: "Gus Hill", source: "thumbtack" }),
+        ...["q1", "q2", "q3", "q4"].map((key, i) => view({ key, stage: "quoted", name: `Quinn ${key}`, source: "thumbtack", receivedAtMs: NOW - i }))] };
     const html = renderToStaticMarkup(React.createElement(LeadPipelineOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).toContain("4 leads so far today. 1 new+, 1 talking, 1 booked for $214, and 1 lost.".replace("+", ""));
-    expect(html).not.toContain("0 quoted"); // stages with no leads are left out
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("8 leads today");
+    expect(text).toContain("$214 booked today");
+    expect(text).toContain("1 new");
+    for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="4 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
+    expect(text).toContain("+1 more"); // 3 people per column, then a link to the Leads page
     expect(html).toMatch(/\/avatars\/\d{2}\.png/);
-    expect(html).toContain("bb-leadsnow-ring"); // green / orange rings stay
-    expect(html).toContain('class="bb-leadsnow-face is-lost"');
-    expect(html).toContain('role="img" aria-label="1 new, 1 talking, 1 booked, 1 lost"');
-    expect(text).toContain("From 3 Thumbtack · 1 Phone call"); // Bark stays 0 and is left out
-    expect(text).toContain("Latest");
-    expect(text).toMatch(/On a call with Eli · now/);
-    expect(html).toContain('aria-label="Call Eli. Open texts"'); // opens the texts (where the Call button is); never starts a call itself
+    expect(html).toContain("bb-ledger-ring");
+    expect(html).toContain('class="bb-ledger-face is-lost"');
+    expect(text).toContain("Texting now");
+    expect(text).toContain("On a call with Madison");
+    expect(text).toContain("$214 · Thumbtack");
+    expect(text).toMatch(/6 Thumbtack .*1 Phone call .*0 Google .*0 Bark/); // Bark always 0
     expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
-    expect(text).not.toMatch(/Nudge/);
-    for (const gone of ["Leads right now", "bb-pipeline-ticker", "Minimize the leads card", "Last 2", "LIVE"]) expect(html).not.toContain(gone);
+    expect(html).toContain("Open texts");
+    for (const gone of ["bb-pipeline-ticker", "Minimize the leads card", "Last 2", ">LIVE<", "Nudge"]) expect(html).not.toContain(gone);
+    // Narrow chat: the columns become rows instead of squeezing.
+    expect(read("client/src/baseboard/lead-pipeline.css")).toMatch(/@container \(max-width:620px\)\{\s*(?:[^{}]*\{[^}]*\}\s*)*?\.bb-ledger-cols\{grid-template-columns:1fr/);
+  });
+  it("a lead's note under the name", () => {
+    expect(ledgerNote(view({ ring: "call" }), NOW)).toBe("On a call with Madison");
+    expect(ledgerNote(view({ ring: "texting" }), NOW)).toBe("Texting now");
+    expect(ledgerNote(view({ stage: "booked", bookedCents: 18900, source: "thumbtack" }), NOW)).toBe("$189 · Thumbtack");
+    expect(ledgerNote(view({ stage: "quoted", source: "website", lastTextAtMs: NOW - 25 * 60_000 }), NOW)).toBe("Website · 25 min ago");
   });
   it("no leads yet, loading and failure", () => {
     const empty = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [] } }));
     expect(empty).toContain("No leads yet today.");
-    expect(empty).not.toContain("bb-leadsnow-bar");
+    expect(empty).not.toContain("bb-ledger-cols");
     expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, loading: true }))).toContain("Loading today&#x27;s leads");
     expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, failed: true }))).toContain("couldn&#x27;t be loaded");
   });
