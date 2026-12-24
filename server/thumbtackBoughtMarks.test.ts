@@ -72,10 +72,36 @@ describe("reading the status for the sidebar (invented rows, reads only)", () =>
     expect(Object.fromEntries(result)).toEqual({ 1: "bought", 2: "not_bought", 3: "bought", 4: "checking", 5: "not_bought" });
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
   });
-  it("no Thumbtack leads: no query at all", async () => {
+  it("no Thumbtack leads: no query at all (older leads that are not Thumbtack are not looked up)", async () => {
     const db = fakeDb([]);
-    expect((await readThumbtackBought(db, [{ id: 6, leadPhone: "+12025550106", leadSource: "form", createdAtMs: NOW }], NOW)).size).toBe(0);
+    expect((await readThumbtackBought(db, [{ id: 6, leadPhone: "+12025550106", leadSource: "form", createdAtMs: NOW - 3 * 24 * 3_600_000 }], NOW)).size).toBe(0);
     expect(db.seen).toEqual([]);
+  });
+  it("a card linked to the customer's newest conversation (the inbox copy, not marked Thumbtack) gets the status of that phone's Thumbtack lead (owner 2026-12-24: bought lead did not turn green)", async () => {
+    const at = (minutesAgo: number) => NOW - minutesAgo * 60_000;
+    const db = fakeDb([
+      [ // every conversation with these phones
+        { id: 20, leadPhone: "+12025550120", leadSource: "thumbtack", createdAt: new Date(at(90)), messageHistory: history([["assistant", 89, "Hi Hal!"], ["user", 89, NOTICE]]) },
+        { id: 21, leadPhone: "+12025550120", leadSource: "sms", createdAt: new Date(at(10)), messageHistory: history([["user", 9, "Hi, just booked you on Thumbtack"]]) },
+        { id: 31, leadPhone: "+12025550131", leadSource: "sms", createdAt: new Date(at(10)), messageHistory: history([["user", 9, "Hello"]]) },
+      ],
+    ]);
+    const result = await readThumbtackBought(db, [
+      { id: 21, leadPhone: "+12025550120", leadSource: "sms", createdAtMs: at(10) }, // Thumbtack card linked to the inbox copy
+      { id: 31, leadPhone: "+12025550131", leadSource: "sms", createdAtMs: at(10) }, // no Thumbtack lead for this phone
+    ], NOW);
+    expect(Object.fromEntries(result)).toEqual({ 21: "bought" });
+    expect(db.seen).toHaveLength(1);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+  });
+  it("the same inbox-copy card stays Not bought while Thumbtack still blocks our texts", async () => {
+    const at = (minutesAgo: number) => NOW - minutesAgo * 60_000;
+    const db = fakeDb([[
+      { id: 40, leadPhone: "+12025550140", leadSource: "thumbtack", createdAt: new Date(at(60)), messageHistory: history([["assistant", 59, "Hi Kim!"], ["user", 59, NOTICE]]) },
+      { id: 41, leadPhone: "+12025550140", leadSource: null, createdAt: new Date(at(30)), messageHistory: "[]" },
+    ]]);
+    const result = await readThumbtackBought(db, [{ id: 41, leadPhone: "+12025550140", leadSource: null, createdAtMs: at(30) }], NOW);
+    expect(Object.fromEntries(result)).toEqual({ 41: "not_bought" });
   });
   it("the board answer carries the status for listed and found leads, and the list still works if it cannot be read", () => {
     const router = read("server/leadBoardRouter.ts");

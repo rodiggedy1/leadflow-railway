@@ -11,6 +11,7 @@
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
+import { LeadsColumnOpener } from "./leadsColumn";
 import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
 import "./lead-pipeline.css";
@@ -35,7 +36,7 @@ export function leadPipelineFromMetadata(metadata: string | null | undefined): b
 
 export const REFRESH_MS = 30_000;
 /** People listed under one stage; the rest are "+N more". */
-export const MAX_FACES = 3;
+export const MAX_FACES = 10;
 
 const SOURCES: Array<{ key: PipelineSourceKey; name: string; color: string }> = [
   { key: "thumbtack", name: "Thumbtack", color: "#3d74a8" }, { key: "website", name: "Website", color: "#7d5bb0" },
@@ -122,6 +123,7 @@ export function ledgerNote(lead: PipelineLeadView, nowMs: number): string {
 /** The card's picture (separate from the data so it can be checked with invented leads). */
 export function LeadPipelineView({ data, loading = false, failed = false }: { data: PipelineData | null; loading?: boolean; failed?: boolean }) {
   const open = useContext(LeadPipelineOpener);
+  const openColumn = useContext(LeadsColumnOpener);
   const leads = data?.leads ?? [];
   const nowMs = data?.generatedAtMs ?? 0;
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
@@ -168,7 +170,9 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
             {stage.key === "booked" && bookedCents > 0 && <span className="bb-ledger-col-money">{dollars(bookedCents)}</span>}</h4>
           <div className="bb-ledger-people">
             {faces.map(person)}
-            {more > 0 && <a className="bb-ledger-more" href={LEADS_PAGE_HREF}>+{more} more</a>}
+            {more > 0 && (openColumn
+              ? <button type="button" className="bb-ledger-more" onClick={openColumn}>+{more} more</button>
+              : <a className="bb-ledger-more" href={LEADS_PAGE_HREF}>+{more} more</a>)}
           </div>
         </section>;
       })}

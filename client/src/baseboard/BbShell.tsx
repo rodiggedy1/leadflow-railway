@@ -12,6 +12,7 @@ import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
+import { LeadsColumnOpener } from "./leadsColumn";
 import { taskConversationHref } from "./utilityModel";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
@@ -364,7 +365,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             <OwnerMenu name={myName} compact />
           </div>
         </header>
-        <div className="bb-feed">{children}</div>
+        <div className="bb-feed"><LeadsColumnOpener.Provider value={openLeads}>{children}</LeadsColumnOpener.Provider></div>
       </div>
       {shownAside}
       {signedIn ? (

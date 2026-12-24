@@ -54,33 +54,55 @@ export function thumbtackBoughtStatus(messages: ConversationMessage[], nowMs: nu
 /**
  * For the leads sidebar: the status of each Thumbtack conversation (by session id), from its own texts and those of any
  * other conversation with the same phone touched since the day before it came in (the inbox copy holds texts too).
- * Conversations that are not Thumbtack are left out.
+ * A card linked to the customer's newest conversation that is not itself marked Thumbtack (the inbox copy, once a bought
+ * lead starts texting) still gets the status, from the same phone's Thumbtack conversation (owner, 2026-12-24: a bought
+ * lead showed on the "Leads right now" card but its sidebar card did not turn green). Other leads are left out.
  */
+/** How recent a conversation that is not marked Thumbtack must be to look for a Thumbtack one with the same phone. */
+const SIBLING_LOOKBACK_MS = 2 * DAY;
 export async function readThumbtackBought(db: Executor, sessions: Array<{ id: number; leadPhone: string | null; leadSource: string | null; createdAtMs: number | null }>, nowMs: number): Promise<Map<number, ThumbtackBought>> {
   const result = new Map<number, ThumbtackBought>();
-  const thumbtack = Array.from(new Map(sessions.filter((s) => isThumbtackSource(s.leadSource)).map((s) => [s.id, s])).values()).slice(0, 400);
-  if (!thumbtack.length) return result;
-  const ids = thumbtack.map((s) => s.id);
-  const phoneKeys = Array.from(new Set(thumbtack.map((s) => leadPhoneKey(s.leadPhone)).filter((key): key is string => key !== null)));
-  const since = Math.min(...thumbtack.map((s) => (s.createdAtMs ?? nowMs) - DAY));
+  const unique = Array.from(new Map(sessions.map((s) => [s.id, s])).values());
+  const thumbtack = unique.filter((s) => isThumbtackSource(s.leadSource)).slice(0, 400);
+  const others = unique.filter((s) => !isThumbtackSource(s.leadSource) && leadPhoneKey(s.leadPhone) !== null
+    && (s.createdAtMs ?? 0) >= nowMs - SIBLING_LOOKBACK_MS).slice(0, 400);
+  if (!thumbtack.length && !others.length) return result;
+  const phoneKeys = Array.from(new Set([...thumbtack, ...others].map((s) => leadPhoneKey(s.leadPhone)).filter((key): key is string => key !== null)));
+  const since = Math.min(...[...thumbtack, ...others].map((s) => (s.createdAtMs ?? nowMs) - DAY));
   const variants = phoneKeys.flatMap((key) => [`+1${key}`, key, `1${key}`]).map((p) => sql`${p}`);
   const byId = new Map<number, any>();
   const read = async (query: any) => {
     const out = await db.execute(query);
     for (const row of (Array.isArray(out) && Array.isArray(out[0]) ? out[0] : Array.isArray(out) ? out : Array.isArray(out?.rows) ? out.rows : [])) byId.set(Number(row.id), row);
   };
-  await read(sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions WHERE id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
+  if (thumbtack.length) await read(sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions WHERE id IN (${sql.join(thumbtack.map((s) => sql`${s.id}`), sql`, `)})`);
   if (variants.length) {
-    await read(sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)})
+    await read(sql`SELECT id, leadPhone, leadSource, createdAt, messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)})
       AND updatedAt >= ${new Date(since)} ORDER BY updatedAt DESC LIMIT 1000`);
   }
   const rows = Array.from(byId.values());
+  const statusOf = (id: number, key: string | null, fromMs: number, leadSource: unknown) => {
+    const histories = rows.filter((row) => Number(row.id) === id || (key !== null && leadPhoneKey(row.leadPhone) === key)).map((row) => row.messageHistory);
+    const messages = threadMessages(histories).filter((m) => m.atMs >= fromMs).map(({ from: who, atMs, text }) => ({ from: who, atMs, text }));
+    return thumbtackBoughtStatus(messages, nowMs, leadSource);
+  };
   for (const session of thumbtack) {
+    result.set(session.id, statusOf(session.id, leadPhoneKey(session.leadPhone), (session.createdAtMs ?? -Infinity) - BEFORE_LEAD_MS, session.leadSource));
+  }
+  for (const session of others) {
     const key = leadPhoneKey(session.leadPhone);
-    const histories = rows.filter((row) => Number(row.id) === session.id || (key !== null && leadPhoneKey(row.leadPhone) === key)).map((row) => row.messageHistory);
-    const from = (session.createdAtMs ?? -Infinity) - BEFORE_LEAD_MS;
-    const messages = threadMessages(histories).filter((m) => m.atMs >= from).map(({ from: who, atMs, text }) => ({ from: who, atMs, text }));
-    result.set(session.id, thumbtackBoughtStatus(messages, nowMs, session.leadSource));
+    const siblings = rows.filter((row) => Number(row.id) !== session.id && isThumbtackSource(row.leadSource) && leadPhoneKey(row.leadPhone) === key)
+      .map((row) => ({ row, atMs: msOf(row.createdAt) })).filter((item): item is { row: any; atMs: number } => item.atMs !== null)
+      .sort((a, b) => a.atMs - b.atMs);
+    if (!siblings.length) continue;
+    result.set(session.id, statusOf(session.id, key, siblings[0].atMs - BEFORE_LEAD_MS, siblings[0].row.leadSource));
   }
   return result;
+}
+
+/** Same reading as the "Leads right now" card (./leadPipelineToday). */
+function msOf(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
 }

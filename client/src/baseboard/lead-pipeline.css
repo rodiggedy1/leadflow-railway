@@ -29,6 +29,7 @@
 .bb-ledger-who strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bb-ledger-who small{font-size:11.5px;color:#6f706b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bb-ledger-more{font-size:12px;font-weight:600;color:#315a49;text-decoration:none;padding:2px 0}
+button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;cursor:pointer;text-align:left}
 .bb-ledger-more:hover{text-decoration:underline}
 .bb-ledger-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:9px;border-top:1px solid #e6e6e0;font-size:12px;color:#55554f}
 .bb-ledger-sources{display:flex;gap:12px;flex-wrap:wrap}

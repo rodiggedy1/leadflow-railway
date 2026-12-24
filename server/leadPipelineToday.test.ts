@@ -15,6 +15,7 @@ import {
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
+import { LeadsColumnOpener } from "../client/src/baseboard/leadsColumn";
 import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -255,13 +256,13 @@ describe("the card", () => {
     expect(leadPipelineFromMetadata("{bad")).toBe(false);
     expect(leadPipelineFromMetadata(null)).toBe(false);
   });
-  it("lists up to 3 people per stage, then +N more, live conversations first", () => {
-    const leads = Array.from({ length: 10 }, (_, i) => view({ key: `k${i}`, stage: "talking", ring: i === 9 ? "texting" : null, receivedAtMs: NOW - i }));
+  it("lists up to 10 people per stage (owner 2026-12-24), then +N more, live conversations first", () => {
+    const leads = Array.from({ length: 13 }, (_, i) => view({ key: `k${i}`, stage: "talking", ring: i === 12 ? "texting" : null, receivedAtMs: NOW - i }));
     const packed = stageFaces(leads, "talking");
-    expect(MAX_FACES).toBe(3);
-    expect(packed.faces).toHaveLength(3);
-    expect(packed.more).toBe(7);
-    expect(packed.faces[0].key).toBe("k9");
+    expect(MAX_FACES).toBe(10);
+    expect(packed.faces).toHaveLength(10);
+    expect(packed.more).toBe(3);
+    expect(packed.faces[0].key).toBe("k12");
     expect(stageFaces(leads, "booked")).toEqual({ faces: [], more: 0 });
   });
   it("activity in plain words (owner: \"just texted Maria 2 mins ago\")", () => {
@@ -281,14 +282,18 @@ describe("the card", () => {
     const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 6 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
       leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes", source: "phone" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105", source: "thumbtack" }),
         view({ key: "c", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 21400 }), view({ key: "d", stage: "lost", name: "Gus Hill", source: "thumbtack" }),
-        ...["q1", "q2", "q3", "q4"].map((key, i) => view({ key, stage: "quoted", name: `Quinn ${key}`, source: "thumbtack", receivedAtMs: NOW - i }))] };
+        ...Array.from({ length: 11 }, (_, i) => `q${i + 1}`).map((key, i) => view({ key, stage: "quoted", name: `Quinn ${key}`, source: "thumbtack", receivedAtMs: NOW - i }))] };
     const html = renderToStaticMarkup(React.createElement(LeadPipelineOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
     const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(text).toContain("8 leads today");
+    expect(text).toContain("15 leads today");
     expect(text).toContain("$214 booked today");
     expect(text).toContain("1 new");
-    for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="4 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
-    expect(text).toContain("+1 more"); // 3 people per column, then a link to the Leads page
+    for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
+    expect(text).toContain("+1 more"); // 10 people per column, then +N more
+    expect(html).toContain('href="/admin/leads-board">+1 more</a>'); // outside the board shell: the Leads page, as before
+    const inShell = renderToStaticMarkup(React.createElement(LeadsColumnOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
+    expect(inShell).toContain('<button type="button" class="bb-ledger-more">+1 more</button>'); // on the board: opens the right lead column
+    expect(inShell).not.toContain('href="/admin/leads-board">+1 more</a>');
     expect(html).toMatch(/\/avatars\/\d{2}\.png/);
     expect(html).toContain("bb-ledger-ring");
     expect(html).toContain('class="bb-ledger-face is-lost"');
