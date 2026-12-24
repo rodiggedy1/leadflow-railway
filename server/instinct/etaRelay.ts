@@ -122,9 +122,8 @@ export async function relayCleanerEtaAnswer(inboundText: string, mission: CsMiss
     if (!await engine.claimSending(mission.id)) { log(`mission #${mission.id}: staff are already sending from the Get ETA card; not sent twice`); return "staff"; }
 
     const { applyCleanerArrivalTime } = await import("../fieldMgmtEngine");
-    const { ENV } = await import("../_core/env");
     const applied = await applyCleanerArrivalTime(db, job, { arrivalTime, etaSource: "cleaner_sms", smsStep: `eta_sms_mission_${mission.id}`,
-      fromNumberId: source?.receivingPhoneNumberId ?? ENV.openPhoneCsNumberId });
+      fromNumberId: source?.receivingPhoneNumberId });
     if (applied.outcome === "unparsed" || applied.outcome === "wrong_date") {
       await engine.revertSending(mission.id);
       return await toStaff(`${job.cleanerName ?? "The cleaner"}'s answer couldn't be turned into a time for today: ${quote(inboundText)}. Check with the team and text the customer the ETA.`, undefined, null);
