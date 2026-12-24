@@ -58,8 +58,8 @@ export async function answerThreadJoinLive(lineId: number): Promise<void> {
 
 /** The teammates' chat setup in the live app (shared by their chat answers and their timers). */
 async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<typeof import("../db").getDb>>>; deps: MayaDeps } | null> {
-  const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
-    import("../db"), import("../instinct/salesAgent/agent"), import("../sseBroadcast"), import("../webPush")]);
+  const [{ getDb }, { createSalesAgentClient }, { COMMAND_CHAT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
+    import("../db"), import("../instinct/salesAgent/agent"), import("./model"), import("../sseBroadcast"), import("../webPush")]);
   const db = await getDb();
   if (!db) return null;
   const deps: MayaDeps = {
@@ -69,7 +69,7 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       if (!apiKey) return null;
       return createSalesAgentClient(apiKey);
     },
-    model: SALES_AGENT_MODEL,
+    model: COMMAND_CHAT_MODEL,
     // Their morning duties too (owner-approved 2026-12-20), so they can be asked about them, or for a summary, any time.
     system: async (teammate) => {
       const [base, duties] = await Promise.all([mayaSystemPrompt(teammate), dutiesFor(db, teammate).catch(() => null)]);
@@ -159,8 +159,8 @@ export async function followThroughLive(): Promise<number> {
  * chat attachments. Called by the 7:00 AM job and by Home's Refresh.
  */
 export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): Promise<Awaited<ReturnType<typeof startMorningUpdates>>> {
-  const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
-    import("../db"), import("../instinct/salesAgent/agent"), import("../sseBroadcast"), import("../webPush")]);
+  const [{ getDb }, { createSalesAgentClient }, { COMMAND_CHAT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
+    import("../db"), import("../instinct/salesAgent/agent"), import("./model"), import("../sseBroadcast"), import("../webPush")]);
   const db = await getDb();
   if (!db) return { started: false, reason: "The database isn't available." };
   const deps: MorningDeps = {
@@ -169,7 +169,7 @@ export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): 
       const apiKey = process.env.ANTHROPIC_API_KEY;
       return apiKey ? createSalesAgentClient(apiKey) : null;
     },
-    model: SALES_AGENT_MODEL,
+    model: COMMAND_CHAT_MODEL,
     system: (teammate) => mayaSystemPrompt(teammate),
     tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
     speak: async (text, teammate, date) => {
