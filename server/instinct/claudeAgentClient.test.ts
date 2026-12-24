@@ -218,12 +218,12 @@ describe("MOCKED TRANSPORT ONLY: exact first-lead instructions without tools", (
     expect(h.calls.find(call => call.path === "/v1/sessions")!.body!.agent.system).toBe(systemPrompt);
   });
 
-  it("runs every session on Sonnet 5.5 with the saved agent's other model settings, without changing the saved agent", async () => {
-    expect(SESSION_MODEL_ID).toBe("claude-sonnet-5-5");
+  it("runs every session on Sonnet 5.6 with the saved agent's other model settings, without changing the saved agent", async () => {
+    expect(SESSION_MODEL_ID).toBe("claude-sonnet-5-6");
     const h = initialHarness({ onMessage: h => { h.push(message()); h.push(idle()); } });
     await h.runInitial();
     const sent = h.calls.find(call => call.path === "/v1/sessions")!.body!.agent.model;
-    expect(sent).toEqual({ id: "claude-sonnet-5-5", effort: baseAgent().model.effort });
+    expect(sent).toEqual({ id: "claude-sonnet-5-6", effort: baseAgent().model.effort });
     expect(h.calls.filter(call => call.method !== "GET" && call.path.startsWith("/v1/agents"))).toHaveLength(0);
   });
 
@@ -569,7 +569,7 @@ describe("scoped source extraction preservation", () => {
     expect(source.match(/async function runManagedAgentSession\(/g)).toHaveLength(1);
     // Permit only these named additions; original hashes still protect everything else.
     const prefix = source.slice(source.indexOf("export const EXISTING_AGENT_ID"), coreStart)
-      .replace('/** Model every session runs on, set per session. The saved agent is not changed; its other model settings\n * (effort etc.) are copied unchanged. Roll back by setting this to "claude-opus-5-5". */\nexport const SESSION_MODEL_ID = "claude-sonnet-5-5";\n', "")
+      .replace('/** Model every session runs on, set per session. The saved agent is not changed; its other model settings\n * (effort etc.) are copied unchanged. Roll back by setting this to "claude-opus-5-5". */\nexport const SESSION_MODEL_ID = "claude-sonnet-5-6";\n', "")
       .replace("/** Private session overrides used only by the dedicated first-lead entrypoint. */\ninterface SessionRunOptions extends RunOptions {\n  systemOverride?: string;\n  allowEmptyTools?: true;\n}\n", "")
       .replace("function customTools(backend: Backend, allowEmptyTools = false)", "function customTools(backend: Backend)")
       .replace("(backend.tools.length === 0 && !allowEmptyTools)", "backend.tools.length === 0")

@@ -186,7 +186,7 @@ describe("the request: the schema goes with the text request; a rejected format 
     net([200]);
     const result = await runInitialLeadDraft({ systemPrompt: "FIXED", userPrompt: "{}", cacheTtl: "1h", outputSchema: SMS_ANSWER_SCHEMA });
     expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toEqual({ model: "claude-sonnet-5-5", max_tokens: MESSAGES_API_MAX_TOKENS,
+    expect(bodies[0]).toEqual({ model: "claude-sonnet-5-6", max_tokens: MESSAGES_API_MAX_TOKENS,
       output_config: { effort: "low", format: { type: "json_schema", schema: JSON.parse(JSON.stringify(SMS_ANSWER_SCHEMA)) } },
       system: [{ type: "text", text: "FIXED", cache_control: { type: "ephemeral", ttl: "1h" } }], messages: [{ role: "user", content: "{}" }] });
     expect(result.finalSmsText).toBe(reply);
