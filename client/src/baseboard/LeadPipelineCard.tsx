@@ -33,15 +33,16 @@ export const REFRESH_MS = 30_000;
 export const MAX_FACES = 7;
 
 const SOURCES: Array<{ key: PipelineSourceKey; name: string; color: string }> = [
-  { key: "thumbtack", name: "Thumbtack", color: "#3f7fae" }, { key: "website", name: "Website", color: "#8a6bb8" },
-  { key: "phone", name: "Phone call", color: "#c2654a" }, { key: "google", name: "Google", color: "#b08a2e" }, { key: "bark", name: "Bark", color: "#5f8a3a" },
+  { key: "thumbtack", name: "Thumbtack", color: "#3d74a8" }, { key: "website", name: "Website", color: "#7d5bb0" },
+  { key: "phone", name: "Phone call", color: "#b9563f" }, { key: "google", name: "Google", color: "#99761c" }, { key: "bark", name: "Bark", color: "#5a8540" },
 ];
 const STAGES: Array<{ key: PipelineStageKey; label: string; sub: string; ink: string; fill: string; line: string }> = [
-  { key: "new", label: "NEW", sub: "just came in", ink: "#2f5f80", fill: "#e8f0f6", line: "#8fb0c8" },
-  { key: "talking", label: "TALKING", sub: "they answered", ink: "#2f5f80", fill: "#e3edf6", line: "#6f98ba" },
-  { key: "quoted", label: "QUOTED", sub: "got a price", ink: "#5a4790", fill: "#ece8f6", line: "#9c8cc6" },
-  { key: "booked", label: "BOOKED", sub: "today", ink: "#2b5b40", fill: "#e1efe5", line: "#6fa784" },
-  { key: "lost", label: "LOST", sub: "or opted out", ink: "#a33a30", fill: "#f7e6e4", line: "#d0918a" },
+  // "Calm garden" look (owner's pick, 2026-12-24: option A3).
+  { key: "new", label: "NEW", sub: "just came in", ink: "#2f5e96", fill: "#eaf2fa", line: "#6f98c6" },
+  { key: "talking", label: "TALKING", sub: "they answered", ink: "#2a6b40", fill: "#e8f4eb", line: "#6faa80" },
+  { key: "quoted", label: "QUOTED", sub: "got a price", ink: "#5e4494", fill: "#f1ecf8", line: "#9b83c6" },
+  { key: "booked", label: "BOOKED", sub: "today", ink: "#7a5a06", fill: "#fbf2d9", line: "#c9a23c" },
+  { key: "lost", label: "LOST", sub: "or opted out", ink: "#9a4335", fill: "#f8eae7", line: "#cc8a7e" },
 ];
 /** Positions in a 100 × 55 box (the demo's layout, with Bark added under Google). Source labels sit in the map's left margin. */
 const H = 55;
@@ -138,13 +139,15 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
 
   return <>
     <header className="bb-pipeline-head">
-      <div><h3>Leads right now</h3><span className="bb-pipeline-live"><span />LIVE</span>{data && <span className="bb-pipeline-clock">{clock(data.generatedAtMs)}</span>}</div>
-      <div className="bb-pipeline-money" aria-label={`${dollars(bookedCents)} booked today`}><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
-      <div className="bb-pipeline-chips">
-        <span>{leads.length} lead{leads.length === 1 ? "" : "s"} today</span>
-        <span className="is-booked">{booked} booked</span>
-        <span className="is-live">{live.length} talking now</span>
+      <div className="bb-pipeline-head-main">
+        <div className="bb-pipeline-title"><h3>Leads right now</h3><span className="bb-pipeline-live"><span />LIVE</span>{data && <span className="bb-pipeline-clock">{clock(data.generatedAtMs)}</span>}</div>
+        <div className="bb-pipeline-chips">
+          <span>{leads.length} lead{leads.length === 1 ? "" : "s"} today</span>
+          <span className="is-booked">{booked} booked</span>
+          <span className="is-live">{live.length} talking now</span>
+        </div>
       </div>
+      <div className="bb-pipeline-money" aria-label={`${dollars(bookedCents)} booked today`}><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
     </header>
     {failed ? <p className="bb-pipeline-note">Today's leads couldn't be loaded. It tries again in a moment.</p>
       : loading && !data ? <p className="bb-pipeline-note">Loading today's leads…</p>
@@ -153,14 +156,20 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
           <svg aria-hidden="true" viewBox={`0 0 100 ${H}`} preserveAspectRatio="none">
             {EDGES.map(([a, b]) => {
               const A = NODE[a], B = NODE[b], dx = (B[0] - A[0]) / 2, count = counts[`${a}>${b}`] ?? 0;
-              const color = SOURCES.find((s) => s.key === a)?.color ?? (b === "booked" ? "#315a49" : b === "lost" ? "#b0463b" : "#3f6e8f");
-              return <path key={`${a}>${b}`} d={`M${A} C${[A[0] + dx, A[1]]} ${[B[0] - dx, B[1]]} ${B}`} fill="none" stroke={color} strokeOpacity={count ? 0.55 : 0.2}
-                strokeWidth={1.5 + Math.min(count, 12) * 1.2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />;
+              const color = SOURCES.find((s) => s.key === a)?.color ?? STAGES.find((s) => s.key === (b === "lost" ? "lost" : a))?.line ?? "#6f98c6";
+              const d = `M${A} C${[A[0] + dx, A[1]]} ${[B[0] - dx, B[1]]} ${B}`, weight = Math.min(count, 6);
+              // A soft band, with a dotted trail on top that flows toward the next stage when leads went that way.
+              return <g key={`${a}>${b}`}>
+                <path d={d} fill="none" stroke={color} strokeOpacity={count ? 0.14 : 0.07} strokeWidth={5 + weight * 3} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                <path className={count ? "bb-pipeline-trail is-moving" : "bb-pipeline-trail"} d={d} fill="none" stroke={color} strokeOpacity={count ? 0.9 : 0.35}
+                  strokeWidth={2 + weight} strokeDasharray="1 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              </g>;
             })}
           </svg>
           {STAGES.map((stage) => {
             const [x, y] = NODE[stage.key], count = leads.filter((lead) => lead.stage === stage.key).length;
             return <div key={stage.key}>
+              {stage.key === "talking" && live.length > 0 && <div className="bb-pipeline-halo" style={{ left: pct(x), top: pct(y / H * 100), borderColor: stage.line }} />}
               <div className="bb-pipeline-node" style={{ left: pct(x), top: pct(y / H * 100), borderColor: stage.line, background: stage.fill }} />
               <div className="bb-pipeline-node-label" style={{ left: pct(x), top: pct(y / H * 100) }}>
                 <span style={{ color: stage.ink }}>{stage.label}</span><strong>{count}</strong>
