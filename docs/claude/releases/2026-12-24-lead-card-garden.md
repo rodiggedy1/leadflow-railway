@@ -11,8 +11,6 @@ Branch `claude/lead-card-garden`, built from live `main` 96aaf38d (the card itse
 - **Map across the card, fewer numbers.** Each source is a small coloured tag with its count. Each stage reads
   "2 new", "4 talking", "1 quoted", "1 booked · $189", "0 lost". The faces sit in the circles. The dotted trails flow
   toward the next stage.
-- **Who we're talking with now.** Under the map, one chip per live conversation: "On a call with Eli",
-  "Just texted Maria · 2 min ago" or "Ava texted · 3 min ago". Tap a chip to open their texts.
 - **Activity line.** A slowly moving line at the bottom shows the latest 10 things that happened:
   - "New Website lead: Ivy"
   - "Just texted Gus"
@@ -40,9 +38,8 @@ Branch `claude/lead-card-garden`, built from live `main` 96aaf38d (the card itse
 - Maya's "where are our leads?" reply, the refresh every few seconds and tap-to-open-texts work as before.
 
 ## Files
-- `server/leads/leadPipelineToday.ts`: the new sources at 0, the Thumbtack notice rule, the latest 10 activities, who
-  texted last.
-- `client/src/baseboard/LeadPipelineCard.tsx`: layout, chips, activity line, list, minimize, no banner.
+- `server/leads/leadPipelineToday.ts`: the new sources at 0, the Thumbtack notice rule, the latest 10 activities.
+- `client/src/baseboard/LeadPipelineCard.tsx`: layout, activity line, list, minimize, no banner.
 - `client/src/baseboard/lead-pipeline.css`: styles and animations.
 - Tests: `server/leadPipelineToday.test.ts`, `server/leadPipelineToday.localdb.test.ts`.
 

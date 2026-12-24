@@ -44,8 +44,6 @@ export type PipelineLead = {
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   /** First-cleaning total of the booking made today, when the lead booked through LeadFlow (null when unknown). */
   bookedCents: number | null;
-  /** Who sent the latest text (Thumbtack's notice left out), for "Just texted Maria" / "Maria texted". */
-  lastTextFrom: "us" | "customer" | null;
 };
 export type PipelineActivityKind = "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call";
 export type PipelineActivity = { leadKey: string; kind: PipelineActivityKind; atMs: number };
@@ -267,17 +265,14 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       phonedIn: group.rows.some((row) => PHONE.has(lower(row.leadSource))),
     });
     const { ring, lastTextAtMs } = pipelineRing({ stage, onCall: group.phoneKey !== null && liveCalls.has(group.phoneKey), messages, nowMs });
-    const events = leadActivity({ key: group.key, stage, ring, optedOut, receivedAtMs, messages, nowMs,
-      bookedAtMs: group.phoneKey !== null ? bookedAtByPhone.get(group.phoneKey) ?? null : null });
-    activity.push(...events);
-    const lastText = events.find((event) => event.kind === "texted" || event.kind === "replied");
+    activity.push(...leadActivity({ key: group.key, stage, ring, optedOut, receivedAtMs, messages, nowMs,
+      bookedAtMs: group.phoneKey !== null ? bookedAtByPhone.get(group.phoneKey) ?? null : null }));
     const pick = (field: string) => text(group.rows.map((row) => row[field]).reverse().find((value) => text(value)), 255);
     return [{
       key: group.key, sessionId: Number(newest.id), name: pick("leadName") ?? "New lead", phone: group.phoneKey ? text(newest.leadPhone, 40) : null,
       source: group.source!, stage, ring, receivedAtMs, lastTextAtMs,
       serviceType: pick("serviceType"), bedrooms: pick("bedrooms"), bathrooms: pick("bathrooms"), address: pick("address"),
       bookedCents: stage === "booked" && group.phoneKey !== null ? bookedCentsByPhone.get(group.phoneKey) ?? null : null,
-      lastTextFrom: lastText ? (lastText.kind === "texted" ? "us" : "customer") : null,
     }];
   });
   return summarize(leads, date, nowMs, activity);

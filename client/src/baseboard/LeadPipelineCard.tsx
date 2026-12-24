@@ -4,8 +4,7 @@
  * New → Talking → Quoted → Booked / Lost, each lead as its client photo (the same photos as texts). A green ring: the
  * customer has answered and texts went back and forth in the last 15 minutes. An orange ring: Madison is on a call with
  * them now. Tapping a face opens that lead's texts. The card refreshes about every 30 seconds while it is on screen.
- * Look (owner's pick 2026-12-24, "E3, faces first"): the map across the card with few numbers, who we are talking with
- * now, a slowly moving line of the latest things that happened ("Last 10" opens them as a list), and a minimize button
+ * Look (owner's pick 2026-12-24, "E3, faces first"): the map across the card with few numbers, a slowly moving line of the latest things that happened ("Last 10" opens them as a list), and a minimize button
  * that folds the card into one line (remembered on this device).
  * Display only: it reads leadBoard.pipelineToday (server/leads/leadPipelineToday.ts) and never sends or changes anything.
  */
@@ -20,8 +19,6 @@ export type PipelineLeadView = {
   key: string; sessionId: number; name: string; phone: string | null; source: PipelineSourceKey; stage: PipelineStageKey; ring: "call" | "texting" | null;
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   bookedCents?: number | null;
-  /** Who sent the latest text ("Just texted Maria" or "Maria texted"). */
-  lastTextFrom?: "us" | "customer" | null;
 };
 export type PipelineActivityView = { leadKey: string; kind: "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call"; atMs: number };
 
@@ -239,17 +236,6 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
         {leads.length === 0 && <p className="bb-pipeline-note">No leads yet today.</p>}
       </div>}
     {!failed && data && <>
-      {live.length > 0 && <div className="bb-pipeline-talking">
-        {live.slice(0, 4).map((lead) => {
-          const words = lead.ring === "call" ? `On a call with ${firstName(lead.name)}`
-            : lead.lastTextFrom === "customer" ? `${firstName(lead.name)} texted` : `Just texted ${firstName(lead.name)}`;
-          const inside = <><span className="bb-pipeline-chip-face" style={{ boxShadow: `0 0 0 2px ${lead.ring === "call" ? ORANGE : GREEN}` }}>{face(lead, 24)}</span>
-            <span>{words}{lead.ring !== "call" && lead.lastTextAtMs ? <em> · {ago(lead.lastTextAtMs, nowMs)}</em> : null}</span></>;
-          return open
-            ? <button key={lead.key} type="button" className="bb-pipeline-chip" aria-label={`${words}. Open texts`} onClick={() => choose(lead)}>{inside}</button>
-            : <a key={lead.key} className="bb-pipeline-chip" href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
-        })}
-      </div>}
       <div className="bb-pipeline-ticker">
         <div className="bb-pipeline-ticker-track" aria-label="Latest activity">
           {activity.length === 0 ? <span className="bb-pipeline-none">Nothing yet today</span>

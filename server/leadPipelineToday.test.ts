@@ -112,7 +112,7 @@ describe("live calls (memory only)", () => {
 
 const lead = (over: Partial<PipelineLead>): PipelineLead => ({
   key: over.key ?? "2025550100", sessionId: 1, name: "Dana Reyes", phone: "+12025550100", source: "website", stage: "new", ring: null,
-  receivedAtMs: NOW - 3_600_000, lastTextAtMs: null, serviceType: "Standard", bedrooms: "2", bathrooms: "1", address: null, bookedCents: null, lastTextFrom: null, ...over,
+  receivedAtMs: NOW - 3_600_000, lastTextAtMs: null, serviceType: "Standard", bedrooms: "2", bathrooms: "1", address: null, bookedCents: null, ...over,
 });
 
 describe("latest activity", () => {
@@ -254,16 +254,15 @@ describe("the card", () => {
     expect(say("call")).toBe("On a call with Maria");
     expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
   });
-  it("draws faces with the client photos, rings, talking-now chips, the activity line, a minimize button, and Bark, Follow-ups and Past customers at 0", () => {
+  it("draws faces with the client photos, rings, the activity line, a minimize button, and Bark, Follow-ups and Past customers at 0", () => {
     const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 124000, sources: [{ source: "website" as const, count: 2 }, { source: "bark" as const, count: 5 }],
       leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105" })],
       activity: [{ leadKey: "b", kind: "call" as const, atMs: NOW }, { leadKey: "a", kind: "texted" as const, atMs: NOW - 2 * 60_000 }] };
     const html = renderToStaticMarkup(React.createElement(LeadPipelineOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
     expect(html).toContain("Leads right now");
     expect(html).toMatch(/\/avatars\/\d{2}\.png/);
-    // Faces first: who we're talking with now, then the moving line of the latest activity with a "Last 2" button.
-    expect(html).toContain("bb-pipeline-talking");
-    expect(html).toMatch(/On a call with Eli/);
+    // Faces first, then the moving line of the latest activity with a "Last 2" button (no separate talking-now chips: owner, redundant).
+    expect(html).not.toContain("bb-pipeline-talking");
     expect(html).toContain('aria-label="Latest activity"');
     expect(html).toMatch(/Just texted <b>Dana<\/b> <em>· 2 min ago<\/em>/);
     expect(html).toMatch(/On a call with <b>Eli<\/b>/);
