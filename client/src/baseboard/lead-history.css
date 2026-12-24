@@ -1,0 +1,26 @@
+/* Lead side panel (owner-approved 2026-12-24): a lead's calls and texts. Uses the Follow-ups panel frame (follow-ups.css). */
+.bb-lh .bb-fu-head p.bb-lh-details{margin-top:6px;font-size:12.5px;color:#6f706b}
+.bb-lh .bb-fu-body{gap:14px}
+.bb-lh-empty{margin:0;font-size:13.5px;color:#6f706b}
+.bb-lh-count{margin:0 !important;font-size:12.5px !important;color:#6f706b}
+.bb-lh-day h4{position:sticky;top:-16px;z-index:1;margin:0 -22px 8px !important;padding:6px 22px;background:#fff}
+.bb-lh-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.bb-lh-meta{margin:0 0 3px;display:flex;align-items:baseline;gap:8px;font-size:12px;color:#6f706b}
+.bb-lh-meta b{font-weight:600;color:#44463f;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bb-lh-meta time{flex:none}
+/* Texts: theirs on the left, ours on the right. */
+.bb-lh-text{display:flex;flex-direction:column;align-items:flex-start;max-width:86%}
+.bb-lh-text.is-us{align-self:flex-end;align-items:flex-end}
+.bb-lh-bubble{padding:9px 12px;border-radius:14px 14px 14px 4px;background:#f4f3ef;color:#242522;font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.bb-lh-text.is-us .bb-lh-bubble{border-radius:14px 14px 4px 14px;background:#eaf2fa}
+.bb-lh-bubble small{display:block;margin-top:4px;font-size:12px;color:#6f706b}
+/* Calls: a full-width row with a phone mark. */
+.bb-lh-call{display:flex;gap:10px;padding:10px 12px;border:1px solid #ecebe6;border-radius:12px;background:#fff}
+.bb-lh-call>div{flex:1;min-width:0}
+.bb-lh-call-icon{flex:none;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#e8f4eb;color:#2a6b40}
+.bb-lh-call.is-missed .bb-lh-call-icon{background:#f8eae7;color:#9a4335}
+.bb-lh-outcome{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:#242522}
+.bb-lh-result{padding:2px 8px;border-radius:10px;background:#f4f3ef;font-size:12px;font-weight:600;color:#44463f}
+.bb-lh-note{margin:4px 0 0;font-size:13px;color:#44463f;overflow-wrap:anywhere}
+.bb-lh-summary{margin:8px 0 0;padding:9px 11px;border-radius:10px;background:#f4f3ef;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.bb-lh-summary small{display:block;margin-bottom:3px;font-size:11.5px;font-weight:600;color:#6f706b}

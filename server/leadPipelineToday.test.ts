@@ -339,7 +339,7 @@ describe("the card", () => {
     expect(text).toContain("$214 · Thumbtack");
     expect(text).toMatch(/6 Thumbtack .*1 Phone call .*0 Google .*0 Bark/); // Bark always 0
     expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
-    expect(html).toContain("Open texts");
+    expect(html).toContain("Open calls and texts"); // a tap opens the lead side panel (2026-12-24); it has Open texts
     for (const gone of ["bb-pipeline-ticker", "Minimize the leads card", "Last 2", ">LIVE<", "Nudge"]) expect(html).not.toContain(gone);
     // Narrow chat: the columns become rows instead of squeezing.
     expect(read("client/src/baseboard/lead-pipeline.css")).toMatch(/@container \(max-width:620px\)\{\s*(?:[^{}]*\{[^}]*\}\s*)*?\.bb-ledger-cols\{grid-template-columns:1fr/);
@@ -357,9 +357,10 @@ describe("the card", () => {
     expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, loading: true }))).toContain("Loading today&#x27;s leads");
     expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, failed: true }))).toContain("couldn&#x27;t be loaded");
   });
-  it("without the page's opener a face links to the lead", () => {
+  it("without the page's opener a face still opens the side panel (its button then links to the lead)", () => {
     const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [view({ sessionId: 42 })] } }));
-    expect(html).toContain('href="/admin/leads?leadId=42"');
+    expect(html).toContain('<button type="button" class="bb-ledger-person"');
+    expect(read("client/src/baseboard/LeadHistoryPanel.tsx")).toContain('href={`/admin/leads?leadId=${lead.sessionId}`}');
   });
   it("Command Chat shows the card under agent replies and opens the existing text drawer", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");

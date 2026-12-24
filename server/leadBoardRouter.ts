@@ -126,6 +126,13 @@ export const leadBoardRouter = router({
     const { readFollowUpBoard } = await import("./leads/followUpBoard");
     return readFollowUpBoard(await database(), Date.now());
   }),
+  // Lead side panel (owner-approved 2026-12-24): one lead's calls and texts, newest first. Read only.
+  history: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive().nullable(), phone: z.string().max(40).nullable(),
+  })).query(async ({ input }) => {
+    const { readLeadHistory } = await import("./leads/leadHistory");
+    return readLeadHistory(await database(), input, Date.now());
+  }),
   board: agentProcedure.input(boardInput).query(async ({ input }) => {
     const db = await database();
     const now = Date.now();

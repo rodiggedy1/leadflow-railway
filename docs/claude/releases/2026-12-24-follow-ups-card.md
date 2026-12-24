@@ -42,6 +42,30 @@ Files:
 Unchanged: the sending jobs, their switches and timing, the wording of every text, scheduled jobs, the Leads card.
 No database change.
 
+## Also in this release: the lead side panel (owner-approved 2026-12-24)
+Tapping a person in the "Leads right now" card now opens a side panel on the right, in the same look as the Follow-ups
+panel, instead of going straight to the texts drawer. **Read only**: no send, call or change buttons.
+- Header: name, stage, source, phone number, and the job (service, bedrooms, bathrooms) when known.
+- One list, newest first, grouped by day (New York time), with "N calls · N texts" on top:
+  - Texts: theirs on the left, ours on the right, with the same sender line as the texts drawer (staff name,
+    "Claude AI · Automatic", Madison…). Photo counts are shown. Internal notes are left out.
+  - Calls: we called / they called, who, answered or not and how long, the result staff saved (Talked, Callback…)
+    with its note, and for calls Madison answered, her summary.
+- "Open {name}'s texts" opens the existing texts drawer, where staff reply as before.
+- Refreshes about every 30 seconds while open. Shows the newest 300 items.
+
+Files: server/leads/leadHistory.ts (new reader, SELECTs only: conversation_sessions, lead_call_attempts,
+twilio_lead_bridges, voice_calls), `leadBoard.history` in server/leadBoardRouter.ts (read-only query),
+client/src/baseboard/LeadHistoryPanel.tsx + lead-history.css (new), and the tap in client/src/baseboard/LeadPipelineCard.tsx.
+No database change.
+
+Tests: server/leads/leadHistory.test.ts (6: texts and sender lines, notes left out, one list, repeats listed once,
+newest 300, SELECTs only), server/leadHistoryPanel.test.ts (8: words, day groups, the picture, empty/loading/failure,
+no action buttons, wiring), server/leads/leadHistory.localdb.test.ts (1, local throwaway TiDB: finds texts, a Quo call
+and a Madison call by conversation and by phone; every statement a SELECT; database unchanged). Two expectations in
+server/leadPipelineToday.test.ts were updated because a tap now opens the panel. Full suite: the same 735 failures with
+and without this panel. Type check: 580 (baseline). Build: OK. Checked at desktop and phone widths: nothing overflows.
+
 ## Tests (offline, invented data)
 - server/leads/followUpBoard.test.ts (20): columns by New York day. For each plan step, the card shows the time at which
   the job's own decision function sends it. Stopped people are hidden. Madison's text matches word for word. AI

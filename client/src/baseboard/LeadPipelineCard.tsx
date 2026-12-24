@@ -3,17 +3,19 @@
  * today's leads (New York time) flowing from their source (Thumbtack, Website, Phone call, Google, Bark) into the stages
  * New → Talking → Quoted → Booked / Lost, each lead as its client photo (the same photos as texts). A green ring: the
  * customer has answered and texts went back and forth in the last 15 minutes. An orange ring: Madison is on a call with
- * them now. Tapping a face opens that lead's texts. The card refreshes about every 30 seconds while it is on screen.
+ * them now. Tapping a face opens a side panel with that lead's calls and texts (LeadHistoryPanel, owner-approved 2026-12-24),
+ * which has "Open texts" for the existing texts drawer. The card refreshes about every 30 seconds while it is on screen.
  * Look (design "A · Ledger", built for the owner to compare with D, 2026-12-24): no box. Big numbers (leads today, booked today,
  * new), then one column per stage with a coloured rule, the count and up to 3 people (face, name, a short note), then the
  * sources and Open Leads. When the chat is narrow (under 620px) the columns become rows, so nothing gets squeezed.
  * Display only: it reads leadBoard.pipelineToday (server/leads/leadPipelineToday.ts) and never sends or changes anything.
  */
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
 import { LeadsColumnOpener } from "./leadsColumn";
 import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
+import { LeadHistoryPanel } from "./LeadHistoryPanel";
 import "./lead-pipeline.css";
 
 export type PipelineSourceKey = "thumbtack" | "website" | "phone" | "google" | "bark" | "followups" | "past";
@@ -125,6 +127,8 @@ export function ledgerNote(lead: PipelineLeadView, nowMs: number): string {
 export function LeadPipelineView({ data, loading = false, failed = false }: { data: PipelineData | null; loading?: boolean; failed?: boolean }) {
   const open = useContext(LeadPipelineOpener);
   const openColumn = useContext(LeadsColumnOpener);
+  const [panelKey, setPanelKey] = useState<string | null>(null);
+  const closePanel = useCallback(() => setPanelKey(null), []);
   const leads = data?.leads ?? [];
   const nowMs = data?.generatedAtMs ?? 0;
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
@@ -149,11 +153,10 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       <span className="bb-ledger-who"><strong>{lead.name}</strong><small>{note}</small></span>
     </>;
     const label = `${lead.name} · ${note} · ${sourceName(lead)}`;
-    return open
-      ? <button key={lead.key} type="button" className="bb-ledger-person" title={label} aria-label={`${label}. Open texts`} onClick={() => open(lead)}>{inside}</button>
-      : <a key={lead.key} className="bb-ledger-person" title={label} aria-label={`${label}. Open lead`} href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
+    return <button key={lead.key} type="button" className="bb-ledger-person" title={label} aria-label={`${label}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>{inside}</button>;
   };
   const newCount = leads.filter((lead) => lead.stage === "new").length;
+  const panelLead = panelKey ? leads.find((lead) => lead.key === panelKey) ?? null : null;
   const sourceCount = (key: PipelineSourceKey) => key === "bark" || key === "followups" || key === "past" ? 0 : data.sources.find((item) => item.source === key)?.count ?? 0;
 
   return <>
@@ -189,5 +192,6 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       })}</span>
       <a className="bb-ledger-open" href={LEADS_PAGE_HREF}>Open Leads</a>
     </div>
+    {panelLead && <LeadHistoryPanel lead={panelLead} nowMs={nowMs} openTexts={open} onClose={closePanel} />}
   </>;
 }
