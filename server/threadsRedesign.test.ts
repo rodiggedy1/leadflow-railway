@@ -63,12 +63,13 @@ describe("Threads page (source checks)", () => {
   const page = read("client/src/pages/BaseboardThreads.tsx");
   const css = read("client/src/baseboard/threads-page.css").replace(/\/\*[\s\S]*?\*\//g, "");
 
-  it("Mark unread / Mark read above the open thread and on each card; no Done anywhere", () => {
-    expect(page).toContain('<button type="button" className="th-btn th-read-btn" onClick={onRead}>{thread.unread ? "Mark read" : "Mark unread"} <kbd>U</kbd></button>');
-    expect(page).toContain("<ThreadBar thread={open} onFollow={() => toggleFollow(open)} onRead={() => toggleRead(open)} />");
-    expect(page).toContain('{thread.unread ? "Mark read" : "Mark unread"}</button>');
-    expect(page).toContain("setRead.mutate({ parentId: thread.parentId, read: !unread }");
-    expect(page).not.toMatch(/setThreadDone|Mark done|Undo|Reopen/);
+  it("the Slack way: opening marks read; only Mark unread, on read threads (above the open thread and on each card); no Done", () => {
+    expect(page).toContain('{thread.unread ? null : <button type="button" className="th-btn th-read-btn" onClick={onUnread}>Mark unread <kbd>U</kbd></button>}');
+    expect(page).toContain('{thread.unread ? null : <button type="button" className="th-quick-read" title="Mark unread (U)" onClick={onUnread}>Mark unread</button>}');
+    expect(page).toContain("<ThreadBar thread={open} onFollow={() => toggleFollow(open)} onUnread={() => markUnread(open)} />");
+    expect(page).toContain("setRead.mutate({ parentId: thread.parentId, read: false }");
+    expect(page).toContain("<ReadMarker parentId={open.parentId} onChanged={refresh} />");
+    expect(page).not.toMatch(/setThreadDone|Mark done|>Mark read|"Mark read|Undo|Reopen/);
   });
 
   it("opens the first thread by itself, except on a phone or after you closed it", () => {
@@ -78,9 +79,9 @@ describe("Threads page (source checks)", () => {
     expect(css).toContain("@media (max-width: 720px)");
   });
 
-  it("keys: J / K move, U read / unread, F follow; not while typing", () => {
+  it("keys: J / K move, U unread, F follow; not while typing", () => {
     expect(page).toContain('if (key === "j" && rows[index + 1])');
-    expect(page).toContain('else if (key === "u" && thread) { event.preventDefault(); markRead(thread); }');
+    expect(page).toContain('else if (key === "u" && thread) { event.preventDefault(); unreadIt(thread); }');
     expect(page).toContain('else if (key === "f" && thread) { event.preventDefault(); follow(thread); }');
     expect(page).toContain('target?.closest("textarea, input, select, [contenteditable=\'true\']")');
   });

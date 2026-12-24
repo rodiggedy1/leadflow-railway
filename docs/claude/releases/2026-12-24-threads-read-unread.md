@@ -12,12 +12,13 @@ count stayed the same. It was reproduced on a throwaway local database.
 ## What changes
 - **Opening a thread marks it read** and takes it out of the Threads count (sidebar and tabs). This is unchanged; it
   already worked this way.
-- **Mark unread / Mark read** (or the U key) above the open thread and on each card. It moves only your own read mark.
-  The card stays where it is.
+- **Mark unread** (or the U key) above the open thread and on each read card, the Slack way (owner: "do it the slack
+  way"). It moves only your own read mark and the card stays where it is. There is no Mark read button: opening the
+  thread marks it read.
 - **Done is removed:** no Done tab, no Mark done button, no Undo, no E key.
 - A thread's replies are counted on every board, which fixes the cause of the bug.
 - The open thread stays in the Unread tab while it is open, so it doesn't vanish the moment opening marks it read.
-- Keys: J / K move, U read / unread, F follow.
+- Keys: J / K move, U unread, F follow.
 
 ## What does not change
 - No database schema change and no migration. Marks are stored in the same per-person read rows as before
@@ -36,7 +37,7 @@ count stayed the same. It was reproduced on a throwaway local database.
 - Threads tests: 40/40 pass offline.
 - Local-database tests: 9/9 passed on a throwaway local TiDB with invented data. This ran before the work machine was
   replaced; the test file is unchanged since. The tests include:
-  - an AI reply saved under another board now counts, and Mark read covers it;
+  - an AI reply saved under another board now counts, and reading the thread covers it;
   - Mark unread brings back one new reply;
   - a duplicate read row can't keep a thread read.
 - Related tests (36 files): the same 16 failures as live main 1cde8de1. Nothing new fails.
@@ -47,11 +48,11 @@ count stayed the same. It was reproduced on a throwaway local database.
 2. Release the tip of `claude/threads-read-unread` with the usual release script. It is a fast-forward, no merge.
 3. After the deploy, open Threads:
    - opening an unread thread takes it out of the sidebar count;
-   - Mark unread puts it back in the count, and Mark read takes it out again;
+   - Mark unread puts it back in the count, and opening it again takes it out;
    - there is no Done button or Done tab.
 
 ## Rollback
 - **Code:** redeploy the previous production deploy (1cde8de1) in Railway, or use the rollback tag the release
   script creates. That brings Done back, with its bug.
-- **Database:** nothing to undo. Mark read / unread only changes each person's own `thread:<id>` read row, the same
+- **Database:** nothing to undo. Mark unread only changes each person's own `thread:<id>` read row, the same
   rows that opening a thread already writes.
