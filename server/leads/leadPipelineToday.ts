@@ -4,10 +4,15 @@
  *
  * Owner rules:
  * - Sources: Thumbtack, Website, Phone call, Google, and Bark (always 0 and no faces until the owner says otherwise).
+ *   Follow-ups and Past customers are shown at 0 until the owner decides how to fill them (2026-12-24).
  *   Yelp, email and texted-in leads are left out.
  * - Thumbtack counts only leads we bought: a Thumbtack lead conversation that matches a Thumbtack lead record
  *   (webhook_events, NegotiationCreatedV4) whose lead price is above $0. "New Thumbtack opportunity" text alerts
- *   (leadSource thumbtack-sms) are opportunities we did not buy and are never counted.
+ *   (leadSource thumbtack-sms) are opportunities we did not buy and are never counted. A Thumbtack lead whose texts include
+ *   Thumbtack's "We couldn't connect you yet... accept the lead on Thumbtack" notice is not counted either (owner,
+ *   2026-12-24: show only the ones where we did NOT get that message).
+ * - Latest activity: the 10 most recent things that happened to today's leads (new lead, latest text either way, price
+ *   sent, booked, lost or opted out, on a call now), worked out from the same records.
  * - Stages: New → Talking → Quoted → Booked, or Lost.
  * - Talking means the customer answered at least once. Thumbtack's automatic "accept the lead on Thumbtack" notice is not
  *   the customer (isThumbtackRelayNotice). A lead that phoned us in has talked to us.
@@ -24,9 +29,11 @@ import { projectThumbtackNativeLead } from "../../shared/thumbtackNativeLead";
 
 interface Executor { execute(query: any): Promise<any> }
 
-export const PIPELINE_SOURCES = ["thumbtack", "website", "phone", "google", "bark"] as const;
+export const PIPELINE_SOURCES = ["thumbtack", "website", "phone", "google", "bark", "followups", "past"] as const;
 export type PipelineSource = typeof PIPELINE_SOURCES[number];
-export const PIPELINE_SOURCE_LABEL: Record<PipelineSource, string> = { thumbtack: "Thumbtack", website: "Website", phone: "Phone call", google: "Google", bark: "Bark" };
+export const PIPELINE_SOURCE_LABEL: Record<PipelineSource, string> = {
+  thumbtack: "Thumbtack", website: "Website", phone: "Phone call", google: "Google", bark: "Bark", followups: "Follow-ups", past: "Past customers",
+};
 export const PIPELINE_STAGES = ["new", "talking", "quoted", "booked", "lost"] as const;
 export type PipelineStage = typeof PIPELINE_STAGES[number];
 export const PIPELINE_STAGE_LABEL: Record<PipelineStage, string> = { new: "New", talking: "Talking", quoted: "Quoted", booked: "Booked", lost: "Lost" };
@@ -37,7 +44,13 @@ export type PipelineLead = {
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   /** First-cleaning total of the booking made today, when the lead booked through LeadFlow (null when unknown). */
   bookedCents: number | null;
+  /** Who sent the latest text (Thumbtack's notice left out), for "Just texted Maria" / "Maria texted". */
+  lastTextFrom: "us" | "customer" | null;
 };
+export type PipelineActivityKind = "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call";
+export type PipelineActivity = { leadKey: string; kind: PipelineActivityKind; atMs: number };
+/** How many activity lines the card shows. */
+export const ACTIVITY_LIMIT = 10;
 export type LeadPipeline = {
   date: string; generatedAtMs: number;
   /** Dollars booked today across the leads shown (first-cleaning totals, in cents). */
@@ -45,6 +58,8 @@ export type LeadPipeline = {
   sources: Array<{ source: PipelineSource; label: string; count: number }>;
   stages: Array<{ stage: PipelineStage; label: string; count: number }>;
   leads: PipelineLead[];
+  /** Newest first, at most ACTIVITY_LIMIT. */
+  activity: PipelineActivity[];
 };
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -105,14 +120,41 @@ export function pipelineRing(input: { stage: PipelineStage; onCall: boolean; mes
   return { ring: open && answered && lastTextAtMs !== null && input.nowMs - lastTextAtMs <= TEXTING_NOW_MS ? "texting" : null, lastTextAtMs };
 }
 
-export function summarize(leads: PipelineLead[], date: string, nowMs: number): LeadPipeline {
+/** Thumbtack's "accept the lead on Thumbtack" notice is in the lead's texts: we never connected, so it is not counted. */
+export function gotThumbtackNotice(messages: ConversationMessage[]): boolean {
+  return messages.some((m) => isThumbtackRelayNotice(m.text));
+}
+
+/** What happened to one lead today, for the activity list. */
+export function leadActivity(input: {
+  key: string; stage: PipelineStage; ring: PipelineRing; optedOut: boolean; receivedAtMs: number; bookedAtMs: number | null;
+  messages: ConversationMessage[]; nowMs: number;
+}): PipelineActivity[] {
+  const { key } = input;
+  const events: PipelineActivity[] = [{ leadKey: key, kind: "new", atMs: input.receivedAtMs }];
+  const real = input.messages.filter((m) => m.text.trim() !== "" && !isThumbtackRelayNotice(m.text)).sort((a, b) => a.atMs - b.atMs);
+  const link = firstLinkMessage(real);
+  const priceAt = [real.find((m) => m.from === "us" && PRICE_PATTERN.test(m.text))?.atMs, link?.atMs].filter((v): v is number => typeof v === "number");
+  const quotedAt = priceAt.length ? Math.min(...priceAt) : null;
+  if (quotedAt !== null && input.stage !== "new" && input.stage !== "talking") events.push({ leadKey: key, kind: "quoted", atMs: quotedAt });
+  const last = real[real.length - 1];
+  if (last && last.atMs !== quotedAt) events.push({ leadKey: key, kind: last.from === "us" ? "texted" : "replied", atMs: last.atMs });
+  if (input.stage === "booked") events.push({ leadKey: key, kind: "booked", atMs: input.bookedAtMs ?? last?.atMs ?? input.receivedAtMs });
+  if (input.stage === "lost") events.push({ leadKey: key, kind: input.optedOut ? "optout" : "lost", atMs: last?.atMs ?? input.receivedAtMs });
+  if (input.ring === "call") events.push({ leadKey: key, kind: "call", atMs: input.nowMs });
+  return events;
+}
+
+export function summarize(leads: PipelineLead[], date: string, nowMs: number, activity: PipelineActivity[] = []): LeadPipeline {
   const shown = leads.filter((lead) => lead.source !== "bark"); // Bark stays 0 until the owner says otherwise
+  const shownKeys = new Set(shown.map((lead) => lead.key));
   return {
     date, generatedAtMs: nowMs,
     bookedCents: shown.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0),
     sources: PIPELINE_SOURCES.map((source) => ({ source, label: PIPELINE_SOURCE_LABEL[source], count: shown.filter((lead) => lead.source === source).length })),
     stages: PIPELINE_STAGES.map((stage) => ({ stage, label: PIPELINE_STAGE_LABEL[stage], count: shown.filter((lead) => lead.stage === stage).length })),
     leads: shown.sort((a, b) => a.receivedAtMs - b.receivedAtMs),
+    activity: activity.filter((item) => shownKeys.has(item.leadKey)).sort((a, b) => b.atMs - a.atMs).slice(0, ACTIVITY_LIMIT),
   };
 }
 
@@ -185,13 +227,15 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
   const variants = phoneVariants(phoneKeys).map((p) => sql`${p}`);
   const related = phoneKeys.length ? rowsOf(await db.execute(sql`SELECT leadPhone, smsOptOut, messageHistory FROM conversation_sessions
     WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(start - DAY)} ORDER BY updatedAt DESC LIMIT 1000`)) : [];
-  const bookedPhones = new Set<string>(), linkPhones = new Set<string>(), bookedCentsByPhone = new Map<string, number>();
+  const bookedPhones = new Set<string>(), linkPhones = new Set<string>(), bookedCentsByPhone = new Map<string, number>(), bookedAtByPhone = new Map<string, number>();
   if (phoneKeys.length) {
-    for (const row of rowsOf(await db.execute(sql`SELECT customerPhone, firstCleaningTotalCents FROM bookings WHERE customerPhone IN (${sql.join(variants, sql`, `)})
+    for (const row of rowsOf(await db.execute(sql`SELECT customerPhone, firstCleaningTotalCents, createdAt FROM bookings WHERE customerPhone IN (${sql.join(variants, sql`, `)})
         AND createdAt >= ${new Date(start - BEFORE_LEAD_MS)} AND status NOT IN ('cancelled', 'canceled')`))) {
       const key = leadPhoneKey(row.customerPhone);
       if (!key) continue;
       bookedPhones.add(key);
+      const bookedAt = msOf(row.createdAt);
+      if (bookedAt !== null) bookedAtByPhone.set(key, Math.min(bookedAt, bookedAtByPhone.get(key) ?? Infinity));
       const cents = Number(row.firstCleaningTotalCents);
       if (Number.isFinite(cents) && cents > 0) bookedCentsByPhone.set(key, (bookedCentsByPhone.get(key) ?? 0) + Math.round(cents));
     }
@@ -204,12 +248,14 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     }
   }
 
-  const leads: PipelineLead[] = counted.map((group) => {
+  const activity: PipelineActivity[] = [];
+  const leads: PipelineLead[] = counted.flatMap((group): PipelineLead[] => {
     const first = group.rows[0], newest = group.rows[group.rows.length - 1];
     const receivedAtMs = msOf(first.createdAt) ?? nowMs;
     const histories = group.phoneKey ? related.filter((row) => leadPhoneKey(row.leadPhone) === group.phoneKey).map((row) => row.messageHistory) : [];
     const messages = threadMessages([...group.rows.map((row) => row.messageHistory), ...histories])
       .filter((m) => m.atMs >= receivedAtMs - BEFORE_LEAD_MS).map(({ from, atMs, text: words }) => ({ from, atMs, text: words }));
+    if (group.source === "thumbtack" && gotThumbtackNotice(messages)) return []; // we never connected with them
     const optedOut = group.rows.some((row) => Number(row.smsOptOut) === 1)
       || (group.phoneKey !== null && related.some((row) => leadPhoneKey(row.leadPhone) === group.phoneKey && Number(row.smsOptOut) === 1));
     const stage = pipelineStage({
@@ -221,15 +267,20 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       phonedIn: group.rows.some((row) => PHONE.has(lower(row.leadSource))),
     });
     const { ring, lastTextAtMs } = pipelineRing({ stage, onCall: group.phoneKey !== null && liveCalls.has(group.phoneKey), messages, nowMs });
+    const events = leadActivity({ key: group.key, stage, ring, optedOut, receivedAtMs, messages, nowMs,
+      bookedAtMs: group.phoneKey !== null ? bookedAtByPhone.get(group.phoneKey) ?? null : null });
+    activity.push(...events);
+    const lastText = events.find((event) => event.kind === "texted" || event.kind === "replied");
     const pick = (field: string) => text(group.rows.map((row) => row[field]).reverse().find((value) => text(value)), 255);
-    return {
+    return [{
       key: group.key, sessionId: Number(newest.id), name: pick("leadName") ?? "New lead", phone: group.phoneKey ? text(newest.leadPhone, 40) : null,
       source: group.source!, stage, ring, receivedAtMs, lastTextAtMs,
       serviceType: pick("serviceType"), bedrooms: pick("bedrooms"), bathrooms: pick("bathrooms"), address: pick("address"),
       bookedCents: stage === "booked" && group.phoneKey !== null ? bookedCentsByPhone.get(group.phoneKey) ?? null : null,
-    };
+      lastTextFrom: lastText ? (lastText.kind === "texted" ? "us" : "customer") : null,
+    }];
   });
-  return summarize(leads, date, nowMs);
+  return summarize(leads, date, nowMs, activity);
 }
 
 /** What Maya reads (first names only, no phone numbers): the card itself shows the details. */
@@ -244,6 +295,6 @@ export function pipelineForMaya(pipeline: LeadPipeline) {
     onACallNow: pipeline.leads.filter((lead) => lead.ring === "call").map((lead) => firstName(lead.name)),
     textingNow: pipeline.leads.filter((lead) => lead.ring === "texting").map((lead) => firstName(lead.name)),
     leads: pipeline.leads.slice(0, 40).map((lead) => ({ name: firstName(lead.name), source: PIPELINE_SOURCE_LABEL[lead.source], stage: PIPELINE_STAGE_LABEL[lead.stage] })),
-    note: "Today's leads (New York time). Thumbtack counts only leads we bought; Bark shows 0 for now. Read-only.",
+    note: "Today's leads (New York time). Thumbtack counts only leads we bought and connected with; Bark, Follow-ups and Past customers show 0 for now. Read-only.",
   };
 }

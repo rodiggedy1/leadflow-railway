@@ -4,6 +4,9 @@
  * New → Talking → Quoted → Booked / Lost, each lead as its client photo (the same photos as texts). A green ring: the
  * customer has answered and texts went back and forth in the last 15 minutes. An orange ring: Madison is on a call with
  * them now. Tapping a face opens that lead's texts. The card refreshes about every 30 seconds while it is on screen.
+ * Look (owner's pick 2026-12-24, "E3, faces first"): the map across the card with few numbers, who we are talking with
+ * now, a slowly moving line of the latest things that happened ("Last 10" opens them as a list), and a minimize button
+ * that folds the card into one line (remembered on this device).
  * Display only: it reads leadBoard.pipelineToday (server/leads/leadPipelineToday.ts) and never sends or changes anything.
  */
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -11,13 +14,16 @@ import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
 import "./lead-pipeline.css";
 
-export type PipelineSourceKey = "thumbtack" | "website" | "phone" | "google" | "bark";
+export type PipelineSourceKey = "thumbtack" | "website" | "phone" | "google" | "bark" | "followups" | "past";
 export type PipelineStageKey = "new" | "talking" | "quoted" | "booked" | "lost";
 export type PipelineLeadView = {
   key: string; sessionId: number; name: string; phone: string | null; source: PipelineSourceKey; stage: PipelineStageKey; ring: "call" | "texting" | null;
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   bookedCents?: number | null;
+  /** Who sent the latest text ("Just texted Maria" or "Maria texted"). */
+  lastTextFrom?: "us" | "customer" | null;
 };
+export type PipelineActivityView = { leadKey: string; kind: "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call"; atMs: number };
 
 /** How the page opens a lead's texts (the existing text drawer). Without it, a face links to the lead's page. */
 export const LeadPipelineOpener = createContext<((lead: PipelineLeadView) => void) | null>(null);
@@ -35,6 +41,8 @@ export const MAX_FACES = 7;
 const SOURCES: Array<{ key: PipelineSourceKey; name: string; color: string }> = [
   { key: "thumbtack", name: "Thumbtack", color: "#3d74a8" }, { key: "website", name: "Website", color: "#7d5bb0" },
   { key: "phone", name: "Phone call", color: "#b9563f" }, { key: "google", name: "Google", color: "#99761c" }, { key: "bark", name: "Bark", color: "#5a8540" },
+  // Shown at 0 until the owner decides how to fill them (2026-12-24).
+  { key: "followups", name: "Follow-ups", color: "#2e8a86" }, { key: "past", name: "Past customers", color: "#a0577a" },
 ];
 const STAGES: Array<{ key: PipelineStageKey; label: string; sub: string; ink: string; fill: string; line: string }> = [
   // "Calm garden" look (owner's pick, 2026-12-24: option A3).
@@ -44,19 +52,40 @@ const STAGES: Array<{ key: PipelineStageKey; label: string; sub: string; ink: st
   { key: "booked", label: "BOOKED", sub: "today", ink: "#7a5a06", fill: "#fbf2d9", line: "#c9a23c" },
   { key: "lost", label: "LOST", sub: "or opted out", ink: "#9a4335", fill: "#f8eae7", line: "#cc8a7e" },
 ];
-/** Positions in a 100 × 55 box (the demo's layout, with Bark added under Google). Source labels sit in the map's left margin. */
-const H = 55;
+/** Positions in a 100 × 44 box (one unit is the same size both ways). Source tags sit in the map's left margin. */
+const H = 44;
 const NODE: Record<string, [number, number]> = {
-  thumbtack: [3, 7], website: [3, 17], phone: [3, 27], google: [3, 37], bark: [3, 47],
-  new: [25, 27], talking: [47, 27], quoted: [67, 18], booked: [89, 10], lost: [89, 36],
+  thumbtack: [2, 3], website: [2, 9.3], phone: [2, 15.6], google: [2, 22], bark: [2, 28.3], followups: [2, 34.6], past: [2, 41],
+  new: [24, 22], talking: [46, 22], quoted: [68, 16], booked: [88, 9], lost: [88, 30],
 };
-const EDGES: Array<[string, string]> = [["thumbtack", "new"], ["website", "new"], ["phone", "new"], ["google", "new"], ["bark", "new"],
+const EDGES: Array<[string, string]> = [...SOURCES.map((source): [string, string] => [source.key, "new"]),
   ["new", "talking"], ["talking", "quoted"], ["quoted", "booked"], ["quoted", "lost"], ["talking", "lost"]];
 const GREEN = "#2f7a55", ORANGE = "#c2654a";
 const pct = (value: number) => `${value.toFixed(2)}%`;
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "Lead";
 /** "$1,240": whole dollars. */
 export const dollars = (cents: number) => `$${Math.round(cents / 100).toLocaleString("en-US")}`;
+/** "now", "2 min ago", "1 hr ago". */
+export const ago = (ms: number, nowMs: number) => {
+  const minutes = Math.max(0, Math.floor((nowMs - ms) / 60_000));
+  return minutes < 1 ? "now" : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} hr ago`;
+};
+/** One activity line, in plain words ("Just texted Maria", "Ava booked · $214"). */
+export function activityWords(item: PipelineActivityView, lead: PipelineLeadView, nowMs: number): { before: string; name: string; after: string } {
+  const name = firstName(lead.name), source = SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  switch (item.kind) {
+    case "new": return { before: `New ${source} lead: `, name, after: "" };
+    case "texted": return { before: nowMs - item.atMs <= 15 * 60_000 ? "Just texted " : "Texted ", name, after: "" };
+    case "replied": return { before: "", name, after: " replied" };
+    case "quoted": return { before: "Sent a price to ", name, after: "" };
+    case "booked": return { before: "", name, after: lead.bookedCents ? ` booked · ${dollars(lead.bookedCents)}` : " booked" };
+    case "optout": return { before: "", name, after: " opted out" };
+    case "lost": return { before: "", name, after: " marked lost" };
+    case "call": return { before: "On a call with ", name, after: "" };
+  }
+}
+const MINIMIZED_KEY = "leadPipelineMinimized";
+const readMinimized = () => { try { return window.localStorage.getItem(MINIMIZED_KEY) === "1"; } catch { return false; } };
 const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 
 /** How many leads went along each line (thicker line, more leads). */
@@ -108,46 +137,61 @@ export function LeadPipelineCard() {
   </article>;
 }
 
-type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[] };
+type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[] };
 
 /** The card's picture (separate from the data so it can be checked with invented leads). */
 export function LeadPipelineView({ data, loading = false, failed = false }: { data: PipelineData | null; loading?: boolean; failed?: boolean }) {
   const open = useContext(LeadPipelineOpener);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [showRecent, setShowRecent] = useState(false);
+  const [minimized, setMinimized] = useState(() => typeof window !== "undefined" && readMinimized());
+  const toggle = () => setMinimized((was) => { try { window.localStorage.setItem(MINIMIZED_KEY, was ? "0" : "1"); } catch { /* private mode */ } return !was; });
   const leads = data?.leads ?? [];
+  const nowMs = data?.generatedAtMs ?? 0;
+  const activity = (data?.activity ?? []).flatMap((item) => { const lead = leads.find((l) => l.key === item.leadKey); return lead ? [{ item, lead }] : []; });
   const counts = edgeCounts(leads);
-  const sourceCount = (key: PipelineSourceKey) => key === "bark" ? 0 : data?.sources.find((source) => source.source === key)?.count ?? 0;
+  const sourceCount = (key: PipelineSourceKey) => key === "bark" || key === "followups" || key === "past" ? 0 : data?.sources.find((source) => source.source === key)?.count ?? 0;
   const live = leads.filter((lead) => lead.ring !== null);
-  const booked = leads.filter((lead) => lead.stage === "booked").length;
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
   const stageWord = (lead: PipelineLeadView) => lead.stage === "booked" && lead.bookedCents ? `booked ${dollars(lead.bookedCents)}` : STAGES.find((stage) => stage.key === lead.stage)?.label.toLowerCase() ?? "";
   const tag = (lead: PipelineLeadView) => `${lead.name} · ${lead.ring === "call" ? "Madison on a call" : lead.ring === "texting" ? "texting now" : stageWord(lead)} · ${SOURCES.find((s) => s.key === lead.source)?.name ?? ""}`;
-  const choose = (lead: PipelineLeadView) => { setPicked(lead.key); open?.(lead); };
+  const choose = (lead: PipelineLeadView) => { open?.(lead); };
   const face = (lead: PipelineLeadView, size: number) => {
     const photo = lead.phone ? getCustomerAvatarUrl(lead.phone, lead.name) : null;
     return photo ? <img src={photo} alt="" className={lead.stage === "lost" ? "is-lost" : ""} /> : <span className="bb-pipeline-initial" style={{ fontSize: size * 0.42 }}>{firstName(lead.name)[0]}</span>;
   };
   const faceButton = (lead: PipelineLeadView, x: number, y: number) => {
     const ring = lead.ring === "call" ? ORANGE : lead.ring === "texting" ? GREEN : null;
-    const chosen = picked === lead.key;
-    const style = { left: pct(x), top: pct(y / H * 100), borderColor: chosen ? "#242522" : lead.stage === "booked" ? "#315a49" : "#ffffff" };
-    const inside = <>{face(lead, 30)}{ring && <span className="bb-pipeline-ring" style={{ borderColor: ring }} />}{chosen && <span className="bb-pipeline-tag">{tag(lead)}</span>}</>;
+    // The name shows on hover (title); no banner stays on screen after a tap (owner, 2026-12-24).
+    const style = { left: pct(x), top: pct(y / H * 100), borderColor: lead.stage === "booked" ? "#315a49" : "#ffffff" };
+    const inside = <>{face(lead, 26)}{ring && <span className="bb-pipeline-ring" style={{ borderColor: ring }} />}</>;
     return open
-      ? <button key={lead.key} type="button" className={`bb-pipeline-face${chosen ? " is-picked" : ""}`} style={style} title={tag(lead)} aria-label={`${tag(lead)}. Open texts`} onClick={() => choose(lead)}>{inside}</button>
-      : <a key={lead.key} className={`bb-pipeline-face${chosen ? " is-picked" : ""}`} style={style} title={tag(lead)} aria-label={`${tag(lead)}. Open lead`} href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
+      ? <button key={lead.key} type="button" className="bb-pipeline-face" style={style} title={tag(lead)} aria-label={`${tag(lead)}. Open texts`} onClick={() => choose(lead)}>{inside}</button>
+      : <a key={lead.key} className="bb-pipeline-face" style={style} title={tag(lead)} aria-label={`${tag(lead)}. Open lead`} href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
   };
 
+  const minimizeButton = <button type="button" className="bb-pipeline-min" onClick={toggle} aria-expanded={!minimized}
+    aria-label={minimized ? "Open the leads card" : "Minimize the leads card"} title={minimized ? "Open" : "Minimize"}>
+    <svg viewBox="0 0 22 22" aria-hidden="true"><path d={minimized ? "M6 9 L11 14 L16 9" : "M6 12 L11 7 L16 12"} /></svg>
+  </button>;
+  const latest = activity[0];
+  if (minimized) {
+    return <header className="bb-pipeline-head is-minimized">
+      <div className="bb-pipeline-title"><h3>Leads right now</h3><span className="bb-pipeline-live"><span />LIVE</span>
+        {live.length > 0 && <span className="bb-pipeline-mini-faces">{live.slice(0, 3).map((lead) =>
+          <span key={lead.key} className="bb-pipeline-chip-face" style={{ boxShadow: `0 0 0 2px ${lead.ring === "call" ? ORANGE : GREEN}` }}>{face(lead, 24)}</span>)}</span>}
+        {latest && (() => { const w = activityWords(latest.item, latest.lead, nowMs); return <span className="bb-pipeline-mini-latest">{w.before}{w.name}{w.after} · {ago(latest.item.atMs, nowMs)}</span>; })()}
+      </div>
+      <div className="bb-pipeline-mini-right"><span className="bb-pipeline-clock">{leads.length} today</span><strong className="bb-pipeline-mini-money">{dollars(bookedCents)}</strong>{minimizeButton}</div>
+    </header>;
+  }
   return <>
     <header className="bb-pipeline-head">
-      <div className="bb-pipeline-head-main">
-        <div className="bb-pipeline-title"><h3>Leads right now</h3><span className="bb-pipeline-live"><span />LIVE</span>{data && <span className="bb-pipeline-clock">{clock(data.generatedAtMs)}</span>}</div>
-        <div className="bb-pipeline-chips">
-          <span>{leads.length} lead{leads.length === 1 ? "" : "s"} today</span>
-          <span className="is-booked">{booked} booked</span>
-          <span className="is-live">{live.length} talking now</span>
-        </div>
+      <div className="bb-pipeline-title"><h3>Leads right now</h3><span className="bb-pipeline-live"><span />LIVE</span>
+        {data && <span className="bb-pipeline-clock" title={`Updated ${clock(data.generatedAtMs)}`}>{leads.length} today</span>}</div>
+      <div className="bb-pipeline-head-right">
+        <div className="bb-pipeline-money" aria-label={`${dollars(bookedCents)} booked today`}><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
+        {minimizeButton}
       </div>
-      <div className="bb-pipeline-money" aria-label={`${dollars(bookedCents)} booked today`}><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
     </header>
     {failed ? <p className="bb-pipeline-note">Today's leads couldn't be loaded. It tries again in a moment.</p>
       : loading && !data ? <p className="bb-pipeline-note">Loading today's leads…</p>
@@ -172,8 +216,8 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
               {stage.key === "talking" && live.length > 0 && <div className="bb-pipeline-halo" style={{ left: pct(x), top: pct(y / H * 100), borderColor: stage.line }} />}
               <div className="bb-pipeline-node" style={{ left: pct(x), top: pct(y / H * 100), borderColor: stage.line, background: stage.fill }} />
               <div className="bb-pipeline-node-label" style={{ left: pct(x), top: pct(y / H * 100) }}>
-                <span style={{ color: stage.ink }}>{stage.label}</span><strong>{count}</strong>
-                {stage.key === "booked" && bookedCents > 0 ? <b className="bb-pipeline-booked-money">{dollars(bookedCents)}</b> : <small>{stage.sub}</small>}
+                <span style={{ color: stage.ink }}><strong>{count}</strong> {stage.label.toLowerCase()}
+                  {stage.key === "booked" && bookedCents > 0 && <> · <b className="bb-pipeline-booked-money">{dollars(bookedCents)}</b></>}</span>
               </div>
             </div>;
           })}
@@ -181,7 +225,8 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
             const [x, y] = NODE[source.key];
             return <div key={source.key}>
               <div className="bb-pipeline-source-dot" style={{ left: pct(x), top: pct(y / H * 100), background: source.color }} />
-              <div className="bb-pipeline-source" style={{ left: pct(x), top: pct(y / H * 100) }}><span style={{ color: source.color }}>{source.name}</span><small>{sourceCount(source.key)} today</small></div>
+              <div className="bb-pipeline-source" style={{ left: pct(x), top: pct(y / H * 100), color: source.color, background: `${source.color}14` }}>
+                <span>{source.name}</span><small className={sourceCount(source.key) ? "" : "is-zero"}>{sourceCount(source.key)}</small></div>
             </div>;
           })}
           {STAGES.flatMap((stage) => {
@@ -191,22 +236,43 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
               ...(more ? [<span key={`${stage.key}-more`} className="bb-pipeline-more" style={{ left: pct(x + 4.6), top: pct((y + 3.6) / H * 100) }}>+{more}</span>] : [])];
           })}
         </div>
-        <div className="bb-pipeline-legend">
-          <span><i style={{ borderColor: GREEN }} />Texting now</span><span><i style={{ borderColor: ORANGE }} />On a call</span><span><i className="is-grey" />Lost (greyed)</span>
-        </div>
         {leads.length === 0 && <p className="bb-pipeline-note">No leads yet today.</p>}
       </div>}
-    <div className="bb-pipeline-talking">
-      <strong>Talking now</strong>
-      {live.length === 0 ? <span className="bb-pipeline-none">No live conversations right now</span>
-        : live.slice(0, 6).map((lead) => {
-          const label = lead.ring === "call" ? "on a call" : "texting";
-          const inside = <><span className="bb-pipeline-chip-face">{face(lead, 24)}</span>{firstName(lead.name)}<em style={{ color: lead.ring === "call" ? ORANGE : GREEN }}>{label}</em></>;
+    {!failed && data && <>
+      {live.length > 0 && <div className="bb-pipeline-talking">
+        {live.slice(0, 4).map((lead) => {
+          const words = lead.ring === "call" ? `On a call with ${firstName(lead.name)}`
+            : lead.lastTextFrom === "customer" ? `${firstName(lead.name)} texted` : `Just texted ${firstName(lead.name)}`;
+          const inside = <><span className="bb-pipeline-chip-face" style={{ boxShadow: `0 0 0 2px ${lead.ring === "call" ? ORANGE : GREEN}` }}>{face(lead, 24)}</span>
+            <span>{words}{lead.ring !== "call" && lead.lastTextAtMs ? <em> · {ago(lead.lastTextAtMs, nowMs)}</em> : null}</span></>;
           return open
-            ? <button key={lead.key} type="button" className="bb-pipeline-chip" aria-label={`Open ${lead.name}'s texts`} onClick={() => choose(lead)}>{inside}</button>
+            ? <button key={lead.key} type="button" className="bb-pipeline-chip" aria-label={`${words}. Open texts`} onClick={() => choose(lead)}>{inside}</button>
             : <a key={lead.key} className="bb-pipeline-chip" href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
         })}
-    </div>
-    <footer className="bb-pipeline-foot">Updates every 30 seconds while this card is on screen · Thumbtack counts only leads we bought</footer>
+      </div>}
+      <div className="bb-pipeline-ticker">
+        <div className="bb-pipeline-ticker-track" aria-label="Latest activity">
+          {activity.length === 0 ? <span className="bb-pipeline-none">Nothing yet today</span>
+            : <div className="bb-pipeline-ticker-run">{[0, 1].map((copy) => <span key={copy} className="bb-pipeline-ticker-copy" aria-hidden={copy === 1 ? true : undefined}>
+              {activity.map(({ item, lead }) => { const w = activityWords(item, lead, nowMs);
+                return <span key={`${item.leadKey}:${item.kind}:${item.atMs}`} className="bb-pipeline-ticker-item"><span className="bb-pipeline-chip-face">{face(lead, 22)}</span>
+                  <span>{w.before}<b>{w.name}</b>{w.after} <em>· {ago(item.atMs, nowMs)}</em></span></span>; })}
+            </span>)}</div>}
+        </div>
+        {activity.length > 0 && <button type="button" className="bb-pipeline-recent-toggle" aria-expanded={showRecent} onClick={() => setShowRecent((was) => !was)}>
+          {showRecent ? "Hide" : `Last ${activity.length}`}</button>}
+      </div>
+      {showRecent && <div className="bb-pipeline-recent" aria-label="Latest activity">
+        {activity.map(({ item, lead }) => {
+          const w = activityWords(item, lead, nowMs);
+          const inside = <><span className="bb-pipeline-chip-face">{face(lead, 24)}</span>
+            <span className="bb-pipeline-feed-text">{w.before}<b>{w.name}</b>{w.after}</span><time>{ago(item.atMs, nowMs)}</time></>;
+          const key = `${item.leadKey}:${item.kind}:${item.atMs}`;
+          return open
+            ? <button key={key} type="button" className="bb-pipeline-feed-row" aria-label={`${w.before}${w.name}${w.after}. Open texts`} onClick={() => choose(lead)}>{inside}</button>
+            : <a key={key} className="bb-pipeline-feed-row" href={`/admin/leads?leadId=${lead.sessionId}`}>{inside}</a>;
+        })}
+      </div>}
+    </>}
   </>;
 }
