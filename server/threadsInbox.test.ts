@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  THREAD_CHANNELS, boardHrefFor, boardLabelFor, doneKey, firstLine, followKey, isAiPost, isPersonStarted, isWaitingOnMe, readKey, summarizeThread, threadsCounts,
+  THREAD_CHANNELS, boardHrefFor, boardLabelFor, firstLine, followKey, isAiPost, isPersonStarted, isWaitingOnMe, readKey, summarizeThread, threadsCounts,
   type ThreadMarks, type ThreadRow,
 } from "./threadsInbox";
 import { markTyping } from "./chatTyping";
@@ -18,7 +18,7 @@ function row(values: Partial<ThreadRow> & { authorName: string }): ThreadRow {
   return { id: nextId, channel: "schedule", authorRole: "office", body: "", createdAt: new Date(T0 + nextId * 60_000), metadata: null, threadParentId: null, ...values };
 }
 const me = { names: ["Jo Park"] };
-const NO_MARKS: ThreadMarks = { lastRead: 0, follow: null, doneAt: null };
+const NO_MARKS: ThreadMarks = { lastRead: 0, follow: null };
 const DELETED = JSON.stringify({ chatDeleted: { by: "Jo Park", at: 1 } });
 
 function thread() {
@@ -57,7 +57,7 @@ describe("thread rules", () => {
     expect(boardLabelFor("office")).toBe("Quality control");
     expect(boardHrefFor("command", 7)).toBe("/admin/boards/mib-command?thread=7");
     expect(boardHrefFor("schedule", 7)).toBe("/admin/boards/schedule?thread=7");
-    expect([readKey(7), followKey(7), doneKey(7)]).toEqual(["thread:7", "thread-follow:7", "thread-done:7"]);
+    expect([readKey(7), followKey(7)]).toEqual(["thread:7", "thread-follow:7"]);
   });
 
   it("uses the first non-empty line as the title", () => {
@@ -71,7 +71,7 @@ describe("thread rules", () => {
     const summary = summarizeThread(parent, replies, NO_MARKS, me, null);
     expect(summary).toMatchObject({
       parentId: parent.id, channel: "schedule", boardLabel: "Schedule", title: "Vince Day asked to move Friday's cleaning.", replyCount: 2,
-      mine: true, inIt: true, following: true, unread: true, newCount: 1, waitingOnMe: true, done: false, parentAi: true,
+      mine: true, inIt: true, following: true, unread: true, newCount: 1, waitingOnMe: true, parentAi: true,
     });
     expect(summary.lastReply).toMatchObject({ from: "Grant", ai: true, body: "Team 3 is free at 10. Should I move it?" });
     expect(summary.participants).toEqual(["Grant", "Jo Park"]);
@@ -105,14 +105,13 @@ describe("thread rules", () => {
     expect(threadsCounts([summary])).toEqual({ unread: 0, waiting: 0, mentions: 0 });
   });
 
-  it("Done hides it until a newer reply comes in", () => {
+  it("read takes it out of the count; a newer reply brings it back (like Slack)", () => {
     const { parent, replies } = thread();
-    const doneNow = summarizeThread(parent, replies, { ...NO_MARKS, doneAt: replies[1].id }, me, null);
-    expect(doneNow).toMatchObject({ done: true, waitingOnMe: false });
-    expect(threadsCounts([doneNow]).unread).toBe(0);
+    const readNow = summarizeThread(parent, replies, { ...NO_MARKS, lastRead: replies[1].id }, me, null);
+    expect(readNow).toMatchObject({ unread: false, newCount: 0 });
+    expect(threadsCounts([readNow]).unread).toBe(0);
     const newer = [...replies, row({ authorName: "Grant", authorRole: "agent", body: "Moved it.", threadParentId: parent.id })];
-    expect(summarizeThread(parent, newer, { ...NO_MARKS, doneAt: replies[1].id }, me, null).done).toBe(false);
-    expect(summarizeThread(parent, replies, { ...NO_MARKS, doneAt: 0 }, me, null).done).toBe(false);
+    expect(summarizeThread(parent, newer, { ...NO_MARKS, lastRead: replies[1].id }, me, null)).toMatchObject({ unread: true, newCount: 1 });
   });
 
   it("waiting on you needs an AI question aimed at you", () => {
@@ -144,7 +143,7 @@ describe("thread rules", () => {
     expect(summarizeThread(parent, joined, NO_MARKS, me, null).participants).not.toContain("System");
   });
 
-  it("counts for the sidebar: followed, not done", () => {
+  it("counts for the sidebar: followed threads with new replies", () => {
     const { parent, replies } = thread();
     const a = summarizeThread(parent, replies, NO_MARKS, me, null);
     const mention = { ...a, parentId: 2, waitingOnMe: false, mentioned: true };
@@ -163,15 +162,14 @@ function item(values: Partial<ThreadItem> = {}): ThreadItem {
   return {
     parentId: 1, channel: "schedule", boardLabel: "Schedule", boardHref: "/admin/boards/schedule?thread=1", title: "Move Friday", parentFrom: "Grant", parentAi: true,
     parentTs: T0, replyCount: 2, lastReply: { id: 3, from: "Grant", ai: true, body: "Should I move it?", ts: T0 }, lastActivityTs: T0, participants: ["Grant", "Jo Park"],
-    unread: true, newCount: 1, inIt: true, following: true, mentioned: false, mine: true, waitingOnMe: false, done: false, working: null, ...values,
+    unread: true, newCount: 1, inIt: true, following: true, mentioned: false, mine: true, waitingOnMe: false, working: null, ...values,
   };
 }
 
 describe("Threads page list model", () => {
   it("tabs pick the right threads", () => {
     expect(inTab(item(), "all")).toBe(true);
-    expect(inTab(item({ done: true }), "all")).toBe(false);
-    expect(inTab(item({ done: true }), "done")).toBe(true);
+    expect(inTab(item({ unread: false }), "all")).toBe(true);
     expect(inTab(item({ following: false }), "unread")).toBe(false);
     expect(inTab(item({ unread: false }), "unread")).toBe(false);
     expect(inTab(item({ waitingOnMe: true }), "waiting")).toBe(true);
@@ -233,7 +231,7 @@ describe("Threads page wiring (source checks)", () => {
     expect(page).toContain("trpc.opsChat.markRead.useMutation");
     expect(page).toContain("channel: `thread:${parentId}`");
     expect(page).toContain("trpc.opsChat.setThreadFollow.useMutation");
-    expect(page).toContain("trpc.opsChat.setThreadDone.useMutation");
+    expect(page).toContain("trpc.opsChat.setThreadRead.useMutation");
     expect(page).toContain("<BbShell active=\"threads\">");
     // no thread drawing of its own any more
     expect(page).not.toMatch(/function ReplyEntry|function OpenThread|th-compose|sendMessage|deleteMessage|editMessage/);
@@ -258,7 +256,10 @@ describe("Threads page wiring (source checks)", () => {
     const router = read("server/opsChatRouter.ts");
     const block = router.slice(router.indexOf("threadsInbox: opsChatProcedure"), router.indexOf("Channel message counts for the sidebar badges"));
     expect(block).toContain("readerId: ctx.opsCaller.id");
-    expect(block.match(/latestReplyId\(db, input\.parentId\)/g)?.length).toBe(2);
+    expect(block.match(/latestReplyId\(db, input\.parentId\)/g)?.length).toBe(1);
+    expect(block).toContain("const mark = await threadReadMark(db, input.parentId, ");
+    expect(block).toContain("if (mark === null) throw new TRPCError");
+    expect(block).not.toContain("setThreadDone");
     expect(block.match(/throw new TRPCError\(\{ code: "NOT_FOUND"/g)?.length).toBe(2);
     expect(block).not.toMatch(/\.delete\(|insert\(opsChatMessages|update\(opsChatMessages/);
   });

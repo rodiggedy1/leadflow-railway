@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { THREAD_CHANNELS } from "./threadsInbox";
-import { boardTone, nextAfterLeaving, pickOpenThread, type ThreadItem } from "../client/src/baseboard/threadsModel";
+import { boardTone, filterThreads, inTab, pickOpenThread, type ThreadItem } from "../client/src/baseboard/threadsModel";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
 const item = (parentId: number): ThreadItem => ({
   parentId, channel: "schedule", boardLabel: "Schedule", boardHref: `/admin/boards/schedule?thread=${parentId}`, title: `Thread ${parentId}`, parentFrom: "Jo Park", parentAi: false,
   parentTs: 1, replyCount: 1, lastReply: null, lastActivityTs: 1, participants: ["Jo Park"], unread: false, newCount: 0, inIt: true, following: true, mentioned: false,
-  mine: true, waitingOnMe: false, done: false, working: null,
+  mine: true, waitingOnMe: false, working: null,
 });
 
 describe("which thread is open", () => {
@@ -32,11 +32,22 @@ describe("which thread is open", () => {
   it("nothing to open in an empty list", () => {
     expect(pickOpenThread([], all, null)).toBeNull();
   });
-  it("after Mark done the next thread opens: the one below, else the one above", () => {
-    expect(nextAfterLeaving(shown, 1)).toBe(2);
-    expect(nextAfterLeaving(shown, 2)).toBe(3);
-    expect(nextAfterLeaving(shown, 3)).toBe(2);
-    expect(nextAfterLeaving([item(7)], 7)).toBeNull();
+});
+
+describe("read / unread like Slack (no Done)", () => {
+  const unread = { ...item(1), unread: true, newCount: 2 };
+  const read = item(2);
+  it("Unread shows followed threads with new replies; All shows read and unread alike", () => {
+    expect(inTab(unread, "unread")).toBe(true);
+    expect(inTab(read, "unread")).toBe(false);
+    expect(inTab({ ...unread, following: false }, "unread")).toBe(false);
+    expect([unread, read].every((thread) => inTab(thread, "all"))).toBe(true);
+  });
+  it("the open thread stays in Unread after opening it marks it read (it does not vanish under you)", () => {
+    expect(filterThreads([unread, read], "unread", "all", "").map((t) => t.parentId)).toEqual([1]);
+    expect(filterThreads([unread, read], "unread", "all", "", 2).map((t) => t.parentId)).toEqual([1, 2]);
+    expect(filterThreads([unread, read], "unread", "schedule", "", 2).map((t) => t.parentId)).toEqual([1, 2]);
+    expect(filterThreads([unread, read], "unread", "sales", "", 2)).toEqual([]);
   });
 });
 
@@ -52,25 +63,24 @@ describe("Threads page (source checks)", () => {
   const page = read("client/src/pages/BaseboardThreads.tsx");
   const css = read("client/src/baseboard/threads-page.css").replace(/\/\*[\s\S]*?\*\//g, "");
 
-  it("Mark done above the open thread, with Undo for 5 seconds, using the existing done mark", () => {
-    expect(page).toContain('className={`th-btn th-done-btn${thread.done ? " is-reopen" : ""}`} onClick={onDone}>{thread.done ? "↩ Reopen" : "✓ Mark done"} <kbd>E</kbd>');
-    expect(page).toContain("<ThreadBar thread={open} onFollow={() => toggleFollow(open)} onDone={() => toggleDone(open)} />");
-    expect(page).toContain("const UNDO_MS = 5_000;");
-    expect(page).toContain('<button type="button" onClick={undoDone}>Undo</button>');
-    expect(page).toContain("done.mutate({ parentId, done: value }");
-    expect(page).toContain("if (wasOpen) openThread(next, \"down\");");
+  it("Mark unread / Mark read above the open thread and on each card; no Done anywhere", () => {
+    expect(page).toContain('<button type="button" className="th-btn th-read-btn" onClick={onRead}>{thread.unread ? "Mark read" : "Mark unread"} <kbd>U</kbd></button>');
+    expect(page).toContain("<ThreadBar thread={open} onFollow={() => toggleFollow(open)} onRead={() => toggleRead(open)} />");
+    expect(page).toContain('{thread.unread ? "Mark read" : "Mark unread"}</button>');
+    expect(page).toContain("setRead.mutate({ parentId: thread.parentId, read: !unread }");
+    expect(page).not.toMatch(/setThreadDone|Mark done|Undo|Reopen/);
   });
 
   it("opens the first thread by itself, except on a phone or after you closed it", () => {
     expect(page).toContain("const pick = pickOpenThread(ordered, threads, openId);");
-    expect(page).toContain("if (list.isLoading || leavingId !== null || !autoOpen.current || narrowScreen()) return;");
+    expect(page).toContain("if (list.isLoading || !autoOpen.current || narrowScreen()) return;");
     expect(page).toContain('window.matchMedia("(max-width: 720px)")');
     expect(css).toContain("@media (max-width: 720px)");
   });
 
-  it("keys: J / K move, E done, F follow; not while typing", () => {
+  it("keys: J / K move, U read / unread, F follow; not while typing", () => {
     expect(page).toContain('if (key === "j" && rows[index + 1])');
-    expect(page).toContain('else if (key === "e" && thread) { event.preventDefault(); markDone(thread); }');
+    expect(page).toContain('else if (key === "u" && thread) { event.preventDefault(); markRead(thread); }');
     expect(page).toContain('else if (key === "f" && thread) { event.preventDefault(); follow(thread); }');
     expect(page).toContain('target?.closest("textarea, input, select, [contenteditable=\'true\']")');
   });

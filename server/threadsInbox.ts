@@ -4,7 +4,8 @@
  * marks, in the table the app already uses for "read up to here" (ops_chat_reads), under the viewer's own id:
  *   thread:<id>         read up to this reply (already written by the boards when a thread is opened)
  *   thread-follow:<id>  1 = following, 0 = unfollowed (only when the viewer chose; otherwise "in it" decides)
- *   thread-done:<id>    marked done at this reply; 0 = reopened. A newer reply brings the thread back (like Linear).
+ * Read / unread like Slack (owner, 2026-12-24: "let's go to slack read/unread"): Mark read / Mark unread move the
+ * viewer's own thread:<id> mark. The earlier thread-done:<id> marks are no longer read or written (rows left as they are).
  * No new table, no migration. Rollback: DELETE FROM ops_chat_reads WHERE channel LIKE 'thread-follow:%' OR channel LIKE 'thread-done:%';
  */
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
@@ -26,7 +27,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const readKey = (parentId: number) => `thread:${parentId}`;
 export const followKey = (parentId: number) => `thread-follow:${parentId}`;
-export const doneKey = (parentId: number) => `thread-done:${parentId}`;
 
 const AI_NAMES = new Set(["maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name.toLowerCase()))]);
 /**
@@ -55,7 +55,7 @@ export function boardHrefFor(channel: string, parentId: number): string {
 
 export type ThreadRow = { id: number; channel: string | null; authorName: string; authorRole: string; body: string; createdAt: Date; metadata: string | null; threadParentId: number | null };
 export type Viewer = { names: readonly string[] };
-export type ThreadMarks = { lastRead: number; follow: number | null; doneAt: number | null };
+export type ThreadMarks = { lastRead: number; follow: number | null };
 export type ThreadWorking = { name: string; doing: string | null } | null;
 
 export type ThreadSummary = {
@@ -78,7 +78,6 @@ export type ThreadSummary = {
   mentioned: boolean;
   mine: boolean;
   waitingOnMe: boolean;
-  done: boolean;
   working: ThreadWorking;
 };
 
@@ -123,8 +122,6 @@ export function summarizeThread(parent: ThreadRow, replies: readonly ThreadRow[]
   const inIt = mine || mentioned;
   const following = marks.follow === null ? inIt : marks.follow === 1;
   const fromOthers = replies.filter((row) => row.id > marks.lastRead && !isMe(row.authorName, viewer) && !deleted(row));
-  const latestReplyId = replies.reduce((max, row) => Math.max(max, row.id), 0);
-  const done = marks.doneAt !== null && marks.doneAt > 0 && latestReplyId <= marks.doneAt;
   const participants: string[] = [];
   for (const row of [...all].reverse()) {
     if (row.authorRole === "system") continue;
@@ -150,16 +147,15 @@ export function summarizeThread(parent: ThreadRow, replies: readonly ThreadRow[]
     following,
     mentioned,
     mine,
-    waitingOnMe: !done && isWaitingOnMe(parent, replies, viewer),
-    done,
+    waitingOnMe: isWaitingOnMe(parent, replies, viewer),
     working,
   };
 }
 
 export type ThreadsInboxCounts = { unread: number; waiting: number; mentions: number };
-/** Numbers for the tabs and the sidebar: only threads you follow, and not done. */
+/** Numbers for the tabs and the sidebar: only threads you follow (unread = new replies you have not read). */
 export function threadsCounts(threads: readonly ThreadSummary[]): ThreadsInboxCounts {
-  const open = threads.filter((thread) => thread.following && !thread.done);
+  const open = threads.filter((thread) => thread.following);
   return {
     unread: open.filter((thread) => thread.unread).length,
     waiting: open.filter((thread) => thread.waitingOnMe).length,
@@ -221,7 +217,7 @@ export async function loadThreadsInbox(db: Db, viewer: Viewer & { readerId: stri
     byParent.set(row.threadParentId, list);
   }
 
-  const keys = parents.flatMap((row) => [readKey(row.id), followKey(row.id), doneKey(row.id)]);
+  const keys = parents.flatMap((row) => [readKey(row.id), followKey(row.id)]);
   const marks = new Map<string, number>();
   for (let start = 0; start < keys.length; start += 900) {
     const rows: Array<{ channel: string | null; lastReadMessageId: number }> = await db
@@ -236,31 +232,51 @@ export async function loadThreadsInbox(db: Db, viewer: Viewer & { readerId: stri
     return summarizeThread(parent, list, {
       lastRead: marks.get(readKey(parent.id)) ?? 0,
       follow: marks.has(followKey(parent.id)) ? marks.get(followKey(parent.id))! : null,
-      doneAt: marks.has(doneKey(parent.id)) ? marks.get(doneKey(parent.id))! : null,
     }, viewer, workingIn(parent.id, now));
   }).filter((thread) => thread.replyCount > 0)
     .sort((a, b) => b.lastActivityTs - a.lastActivityTs);
   return { threads, counts: threadsCounts(threads), days };
 }
 
-/** Saves one of the viewer's own marks (follow / done). Touches only that viewer's row for that thread. */
+/** Saves one of the viewer's own marks (follow / read). Touches only that viewer's rows for that thread (all of them, so a
+ * second copy of the row can never keep an old, higher read mark: the list reads the highest). */
 export async function saveThreadMark(db: Db, viewer: { readerId: string; name: string }, key: string, value: number): Promise<void> {
   const where = and(eq(opsChatReads.callerId, viewer.readerId), eq(opsChatReads.channel, key), isNull(opsChatReads.cleanerJobId));
   const existing = await db.select({ id: opsChatReads.id }).from(opsChatReads).where(where).limit(1);
   if (existing.length) {
-    await db.update(opsChatReads).set({ lastReadMessageId: value, callerName: viewer.name, updatedAt: new Date() }).where(eq(opsChatReads.id, existing[0].id));
+    await db.update(opsChatReads).set({ lastReadMessageId: value, callerName: viewer.name, updatedAt: new Date() }).where(where);
   } else {
     await db.insert(opsChatReads).values({ callerId: viewer.readerId, callerName: viewer.name, channel: key, cleanerJobId: null, lastReadMessageId: value });
   }
 }
 
-/** The thread's newest reply id (for "done at this reply"), or null when it is not a person-started thread on Command Chat or a board. */
+/** The thread's newest reply id, or null when it is not a person-started thread on Command Chat or a board. Counts replies saved
+ * under any board, like the list does (an AI teammate from another board, e.g. Maya, saves its reply under its own board). */
 export async function latestReplyId(db: Db, parentId: number): Promise<number | null> {
   const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, createdAt: opsChatMessages.createdAt, threadParentId: opsChatMessages.threadParentId, dmThread: opsChatMessages.dmThread, cleanerJobId: opsChatMessages.cleanerJobId,
     authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction })
     .from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1);
   if (!parent || parent.threadParentId || parent.dmThread || parent.cleanerJobId != null || !parent.channel || !THREAD_CHANNELS.includes(parent.channel) || !isPersonStarted(parent)) return null;
   const rows: Array<{ id: number }> = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
-    .where(and(eq(opsChatMessages.channel, parent.channel), gte(opsChatMessages.createdAt, parent.createdAt), eq(opsChatMessages.threadParentId, parentId)));
+    .where(and(inArray(opsChatMessages.channel, [...THREAD_CHANNELS]), gte(opsChatMessages.createdAt, parent.createdAt), eq(opsChatMessages.threadParentId, parentId)));
   return rows.reduce((max, row) => Math.max(max, row.id), 0);
+}
+
+/**
+ * The viewer's new read mark for Mark read / Mark unread, or null when it is not a thread. Read: up to the newest reply.
+ * Unread: just before the newest reply someone else wrote (the thread shows at least one new reply), or 0 when nobody
+ * else has replied. Message ids, not times, as the list compares them (server/threadsInbox.ts summarizeThread).
+ */
+export async function threadReadMark(db: Db, parentId: number, viewer: Viewer, read: boolean): Promise<number | null> {
+  const latest = await latestReplyId(db, parentId);
+  if (latest === null) return null;
+  if (read) return latest;
+  const [parent] = await db.select({ createdAt: opsChatMessages.createdAt }).from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1);
+  const rows: Array<{ id: number; authorName: string; metadata: string | null }> = await db
+    .select({ id: opsChatMessages.id, authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata })
+    .from(opsChatMessages)
+    .where(and(inArray(opsChatMessages.channel, [...THREAD_CHANNELS]), gte(opsChatMessages.createdAt, parent.createdAt), eq(opsChatMessages.threadParentId, parentId)));
+  const fromOthers = rows.filter((row) => !isMe(row.authorName, viewer) && !chatMessageFlags(row.metadata).deleted);
+  const newest = fromOthers.reduce((max, row) => Math.max(max, row.id), 0);
+  return newest > 0 ? newest - 1 : 0;
 }

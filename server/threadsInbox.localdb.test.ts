@@ -1,11 +1,11 @@
 // Threads page on a REAL local TiDB (owner-approved 2026-12-24, "Approve Threads plan"). Runs only when AGENT_PLANS_TEST_DB
 // points at a local throwaway database (mysql://root@127.0.0.1:<port>/<db>). Invented people only. Checks the list across
-// boards, read marks, that Follow / Done write only the viewer's own rows and change no message, and the speed with tens of
+// boards, read marks, that Follow / Mark read / Mark unread write only the viewer's own rows and change no message, and the speed with tens of
 // thousands of messages.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { drizzle } from "drizzle-orm/mysql2";
-import { doneKey, followKey, latestReplyId, loadThreadsInbox, saveThreadMark } from "./threadsInbox";
+import { followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -92,32 +92,59 @@ run("Threads page on a local database", () => {
     expect(sam.threads.find((t) => t.parentId === schedule)).toMatchObject({ mine: true, unread: true, newCount: 1 });
   });
 
-  it("Follow and Done write only the viewer's own rows and never touch a message", async () => {
+  it("Follow and Mark read write only the viewer's own rows and never touch a message", async () => {
     const before = await snapshot();
     await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, followKey(sales), 1);
     await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, followKey(sales), 1);
     const latest = await latestReplyId(db, command);
     expect(latest).toBeGreaterThan(command);
-    await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, doneKey(command), latest!);
+    expect(await threadReadMark(db, command, JO, true)).toBe(latest);
+    await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, readKey(command), latest!);
     const after = await snapshot();
     expect(after.messages).toEqual(before.messages);
     expect(after.reads.slice(0, before.reads.length)).toEqual(before.reads);
     expect(after.reads.slice(before.reads.length)).toEqual([
       { callerId: JO.readerId, channel: followKey(sales), lastReadMessageId: 1 },
-      { callerId: JO.readerId, channel: doneKey(command), lastReadMessageId: latest },
+      { callerId: JO.readerId, channel: readKey(command), lastReadMessageId: latest },
     ]);
     const jo = await loadThreadsInbox(db, JO, { now: NOW });
     expect(jo.threads.find((t) => t.parentId === sales)).toMatchObject({ following: true });
-    expect(jo.threads.find((t) => t.parentId === command)).toMatchObject({ done: true, waitingOnMe: false });
+    expect(jo.threads.find((t) => t.parentId === command)).toMatchObject({ unread: false, newCount: 0 });
     const sam = await loadThreadsInbox(db, SAM, { now: NOW });
-    expect(sam.threads.find((t) => t.parentId === command)?.done).toBe(false);
+    expect(sam.threads.find((t) => t.parentId === command)?.unread).toBe(true);
   });
 
-  it("a new reply brings a done thread back; unfollow takes it out of the count", async () => {
+  it("Mark unread shows the newest reply from someone else as new, even with a second copy of the row", async () => {
+    // A second copy of the same read row (two saves at the same moment) with a higher mark: the list reads the highest.
+    await pool.query("INSERT INTO ops_chat_reads (callerId, callerName, channel, lastReadMessageId) VALUES (?, 'Jo Park', ?, 99999999)", [JO.readerId, readKey(command)]);
+    const mark = await threadReadMark(db, command, JO, false);
+    const [[maya]]: any = await pool.query("SELECT id FROM ops_chat_messages WHERE threadParentId = ? AND authorName = 'Maya' ORDER BY id DESC LIMIT 1", [command]);
+    expect(mark).toBe(maya.id - 1);
+    await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, readKey(command), mark!);
+    const jo = await loadThreadsInbox(db, JO, { now: NOW });
+    expect(jo.threads.find((t) => t.parentId === command)).toMatchObject({ unread: true, newCount: 1 });
+    // and Mark read again takes it back out
+    await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, readKey(command), (await threadReadMark(db, command, JO, true))!);
+    expect((await loadThreadsInbox(db, JO, { now: NOW })).threads.find((t) => t.parentId === command)?.unread).toBe(false);
+  });
+
+  it("a reply an AI teammate saves under its own board counts, and Mark read covers it (the bug Done had)", async () => {
+    // Maya (Command Chat's teammate) answers in the Schedule thread; her reply is saved under "command".
+    const mayaReply = await post({ channel: "command", author: "Maya", role: "agent", body: "I texted Vince.", parent: schedule, minutesAgo: 10 });
+    let jo = await loadThreadsInbox(db, JO, { now: NOW });
+    expect(jo.threads.find((t) => t.parentId === schedule)).toMatchObject({ unread: true, newCount: 1 });
+    expect(await latestReplyId(db, schedule)).toBe(mayaReply);
+    await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, readKey(schedule), (await threadReadMark(db, schedule, JO, true))!);
+    jo = await loadThreadsInbox(db, JO, { now: NOW });
+    expect(jo.threads.find((t) => t.parentId === schedule)).toMatchObject({ unread: false, newCount: 0 });
+    expect(await threadReadMark(db, schedule, JO, false)).toBe(mayaReply - 1);
+  });
+
+  it("a new reply brings a read thread back; unfollow takes it out of the count", async () => {
     await post({ channel: "command", author: "Maya", role: "agent", body: "Second lead booked.", parent: command, minutesAgo: 5 });
     await saveThreadMark(db, { readerId: JO.readerId, name: "Jo Park" }, followKey(old), 0);
     const jo = await loadThreadsInbox(db, JO, { now: NOW });
-    expect(jo.threads.find((t) => t.parentId === command)).toMatchObject({ done: false, unread: true });
+    expect(jo.threads.find((t) => t.parentId === command)).toMatchObject({ unread: true, newCount: 1 });
     expect(jo.threads.find((t) => t.parentId === old)).toMatchObject({ following: false, unread: true });
     expect(jo.counts.unread).toBe(2); // command + sales (followed); schedule read; payments unfollowed
   });

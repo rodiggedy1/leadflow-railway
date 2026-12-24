@@ -1,28 +1,25 @@
 // Threads page (owner-approved 2026-12-24): tabs, groups and small helpers for the list. Display only; nothing is saved here.
 import { BOARD_TEAMS, teammatePhoto, type RoomBot } from "./boardRoom";
 
-export type ThreadsTab = "all" | "unread" | "waiting" | "mentions" | "mine" | "done";
+export type ThreadsTab = "all" | "unread" | "waiting" | "mentions" | "mine";
 export const THREADS_TABS: ReadonlyArray<{ key: ThreadsTab; label: string }> = [
   { key: "all", label: "All" },
   { key: "unread", label: "Unread" },
   { key: "waiting", label: "Waiting on you" },
   { key: "mentions", label: "@Mentions" },
   { key: "mine", label: "Mine" },
-  { key: "done", label: "Done" },
 ];
 
 /** The list line the server sends (server/threadsInbox.ts ThreadSummary). */
 export type ThreadItem = {
   parentId: number; channel: string; boardLabel: string; boardHref: string; title: string; parentFrom: string; parentAi: boolean; parentTs: number;
   replyCount: number; lastReply: { id: number; from: string; ai: boolean; body: string; ts: number } | null; lastActivityTs: number; participants: string[];
-  unread: boolean; newCount: number; inIt: boolean; following: boolean; mentioned: boolean; mine: boolean; waitingOnMe: boolean; done: boolean;
+  unread: boolean; newCount: number; inIt: boolean; following: boolean; mentioned: boolean; mine: boolean; waitingOnMe: boolean;
   working: { name: string; doing: string | null } | null;
 };
 
-/** Which threads a tab shows. Done threads only show under Done (and All keeps them out too, like an inbox). */
+/** Which threads a tab shows. Read / unread like Slack (owner, 2026-12-24: "let's go to slack read/unread"); no Done. */
 export function inTab(thread: ThreadItem, tab: ThreadsTab): boolean {
-  if (tab === "done") return thread.done;
-  if (thread.done) return false;
   if (tab === "unread") return thread.following && thread.unread;
   if (tab === "waiting") return thread.waitingOnMe;
   if (tab === "mentions") return thread.mentioned;
@@ -37,15 +34,16 @@ export function matchesSearch(thread: ThreadItem, query: string): boolean {
   return words.every((word) => text.includes(word));
 }
 
-export function filterThreads(threads: readonly ThreadItem[], tab: ThreadsTab, board: string, query: string): ThreadItem[] {
-  return threads.filter((thread) => (board === "all" || thread.channel === board) && inTab(thread, tab) && matchesSearch(thread, query));
+/** keepId: the open thread stays in its tab while it is open (like Slack's Unreads), even after opening marked it read. */
+export function filterThreads(threads: readonly ThreadItem[], tab: ThreadsTab, board: string, query: string, keepId: number | null = null): ThreadItem[] {
+  return threads.filter((thread) => (board === "all" || thread.channel === board) && (inTab(thread, tab) || thread.parentId === keepId) && matchesSearch(thread, query));
 }
 
 export type ThreadGroup = { key: "waiting" | "today" | "yesterday" | "earlier"; label: string; items: ThreadItem[] };
 const dayKey = (at: number) => { const date = new Date(at); return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`; };
 
-/** Waiting on you first (outside the Done tab), then Today, Yesterday and Earlier by the last reply. */
-export function groupThreads(threads: readonly ThreadItem[], tab: ThreadsTab, now = Date.now()): ThreadGroup[] {
+/** Waiting on you first, then Today, Yesterday and Earlier by the last reply. */
+export function groupThreads(threads: readonly ThreadItem[], _tab: ThreadsTab, now = Date.now()): ThreadGroup[] {
   const today = dayKey(now);
   const yesterday = dayKey(now - 24 * 60 * 60 * 1000);
   const groups: ThreadGroup[] = [
@@ -56,7 +54,7 @@ export function groupThreads(threads: readonly ThreadItem[], tab: ThreadsTab, no
   ];
   for (const thread of threads) {
     const day = dayKey(thread.lastActivityTs);
-    const group = tab !== "done" && thread.waitingOnMe ? groups[0] : day === today ? groups[1] : day === yesterday ? groups[2] : groups[3];
+    const group = thread.waitingOnMe ? groups[0] : day === today ? groups[1] : day === yesterday ? groups[2] : groups[3];
     group.items.push(thread);
   }
   return groups.filter((group) => group.items.length);
@@ -110,13 +108,6 @@ export function pickOpenThread(ordered: readonly ThreadItem[], all: readonly Thr
   if (openId !== null && ordered.some((thread) => thread.parentId === openId)) return openId;
   if (openId !== null && !all.some((thread) => thread.parentId === openId)) return openId;
   return ordered[0]?.parentId ?? null;
-}
-
-/** The thread to open after this one leaves the list (marked done or reopened): the one below it, else the one above. */
-export function nextAfterLeaving(ordered: readonly ThreadItem[], parentId: number): number | null {
-  const index = ordered.findIndex((thread) => thread.parentId === parentId);
-  if (index < 0) return ordered[0]?.parentId ?? null;
-  return ordered[index + 1]?.parentId ?? ordered[index - 1]?.parentId ?? null;
 }
 
 export function replyLabel(count: number): string {

@@ -2,16 +2,17 @@
 // with thread lists" → "Approve Threads plan"). Every thread a person started on Command Chat and the eight boards in one
 // list (owner, 2026-12-24: "threads are things started by people not bots"), with the open thread beside it in the boards'
 // own thread pane ("they use the new thread design"), so replies, Add teammate and AI answers work exactly as on the board.
-// The only things saved by this page are your own read / follow / done marks (server/threadsInbox.ts).
-// Redesign (owner-approved 2026-12-24 after the demo: "Build it like demo"): the first thread opens by itself, a Mark done
-// button above the open thread (the card leaves, the next thread opens, Undo for 5 seconds), separate cards in each
-// board's colour, a green ring that glides between cards, and the thread sliding in from the direction you moved.
+// The only things saved by this page are your own read / follow marks (server/threadsInbox.ts).
+// Redesign (owner-approved 2026-12-24 after the demo: "Build it like demo"): the first thread opens by itself, separate
+// cards in each board's colour, a green ring that glides between cards, and the thread sliding in from the direction you moved.
+// Read / unread like Slack (owner, 2026-12-24: "let's go to slack read/unread"): opening a thread marks it read and takes it
+// out of the count; Mark unread / Mark read (U) on the card and above the open thread. No Done.
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
 import { BOARD_PERSONAS } from "@/baseboard/BoardDelivered";
 import { BOARD_TEAMS, teammatePhoto } from "@/baseboard/boardRoom";
-import { THREADS_TABS, boardTone, filterThreads, groupThreads, nextAfterLeaving, pickOpenThread, replyLabel, shortAgo, type ThreadItem, type ThreadsTab } from "@/baseboard/threadsModel";
+import { THREADS_TABS, boardTone, filterThreads, groupThreads, pickOpenThread, replyLabel, shortAgo, type ThreadItem, type ThreadsTab } from "@/baseboard/threadsModel";
 import "@/baseboard/baseboard-board.css";
 import "@/baseboard/threads-page.css";
 
@@ -21,8 +22,6 @@ const StandaloneBoardThread = lazy(() => import("@/pages/CommandChatExactLive").
 const QUIET = { retry: false, refetchOnWindowFocus: false } as const;
 const MORE_DAYS = 30;
 const MAX_DAYS = 365;
-const LEAVE_MS = 320;
-const UNDO_MS = 5_000;
 type Direction = "down" | "up";
 
 type PhotoFor = (name: string) => string | null;
@@ -48,21 +47,20 @@ function Avatar({ name, photoFor, size }: { name: string; photoFor: PhotoFor; si
 }
 
 function StatusChip({ thread }: { thread: ThreadItem }) {
-  if (thread.done) return <span className="th-chip is-done">✓ Done</span>;
   if (thread.waitingOnMe && thread.lastReply) return <span className="th-chip is-waiting">● {thread.lastReply.from} is waiting on you</span>;
   if (thread.working) return <span className="th-chip is-working"><span className="th-dots"><i /><i /><i /></span>{thread.working.name} is working</span>;
   return null;
 }
 
-function ThreadRow({ thread, open, leaving, enterDelay, photoFor, onOpen, onFollow, onDone }: {
-  thread: ThreadItem; open: boolean; leaving: boolean; enterDelay: number | null; photoFor: PhotoFor; onOpen: () => void; onFollow: () => void; onDone: () => void;
+function ThreadRow({ thread, open, enterDelay, photoFor, onOpen, onFollow, onRead }: {
+  thread: ThreadItem; open: boolean; enterDelay: number | null; photoFor: PhotoFor; onOpen: () => void; onFollow: () => void; onRead: () => void;
 }) {
-  const unread = thread.following && thread.unread && !thread.done;
+  const unread = thread.following && thread.unread;
   const last = thread.lastReply;
   const tone = boardTone(thread.channel);
   const style = (enterDelay === null ? {} : { animationDelay: `${enterDelay}ms` }) as CSSProperties;
   return (
-    <div className={`th-row${open ? " is-open" : ""}${unread ? " is-unread" : ""}${thread.done ? " is-done" : ""}${leaving ? " is-leaving" : ""}${enterDelay === null ? "" : " is-entering"}`}
+    <div className={`th-row${open ? " is-open" : ""}${unread ? " is-unread" : ""}${enterDelay === null ? "" : " is-entering"}`}
       role="button" tabIndex={0} style={style}
       aria-label={`Open thread: ${thread.title}`} aria-current={open ? "true" : undefined} onClick={onOpen} onKeyDown={(event) => { if (event.key === "Enter") onOpen(); }} data-thread={thread.parentId}>
       <span className="th-stripe" style={{ background: tone.color }} aria-hidden="true" />
@@ -82,7 +80,7 @@ function ThreadRow({ thread, open, leaving, enterDelay, photoFor, onOpen, onFoll
           <StatusChip thread={thread} />
           <span className="th-quick" onClick={(event) => event.stopPropagation()}>
             <button type="button" title={thread.following ? "Unfollow (no count for this thread)" : "Follow"} aria-label={thread.following ? "Unfollow" : "Follow"} onClick={onFollow}>{thread.following ? "🔔" : "🔕"}</button>
-            <button type="button" className="th-quick-done" title={thread.done ? "Reopen" : "Mark done (E)"} aria-label={thread.done ? "Reopen" : "Mark done"} onClick={onDone}>{thread.done ? "↩ Reopen" : "✓ Done"}</button>
+            <button type="button" className="th-quick-read" title={thread.unread ? "Mark read (U)" : "Mark unread (U)"} onClick={onRead}>{thread.unread ? "Mark read" : "Mark unread"}</button>
           </span>
         </div>
       </div>
@@ -90,8 +88,8 @@ function ThreadRow({ thread, open, leaving, enterDelay, photoFor, onOpen, onFoll
   );
 }
 
-/** Above the open thread: its board, title, Follow, Open in board and the Mark done button. */
-function ThreadBar({ thread, onFollow, onDone }: { thread: ThreadItem; onFollow: () => void; onDone: () => void }) {
+/** Above the open thread: its board, title, Follow, Open in board and Mark unread / Mark read. */
+function ThreadBar({ thread, onFollow, onRead }: { thread: ThreadItem; onFollow: () => void; onRead: () => void }) {
   const tone = boardTone(thread.channel);
   const people = thread.participants.slice(0, 4).join(", ");
   return (
@@ -103,7 +101,7 @@ function ThreadBar({ thread, onFollow, onDone }: { thread: ThreadItem; onFollow:
       <div className="th-bar-actions">
         <button type="button" className="th-btn" onClick={onFollow} title="F">{thread.following ? "🔔 Following" : "🔕 Follow"}</button>
         <a className="th-btn th-bar-board" href={thread.boardHref}>Open in board ↗</a>
-        <button type="button" className={`th-btn th-done-btn${thread.done ? " is-reopen" : ""}`} onClick={onDone}>{thread.done ? "↩ Reopen" : "✓ Mark done"} <kbd>E</kbd></button>
+        <button type="button" className="th-btn th-read-btn" onClick={onRead}>{thread.unread ? "Mark read" : "Mark unread"} <kbd>U</kbd></button>
       </div>
     </div>
   );
@@ -146,11 +144,8 @@ export default function BaseboardThreads() {
   const [openId, setOpenId] = useState<number | null>(() => threadFromUrl());
   const [problem, setProblem] = useState<string | null>(null);
   const [direction, setDirection] = useState<Direction>("down");
-  // Done marks show straight away, before the server answers (cleared once the list has the server's answer).
-  const [doneOverride, setDoneOverride] = useState<Record<number, boolean>>({});
-  const [leavingId, setLeavingId] = useState<number | null>(null);
-  const [undo, setUndo] = useState<{ parentId: number; done: boolean; wasOpen: boolean } | null>(null);
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Mark read / unread shows straight away, before the server answers (cleared once the list has the server's answer).
+  const [unreadOverride, setUnreadOverride] = useState<Record<number, boolean>>({});
   const entering = useRef(true);
   const autoOpen = useRef(true);
   const list = trpc.opsChat.threadsInbox.useQuery({ days }, { ...QUIET, refetchInterval: 30_000, refetchOnWindowFocus: true });
@@ -158,15 +153,17 @@ export default function BaseboardThreads() {
   const profile = trpc.opsChat.getMyProfile.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
   const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
   const follow = trpc.opsChat.setThreadFollow.useMutation();
-  const done = trpc.opsChat.setThreadDone.useMutation();
+  const setRead = trpc.opsChat.setThreadRead.useMutation();
 
-  const threads = useMemo(() => ((list.data?.threads ?? []) as ThreadItem[]).map((thread) => (thread.parentId in doneOverride ? { ...thread, done: doneOverride[thread.parentId] } : thread)), [list.data, doneOverride]);
+  const threads = useMemo(() => ((list.data?.threads ?? []) as ThreadItem[]).map((thread) => (thread.parentId in unreadOverride
+    ? { ...thread, unread: unreadOverride[thread.parentId], newCount: unreadOverride[thread.parentId] ? Math.max(1, thread.newCount) : 0 } : thread)), [list.data, unreadOverride]);
   const photoFor = useMemo(() => photoLookup(((photos.data as { photos?: Record<string, string | null> } | undefined)?.photos ?? {})), [photos.data]);
   const myName = (profile.data as { name?: string } | null | undefined)?.name || (identity.data as { name?: string } | null | undefined)?.name || "";
-  const shown = useMemo(() => filterThreads(threads, tab, board, query), [threads, tab, board, query]);
+  // The open thread stays in its tab while it is open (opening it marks it read, which would drop it from Unread).
+  const shown = useMemo(() => filterThreads(threads, tab, board, query, openId), [threads, tab, board, query, openId]);
   const groups = useMemo(() => groupThreads(shown, tab), [shown, tab]);
   const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
-  // Tab numbers are the same as the sidebar's: threads you follow, not done (server/threadsInbox.ts threadsCounts).
+  // Tab numbers are the same as the sidebar's: threads you follow (server/threadsInbox.ts threadsCounts).
   const serverCounts = list.data?.counts;
   const counts: Partial<Record<ThreadsTab, number>> = { unread: serverCounts?.unread ?? 0, waiting: serverCounts?.waiting ?? 0, mentions: serverCounts?.mentions ?? 0 };
   const boards = useMemo(() => Array.from(new Map(threads.map((thread) => [thread.channel, thread.boardLabel])).entries()), [threads]);
@@ -192,54 +189,32 @@ export default function BaseboardThreads() {
     setProblem(null);
     follow.mutate({ parentId: thread.parentId, following: !thread.following }, { onSuccess: refresh, onError: () => setProblem("That could not be saved. Please try again.") });
   };
-  const clearOverride = (parentId: number) => setDoneOverride((current) => { const next = { ...current }; delete next[parentId]; return next; });
-  const saveDone = (parentId: number, value: boolean) => {
-    setDoneOverride((current) => ({ ...current, [parentId]: value }));
-    done.mutate({ parentId, done: value }, {
-      onSuccess: () => { void Promise.all([utils.opsChat.threadsInbox.invalidate(), utils.opsChat.threadsUnreadCount.invalidate(), utils.opsChat.listActiveThreads.invalidate()]).finally(() => clearOverride(parentId)); },
-      onError: () => { clearOverride(parentId); setProblem("That could not be saved. Please try again."); },
+  const clearOverride = (parentId: number) => setUnreadOverride((current) => { const next = { ...current }; delete next[parentId]; return next; });
+  // Mark unread / Mark read (like Slack): only moves your own read mark; the card stays where it is.
+  const toggleRead = (thread: ThreadItem) => {
+    setProblem(null);
+    const unread = !thread.unread;
+    setUnreadOverride((current) => ({ ...current, [thread.parentId]: unread }));
+    setRead.mutate({ parentId: thread.parentId, read: !unread }, {
+      onSuccess: () => { void Promise.all([utils.opsChat.threadsInbox.invalidate(), utils.opsChat.threadsUnreadCount.invalidate(), utils.opsChat.listActiveThreads.invalidate()]).finally(() => clearOverride(thread.parentId)); },
+      onError: () => { clearOverride(thread.parentId); setProblem("That could not be saved. Please try again."); },
     });
   };
-  // Mark done (or Reopen under Done): the card folds away, the next thread opens, and Undo shows for 5 seconds.
-  const toggleDone = (thread: ThreadItem) => {
-    if (leavingId !== null) return;
-    setProblem(null);
-    const value = !thread.done;
-    const wasOpen = keys.current.openId === thread.parentId;
-    const next = nextAfterLeaving(keys.current.ordered, thread.parentId);
-    setLeavingId(thread.parentId);
-    window.setTimeout(() => {
-      setLeavingId(null);
-      saveDone(thread.parentId, value);
-      if (wasOpen) openThread(next, "down");
-    }, reducedMotion() ? 0 : LEAVE_MS);
-    if (undoTimer.current) clearTimeout(undoTimer.current);
-    setUndo({ parentId: thread.parentId, done: value, wasOpen });
-    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
-  };
-  const undoDone = () => {
-    if (!undo) return;
-    if (undoTimer.current) clearTimeout(undoTimer.current);
-    saveDone(undo.parentId, !undo.done);
-    if (undo.wasOpen) openThread(undo.parentId, "up");
-    setUndo(null);
-  };
-  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
 
-  // J / K move through the list, E marks the open thread done (Superhuman / Linear style). Not while typing.
-  const keys = useRef({ ordered, openId, open, toggleDone: (_thread: ThreadItem) => {}, toggleFollow: (_thread: ThreadItem) => {} });
-  keys.current = { ordered, openId, open, toggleDone, toggleFollow };
+  // J / K move through the list, U marks the open thread unread / read, F follows. Not while typing.
+  const keys = useRef({ ordered, openId, open, toggleRead: (_thread: ThreadItem) => {}, toggleFollow: (_thread: ThreadItem) => {} });
+  keys.current = { ordered, openId, open, toggleRead, toggleFollow };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("textarea, input, select, [contenteditable='true']")) return;
-      const { ordered: rows, openId: current, open: thread, toggleDone: markDone, toggleFollow: follow } = keys.current;
+      const { ordered: rows, openId: current, open: thread, toggleRead: markRead, toggleFollow: follow } = keys.current;
       const index = rows.findIndex((row) => row.parentId === current);
       const key = event.key.toLowerCase();
       if (key === "j" && rows[index + 1]) { event.preventDefault(); openThread(rows[index + 1].parentId, "down"); }
       else if (key === "k" && index > 0) { event.preventDefault(); openThread(rows[index - 1].parentId, "up"); }
-      else if (key === "e" && thread) { event.preventDefault(); markDone(thread); }
+      else if (key === "u" && thread) { event.preventDefault(); markRead(thread); }
       else if (key === "f" && thread) { event.preventDefault(); follow(thread); }
     };
     window.addEventListener("keydown", onKey);
@@ -249,10 +224,10 @@ export default function BaseboardThreads() {
   // The first thread opens by itself (and the next one when a tab or filter hides the open thread). Not on a phone,
   // where the open thread covers the list, and not after you closed the thread yourself.
   useEffect(() => {
-    if (list.isLoading || leavingId !== null || !autoOpen.current || narrowScreen()) return;
+    if (list.isLoading || !autoOpen.current || narrowScreen()) return;
     const pick = pickOpenThread(ordered, threads, openId);
     if (pick !== openId) openThread(pick, "down");
-  }, [ordered, threads, openId, list.isLoading, leavingId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ordered, threads, openId, list.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The green ring glides to the open card.
   const rowsRef = useRef<HTMLDivElement | null>(null);
@@ -261,7 +236,7 @@ export default function BaseboardThreads() {
   const scrolledFor = useRef<number | null>(null);
   useLayoutEffect(() => {
     const place = () => {
-      const row = openId !== null && leavingId !== openId ? rowsRef.current?.querySelector<HTMLElement>(`[data-thread="${openId}"]`) : null;
+      const row = openId !== null ? rowsRef.current?.querySelector<HTMLElement>(`[data-thread="${openId}"]`) : null;
       // Only a real change of place updates the ring, so a list refresh never starts a render loop.
       if (!row) { setRing((current) => (current.shown ? { ...current, shown: false } : current)); return; }
       const top = row.offsetTop, height = row.offsetHeight;
@@ -273,7 +248,7 @@ export default function BaseboardThreads() {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [openId, groups, leavingId]);
+  }, [openId, groups]);
   // Cards fade in once, when the list first arrives.
   useEffect(() => { if (groups.length) entering.current = false; }, [groups.length]);
   let enterIndex = 0;
@@ -311,9 +286,9 @@ export default function BaseboardThreads() {
               <div key={group.key} className="th-group">
                 <div className={`th-grouplabel${group.key === "waiting" ? " is-needs" : ""}`}>{group.label} <span>{group.items.length}</span></div>
                 {group.items.map((thread) => (
-                  <ThreadRow key={thread.parentId} thread={thread} open={thread.parentId === openId} leaving={thread.parentId === leavingId} photoFor={photoFor}
+                  <ThreadRow key={thread.parentId} thread={thread} open={thread.parentId === openId} photoFor={photoFor}
                     enterDelay={entering.current ? Math.min(400, 40 * enterIndex++) : null}
-                    onOpen={() => { autoOpen.current = true; openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onDone={() => toggleDone(thread)} />
+                    onOpen={() => { autoOpen.current = true; openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onRead={() => toggleRead(thread)} />
                 ))}
               </div>
             ))}
@@ -323,12 +298,12 @@ export default function BaseboardThreads() {
               </button>
             ) : null}
           </div>
-          <div className="th-keys"><kbd>J</kbd><kbd>K</kbd> move · <kbd>E</kbd> done · <kbd>F</kbd> follow</div>
+          <div className="th-keys"><kbd>J</kbd><kbd>K</kbd> move · <kbd>U</kbd> read / unread · <kbd>F</kbd> follow</div>
         </div>
         {open ? (
           <div className={`th-pane th-board-pane th-in-${direction}`} key={open.parentId}>
             <ReadMarker parentId={open.parentId} onChanged={refresh} />
-            <ThreadBar thread={open} onFollow={() => toggleFollow(open)} onDone={() => toggleDone(open)} />
+            <ThreadBar thread={open} onFollow={() => toggleFollow(open)} onRead={() => toggleRead(open)} />
             <Suspense fallback={<div className="th-empty"><span>Loading the thread…</span></div>}>
               <StandaloneBoardThread parentId={open.parentId} channel={open.channel} callerName={myName || "MIB Team"} onClose={() => { autoOpen.current = false; openThread(null); }} onChanged={refresh} />
             </Suspense>
@@ -340,9 +315,6 @@ export default function BaseboardThreads() {
               : <div className="th-allclear"><div>🎉</div><b>All caught up</b><span>Nothing to open here.</span></div>}
           </div>
         )}
-      </div>
-      <div className={`th-toast${undo ? " is-on" : ""}`} role="status" aria-live="polite">
-        {undo ? <><span className="th-toast-check" aria-hidden="true">✓</span><span>{undo.done ? "Marked done" : "Reopened"}</span><button type="button" onClick={undoDone}>Undo</button></> : null}
       </div>
     </BbShell>
   );
