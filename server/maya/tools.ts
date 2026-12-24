@@ -236,6 +236,9 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   DAY_TEXTS_TOOL as unknown as Anthropic.Tool,
   // A cleaning's before/after photos from the team portal (owner-approved 2026-12-23, ./cleaningPhotos): read-only.
   CLEANING_PHOTOS_TOOL as unknown as Anthropic.Tool,
+  // "Leads right now" (owner-approved 2026-12-24, ../leads/leadPipelineToday): read-only, with a live card under the reply.
+  { name: "show_lead_pipeline", description: "Today's leads (New York time) and where each one is: by source (Thumbtack, Website, Phone call, Google, Bark) and by stage (New, Talking, Quoted, Booked, Lost), and who is texting with us or on a call with Madison right now. Thumbtack counts only leads we bought; Bark shows 0 for now. Use it when someone asks where the leads are, how today's leads are doing, or for the lead pipeline. It also puts a live \"Leads right now\" card under your reply (faces by stage; tapping a face opens that lead's texts), so keep your reply to a line or two. Read-only.",
+    input_schema: { type: "object", properties: {} } },
 ];
 const BOOKINGS_REPORT_MAX_DAYS = 92;
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -303,7 +306,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -341,6 +344,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const attached: StoredDocument[] = [];
   /** A cleaning's photos shown under this reply (./cleaningPhotos): one cleaning per reply. */
   let photoCard: CleaningPhotosMetadata | null = null;
+  /** The "Leads right now" card under this reply (show_lead_pipeline): the card reads today's leads itself. */
+  let pipelineCard: { date: string } | null = null;
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
    * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
@@ -1023,6 +1028,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const [{ cleaningPhotosLookup }, { getEasternBusinessDate }] = await Promise.all([import("./cleaningPhotos"), import("../leadflowJobsService")]);
         return { output: await cleaningPhotosLookup(db, { phone, date: input.date, jobId: input.jobId }, getEasternBusinessDate(new Date(now()))) };
       }
+      case "show_lead_pipeline": {
+        const [{ readLeadPipelineToday, pipelineForMaya }, { liveCallPhones }] = await Promise.all([import("../leads/leadPipelineToday"), import("../leads/liveCalls")]);
+        const pipeline = await readLeadPipelineToday(db, now(), liveCallPhones(now()));
+        pipelineCard = { date: pipeline.date };
+        return { output: { ...pipelineForMaya(pipeline), next: "The live card shows under your reply. Keep your reply to a line or two." } };
+      }
       case "attach_photos": {
         const { photosForReply } = await import("./cleaningPhotos");
         const result = await photosForReply(db, input);
@@ -1054,7 +1065,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1095,7 +1106,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts };
 }
 

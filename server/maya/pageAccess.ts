@@ -52,6 +52,7 @@ export const READ_TOOL_PAGES: Readonly<Record<string, Page>> = {
   invoices_list: "payments",
   payroll_report: "payroll",
   sales_check: "leads",
+  show_lead_pipeline: "leads",
   payments_check: "payments",
   quality_check: "quality",
   ratings: "quality",

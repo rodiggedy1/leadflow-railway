@@ -52,7 +52,9 @@ describe("Maya's tools: what she can do", () => {
       "attach_document", "attach_photos", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
       "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "day_texts",
       // A cleaning's before/after photos (owner-approved 2026-12-23); attach_photos (above) puts them under the reply.
-      "cleaning_photos"]);
+      "cleaning_photos",
+      // Today's leads with the live "Leads right now" card (owner-approved 2026-12-24), read-only.
+      "show_lead_pipeline"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {

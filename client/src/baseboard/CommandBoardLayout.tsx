@@ -10,6 +10,7 @@ import { BoardSideResizer } from "./BoardThread";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
+import { LeadPipelineOpener, type PipelineLeadView } from "./LeadPipelineCard";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
 import { BoardTasksPanel } from "./BoardTasksPanel";
@@ -25,6 +26,8 @@ type Props = {
   chatIdentity: ComponentProps<typeof CommandChatSlackProvider>["identity"];
   showNotice: (message: string) => void;
   chatExtras: ComponentProps<typeof CommandChatExtrasProvider>["value"];
+  /** Tapping a face on the "Leads right now" card opens that lead's texts. */
+  openPipelineLead?: (lead: PipelineLeadView) => void;
   people: readonly BoardPerson[];
   headerMetrics: ReactNode;
   /** The top bar search's "Search board messages" row opens this board's message search with the typed words. */
@@ -62,7 +65,9 @@ export function CommandBoardLayout(props: Props) {
     <ClaudeCustomerTasksProvider callerId={props.callerId} onOpenConversation={props.openTask}>
       <CommandChatSlackProvider identity={props.chatIdentity} onNotice={props.showNotice}>
         <CommandChatExtrasProvider value={props.chatExtras}>
-          <BoardBody {...props} />
+          <LeadPipelineOpener.Provider value={props.openPipelineLead ?? null}>
+            <BoardBody {...props} />
+          </LeadPipelineOpener.Provider>
         </CommandChatExtrasProvider>
       </CommandChatSlackProvider>
     </ClaudeCustomerTasksProvider>

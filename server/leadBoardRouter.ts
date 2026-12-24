@@ -114,6 +114,12 @@ export async function followUpOnlyLeads(db: Parameters<typeof listAllOpenLeadFol
 }
 
 export const leadBoardRouter = router({
+  // "Leads right now" card (owner-approved 2026-12-24): today's leads by source and stage, with live call/text rings. Read only.
+  pipelineToday: agentProcedure.query(async () => {
+    const [{ readLeadPipelineToday }, { liveCallPhones }] = await Promise.all([import("./leads/leadPipelineToday"), import("./leads/liveCalls")]);
+    const now = Date.now();
+    return readLeadPipelineToday(await database(), now, liveCallPhones(now));
+  }),
   board: agentProcedure.input(boardInput).query(async ({ input }) => {
     const db = await database();
     const now = Date.now();
