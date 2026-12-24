@@ -6,11 +6,9 @@
  * - Sources: Thumbtack, Website, Phone call, Google, and Bark (always 0 and no faces until the owner says otherwise).
  *   Follow-ups and Past customers are shown at 0 until the owner decides how to fill them (2026-12-24).
  *   Yelp, email and texted-in leads are left out.
- * - Thumbtack counts only leads we bought: a Thumbtack lead conversation that matches a Thumbtack lead record
- *   (webhook_events, NegotiationCreatedV4) whose lead price is above $0. "New Thumbtack opportunity" text alerts
- *   (leadSource thumbtack-sms) are opportunities we did not buy and are never counted. A Thumbtack lead whose texts include
- *   Thumbtack's "We couldn't connect you yet... accept the lead on Thumbtack" notice is not counted either (owner,
- *   2026-12-24: show only the ones where we did NOT get that message).
+ * - Thumbtack counts only leads we bought (owner, 2026-12-24): the line is connected, by the rule in ./thumbtackBought
+ *   (no "accept the lead on Thumbtack" notice came back within 1 minute of our latest text, or the customer wrote after
+ *   it). Lead price, status and refund link are on every Thumbtack lead, bought or not, so they are not used.
  * - Latest activity: the 10 most recent things that happened to today's leads (new lead, latest text either way, price
  *   sent, booked, lost or opted out, on a call now), worked out from the same records.
  * - Stages: New → Talking → Quoted → Booked, or Lost.
@@ -25,7 +23,7 @@ import { leadPhoneKey, NEW_LEAD_SOURCES } from "./leadCallStore";
 import { firstLinkMessage } from "./leadReview";
 import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import type { ConversationMessage } from "./leadFollowUpTexts";
-import { projectThumbtackNativeLead } from "../../shared/thumbtackNativeLead";
+import { thumbtackBoughtStatus } from "./thumbtackBought";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -77,20 +75,13 @@ const PHONE = new Set(["voice", "ai_call"]);
 const lower = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase() : "";
 
 /** Which card source a lead conversation belongs to, or null when the card leaves it out. */
-export function pipelineSource(row: { leadSource: unknown; utmSource?: unknown; gclid?: unknown }, boughtThumbtack: boolean): PipelineSource | null {
+export function pipelineSource(row: { leadSource: unknown; utmSource?: unknown; gclid?: unknown }): PipelineSource | null {
   const lead = lower(row.leadSource), utm = lower(row.utmSource);
-  if (lead === "thumbtack-sms") return null; // an opportunity alert: not bought
-  if (lead.startsWith("thumbtack")) return boughtThumbtack ? "thumbtack" : null;
+  if (lead.startsWith("thumbtack")) return "thumbtack"; // counted only once bought (thumbtackBoughtStatus)
   if (lead === "bark" || lead === "bark-sms") return "bark";
   if (!WEBSITE.has(lead) && !PHONE.has(lead)) return null; // Yelp, email, texted in
   if (utm === "google" || (typeof row.gclid === "string" && row.gclid.trim())) return "google";
   return WEBSITE.has(lead) ? "website" : "phone";
-}
-
-/** A Thumbtack lead price above $0 ("$25.00", "25", 25). */
-export function boughtPrice(leadPrice: unknown): boolean {
-  const amount = typeof leadPrice === "number" ? leadPrice : Number(String(leadPrice ?? "").replace(/[^0-9.]/g, ""));
-  return Number.isFinite(amount) && amount > 0;
 }
 
 /** The customer's own texts (Thumbtack's automatic notice and empty records left out). */
@@ -116,11 +107,6 @@ export function pipelineRing(input: { stage: PipelineStage; onCall: boolean; mes
   const open = input.stage !== "booked" && input.stage !== "lost";
   const answered = customerTexts(input.messages).length > 0;
   return { ring: open && answered && lastTextAtMs !== null && input.nowMs - lastTextAtMs <= TEXTING_NOW_MS ? "texting" : null, lastTextAtMs };
-}
-
-/** Thumbtack's "accept the lead on Thumbtack" notice is in the lead's texts: we never connected, so it is not counted. */
-export function gotThumbtackNotice(messages: ConversationMessage[]): boolean {
-  return messages.some((m) => isThumbtackRelayNotice(m.text));
 }
 
 /** What happened to one lead today, for the activity list. */
@@ -168,7 +154,6 @@ const msOf = (value: unknown): number | null => {
 const text = (value: unknown, max = 255) => typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap((key) => [`+1${key}`, key, `1${key}`])));
 const easternDate = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
-const thumbtackIdIn = (note: unknown) => typeof note === "string" ? /Thumbtack ID:\s*([^|\s]+)/i.exec(note)?.[1] ?? null : null;
 
 /** Today's start and end in New York time. */
 export function todayRange(nowMs: number): { date: string; start: number; end: number } {
@@ -187,30 +172,13 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)})
     ORDER BY createdAt ASC LIMIT 400`));
 
-  // Bought Thumbtack leads: lead records with a price above $0, by phone and by Thumbtack ID.
-  const boughtPhones = new Set<string>(), boughtIds = new Set<string>();
-  if (sessions.some((row) => lower(row.leadSource).startsWith("thumbtack"))) {
-    for (const row of rowsOf(await db.execute(sql`SELECT raw_payload FROM webhook_events
-        WHERE source = 'thumbtack' AND event_type = 'NegotiationCreatedV4' AND created_at >= ${new Date(start - 2 * DAY)}
-        ORDER BY id DESC LIMIT 500`))) {
-      let lead: ReturnType<typeof projectThumbtackNativeLead> | null = null;
-      try { lead = projectThumbtackNativeLead(JSON.parse(String(row.raw_payload))); } catch { lead = null; }
-      if (!lead || !boughtPrice(lead.leadPrice)) continue;
-      const key = leadPhoneKey(lead.phone);
-      if (key) boughtPhones.add(key);
-      if (lead.negotiationId) boughtIds.add(String(lead.negotiationId).trim());
-    }
-  }
-
   // One lead per phone (a conversation without a phone is its own lead); its source is its first conversation that has one.
   type Group = { key: string; phoneKey: string | null; rows: any[]; source: PipelineSource | null };
   const groups = new Map<string, Group>();
   for (const row of sessions) {
     const phoneKey = leadPhoneKey(row.leadPhone);
     if (phoneKey && INTERNAL_NUMBERS.has(phoneKey)) continue;
-    const bought = lower(row.leadSource).startsWith("thumbtack")
-      && ((phoneKey !== null && boughtPhones.has(phoneKey)) || boughtIds.has(thumbtackIdIn(row.barkQA) ?? "\u0000"));
-    const source = pipelineSource(row, bought);
+    const source = pipelineSource(row);
     const key = phoneKey ?? `session:${row.id}`;
     const group = groups.get(key) ?? { key, phoneKey, rows: [], source: null };
     group.rows.push(row);
@@ -253,7 +221,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     const histories = group.phoneKey ? related.filter((row) => leadPhoneKey(row.leadPhone) === group.phoneKey).map((row) => row.messageHistory) : [];
     const messages = threadMessages([...group.rows.map((row) => row.messageHistory), ...histories])
       .filter((m) => m.atMs >= receivedAtMs - BEFORE_LEAD_MS).map(({ from, atMs, text: words }) => ({ from, atMs, text: words }));
-    if (group.source === "thumbtack" && gotThumbtackNotice(messages)) return []; // we never connected with them
+    if (group.source === "thumbtack" && thumbtackBoughtStatus(messages, nowMs, group.rows.find((row) => lower(row.leadSource).startsWith("thumbtack"))?.leadSource) !== "bought") return []; // not bought (or still checking)
     const optedOut = group.rows.some((row) => Number(row.smsOptOut) === 1)
       || (group.phoneKey !== null && related.some((row) => leadPhoneKey(row.leadPhone) === group.phoneKey && Number(row.smsOptOut) === 1));
     const stage = pipelineStage({

@@ -25,6 +25,7 @@ import {
   type StoredFollowUp,
 } from "./leads/leadFollowUpStore";
 import { runLeadReview } from "./leads/leadReview";
+import { readThumbtackBought, type ThumbtackBought } from "./leads/thumbtackBought";
 import { listRecentNudges, productionNudgeDeps, readNudgeSettings, runConversationFollowUps, saveNudgeSettings } from "./leads/conversationFollowUpJob";
 
 const DAY = 86_400_000;
@@ -154,12 +155,20 @@ export const leadBoardRouter = router({
       return new Map<string, number>();
     });
     const staffTextFor = (phoneKey: string | null) => ({ lastStaffTextAtMs: phoneKey ? staffTexts.get(phoneKey) ?? null : null });
+    // Bought / Not bought marks on Thumbtack cards (owner-approved 2026-12-24, same rule as the "Leads right now" card).
+    // Best-effort: without it the cards show no mark.
+    const leadSessions = leads.map(lead => lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : sessions.byPhone.get(leadPhoneKey(lead.phone) ?? "") ?? null);
+    const bought = await readThumbtackBought(db, [...leadSessions.filter((s): s is LeadSessionFacts => s !== null), ...unlisted], now).catch(error => {
+      console.error("[LeadBoard] Could not read Thumbtack bought status:", error instanceof Error ? error.message.slice(0, 200) : "unknown");
+      return new Map<number, ThumbtackBought>();
+    });
+    const thumbtackFor = (session: LeadSessionFacts | null) => ({ thumbtack: session ? bought.get(session.id) ?? null : null });
 
     const states = leads.map(lead => {
       const phoneKey = leadPhoneKey(lead.phone);
       const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
       const sessionId = session?.id ?? lead.sessionId;
-      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey), ...staffTextFor(phoneKey) };
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey), ...staffTextFor(phoneKey), ...thumbtackFor(session) };
     });
     const unlistedEntries = unlisted.map(session => {
       const receivedAtMs = session.createdAtMs ?? now;
@@ -169,6 +178,7 @@ export const leadBoardRouter = router({
         ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)), followUp: followUpFor(followUps, session.id, leadPhoneKey(session.leadPhone)) }, now),
         ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
         ...staffTextFor(leadPhoneKey(session.leadPhone)),
+        ...thumbtackFor(session),
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
     return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };

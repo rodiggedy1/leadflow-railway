@@ -10,9 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import {
-  boughtPrice, customerTexts, gotThumbtackNotice, leadActivity, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS,
+  customerTexts, leadActivity, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS,
   type PipelineLead,
 } from "./leads/leadPipelineToday";
+import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
 import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, edgeCounts, leadPipelineFromMetadata, packFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
@@ -24,29 +25,53 @@ const msg = (from: "customer" | "us", minutesAgo: number, text: string) => ({ fr
 afterEach(() => clearLiveCallsForTests());
 
 describe("sources (owner rules)", () => {
-  it("counts a Thumbtack lead only when we bought it; opportunity alerts never count", () => {
-    expect(pipelineSource({ leadSource: "thumbtack" }, true)).toBe("thumbtack");
-    expect(pipelineSource({ leadSource: "thumbtack" }, false)).toBeNull();
-    expect(pipelineSource({ leadSource: "thumbtack-sms" }, true)).toBeNull();
+  it("every Thumbtack conversation is a Thumbtack lead; whether it counts is the bought rule", () => {
+    expect(pipelineSource({ leadSource: "thumbtack" })).toBe("thumbtack");
+    expect(pipelineSource({ leadSource: "thumbtack-sms" })).toBe("thumbtack");
+    expect(isThumbtackSource("Thumbtack-SMS")).toBe(true);
+    expect(isThumbtackSource("form")).toBe(false);
   });
   it("Website, Phone call, Google and Bark; Yelp, email and texted-in leads are left out", () => {
-    expect(pipelineSource({ leadSource: "form" }, false)).toBe("website");
-    expect(pipelineSource({ leadSource: "widget-popup" }, false)).toBe("website");
-    expect(pipelineSource({ leadSource: "voice" }, false)).toBe("phone");
-    expect(pipelineSource({ leadSource: "ai_call" }, false)).toBe("phone");
-    expect(pipelineSource({ leadSource: "form", gclid: "abc123" }, false)).toBe("google");
-    expect(pipelineSource({ leadSource: "quoteform", utmSource: "Google" }, false)).toBe("google");
-    expect(pipelineSource({ leadSource: "bark-sms" }, false)).toBe("bark");
-    for (const leadSource of ["yelp", "email", "inbound-sms", null]) expect(pipelineSource({ leadSource }, true)).toBeNull();
+    expect(pipelineSource({ leadSource: "form" })).toBe("website");
+    expect(pipelineSource({ leadSource: "widget-popup" })).toBe("website");
+    expect(pipelineSource({ leadSource: "voice" })).toBe("phone");
+    expect(pipelineSource({ leadSource: "ai_call" })).toBe("phone");
+    expect(pipelineSource({ leadSource: "form", gclid: "abc123" })).toBe("google");
+    expect(pipelineSource({ leadSource: "quoteform", utmSource: "Google" })).toBe("google");
+    expect(pipelineSource({ leadSource: "bark-sms" })).toBe("bark");
+    for (const leadSource of ["yelp", "email", "inbound-sms", null]) expect(pipelineSource({ leadSource })).toBeNull();
   });
-  it("a Thumbtack lead with Thumbtack's \"accept the lead\" notice is one we never connected with (owner 2026-12-24)", () => {
-    expect(gotThumbtackNotice([msg("us", 10, "Hi!"), msg("customer", 9, NOTICE)])).toBe(true);
-    expect(gotThumbtackNotice([msg("us", 10, "Hi!"), msg("customer", 9, "Yes Friday works")])).toBe(false);
+});
+
+describe("bought Thumbtack leads (owner 2026-12-24: the line is connected)", () => {
+  it("bought: we texted, 1 minute passed, and no notice came back", () => {
+    expect(THUMBTACK_NOTICE_WAIT_MS).toBe(60_000);
+    expect(thumbtackBoughtStatus([msg("us", 2, "Hi Ava!")], NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("us", 1, "Hi Ava!")], NOW)).toBe("bought");
   });
-  it("a lead price above $0 means bought", () => {
-    expect(boughtPrice("$24.50")).toBe(true);
-    expect(boughtPrice(18)).toBe(true);
-    for (const value of ["$0.00", "0", null, undefined, "", "free"]) expect(boughtPrice(value)).toBe(false);
+  it("checking (no mark, not counted): not texted yet, or our text is under 1 minute old", () => {
+    expect(thumbtackBoughtStatus([], NOW)).toBe("checking");
+    expect(thumbtackBoughtStatus([msg("us", 0.5, "Hi Ava!")], NOW)).toBe("checking");
+  });
+  it("not bought: the notice answered our latest text and the customer has not written", () => {
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9.9, NOTICE)], NOW)).toBe("not_bought");
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9.9, NOTICE), msg("us", 9.9, "Hi again")], NOW)).toBe("not_bought"); // same moment
+  });
+  it("bought later: the customer's own text came through after the notice (the quoted lead that went missing)", () => {
+    const maria = [msg("us", 90, "Hi Maria!"), msg("customer", 89, NOTICE), msg("customer", 30, "Hi, 3 bed 2 bath please"), msg("us", 29, "Your price is $189")];
+    expect(thumbtackBoughtStatus(maria, NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("customer", 5, "Hello?")], NOW)).toBe("bought");
+  });
+  it("bought later: we texted again after the notice, 1 minute passed, and no new notice came back", () => {
+    expect(thumbtackBoughtStatus([msg("us", 60, "Hi!"), msg("customer", 59, NOTICE), msg("us", 3, "Following up")], NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("us", 60, "Hi!"), msg("customer", 59, NOTICE), msg("us", 0.5, "Following up")], NOW)).toBe("checking");
+  });
+  it("a Thumbtack opportunity alert we never texted is not bought", () => {
+    expect(thumbtackBoughtStatus([], NOW, "thumbtack-sms")).toBe("not_bought");
+    expect(thumbtackBoughtStatus([msg("us", 5, "Hi!")], NOW, "thumbtack-sms")).toBe("bought");
+  });
+  it("Thumbtack's notice and empty records are never the customer writing", () => {
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9, "  "), msg("customer", 8, "we couldn’t connect you yet.  To contact this customer, accept the lead on Thumbtack.")], NOW)).toBe("not_bought");
   });
 });
 
@@ -177,24 +202,22 @@ function fakeDb(answers: unknown[][]) {
 }
 
 describe("reading today's leads (invented rows)", () => {
-  it("one lead per phone; Thumbtack only when bought; the inbox copy's texts count; reads only", async () => {
+  it("one lead per phone; Thumbtack only when bought (line connected); the inbox copy's texts count; reads only", async () => {
     const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
     const history = (items: Array<[string, number, string]>) => JSON.stringify(items.map(([role, minutesAgo, content]) => ({ role, content, ts: NOW - minutesAgo * 60_000 })));
     const db = fakeDb([
       [ // today's lead conversations
-        { id: 11, leadPhone: "+12025550101", leadName: "Ava Quinn", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(120), messageHistory: history([["assistant", 119, "Hi Ava!"]]), barkQA: "Thumbtack ID: neg-1" },
+        { id: 11, leadPhone: "+12025550101", leadName: "Ava Quinn", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(120), messageHistory: history([["assistant", 119, "Hi Ava!"]]) },
         { id: 18, leadPhone: "+12025550108", leadName: "Hana Kim", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(95), messageHistory: history([["assistant", 94, "Hi Hana!"], ["user", 93, NOTICE]]) },
+        { id: 19, leadPhone: "+12025550109", leadName: "Maria Lopez", leadSource: "thumbtack", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(92), messageHistory: history([["assistant", 91, "Hi Maria!"], ["user", 90, NOTICE], ["user", 30, "Hi, 3 bed 2 bath please"], ["assistant", 29, "Your price is $189"]]) },
         { id: 12, leadPhone: "+12025550102", leadName: "Ben Ortiz", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(100), messageHistory: "[]" },
         { id: 13, leadPhone: "thumbtack-sms-1766600000", leadName: "Cara", leadSource: "thumbtack-sms", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(90), messageHistory: "[]" },
+        { id: 20, leadPhone: "+12025550110", leadName: "Ian Cole", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(85), messageHistory: history([["assistant", 84, "Hi Ian!"]]) },
+        { id: 21, leadPhone: "+12025550111", leadName: "Jo Wu", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(1), messageHistory: history([["assistant", 0.5, "Hi Jo!"]]) },
         { id: 14, leadPhone: "+12025550104", leadName: "Dev Shah", leadSource: "form", gclid: "g-1", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" },
         { id: 15, leadPhone: "+12025550105", leadName: "Eli Park", leadSource: "voice", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(60), messageHistory: "[]" },
         { id: 16, leadPhone: "+12025550105", leadName: "Eli Park", leadSource: "inbound-sms", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(50), messageHistory: "[]" },
         { id: 17, leadPhone: "+12025550107", leadName: "Fay Lee", leadSource: "yelp", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(40), messageHistory: "[]" },
-      ],
-      [ // Thumbtack lead records: Ava and Hana bought ($22), Ben not bought ($0); Hana got Thumbtack's notice, so she is not counted
-        { raw_payload: JSON.stringify({ data: { negotiationID: "neg-1", leadPrice: "$22.00", customer: { phone: "+1 202 555 0101" } } }) },
-        { raw_payload: JSON.stringify({ data: { negotiationID: "neg-2", leadPrice: "$0.00", customer: { phone: "+1 202 555 0102" } } }) },
-        { raw_payload: JSON.stringify({ data: { negotiationID: "neg-8", leadPrice: "$22.00", customer: { phone: "+1 202 555 0108" } } }) },
       ],
       [ // every conversation of these phones: Ava answered in the inbox copy 5 minutes ago
         { leadPhone: "+12025550101", smsOptOut: 0, messageHistory: history([["user", 5, "Yes please, Friday works"]]) },
@@ -204,13 +227,18 @@ describe("reading today's leads (invented rows)", () => {
     ]);
     markCallLive("call-9", "+12025550105", NOW);
     const result = await readLeadPipelineToday(db, NOW, liveCallPhones(NOW));
+    // Bought: Ava (no notice, she answered), Maria (notice first, then her own texts: quoted), Ian (texted, no notice).
+    // Not counted: Hana (notice, no reply), Ben (not texted yet), Cara (opportunity alert), Jo (texted 30 seconds ago).
     expect(result.leads.map((l) => [l.name, l.source, l.stage, l.ring])).toEqual([
       ["Ava Quinn", "thumbtack", "talking", "texting"],
+      ["Maria Lopez", "thumbtack", "quoted", null],
+      ["Ian Cole", "thumbtack", "new", null],
       ["Dev Shah", "google", "booked", null],
       ["Eli Park", "phone", "talking", "call"],
     ]);
     expect(result.bookedCents).toBe(18900);
-    expect(result.sources.find((s) => s.source === "thumbtack")?.count).toBe(1);
+    expect(result.sources.find((s) => s.source === "thumbtack")?.count).toBe(3);
+    expect(db.seen.some((q) => /webhook_events/.test(q))).toBe(false); // lead price is no longer used
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
   });
 });

@@ -17,7 +17,7 @@ import {
   FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadFollowUpStrip, LeadLostUndoBar, waitingLabel,
   type LeadBoardEntry, type LeadLostUndo,
 } from "@/components/LeadFollowUp";
-import { followUpWhen } from "@/components/leadFollowUpModel";
+import { followUpWhen, thumbtackMark } from "@/components/leadFollowUpModel";
 import { LeadCallNotesDialog } from "@/components/LeadCallNotes";
 import { SmsConversationDrawer, firstName, formatPhoneDisplay, formatRelative, leadCardStatus } from "@/pages/CommandChatExactLive";
 import { BookingAmountDialog, LEADS_PAGE_SIZE, LeadPanel } from "@/pages/BaseboardLeads";
@@ -146,13 +146,16 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
   // The home size is already on the line under the name; the dates stay here because that line can be cut off.
   const facts = [lead.requestedDates, leadCameIn(leadReceivedAt(lead), now)].filter(Boolean) as string[];
   const quote = lead.summary || lead.description || "";
+  // Thumbtack cards (owner-approved 2026-12-24): "Bought" (green card) or "Not bought" (grey), same rule as "Leads right now".
+  const bought = thumbtackMark(entry);
   return (
-    <li className={`bb-tp-item bb-lp-item${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}`}>
+    <li className={`bb-tp-item bb-lp-item${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}${bought ? ` is-tt-${bought.tone}` : ""}`}>
       <button type="button" className="bb-tp-row" aria-expanded={expanded} onClick={onToggle}>
         <SourceFace lead={lead} />
         <span className="bb-tp-copy">
           <span className="bb-tp-title">
             <span className="bb-tp-titletext">{lead.name}</span>
+            {bought ? <span className={`bb-lp-tt is-${bought.tone}`}>{bought.label}</span> : null}
           </span>
           {what ? <span className="bb-tp-line">{what}</span> : null}
           <span className="bb-lp-sub">

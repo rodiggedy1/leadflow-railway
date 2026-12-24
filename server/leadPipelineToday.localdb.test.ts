@@ -63,12 +63,15 @@ run("Leads right now on a real local TiDB", () => {
       event_id VARCHAR(255), from_phone VARCHAR(32), to_phone VARCHAR(32), raw_payload LONGTEXT, processed TINYINT DEFAULT 0, created_at DATETIME)`);
     for (const table of ["ops_chat_messages", "agents", "conversation_sessions", "webhook_events", "bookings", "booking_funnel_records"]) await pool.query(`DELETE FROM ${table}`);
     await pool.query("INSERT INTO agents (name, email, passwordHash, isActive) VALUES ('Jo Park', 'jo@example.invalid', 'x', 1)");
-    // Thumbtack: Ava bought ($22) and wrote back in the inbox copy 4 minutes ago; Ben not bought ($0); Cara is an opportunity text;
-    // Hana bought ($22) but we got Thumbtack's "accept the lead" notice, so we never connected (owner: not counted).
+    // Thumbtack (owner 2026-12-24: bought means the line is connected; lead price does not matter):
+    // Ava: no notice came back and she wrote in the inbox copy 4 minutes ago (bought). Ben and Hana: the notice answered our
+    // text (not bought, whatever their lead price). Cara: an opportunity text (not bought). Maria: the notice came first, then
+    // her own texts and our price (bought later: quoted).
     await lead({ phone: "+15555550101", name: "Ava Quinn", source: "thumbtack", minutesAgo: 150, note: "Thumbtack ID: neg-a", history: history([["assistant", 149, "Hi Ava! This is Maids in Black."]]) });
     await lead({ phone: "+15555550109", name: "Hana Kim", source: "thumbtack", minutesAgo: 100, note: "Thumbtack ID: neg-h", history: history([["assistant", 99, "Hi Hana!"], ["user", 98, NOTICE]]) });
     await lead({ phone: "+15555550101", name: "Ava Quinn", source: "inbound-sms", minutesAgo: 140, history: history([["user", 4, "Friday works, what's the price?"]]) });
-    await lead({ phone: "+15555550102", name: "Ben Ortiz", source: "thumbtack", minutesAgo: 120, history: history([["assistant", 119, "Hi Ben!"]]) });
+    await lead({ phone: "+15555550102", name: "Ben Ortiz", source: "thumbtack", minutesAgo: 120, history: history([["assistant", 119, "Hi Ben!"], ["user", 119, NOTICE]]) });
+    await lead({ phone: "+15555550110", name: "Maria Lopez", source: "thumbtack", minutesAgo: 70, history: history([["assistant", 69, "Hi Maria!"], ["user", 69, NOTICE], ["user", 40, "3 bed 2 bath please"], ["assistant", 39, "A standard cleaning is $189."]]) });
     await lead({ phone: "thumbtack-sms-1766590000", name: "Cara", source: "thumbtack-sms", minutesAgo: 110 });
     await pool.query("INSERT INTO webhook_events (source, event_type, raw_payload, created_at) VALUES ('thumbtack', 'NegotiationCreatedV4', ?, ?), ('thumbtack', 'NegotiationCreatedV4', ?, ?), ('thumbtack', 'NegotiationCreatedV4', ?, ?)", [
       JSON.stringify({ data: { negotiationID: "neg-a", leadPrice: "$22.00", customer: { phone: "+15555550101", firstName: "Ava" } } }), at(151),
@@ -93,17 +96,18 @@ run("Leads right now on a real local TiDB", () => {
       ["Ava Quinn", "thumbtack", "talking", "texting"],
       ["Dev Shah", "google", "quoted", null],
       ["Gia Romano", "website", "booked", null],
+      ["Maria Lopez", "thumbtack", "quoted", null],
       ["Eli Park", "phone", "talking", "call"],
     ]);
-    expect(Object.fromEntries(result.sources.map((s) => [s.source, s.count]))).toEqual({ thumbtack: 1, website: 1, phone: 1, google: 1, bark: 0, followups: 0, past: 0 });
+    expect(Object.fromEntries(result.sources.map((s) => [s.source, s.count]))).toEqual({ thumbtack: 2, website: 1, phone: 1, google: 1, bark: 0, followups: 0, past: 0 });
     expect(result.leads.find((l) => l.name === "Gia Romano")?.bookedCents).toBe(21450);
     expect(result.bookedCents).toBe(21450);
-    expect(Object.fromEntries(result.stages.map((s) => [s.stage, s.count]))).toEqual({ new: 0, talking: 2, quoted: 1, booked: 1, lost: 0 });
-    // Latest activity, newest first: the live call, Ava's reply, Eli calling in, Gia's booking...
+    expect(Object.fromEntries(result.stages.map((s) => [s.stage, s.count]))).toEqual({ new: 0, talking: 2, quoted: 2, booked: 1, lost: 0 });
+    // Latest activity, newest first: the live call, Ava's reply, Eli calling in, Maria's price...
     expect(result.activity.slice(0, 4).map((a) => [result.leads.find((l) => l.key === a.leadKey)?.name, a.kind])).toEqual([
-      ["Eli Park", "call"], ["Ava Quinn", "replied"], ["Eli Park", "new"], ["Gia Romano", "booked"],
+      ["Eli Park", "call"], ["Ava Quinn", "replied"], ["Eli Park", "new"], ["Maria Lopez", "quoted"],
     ]);
-    expect(result.activity.some((a) => a.leadKey.endsWith("5555550109"))).toBe(false);
+    expect(result.activity.some((a) => a.leadKey.endsWith("5555550109") || a.leadKey.endsWith("5555550102"))).toBe(false);
   });
 
   it("\"@Maya where are our leads?\": one reply with the card, and nothing in the database changed", async () => {
