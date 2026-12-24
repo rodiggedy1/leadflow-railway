@@ -121,6 +121,11 @@ export const leadBoardRouter = router({
     const now = Date.now();
     return readLeadPipelineToday(await database(), now, liveCallPhones(now));
   }),
+  // "Follow-ups right now" card (owner-approved 2026-12-24, step 1): who gets followed up next and when. Read only.
+  followUps: agentProcedure.query(async () => {
+    const { readFollowUpBoard } = await import("./leads/followUpBoard");
+    return readFollowUpBoard(await database(), Date.now());
+  }),
   board: agentProcedure.input(boardInput).query(async ({ input }) => {
     const db = await database();
     const now = Date.now();

@@ -1,0 +1,57 @@
+/* "Follow-ups right now" under Maya's reply (owner-approved 2026-12-24, step 1). Builds on the Leads card's Ledger look
+   (lead-pipeline.css): chips, the switch notice and the side panel are added here. */
+.bb-fu-mode{margin:12px 0 0;padding:8px 12px;border-radius:8px;background:#f4f1e8;color:#5c4a17;font-size:12.5px;line-height:1.4}
+.bb-fu-bar{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-top:14px}
+.bb-fu-chips{display:flex;gap:6px;flex-wrap:wrap}
+.bb-fu-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border:1px solid #dcdad3;border-radius:15px;background:#fff;color:#242522;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.bb-fu-chip i{width:7px;height:7px;border-radius:50%}
+.bb-fu-chip span{font-weight:500;opacity:.7}
+.bb-fu-chip[aria-pressed="true"]{background:#242522;border-color:#242522;color:#fff}
+.bb-fu-chip:hover{border-color:#a8a69f}
+.bb-fu-next{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border:1px solid #e6e6e0;border-radius:15px;background:#fff;color:#242522;font:inherit;font-size:12.5px;cursor:pointer}
+.bb-fu-next span{margin-left:4px;font-weight:650;color:#2f6b4f}
+.bb-fu-next:hover{border-color:#a8a69f}
+.bb-fu .bb-ledger-cols{margin-top:14px}
+.bb-fu-back{color:#2a6b40 !important}
+.bb-fu-chip:focus-visible,.bb-fu-next:focus-visible,.bb-fu-close:focus-visible,.bb-fu-open:focus-visible{outline:2px solid #3d74a8;outline-offset:2px}
+/* Side panel (portal on the page). */
+.bb-fu-layer{position:fixed;inset:0;z-index:1200;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#242522}
+.bb-fu-scrim{position:absolute;inset:0;border:0;padding:0;background:rgba(36,37,34,.2);cursor:default}
+.bb-fu-panel{position:absolute;top:0;right:0;bottom:0;width:min(440px,100vw);display:flex;flex-direction:column;background:#fff;border-left:1px solid #e6e6e0;box-shadow:-12px 0 32px rgba(0,0,0,.08);animation:bb-fu-in .18s ease-out}
+.bb-fu-head{flex:none;display:flex;align-items:flex-start;gap:12px;padding:20px 22px 16px;border-bottom:1px solid #f0efea}
+.bb-fu-head>div{flex:1;min-width:0}
+.bb-fu-head h3{margin:0 0 6px;font-size:18px;font-weight:650}
+.bb-fu-head p{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bb-fu-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:10px;font-size:12px;font-weight:600}
+.bb-fu-pill i{width:7px;height:7px;border-radius:50%}
+.bb-fu-src{font-size:12px;color:#6f706b}
+.bb-fu-close{flex:none;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border:0;border-radius:8px;background:#f4f3ef;color:#242522;cursor:pointer}
+.bb-fu-body{flex:1;min-height:0;overflow-y:auto;padding:16px 22px;display:flex;flex-direction:column;gap:18px}
+.bb-fu-body h4{margin:0 0 6px;font-size:11.5px;font-weight:650;color:#6f706b;text-transform:uppercase;letter-spacing:.04em}
+.bb-fu-body section>p{margin:0;font-size:14px;line-height:1.45}
+.bb-fu-reply{padding:12px 14px;border-radius:10px;background:#eef5f0}
+.bb-fu-reply h4{color:#2a6b40}
+.bb-fu-reply small{display:block;margin-top:6px;font-size:12.5px;color:#44463f}
+.bb-fu-off{margin:0;padding:8px 12px;border-radius:8px;background:#f4f1e8;color:#5c4a17;font-size:12.5px}
+.bb-fu-steps{list-style:none;margin:0;padding:0}
+.bb-fu-steps li{position:relative;display:flex;gap:12px;padding-bottom:14px}
+.bb-fu-steps li:not(:last-child)::before{content:"";position:absolute;left:6px;top:18px;bottom:0;width:2px;background:#ecebe6}
+.bb-fu-dot{flex:none;width:14px;height:14px;margin-top:2px;box-sizing:border-box;border-radius:50%;border:2px solid #c9c7c0;background:#fff}
+.bb-fu-steps li.is-done .bb-fu-dot{border-color:#2f7a55;background:#2f7a55}
+.bb-fu-steps li.is-next .bb-fu-dot{border-color:#242522}
+.bb-fu-steps li>div{flex:1;min-width:0}
+.bb-fu-steps p{margin:0;display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:14px}
+.bb-fu-steps b{font-weight:500;color:#8d8c86}
+.bb-fu-steps li.is-done b{color:#44463f}
+.bb-fu-steps li.is-next b{font-weight:650;color:#242522}
+.bb-fu-steps li.is-skipped b{text-decoration:line-through}
+.bb-fu-steps time{flex:none;font-size:12px;color:#8d8c86}
+.bb-fu-steps li.is-next time{color:#242522}
+.bb-fu-steps small{display:block;margin-top:2px;font-size:12px;color:#6f706b}
+.bb-fu-steps blockquote{margin:8px 0 0;padding:10px 12px;border-radius:10px;background:#f4f3ef;font-size:13.5px;line-height:1.5}
+.bb-fu-steps blockquote small{margin:0 0 4px}
+.bb-fu-stops{margin:4px 0 0 !important;font-size:12px !important;color:#6f706b}
+.bb-fu-foot{flex:none;padding:14px 22px 18px;border-top:1px solid #f0efea}
+.bb-fu-open{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#242522;color:#fff;font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer}
+@keyframes bb-fu-in{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.bb-fu-panel{animation:none}}

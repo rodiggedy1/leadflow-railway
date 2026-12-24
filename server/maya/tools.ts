@@ -239,6 +239,9 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   // "Leads right now" (owner-approved 2026-12-24, ../leads/leadPipelineToday): read-only, with a live card under the reply.
   { name: "show_lead_pipeline", description: "Today's leads (New York time) and where each one is: by source (Thumbtack, Website, Phone call, Google, Bark) and by stage (New, Talking, Quoted, Booked, Lost), and who is texting with us or on a call with Madison right now. Thumbtack counts only leads we bought; Bark shows 0 for now. Use it when someone asks where the leads are, how today's leads are doing, or for the lead pipeline. It also puts a live \"Leads right now\" card under your reply (faces by stage; tapping a face opens that lead's texts), so start your reply with one short intro line and no numbers (the card shows them), for example \"Here's today so far:\". Anything else (who is waiting on a reply, what you suggest) goes after a blank line and is posted as a second message under the card. Read-only.",
     input_schema: { type: "object", properties: {} } },
+  // "Follow-ups right now" (owner-approved 2026-12-24, step 1, ../leads/followUpBoard): read-only, with a live card under the reply.
+  { name: "show_follow_ups", description: "Who is in the automatic lead follow-ups and what goes out next and when: leads who never replied (Madison's 4 texts), conversations that went quiet (the AI follow-ups 1–3), follow-up dates saved for staff, and who came back (replied in the last 24 hours after a follow-up). It also says whether each follow-up switch is on, in preview or off (off or preview: nothing is sent, and the list is who would be texted). Use it when someone asks who is getting follow-ups, who gets texted next, or how the follow-ups are going. It puts a live \"Follow-ups right now\" card under your reply (tapping a person shows their plan and next text), so start your reply with one short intro line and no numbers, for example \"Here's who's coming up:\". Anything else goes after a blank line and is posted as a second message under the card. Read-only: it can't send, skip, pause or remove anyone.",
+    input_schema: { type: "object", properties: {} } },
 ];
 const BOOKINGS_REPORT_MAX_DAYS = 92;
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -306,7 +309,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -346,6 +349,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let photoCard: CleaningPhotosMetadata | null = null;
   /** The "Leads right now" card under this reply (show_lead_pipeline): the card reads today's leads itself. */
   let pipelineCard: { date: string } | null = null;
+  /** The "Follow-ups right now" card under this reply (show_follow_ups): the card reads the follow-ups itself. */
+  let followUpsCard: { atMs: number } | null = null;
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
    * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
@@ -1034,6 +1039,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         pipelineCard = { date: pipeline.date };
         return { output: { ...pipelineForMaya(pipeline), next: "The live card shows under your reply. Keep your reply to a line or two." } };
       }
+      case "show_follow_ups": {
+        const { readFollowUpBoard, followUpsForMaya } = await import("../leads/followUpBoard");
+        const board = await readFollowUpBoard(db, now());
+        followUpsCard = { atMs: board.generatedAtMs };
+        return { output: { ...followUpsForMaya(board), next: "The live card shows under your reply. Keep your reply to a line or two." } };
+      }
       case "attach_photos": {
         const { photosForReply } = await import("./cleaningPhotos");
         const result = await photosForReply(db, input);
@@ -1065,7 +1076,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1106,7 +1117,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts };
 }
 

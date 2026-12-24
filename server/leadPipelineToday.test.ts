@@ -389,7 +389,7 @@ describe("the card", () => {
     expect(chat).toContain("const id = await postMayaMessage(db, message, intro, deps, metadata, teammate, options);");
     expect(chat).toContain("await postMayaMessage(db, message, rest, deps, null, teammate, { quote: false });");
     // Only card replies split; plans and every other reply post as before.
-    expect(chat).toContain("if (!proposal && options.leadPipeline) {");
+    expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps)) {");
     expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
   });
 });

@@ -41,6 +41,7 @@ const FIXED: Record<string, string> = {
   payments_check: "checking payments",
   sales_check: "checking sales",
   show_lead_pipeline: "checking today's leads",
+  show_follow_ups: "checking the follow-ups",
   quality_check: "checking quality",
   hr_check: "checking the team records",
   ratings: "reading the ratings",

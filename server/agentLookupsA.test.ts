@@ -55,7 +55,9 @@ describe("reading stays separate from acting", () => {
     // A cleaning's before/after photos (owner-approved 2026-12-23), also read-only; see cleaningPhotos.test.ts.
     "cleaning_photos",
     // Today's leads with the live "Leads right now" card (owner-approved 2026-12-24), also read-only.
-    "show_lead_pipeline"];
+    "show_lead_pipeline",
+    // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), also read-only.
+    "show_follow_ups"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);

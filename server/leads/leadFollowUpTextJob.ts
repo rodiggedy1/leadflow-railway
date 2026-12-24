@@ -28,7 +28,7 @@ const affected = (result: any): number => Number((Array.isArray(result) ? result
 const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap(key => [`+1${key}`, key, `1${key}`])));
 const DAY = 86_400_000;
 /** The plan lasts 7 days; look back a little further so the last text and its skip are recorded. */
-const LOOKBACK_MS = 9 * DAY;
+export const LOOKBACK_MS = 9 * DAY;
 
 export const FOLLOW_UP_MODE_SETTING = "leadFollowUpTextsMode";
 export const FOLLOW_UP_SINCE_SETTING = "leadFollowUpTextsSince";
@@ -84,9 +84,10 @@ export function conversationMessages(messageHistory: unknown): ConversationMessa
   return messages;
 }
 
-interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; messages: ConversationMessage[] }
+export interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; messages: ConversationMessage[] }
 
-async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number): Promise<Map<string, PhoneFacts>> {
+/** Also read by the follow-ups card (./followUpBoard), which only reads. */
+export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number): Promise<Map<string, PhoneFacts>> {
   const facts = new Map<string, PhoneFacts>(phoneKeys.map(key => [key, { isBooked: false, isLost: false, optedOut: false, messages: [] }]));
   if (!phoneKeys.length) return facts;
   const variants = phoneVariants(phoneKeys).map(p => sql`${p}`);
@@ -109,9 +110,9 @@ async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number
   return facts;
 }
 
-interface TextRow { leadPhone: string; planStartMs: number; step: FollowUpStep; status: FollowUpTextStatus; at: number }
+export interface TextRow { leadPhone: string; planStartMs: number; step: FollowUpStep; status: FollowUpTextStatus; at: number }
 
-async function readTextRows(db: Executor, phoneKeys: string[]): Promise<TextRow[]> {
+export async function readTextRows(db: Executor, phoneKeys: string[]): Promise<TextRow[]> {
   if (!phoneKeys.length) return [];
   return rowsOf(await db.execute(sql`SELECT leadPhone, planStartMs, step, status, COALESCE(sentAtMs, createdAtMs) AS at
     FROM lead_followup_texts WHERE leadPhone IN (${sql.join(phoneKeys.map(p => sql`${p}`), sql`, `)})`))

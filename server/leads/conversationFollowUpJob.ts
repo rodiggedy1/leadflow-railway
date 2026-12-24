@@ -34,9 +34,9 @@ const affected = (result: any): number => Number((Array.isArray(result) ? result
 const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap(key => [`+1${key}`, key, `1${key}`])));
 const DAY = 86_400_000;
 /** Leads that arrived in the last 30 days (the silence rules then decide). */
-const LEAD_LOOKBACK_MS = 30 * DAY;
+export const LEAD_LOOKBACK_MS = 30 * DAY;
 /** Messages from just before the lead arrived still belong to it (clock differences). */
-const BEFORE_LEAD_MS = 10 * 60_000;
+export const BEFORE_LEAD_MS = 10 * 60_000;
 /** At most this many AI follow-ups are written per run (spreads the work; the rest are picked up 5 minutes later). */
 export const MAX_WRITES_PER_RUN = 10;
 
@@ -76,9 +76,10 @@ export async function saveNudgeSettings(db: Executor, input: { mode: FollowUpTex
 
 // ─── Reading what the rules need ────────────────────────────────────────────────
 
-interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; histories: unknown[] }
+export interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; histories: unknown[] }
 
-async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { createdAtMs: number }>, activeSinceMs: number): Promise<Map<string, PhoneFacts>> {
+/** Also read by the follow-ups card (./followUpBoard), which only reads. */
+export async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { createdAtMs: number }>, activeSinceMs: number): Promise<Map<string, PhoneFacts>> {
   const keys = leads.map(lead => leadPhoneKey(lead.leadPhone)!);
   const facts = new Map<string, PhoneFacts>(keys.map(key => [key, { isBooked: false, isLost: false, optedOut: false, histories: [] }]));
   if (!keys.length) return facts;
@@ -110,9 +111,9 @@ async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { cr
   return facts;
 }
 
-interface StoredRow extends NudgeRow { leadPhone: string; body: string | null }
+export interface StoredRow extends NudgeRow { leadPhone: string; body: string | null }
 
-async function readRows(db: Executor, keys: string[]): Promise<StoredRow[]> {
+export async function readRows(db: Executor, keys: string[]): Promise<StoredRow[]> {
   if (!keys.length) return [];
   return rowsOf(await db.execute(sql`SELECT leadPhone, planStartMs, step, status, reason, body, COALESCE(sentAtMs, createdAtMs) AS at
     FROM lead_followup_texts WHERE leadPhone IN (${sql.join(keys.map(p => sql`${p}`), sql`, `)})`))
