@@ -1,6 +1,6 @@
 # "Leads right now" card: garden look, faces first, activity line (2026-12-24)
 
-Branch `claude/lead-card-garden`, built from live `main` 96aaf38d (the card itself is already live).
+Branch `claude/lead-card-garden`, built on live `main` 41345280 (the card with the green header is already live).
 - Owner's look: "A3 green header" (the calmer Storybook garden).
 - Owner's tweak list.
 - Final layout: "faces first and activity ticker".
@@ -72,10 +72,10 @@ Run these on your Mac, in your LeadFlow folder.
    git checkout -B claude/lead-card-garden origin/claude/lead-card-garden
    ```
 
-2. Release it. The script checks that `main` is still 96aaf38d and that this is a fast-forward:
+2. Release it. The script checks that `main` is still 41345280 and that this is a fast-forward:
 
    ```bash
-   scripts/push-main-safe.sh 96aaf38df2958a4b8716bdf36b05d43f0d080c3f pre-production-2026-12-24-lead-card-garden
+   scripts/push-main-safe.sh 41345280710db303029fc15541650d056bd33cf4 pre-production-2026-12-24-lead-card-faces
    ```
 
 3. After the deploy, ask Maya "where are our leads?" and check the card. Try the minimize arrow and "Last 10".
@@ -84,7 +84,7 @@ If the script says `main` changed (something else was released first), stop and 
 be rebuilt on the new `main` and checked again.
 
 ## Rollback
-- **Code:** redeploy the previous production deploy (96aaf38d) in Railway, or use the rollback tag the release script
-  creates (`pre-production-2026-12-24-lead-card-garden`). The card goes back to the previous look and counts.
+- **Code:** redeploy the previous production deploy (41345280) in Railway, or use the rollback tag the release script
+  creates (`pre-production-2026-12-24-lead-card-faces`). The card goes back to the green-header version and its counts.
 - **Database:** nothing to undo (no database changes).
 - The minimize choice is stored only in each browser. It is harmless after a rollback.
