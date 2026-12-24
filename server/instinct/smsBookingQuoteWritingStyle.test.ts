@@ -379,6 +379,23 @@ function withoutConditionStrings(source: string, path: string): string {
   for (const span of spans.sort((a, b) => b.start - a.start)) source = source.slice(0, span.start) + `AUTHORIZED_CONDITION_${span.language}` + source.slice(span.end);
   return source;
 }
+// Owner-approved 2026-12-24: the AI stops mentioning cancellation fees. Only these exact edits are accepted.
+const APPROVED_FEE_REMOVAL: Record<string, Array<[string, string]>> = {
+  "server/knowledgeBase.ts": [
+    ["- Cancel or reschedule **at least 24 hours in advance**.\n- Never mention cancellation or rescheduling fees.\n",
+      "- Cancel or reschedule **at least 24 hours in advance** with no penalty.\n- Late cancellations may be subject to a fee.\n"],
+    ["A: Cancel or reschedule at least 24 hours in advance.\n",
+      "A: Cancel or reschedule at least 24 hours in advance with no fee. Late cancellations may incur a fee.\n"],
+  ],
+  "server/csReplyStream.ts": [["Your clean is cancelled. Whenever", "Your clean is cancelled with zero fees. Whenever"]],
+};
+function withoutApprovedFeeRemoval(path: string, source: string): string {
+  for (const [now, before] of APPROVED_FEE_REMOVAL[path] ?? []) {
+    expect(source.split(now)).toHaveLength(2);
+    source = source.replace(now, before);
+  }
+  return source;
+}
 const protectedSources = [
   "server/instinct/claudeCustomerSmsGeneration.ts",
   "server/instinct/claudeCustomerSms.ts", "server/instinct/claudeCustomerSmsApplication.ts", "server/instinct/claudeCustomerSmsManualGuard.ts",
@@ -417,6 +434,6 @@ describe("local source-preservation audit against the approved baseline", () => 
     expect(currentSource(path)).toBe(baselineSource(path).replace("      replyText: plan.replyText,\n", "      replyText: plan.replyText,\n      preserveTaskAcknowledgment: plan.task !== null,\n"));
   });
   it.each(protectedSources)("preserves protected call/email/base/style/renderer/transport/pricing source: %s", path => {
-    expect(withoutApprovedStaffCallFeature(path, currentSource(path))).toBe(baselineSource(path));
+    expect(withoutApprovedStaffCallFeature(path, withoutApprovedFeeRemoval(path, currentSource(path)))).toBe(baselineSource(path));
   });
 });

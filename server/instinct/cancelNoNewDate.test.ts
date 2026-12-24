@@ -12,9 +12,10 @@ describe("can't make it, no new date", () => {
       "If the customer can't make an upcoming cleaning or wants to move it but gives no new date, propose cancel_visit for it (a recurring one is skipped)",
       'then a second task item without bookingAction: "Ask the customer for a new date and rebook"',
       "in replyText say it's coming off the schedule and to text a new date when ready",
-      "if it is within 24 hours, that a late-cancellation fee may apply",
       "With a new date but no time, propose it with newTime null (the visit keeps its current time).",
     ]) expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain(phrase);
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain("in replyText say it's coming off the schedule and to text a new date when ready.");
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).not.toContain("late-cancellation fee"); // owner 2026-12-24: never mention fees
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split("can't make an upcoming cleaning")).toHaveLength(2);
   });
 

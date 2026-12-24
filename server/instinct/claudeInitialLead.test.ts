@@ -53,6 +53,13 @@ beforeEach(() => {
 });
 afterEach(() => { expect(network).not.toHaveBeenCalled(); vi.unstubAllGlobals(); });
 
+// Owner-approved 2026-12-24: the AI stops mentioning cancellation fees. Only these exact knowledge-base edits are accepted.
+const withApprovedFeeRemoval = (path: string, source: string) => path !== "server/knowledgeBase.ts" ? source : source
+  .replace("- Cancel or reschedule **at least 24 hours in advance** with no penalty.\n- Late cancellations may be subject to a fee.\n",
+    "- Cancel or reschedule **at least 24 hours in advance**.\n- Never mention cancellation or rescheduling fees.\n")
+  .replace("A: Cancel or reschedule at least 24 hours in advance with no fee. Late cancellations may incur a fee.\n",
+    "A: Cancel or reschedule at least 24 hours in advance.\n");
+
 describe("complete first-lead instruction setup, not an appended wrapper", () => {
   it.each([0, 7])("passes exact assembled system/user strings for session %s, with no additional framing or context tool", async sessionId => {
     const source = copy({ ...input, sessionId }), before = copy(source), h = harness();
@@ -391,7 +398,7 @@ describe("exact protected source preservation", () => {
   });
   it("retains the existing validator and general Claude path without changes", () => {
     for (const path of ["server/madisonKnowledgeRetrieval.ts", "server/knowledgeBase.ts", "server/utils/phone.ts", "shared/claudeSmsAlternative.ts"])
-      expect(sha(readFileSync(path, "utf8"))).toBe(sha(execFileSync("git", ["show", `51c0565d6e2a371c28922fb0725cf997577e3b7c:${path}`], { encoding: "utf8" })));
+      expect(sha(readFileSync(path, "utf8"))).toBe(sha(withApprovedFeeRemoval(path, execFileSync("git", ["show", `51c0565d6e2a371c28922fb0725cf997577e3b7c:${path}`], { encoding: "utf8" }))));
     const candidateValidator = readFileSync("server/instinct/claudeSmsAlternative.ts", "utf8");
     // Recognize only this exact recovery candidate; the dedicated scope test pins it independently.
     const validator = sha(candidateValidator) === "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6"

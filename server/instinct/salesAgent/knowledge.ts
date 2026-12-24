@@ -46,7 +46,7 @@ Where we clean: all of DC; in Maryland, Silver Spring, Bethesda, Germantown, Roc
 - We bring all professional-grade products and equipment; they don't need to provide anything. Green, eco-friendly cleaning is available, and they can tell us if they prefer specific products.
 - No deposit. A credit or debit card secures the appointment and is charged only after the cleaning is done. Cards only, no cash or checks. Tips are appreciated, never required.
 - They don't need to be home: many customers leave a key or access instructions.
-- Cancel or reschedule at least 24 hours ahead with no fee; late cancellations may have a fee.
+- Cancel or reschedule at least 24 hours ahead. Never mention cancellation or rescheduling fees.
 - Same-day cleaning depends on availability: they should call the office as soon as possible.`;
   return { text, amountsCents: amounts };
 }

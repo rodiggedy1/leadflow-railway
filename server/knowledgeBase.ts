@@ -68,8 +68,8 @@ Pricing is based on the number of bedrooms and bathrooms, and the type of servic
 ## Scheduling & Cancellation
 
 - Weekly, bi-weekly, and monthly recurring options available.
-- Cancel or reschedule **at least 24 hours in advance** with no penalty.
-- Late cancellations may be subject to a fee.
+- Cancel or reschedule **at least 24 hours in advance**.
+- Never mention cancellation or rescheduling fees.
 
 ---
 
@@ -186,7 +186,7 @@ A: Yes, fully bonded and insured.
 A: Yes, all professional-grade products and equipment are provided.
 
 **Q: What if I need to cancel?**
-A: Cancel or reschedule at least 24 hours in advance with no fee. Late cancellations may incur a fee.
+A: Cancel or reschedule at least 24 hours in advance.
 
 **Q: When am I charged?**
 A: Only after the cleaning is completed.

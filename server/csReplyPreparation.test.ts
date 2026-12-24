@@ -28,7 +28,14 @@ const originalSource = execFileSync("git", ["show", "993bb452:server/csReplyStre
 if (createHash("sha256").update(originalSource).digest("hex") !== frozenSha256) {
   throw new Error("Frozen original csReplyStream.ts does not match the verified baseline");
 }
-const originalAst = ts.createSourceFile("original.ts", originalSource, ts.ScriptTarget.Latest, true);
+// Owner-approved 2026-12-24: the AI stops mentioning cancellation fees. These exact edits are the only accepted change.
+const withApprovedFeeRemoval = (source: string) => source
+  .replace("- Cancel or reschedule **at least 24 hours in advance** with no penalty.\n- Late cancellations may be subject to a fee.\n",
+    "- Cancel or reschedule **at least 24 hours in advance**.\n- Never mention cancellation or rescheduling fees.\n")
+  .replace("A: Cancel or reschedule at least 24 hours in advance with no fee. Late cancellations may incur a fee.\n",
+    "A: Cancel or reschedule at least 24 hours in advance.\n")
+  .replace("Your clean is cancelled with zero fees. Whenever", "Your clean is cancelled. Whenever");
+const originalAst = ts.createSourceFile("original.ts", withApprovedFeeRemoval(originalSource), ts.ScriptTarget.Latest, true);
 const currentSource = readFileSync(new URL("./csReplyStream.ts", import.meta.url), "utf8");
 const currentAst = ts.createSourceFile("current.ts", currentSource, ts.ScriptTarget.Latest, true);
 
@@ -87,7 +94,7 @@ const frozenKbSource = execFileSync("git", ["show", "993bb452:server/knowledgeBa
   cwd: new URL("..", import.meta.url), encoding: "utf8",
 });
 const frozenKbExports: Record<string, unknown> = {};
-runInNewContext(ts.transpileModule(frozenKbSource, {
+runInNewContext(ts.transpileModule(withApprovedFeeRemoval(frozenKbSource), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, { exports: frozenKbExports });
 const originalKb = frozenKbExports.MAIDS_IN_BLACK_KNOWLEDGE_BASE as string;
