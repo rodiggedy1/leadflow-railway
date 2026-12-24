@@ -188,11 +188,12 @@ export default function BookingPaymentLink() {
   if (link.isLoading) return <Spinner text="Loading secure form…" />;
   if (link.error || !link.data) return <TokenError message={link.error?.message ?? "This link is invalid or has expired."} />;
   const data = link.data;
-  const name = data.status === "open" ? data.customerName : data.customerFirstName;
-  const date = data.status === "open" && data.nextCleaningDate ? longDate(data.nextCleaningDate) : "";
-  const address = data.status === "open" ? data.address : "";
-  const content = saved || data.status === "done"
-    ? <Done name={data.customerFirstName} saved={saved ?? (data.status === "done" && data.card ? { cardBrand: data.card.brand ?? "", cardLast4: data.card.last4 } : null)} />
+  // The link never expires or gets used up (owner, 2026-12-24): it always offers the card form, so a new card can be added.
+  const name = data.customerName;
+  const date = data.nextCleaningDate ? longDate(data.nextCleaningDate) : "";
+  const address = data.address;
+  const content = saved
+    ? <Done name={data.customerFirstName} saved={saved} />
     : <PaymentBox booking={{ token, customerName: data.customerName, publicBookingNumber: data.publicBookingNumber, amountCents: data.amountCents, nextCleaningDate: data.nextCleaningDate }} expired={data.reason === "expired"}
         date={date} address={address} stripePromise={stripePromise} onSaved={setSaved} />;
   return <CardAuthInner token={token} prefillName={name} prefillDate={date} prefillAddress={address} clientSecret="" publishableKey={STRIPE_PK} walletContent={content} />;

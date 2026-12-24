@@ -137,16 +137,43 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     expect(await db.select().from(paymentAuthorizations)).toEqual([]); // nothing charged or held
     expect(network.calls).toEqual([]);
 
-    // Pressing Save again (double tap) is harmless; the link is now used; the CRM stops offering it.
+    // Pressing Save again (double tap) is harmless.
     expect(await api.confirm({ token: link.token, paymentMethodId: "pm_link_1" })).toEqual({ cardBrand: "visa", cardLast4: "4242" });
-    await expect(api.confirm({ token: link.token, paymentMethodId: "pm_other" })).rejects.toThrow(/already been used/);
-    expect(await api.open({ token: link.token })).toMatchObject({ status: "done", card: { last4: "4242" } });
-    await expect(api.startSetup({ token: link.token })).rejects.toThrow(/already been used/);
+    // Owner, 2026-12-24: the link is never used up. A card Stripe didn't confirm is still refused...
+    await expect(api.confirm({ token: link.token, paymentMethodId: "pm_other" })).rejects.toThrow();
+    // ...but the same link opens the card form again and a NEW card replaces the old one on THIS booking.
+    expect(await api.open({ token: link.token })).toMatchObject({ status: "open", reason: "card_on_file" });
+    const second = await api.startSetup({ token: link.token });
+    expect(second.clientSecret).not.toBe(clientSecret); // a fresh secure entry, not the finished one
+    fake.succeed(second.clientSecret, "pm_link_2", "1111");
+    expect(await api.confirm({ token: link.token, paymentMethodId: "pm_link_2" })).toEqual({ cardBrand: "visa", cardLast4: "1111" });
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_link_2", cardLast4: "1111" });
+    for (const visit of await visitsOf(c.b)) expect(visit).toMatchObject({ hasStripeCard: 1, paymentLast4: "1111" });
+    expect(await db.select().from(paymentAuthorizations)).toEqual([]); // still nothing charged or held
     // Owner, 2026-12-08: the link is still offered with a working card, and a fresh one can be made to replace it.
-    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "card_on_file", card: { last4: "4242" } });
+    expect(await api.state({ bookingId: c.b })).toMatchObject({ eligible: true, reason: "card_on_file", card: { last4: "1111" } });
     expect((await api.create({ bookingId: c.b })).token).not.toBe(link.token);
     // Launch27 "Undo" has nothing to undo here (this card wasn't brought over).
     expect((await (await migration()).undoCards({ bookingIds: [c.b], confirmed: true }))[0].result).toBe("refused");
+  });
+
+  it("owner, 2026-12-24: a link never expires, and editing the booking's phone doesn't stop it; the card goes on THAT booking", async () => {
+    const c = await booking();
+    const api = await linkApi();
+    const link = await api.create({ bookingId: c.b });
+    // 30 days old (past the old 7-day limit) and the booking's phone number was changed since.
+    await db.update(cardAuthTokens).set({ expiresAt: Date.now() - 30 * 86_400_000 }).where(eq(cardAuthTokens.token, link.token));
+    await db.update(bookings).set({ customerPhone: newPhone() }).where(eq(bookings.id, c.b));
+    expect(await api.open({ token: link.token })).toMatchObject({ status: "open", reason: "no_card" });
+    // Staff can still send it from Booking CRM (to the booking's current phone).
+    expect(await api.send({ bookingId: c.b, token: link.token, message: `Add your card: ${link.url}`, confirmed: true })).toMatchObject({ success: true });
+    expect(network.calls).toHaveLength(1);
+    const { clientSecret } = await api.startSetup({ token: link.token });
+    fake.succeed(clientSecret, "pm_old_link", "5555");
+    expect(await api.confirm({ token: link.token, paymentMethodId: "pm_old_link" })).toEqual({ cardBrand: "visa", cardLast4: "5555" });
+    expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_old_link", cardLast4: "5555" });
+    expect((await bookingOf(c.b)).paymentStatus).toBe("card_on_file");
+    expect(await db.select().from(paymentAuthorizations)).toEqual([]); // nothing charged or held
   });
 
   it("an expired brought-over Launch27 card: replaced, using a NEW LeadFlow Stripe customer (never Launch27's); Apple Pay recorded", async () => {
@@ -274,7 +301,7 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     expect(await profileOf(c.b)).toMatchObject({ paymentStatus: "card_on_file", stripePaymentMethodId: "pm_new_record" });
   });
 
-  it("refuses only broken links: wrong/expired/changed links, and Stripe proof for another link", async () => {
+  it("refuses only broken links: tampered or wrong-booking links, and Stripe proof for another link", async () => {
     const api = await linkApi();
 
     // Links: tampered, another booking's id, expired, phone changed.
@@ -291,15 +318,13 @@ run("Booking payment link", { timeout: 300_000 }, () => {
     await expect(api.confirm({ token: link.token, paymentMethodId: "pm_for_other" })).rejects.toThrow(/hasn't confirmed/);
     expect(otherIntent.metadata.bookingPaymentLink).toBe(otherLink.token);
     expect((await profileOf(c.b)).stripePaymentMethodId).toBeNull();
-    // Customer phone changed on the booking: the old link stops working.
+    // Owner, 2026-12-24: a changed phone or an old link is NOT broken; the link keeps working.
     await db.update(bookings).set({ customerPhone: newPhone() }).where(eq(bookings.id, c.b));
-    await expect(api.open({ token: link.token })).rejects.toThrow(/no longer matches/);
-    // Expired.
+    expect(await api.open({ token: link.token })).toMatchObject({ status: "open" });
     const d = await booking();
     const late = await api.create({ bookingId: d.b });
     await db.update(cardAuthTokens).set({ expiresAt: Date.now() - 1000 }).where(eq(cardAuthTokens.token, late.token));
-    await expect(api.open({ token: late.token })).rejects.toThrow(/expired/);
-    expect((await api.create({ bookingId: d.b })).token).not.toBe(late.token); // a fresh link is made
+    expect(await api.open({ token: late.token })).toMatchObject({ status: "open" });
     expect(network.calls).toEqual([]);
   });
 
