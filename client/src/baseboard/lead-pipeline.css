@@ -1,74 +1,37 @@
-/* "Leads right now" card (owner-approved 2026-12-24). Its own light colours, so it looks the same on the boards and on the
-   old Command Chat page. */
-.bb-pipeline{margin-top:8px;max-width:760px;background:#fbfcfa;border:1px solid #c9d1c8;border-radius:14px;box-shadow:0 2px 8px rgba(36,37,34,.08);overflow:hidden;color:#292a28;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.bb-pipeline-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;background:#315a49}
-.bb-pipeline-head-main{display:flex;flex-direction:column;gap:8px;min-width:0}
-.bb-pipeline-head-right{display:flex;align-items:center;gap:10px}
-.bb-pipeline-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.bb-pipeline-head h3{margin:0;font:700 17px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff}
-.bb-pipeline-live{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#b0463b;background:#fff;border-radius:999px;padding:3px 8px}
-.bb-pipeline-live span{width:7px;height:7px;border-radius:50%;background:#b0463b;animation:bb-pipeline-blink 1.6s ease-in-out infinite}
-.bb-pipeline-clock{font-size:13px;color:#d3e3d8;font-variant-numeric:tabular-nums}
-.bb-pipeline-money{display:flex;align-items:baseline;gap:6px;background:#fff;border-radius:10px;padding:4px 12px;box-shadow:0 1px 3px rgba(0,0,0,.18)}
-.bb-pipeline-money strong{font-size:26px;line-height:1.1;font-weight:800;color:#1f6b45;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.bb-pipeline-money span{font-size:12px;font-weight:700;color:#315a49}
-.bb-pipeline-booked-money{font-size:15px;font-weight:800;color:#7a5a06;font-variant-numeric:tabular-nums}
-.bb-pipeline-chips{display:flex;gap:6px;flex-wrap:wrap}
-.bb-pipeline-chips span{font-size:12px;font-weight:650;color:#fff;background:rgba(255,255,255,.14);border-radius:999px;padding:4px 10px;white-space:nowrap}
-.bb-pipeline-stage-wrap{padding:12px 14px 6px 10px}
-.bb-pipeline-map{position:relative;margin-left:128px;width:calc(100% - 128px);aspect-ratio:100/44}
-.bb-pipeline-map svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-.bb-pipeline-node{position:absolute;transform:translate(-50%,-50%);width:13.5%;aspect-ratio:1;border-radius:50%;border:2px solid;box-shadow:0 2px 6px rgba(36,37,34,.06);animation:bb-pipeline-breathe 4.5s ease-in-out infinite}
-.bb-pipeline-halo{position:absolute;transform:translate(-50%,-50%);width:13.5%;aspect-ratio:1;border-radius:50%;border:2px solid;box-sizing:border-box;pointer-events:none;animation:bb-pipeline-halo 2.6s ease-out infinite}
-.bb-pipeline-trail.is-moving{animation:bb-pipeline-flow 2.4s linear infinite}
-.bb-pipeline-node-label{position:absolute;transform:translate(-50%,0);margin-top:7.6%;display:flex;flex-direction:column;align-items:center;white-space:nowrap;line-height:1.15}
-.bb-pipeline-node-label span{font-size:13px;font-weight:650}
-.bb-pipeline-node-label strong{font-size:15px;font-weight:800}
-.bb-pipeline-node-label small{font-size:11px;color:#555552}
-.bb-pipeline-source-dot{position:absolute;transform:translate(-50%,-50%);width:12px;height:12px;border-radius:50%;box-shadow:0 0 0 3px #fff,0 0 0 4px rgba(36,37,34,.1)}
-.bb-pipeline-source{position:absolute;transform:translate(calc(-100% - 12px),-50%);display:flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;white-space:nowrap}
-.bb-pipeline-source span{font-size:12px;font-weight:700}
-.bb-pipeline-source small{font-size:12px;font-weight:700;color:#242522}
-.bb-pipeline-source small.is-zero{opacity:.45}
-.bb-pipeline-face{position:absolute;transform:translate(-50%,-50%);width:26px;height:26px;padding:0;border-radius:50%;border:2px solid #fff;background:#fff;cursor:pointer;box-shadow:0 1px 3px rgba(36,37,34,.25);z-index:1;display:block;text-decoration:none}
-.bb-pipeline-face:hover,.bb-pipeline-face:focus-visible{z-index:4;box-shadow:0 0 0 3px rgba(49,90,73,.35)}
-.bb-pipeline-face img,.bb-pipeline-chip-face img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
-.bb-pipeline-face img.is-lost,.bb-pipeline-chip-face img.is-lost{filter:grayscale(1);opacity:.7}
-.bb-pipeline-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#e3e7e2;color:#315a49;font-weight:700}
-.bb-pipeline-ring{position:absolute;left:50%;top:50%;width:26px;height:26px;border-radius:50%;border:2px solid;transform:translate(-50%,-50%);animation:bb-pipeline-ring 1.4s ease-out infinite;pointer-events:none}
-.bb-pipeline-more{position:absolute;transform:translate(-50%,-50%);z-index:4;font:700 11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff;background:#242522;border:2px solid #fff;border-radius:999px;padding:2px 6px}
-.bb-pipeline-note{margin:8px 4px;font-size:13px;color:#70706c}
-.bb-pipeline-none{font-size:12px;color:#8a8a85}
-.bb-pipeline-chip-face{position:relative;flex:none;width:24px;height:24px;border-radius:50%;overflow:hidden}
-.bb-pipeline-ticker-item em{font-style:normal;color:#6a6d67}
-.bb-pipeline-ticker{display:flex;align-items:center;gap:10px;padding:8px 12px 9px 16px;border-top:1px solid #e5e9e4;background:#f3f5f2}
-.bb-pipeline-ticker-track{flex:1;min-width:0;overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(90deg,transparent,#000 3%,#000 94%,transparent);mask-image:linear-gradient(90deg,transparent,#000 3%,#000 94%,transparent)}
-.bb-pipeline-ticker-run{display:inline-flex;animation:bb-pipeline-tick 45s linear infinite}
-.bb-pipeline-ticker-track:hover .bb-pipeline-ticker-run{animation-play-state:paused}
-.bb-pipeline-ticker-copy{display:inline-flex;flex:none}
-.bb-pipeline-ticker-item{display:inline-flex;align-items:center;gap:7px;margin-right:30px;font-size:13px;color:#242522}
-.bb-pipeline-ticker-item .bb-pipeline-chip-face{width:22px;height:22px}
-.bb-pipeline-recent-toggle{flex:none;font:700 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#315a49;background:#fff;border:1px solid #d7ded6;border-radius:999px;padding:4px 11px;cursor:pointer}
-.bb-pipeline-recent-toggle:hover,.bb-pipeline-recent-toggle:focus-visible{background:#eef3ef}
-.bb-pipeline-recent{display:flex;flex-direction:column;gap:2px;padding:6px 16px 12px;background:#f3f5f2}
-.bb-pipeline-feed-row{display:flex;align-items:center;gap:9px;min-height:31px;width:100%;padding:2px 4px;margin:0 -4px;border:0;border-radius:8px;background:none;cursor:pointer;text-align:left;font:inherit;color:#242522;text-decoration:none;box-sizing:content-box}
-.bb-pipeline-feed-row:hover,.bb-pipeline-feed-row:focus-visible{background:#eef3ef}
-.bb-pipeline-feed-text{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bb-pipeline-feed-row time{font-size:11.5px;color:#6a6d67;white-space:nowrap}
-.bb-pipeline-min{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:9px;background:rgba(255,255,255,.14);cursor:pointer}
-.bb-pipeline-min:hover,.bb-pipeline-min:focus-visible{background:rgba(255,255,255,.26)}
-.bb-pipeline-min svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.bb-pipeline-head.is-minimized{padding:10px 12px 10px 16px;flex-wrap:nowrap}
-.bb-pipeline-head.is-minimized .bb-pipeline-title{flex-wrap:nowrap;min-width:0}
-.bb-pipeline-mini-faces{display:inline-flex;gap:4px;flex:none}
-.bb-pipeline-mini-latest{font-size:13px;color:#e6efe9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.bb-pipeline-mini-right{display:flex;align-items:center;gap:10px;flex:none}
-.bb-pipeline-mini-money{font-size:19px;font-weight:800;color:#fff;font-variant-numeric:tabular-nums}
-@media (max-width:560px){.bb-pipeline-mini-latest{display:none}}
-@keyframes bb-pipeline-tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-@keyframes bb-pipeline-flow{to{stroke-dashoffset:-20}}
-@keyframes bb-pipeline-breathe{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.035)}}
-@keyframes bb-pipeline-halo{from{transform:translate(-50%,-50%) scale(1);opacity:.55}to{transform:translate(-50%,-50%) scale(1.45);opacity:0}}
-@keyframes bb-pipeline-blink{0%,100%{opacity:1}50%{opacity:.3}}
-@keyframes bb-pipeline-ring{from{transform:translate(-50%,-50%) scale(.6);opacity:.9}to{transform:translate(-50%,-50%) scale(2.1);opacity:0}}
-@media (prefers-reduced-motion:reduce){.bb-pipeline-ring,.bb-pipeline-live span,.bb-pipeline-node,.bb-pipeline-halo,.bb-pipeline-trail.is-moving,.bb-pipeline-ticker-run{animation:none}.bb-pipeline-halo{display:none}}
+/* "Leads right now" under Maya's reply (owner-approved 2026-12-24, design "D · Maya says it"). No box: the sentence sits in the
+   message like her own words. Its own colours, so it looks the same on the boards and on the old Command Chat page. */
+.bb-leadsnow{margin-top:6px;max-width:760px;color:#242522;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.bb-leadsnow-sentence{margin:0;font-size:22px;line-height:1.55;font-weight:450;letter-spacing:-.01em;color:#242522}
+.bb-leadsnow-sentence b{font-weight:700}
+.bb-leadsnow-part{white-space:normal}
+.bb-leadsnow-part>b{white-space:nowrap}
+.bb-leadsnow-money{color:#1f6b45}
+.bb-leadsnow-faces{display:inline-flex;align-items:center;vertical-align:-6px;margin-left:6px}
+.bb-leadsnow-faces>*+*{margin-left:-7px}
+.bb-leadsnow-face{position:relative;display:inline-block;flex:none;width:28px;height:28px;padding:0;border:2px solid #fbfbf9;border-radius:50%;background:#e3e7e2;box-sizing:border-box;cursor:pointer;box-shadow:0 1px 2px rgba(36,37,34,.18);text-decoration:none}
+.bb-leadsnow-faces .bb-leadsnow-face:hover,.bb-leadsnow-faces .bb-leadsnow-face:focus-visible{z-index:2;box-shadow:0 0 0 3px rgba(49,90,73,.35)}
+.bb-leadsnow-face img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.bb-leadsnow-face.is-lost img{filter:grayscale(1);opacity:.7}
+.bb-leadsnow-face.is-small{width:20px;height:20px;border-width:0;box-shadow:none;cursor:inherit}
+.bb-leadsnow-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:50%;font-size:12px;font-weight:700;color:#315a49}
+.bb-leadsnow-ring{position:absolute;left:50%;top:50%;width:28px;height:28px;border-radius:50%;border:2px solid;transform:translate(-50%,-50%);animation:bb-leadsnow-ring 1.4s ease-out infinite;pointer-events:none}
+.bb-leadsnow-more{display:inline-flex;align-items:center;justify-content:center;height:24px;min-width:24px;padding:0 6px;border:2px solid #fbfbf9;border-radius:999px;background:#ecebe6;font-size:11px;font-weight:700;color:#55554f;position:relative}
+.bb-leadsnow-bar{display:flex;gap:3px;height:7px;margin-top:12px;max-width:620px}
+.bb-leadsnow-bar span{flex-basis:0;border-radius:999px}
+.bb-leadsnow-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;max-width:620px;margin-top:7px;font-size:12px;color:#6f706b}
+.bb-leadsnow-live{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.bb-leadsnow-live i{width:6px;height:6px;border-radius:50%;background:#b0463b;animation:bb-leadsnow-blink 1.6s ease-in-out infinite}
+.bb-leadsnow-latest{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px}
+.bb-leadsnow-latest-label{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#8a8a85}
+.bb-leadsnow-latest-row{display:inline-flex;align-items:center;gap:7px;min-width:0;padding:2px 6px;margin-left:-6px;border:0;border-radius:8px;background:none;font:inherit;color:#242522;cursor:pointer;text-align:left;text-decoration:none}
+.bb-leadsnow-latest-row:hover,.bb-leadsnow-latest-row:focus-visible{background:#eef1ec}
+.bb-leadsnow-latest-row em{font-style:normal;color:#6f706b}
+.bb-leadsnow-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.bb-leadsnow-action{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 14px;border:1px solid #dcdcd5;border-radius:999px;background:#fff;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#242522;cursor:pointer;text-decoration:none}
+.bb-leadsnow-action .bb-leadsnow-face.is-small{margin-left:-6px}
+.bb-leadsnow-action:hover,.bb-leadsnow-action:focus-visible{background:#f3f5f2;border-color:#c9d1c8}
+.bb-leadsnow-note{margin:6px 0 0;font-size:13px;color:#70706c}
+@media (max-width:560px){.bb-leadsnow-sentence{font-size:18px}}
+@keyframes bb-leadsnow-blink{0%,100%{opacity:1}50%{opacity:.3}}
+@keyframes bb-leadsnow-ring{from{transform:translate(-50%,-50%) scale(.7);opacity:.9}to{transform:translate(-50%,-50%) scale(1.8);opacity:0}}
+@media (prefers-reduced-motion:reduce){.bb-leadsnow-ring,.bb-leadsnow-live i{animation:none}}

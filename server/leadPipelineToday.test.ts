@@ -15,7 +15,7 @@ import {
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
-import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, edgeCounts, leadPipelineFromMetadata, packFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
+import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOTICE = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
@@ -255,19 +255,14 @@ describe("the card", () => {
     expect(leadPipelineFromMetadata("{bad")).toBe(false);
     expect(leadPipelineFromMetadata(null)).toBe(false);
   });
-  it("packs up to 7 faces per stage, then +N, live conversations first", () => {
+  it("shows up to 3 faces per stage in the sentence, then +N, live conversations first", () => {
     const leads = Array.from({ length: 10 }, (_, i) => view({ key: `k${i}`, stage: "talking", ring: i === 9 ? "texting" : null, receivedAtMs: NOW - i }));
-    const packed = packFaces(leads, "talking");
-    expect(packed.faces).toHaveLength(MAX_FACES);
-    expect(packed.more).toBe(3);
-    expect(packed.faces[0].lead.key).toBe("k9");
-  });
-  it("line thickness follows the leads", () => {
-    const counts = edgeCounts([view({ key: "a", source: "thumbtack", stage: "booked" }), view({ key: "b", stage: "lost" })]);
-    expect(counts["thumbtack>new"]).toBe(1);
-    expect(counts["quoted>booked"]).toBe(1);
-    expect(counts["talking>lost"]).toBe(1);
-    expect(counts["bark>new"]).toBe(0);
+    const packed = stageFaces(leads, "talking");
+    expect(MAX_FACES).toBe(3);
+    expect(packed.faces).toHaveLength(3);
+    expect(packed.more).toBe(7);
+    expect(packed.faces[0].key).toBe("k9");
+    expect(stageFaces(leads, "booked")).toEqual({ faces: [], more: 0 });
   });
   it("activity in plain words (owner: \"just texted Maria 2 mins ago\")", () => {
     const maria = view({ key: "m", name: "Maria Lopez", source: "thumbtack", bookedCents: 21400 });
@@ -282,24 +277,33 @@ describe("the card", () => {
     expect(say("call")).toBe("On a call with Maria");
     expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
   });
-  it("draws faces with the client photos, rings, the activity line, a minimize button, and Bark, Follow-ups and Past customers at 0", () => {
-    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 124000, sources: [{ source: "website" as const, count: 2 }, { source: "bark" as const, count: 5 }],
-      leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105" })],
+  it("Maya says it (owner's pick D): one sentence with counts and faces, a bar, sources, the latest change, Call and Open Leads; no box, ticker or minimize", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 3 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
+      leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes", source: "phone" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105", source: "thumbtack" }),
+        view({ key: "c", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 21400 }), view({ key: "d", stage: "lost", name: "Gus Hill", source: "thumbtack" })],
       activity: [{ leadKey: "b", kind: "call" as const, atMs: NOW }, { leadKey: "a", kind: "texted" as const, atMs: NOW - 2 * 60_000 }] };
     const html = renderToStaticMarkup(React.createElement(LeadPipelineOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
-    expect(html).toContain("Leads right now");
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain("4 leads so far today. 1 new+, 1 talking, 1 booked for $214, and 1 lost.".replace("+", ""));
+    expect(html).not.toContain("0 quoted"); // stages with no leads are left out
     expect(html).toMatch(/\/avatars\/\d{2}\.png/);
-    // Faces first, then the moving line of the latest activity with a "Last 2" button (no separate talking-now chips: owner, redundant).
-    expect(html).not.toContain("bb-pipeline-talking");
-    expect(html).toContain('aria-label="Latest activity"');
-    expect(html).toMatch(/Just texted <b>Dana<\/b> <em>· 2 min ago<\/em>/);
-    expect(html).toMatch(/On a call with <b>Eli<\/b>/);
-    expect(html).toContain(">Last 2</button>");
-    expect(html).toContain('aria-label="Minimize the leads card"');
-    expect(html).not.toContain("bb-pipeline-tag"); // no name banner left on screen after a tap
-    for (const name of ["Bark", "Follow-ups", "Past customers"]) expect(html).toContain(`${name}</span><small class="is-zero">0</small>`);
-    expect(html).toContain("Open texts");
-    expect(html).toMatch(/bb-pipeline-money[^>]*><strong>\$1,240<\/strong><span>booked today/);
+    expect(html).toContain("bb-leadsnow-ring"); // green / orange rings stay
+    expect(html).toContain('class="bb-leadsnow-face is-lost"');
+    expect(html).toContain('role="img" aria-label="1 new, 1 talking, 1 booked, 1 lost"');
+    expect(text).toContain("From 3 Thumbtack · 1 Phone call"); // Bark stays 0 and is left out
+    expect(text).toContain("Latest");
+    expect(text).toMatch(/On a call with Eli · now/);
+    expect(html).toContain('aria-label="Call Eli. Open texts"'); // opens the texts (where the Call button is); never starts a call itself
+    expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
+    expect(text).not.toMatch(/Nudge/);
+    for (const gone of ["Leads right now", "bb-pipeline-ticker", "Minimize the leads card", "Last 2", "LIVE"]) expect(html).not.toContain(gone);
+  });
+  it("no leads yet, loading and failure", () => {
+    const empty = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [] } }));
+    expect(empty).toContain("No leads yet today.");
+    expect(empty).not.toContain("bb-leadsnow-bar");
+    expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, loading: true }))).toContain("Loading today&#x27;s leads");
+    expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, failed: true }))).toContain("couldn&#x27;t be loaded");
   });
   it("without the page's opener a face links to the lead", () => {
     const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [view({ sessionId: 42 })] } }));
