@@ -72,11 +72,27 @@ count the ones i bought".
   differently from what the card expects.
 
 ## Owner release steps
-1. Check `main` is still afa573f8.
-2. Release the tip of `claude/lead-pipeline-card` with the usual release script. It is a fast-forward, no merge.
+Run these on your Mac, in your LeadFlow folder.
+
+1. Get the branch:
+
+   ```bash
+   git fetch origin
+   git checkout -B claude/lead-pipeline-card origin/claude/lead-pipeline-card
+   ```
+
+2. Release it. The script checks that `main` is still afa573f8 and that this is a fast-forward:
+
+   ```bash
+   scripts/push-main-safe.sh afa573f81077a54e3a8c7ddaba93cb0a917748bd pre-production-2026-12-24-lead-pipeline
+   ```
+
 3. After the deploy, ask Maya "where are our leads?" in Command Chat and check the card.
 
+If the script says `main` changed (something else was released first), stop and tell Claude: the branch needs to be
+rebuilt on the new `main` and checked again.
+
 ## Rollback
-- **Code:** redeploy the previous production deploy (afa573f8) in Railway, or use the rollback tag that
-  push-main-safe.sh creates.
+- **Code:** redeploy the previous production deploy (afa573f8) in Railway, or use the rollback tag the release script
+  creates (`pre-production-2026-12-24-lead-pipeline`).
 - **Database:** nothing to undo (no database changes; the card only reads).
