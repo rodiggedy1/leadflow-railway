@@ -19,9 +19,8 @@ database change, nothing about sending.
 ```
 git fetch origin
 git checkout -B claude/lead-panel-clock origin/claude/lead-panel-clock
-scripts/push-main-safe.sh 6c6c9249 pre-production-2026-12-24-lead-panel-clock
+scripts/push-main-safe.sh 6c6c92497bfe3d89af60c95ecdaa48065d5f8a2b pre-production-2026-12-24-lead-panel-clock
 ```
-(Use the full base commit ID if the script asks for it.)
 
 ## Rollback
 - Code: redeploy `6c6c9249` in Railway, or use the tag above.
