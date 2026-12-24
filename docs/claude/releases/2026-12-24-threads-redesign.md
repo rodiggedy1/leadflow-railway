@@ -41,6 +41,15 @@ Branch `claude/threads-redesign`, built from live `main` 84baff5b. Approved by t
   - phone tap/back works;
   - no sideways overflow at any width.
 
+## Owner release steps
+1. Check `main` is still 84baff5b.
+2. Release the tip of `claude/threads-redesign` with the usual release script. The expected live commit is
+   84baff5bc5e237b843f4ebbabd99b44b6447767c. It is a fast-forward, no merge.
+3. After the deploy, open Threads:
+   - the first thread is open;
+   - the tabs fit with no sideways scroll;
+   - Mark done folds the card away and Undo brings it back.
+
 ## Rollback
 - **Code:** redeploy the previous production deploy (84baff5b) in Railway, or use the rollback tag that
   push-main-safe.sh creates.
