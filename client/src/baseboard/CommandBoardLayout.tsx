@@ -11,6 +11,7 @@ import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
 import { LeadPipelineOpener, type PipelineLeadView } from "./LeadPipelineCard";
+import type { NewTextsInfo } from "./NewTextsButton";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
 import { BoardTasksPanel } from "./BoardTasksPanel";
@@ -55,6 +56,8 @@ type Props = {
     conversations: readonly BoardTextConversation[];
     onOpen: (conversation: BoardTextConversation) => void;
     portraitFor: (name: string) => string;
+    /** "N new texts" in the top bar (owner-approved 2026-12-24). */
+    newTexts?: NewTextsInfo;
   };
 };
 

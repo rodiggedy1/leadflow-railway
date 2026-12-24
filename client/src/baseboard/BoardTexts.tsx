@@ -16,6 +16,7 @@ import { customerPortraitFor } from "./inboxModel";
 import { usePreloadTextHistory } from "./textHistory";
 import { goToRows, isSearchShortcut, shortcutHint, type GoToRow } from "./commandBarModel";
 import { customerHref, displayPhone } from "./utilityModel";
+import type { NewTextsInfo } from "./NewTextsButton";
 import "./baseboard-texts.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
@@ -27,6 +28,8 @@ export type CommandSearchTexts = {
   /** Opens the existing reply drawer for this conversation. */
   onOpen: (conversation: BoardTextConversation) => void;
   portraitFor: (name: string) => string;
+  /** The boards' "N new texts" button and list (owner-approved 2026-12-24); left out elsewhere. */
+  newTexts?: NewTextsInfo;
 };
 
 type Props = {

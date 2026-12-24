@@ -107,7 +107,7 @@ describe("wiring", () => {
     const open = page.slice(page.indexOf("const openSmsFromBoardTexts"), page.indexOf("const openSmsDrawerFromLead"));
     expect(open).toContain("setSelectedSmsConversation(conversation as SmsInboxConversation)");
     expect(open).not.toMatch(/mutate|send/i);
-    expect(page).toContain("texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }}");
+    expect(page).toContain("texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, newTexts: { unreadIds: smsUnreadIds, arrivals: smsArrivals } }}");
     expect(page).toContain("{selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation}");
   });
 

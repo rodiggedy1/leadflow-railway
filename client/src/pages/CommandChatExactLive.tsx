@@ -1866,7 +1866,10 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const open = smsInbox.find((conversation) => conversation.id === openSmsId);
     if (open) setSmsSeen((store) => markSmsSeen(store, open));
   }, [openSmsId, smsInbox]);
-  const smsUnreadCount = useMemo(() => unreadSmsIds(smsSeen, smsInbox).length, [smsInbox, smsSeen]);
+  const smsUnreadIds = useMemo(() => unreadSmsIds(smsSeen, smsInbox), [smsInbox, smsSeen]);
+  const smsUnreadCount = smsUnreadIds.length;
+  // Boards' "N new texts" list (owner-approved 2026-12-24): goes up by one when a text comes in, so the list opens by itself.
+  const [smsArrivals, setSmsArrivals] = useState(0);
   useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount + smsUnreadCount);
 
   // ── Command Chat part 2 (owner-approved 2026-12-12): "New messages", "Seen by", "Typing…", thread extras ───────
@@ -2532,6 +2535,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const watching = document.visibilityState === "visible" && document.hasFocus();
     // No sound for the conversation already open in front of you.
     if (isNotifLeader && !notifMuted && arrived.some((conversation) => !(watching && conversation.id === openSmsId))) playSound();
+    if (arrived.some((conversation) => !(watching && conversation.id === openSmsId))) setSmsArrivals((count) => count + 1);
     if (!desktopAlertsOn) return;
     for (const conversation of arrived.slice(0, 3)) {
       notifyDesktop({ title: `Text from ${smsConversationName(conversation)}`, body: firstLine(conversation.lastMessageText ?? ""), tag: `cmd-sms-${conversation.id}-${smsInboxTimestamp(conversation)}`,
@@ -2769,7 +2773,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     headerMetrics={headerMetrics} onSearchMessages={searchBoardMessages} presenceFaces={presenceFaces} working={commandTypers} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
-    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }} /></BoardPeople.Provider>;
+    texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, newTexts: { unreadIds: smsUnreadIds, arrivals: smsArrivals } }} /></BoardPeople.Provider>;
 
   return (
     <LeadPipelineOpener.Provider value={openPipelineLead}>

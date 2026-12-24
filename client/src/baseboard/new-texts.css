@@ -1,0 +1,35 @@
+/* New texts in the boards' top bar (owner-approved 2026-12-24, option C). Sits under the texts reply drawer (z-index 92),
+   so an open drawer covers it and closing the drawer shows the list again. */
+.bb-root .bb-nt { position: relative; z-index: 45; display: flex; margin-right: 4px; }
+.bb-root .bb-nt-button { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border: 1px solid var(--bb-border, #e5e5e1); border-radius: 8px; background: #ffffff; color: #555555; font: 600 12.5px/1 var(--bb-font, inherit); white-space: nowrap; cursor: pointer; }
+.bb-root .bb-nt-button svg { width: 15px; height: 15px; }
+.bb-root .bb-nt-button:hover { background: var(--bb-hover, #f6f6f3); }
+.bb-root .bb-nt-button.has-new { border-color: #bcd3f5; background: #eef4fd; color: #1d4f9e; }
+.bb-root .bb-nt-button.is-open { box-shadow: 0 0 0 2px rgba(47, 111, 214, .18); }
+.bb-root .bb-nt-dot { display: inline-block; width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #2f6fd6; box-shadow: 0 0 0 3px rgba(47, 111, 214, .18); }
+.bb-root .bb-nt-list { position: absolute; top: 38px; right: 0; width: min(400px, calc(100vw - 20px)); max-height: min(560px, calc(100vh - 70px)); display: flex; flex-direction: column; border: 1px solid var(--bb-border, #e5e5e1); border-radius: 12px; background: #ffffff; box-shadow: 0 14px 34px rgba(0, 0, 0, .14); color: var(--bb-text, #292a28); animation: bb-nt-in .18s ease-out; }
+@keyframes bb-nt-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.bb-root .bb-nt-list > header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--bb-divider, #efefeb); }
+.bb-root .bb-nt-list > header strong { font-size: 13px; }
+.bb-root .bb-nt-list > header span { padding: 2px 8px; border-radius: 999px; background: #eef4fd; color: #1d4f9e; font-size: 12px; font-weight: 600; }
+.bb-root .bb-nt-close { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border: 0; border-radius: 7px; background: transparent; color: #777777; cursor: pointer; }
+.bb-root .bb-nt-close:hover { background: var(--bb-hover, #f6f6f3); color: #333333; }
+.bb-root .bb-nt-close svg { width: 16px; height: 16px; }
+.bb-root .bb-nt-rows { overflow-y: auto; padding: 6px; }
+.bb-root .bb-nt-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bb-root .bb-nt-row + .bb-nt-row { margin-top: 2px; }
+.bb-root .bb-nt-row:hover { background: var(--bb-hover, #f6f6f3); }
+.bb-root .bb-nt-row.is-new { background: #f3f7fe; }
+.bb-root .bb-nt-row.is-new:hover { background: #e9f1fd; }
+.bb-root .bb-nt-row img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: #eeeeec; }
+.bb-root .bb-nt-words { display: grid; gap: 2px; min-width: 0; }
+.bb-root .bb-nt-words b { overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-nt-words small { overflow: hidden; color: #555555; font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-nt-when { display: grid; justify-items: end; gap: 5px; color: var(--bb-faint, #888888); font-size: 11.5px; white-space: nowrap; }
+.bb-root .bb-nt-sep { margin: 8px 8px 4px; color: var(--bb-faint, #888888); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+.bb-root .bb-nt-empty { margin: 8px; color: var(--bb-label, #777777); font-size: 12.5px; }
+@media (max-width: 760px) {
+  .bb-root .bb-nt-button span { display: none; }
+  .bb-root .bb-nt-button { width: 30px; padding: 0; justify-content: center; }
+  .bb-root .bb-nt-list { position: fixed; top: 52px; right: 10px; left: 10px; width: auto; }
+}
