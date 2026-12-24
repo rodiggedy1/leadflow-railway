@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  THREAD_CHANNELS, boardHrefFor, boardLabelFor, doneKey, firstLine, followKey, isAiPost, isWaitingOnMe, readKey, summarizeThread, threadsCounts,
+  THREAD_CHANNELS, boardHrefFor, boardLabelFor, doneKey, firstLine, followKey, isAiPost, isPersonStarted, isWaitingOnMe, readKey, summarizeThread, threadsCounts,
   type ThreadMarks, type ThreadRow,
 } from "./threadsInbox";
 import { markTyping } from "./chatTyping";
@@ -31,6 +31,18 @@ function thread() {
 }
 
 describe("thread rules", () => {
+  it("only threads a person started count (owner: \"threads are things started by people not bots\")", () => {
+    // a teammate's post (every message is saved with cardStatus "active" by default, so that is not looked at)
+    expect(isPersonStarted({ authorRole: "office", quickAction: null })).toBe(true);
+    // AI teammates and the system
+    expect(isPersonStarted({ authorRole: "agent", quickAction: null })).toBe(false);
+    expect(isPersonStarted({ authorRole: "system", quickAction: null })).toBe(false);
+    // the app's own posts as "office": new lead, booking, review, dispatch alert, lead assignment, notes, away status
+    for (const quickAction of ["new_lead", "announce_booking", "review_confirmed", "issue", "lead_assignment", "booking_note", "away_status:lunch"]) {
+      expect(isPersonStarted({ authorRole: "office", quickAction })).toBe(false);
+    }
+  });
+
   it("tells AI teammates from people", () => {
     expect(isAiPost({ authorName: "Grant", authorRole: "agent" })).toBe(true);
     expect(isAiPost({ authorName: "maya", authorRole: "agent" })).toBe(true);
@@ -214,18 +226,32 @@ describe("Threads page wiring (source checks)", () => {
     expect(shell).toMatch(/threads: badge\(/);
   });
 
-  it("the page replies through the board's own send and saves only the viewer's marks", () => {
+  it("the open thread is the boards' own thread pane (owner: \"they use the new thread design\")", () => {
     const page = read("client/src/pages/BaseboardThreads.tsx");
-    expect(page).toContain("trpc.opsChat.sendMessage.useMutation");
-    expect(page).toContain('authorRole: "office", threadParentId: item.parentId');
-    expect(page).toContain("trpc.opsChat.threadTeammate.useMutation");
+    expect(page).toContain('import("@/pages/CommandChatExactLive").then((module) => ({ default: module.StandaloneBoardThread }))');
+    expect(page).toContain("<StandaloneBoardThread parentId={open.parentId} channel={open.channel}");
     expect(page).toContain("trpc.opsChat.markRead.useMutation");
-    expect(page).toContain("channel: `thread:${item.parentId}`");
+    expect(page).toContain("channel: `thread:${parentId}`");
     expect(page).toContain("trpc.opsChat.setThreadFollow.useMutation");
     expect(page).toContain("trpc.opsChat.setThreadDone.useMutation");
     expect(page).toContain("<BbShell active=\"threads\">");
-    expect(page).toContain("View in board");
-    expect(page).not.toMatch(/deleteMessage|editMessage/);
+    // no thread drawing of its own any more
+    expect(page).not.toMatch(/function ReplyEntry|function OpenThread|th-compose|sendMessage|deleteMessage|editMessage/);
+
+    const live = read("client/src/pages/CommandChatExactLive.tsx");
+    const start = live.indexOf("export function StandaloneBoardThread(");
+    expect(start).toBeGreaterThan(0);
+    const block = live.slice(start, live.indexOf("\nfunction SmsInboxRow(", start));
+    // the same ThreadPanel the boards use, in the board pane wrapper, with the board's send and teammate calls
+    expect(block).toContain('<aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread">');
+    expect(block).toContain("<ThreadPanel thread={thread}");
+    expect(block).toContain("aiTeam={aiTeam} onTeammate={changeTeammate}");
+    expect(block).toContain('authorRole: "office", threadParentId: parentId');
+    expect(block).toContain("trpc.opsChat.threadTeammate.useMutation");
+    expect(block).toContain("teammate.mutate({ parentId, name, action, authorName: callerName || \"MIB Team\" }");
+    expect(block).not.toMatch(/deleteMessage|editMessage/);
+    // the board page itself still uses the same ThreadPanel as before
+    expect(live).toContain("threadId !== null ? <ThreadPanel thread={threadDetail}");
   });
 
   it("the router checks the thread exists before saving a mark, and uses the caller's own id", () => {

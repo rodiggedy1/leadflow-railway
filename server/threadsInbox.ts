@@ -29,6 +29,16 @@ export const followKey = (parentId: number) => `thread-follow:${parentId}`;
 export const doneKey = (parentId: number) => `thread-done:${parentId}`;
 
 const AI_NAMES = new Set(["maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name.toLowerCase()))]);
+/**
+ * Threads are started by people (owner, 2026-12-24: "threads are things started by people not bots"): the first post was
+ * typed by a teammate, not written by an AI teammate, the system, or the app's own cards (new lead, booking, review,
+ * dispatch alert, notes and activity records…), which are posted as "office" too but always carry a quickAction.
+ * (cardStatus is no help: every message gets "active" by default, people's posts included.)
+ */
+export function isPersonStarted(row: { authorRole: string; quickAction?: string | null }): boolean {
+  return row.authorRole === "office" && !row.quickAction;
+}
+
 /** True for posts written by an AI teammate (Maya, Grant, Felix…), not by a person. */
 export function isAiPost(row: { authorName: string; authorRole: string }): boolean {
   return row.authorRole === "agent" && AI_NAMES.has(row.authorName.trim().toLowerCase());
@@ -175,6 +185,7 @@ export async function loadThreadsInbox(db: Db, viewer: Viewer & { readerId: stri
     id: opsChatMessages.id, channel: opsChatMessages.channel, authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole,
     body: opsChatMessages.body, createdAt: opsChatMessages.createdAt, metadata: opsChatMessages.metadata, threadParentId: opsChatMessages.threadParentId,
   };
+  const parentColumns = { ...columns, quickAction: opsChatMessages.quickAction };
   const recent: ThreadRow[] = await db.select(columns).from(opsChatMessages).where(and(
     inArray(opsChatMessages.channel, [...THREAD_CHANNELS]),
     gte(opsChatMessages.createdAt, since),
@@ -185,12 +196,12 @@ export async function loadThreadsInbox(db: Db, viewer: Viewer & { readerId: stri
   const parentIds = Array.from(new Set(recent.map((row) => row.threadParentId!).filter(Boolean)));
   if (!parentIds.length) return { threads: [], counts: { unread: 0, waiting: 0, mentions: 0 }, days };
 
-  const parents: ThreadRow[] = (await db.select(columns).from(opsChatMessages).where(and(
+  const parents: ThreadRow[] = (await db.select(parentColumns).from(opsChatMessages).where(and(
     inArray(opsChatMessages.id, parentIds),
     isNull(opsChatMessages.threadParentId),
     isNull(opsChatMessages.cleanerJobId),
     isNull(opsChatMessages.dmThread),
-  ))).filter((row: ThreadRow) => row.channel && THREAD_CHANNELS.includes(row.channel));
+  ))).filter((row: ThreadRow & { quickAction: string | null }) => row.channel && THREAD_CHANNELS.includes(row.channel) && isPersonStarted(row));
   if (!parents.length) return { threads: [], counts: { unread: 0, waiting: 0, mentions: 0 }, days };
 
   // Older replies of these threads (a thread started before the window): same index, from the oldest parent on.
@@ -243,11 +254,12 @@ export async function saveThreadMark(db: Db, viewer: { readerId: string; name: s
   }
 }
 
-/** The thread's newest reply id (for "done at this reply"), or null when the thread is not on Command Chat or a board. */
+/** The thread's newest reply id (for "done at this reply"), or null when it is not a person-started thread on Command Chat or a board. */
 export async function latestReplyId(db: Db, parentId: number): Promise<number | null> {
-  const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, createdAt: opsChatMessages.createdAt, threadParentId: opsChatMessages.threadParentId, dmThread: opsChatMessages.dmThread, cleanerJobId: opsChatMessages.cleanerJobId })
+  const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, createdAt: opsChatMessages.createdAt, threadParentId: opsChatMessages.threadParentId, dmThread: opsChatMessages.dmThread, cleanerJobId: opsChatMessages.cleanerJobId,
+    authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction })
     .from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1);
-  if (!parent || parent.threadParentId || parent.dmThread || parent.cleanerJobId != null || !parent.channel || !THREAD_CHANNELS.includes(parent.channel)) return null;
+  if (!parent || parent.threadParentId || parent.dmThread || parent.cleanerJobId != null || !parent.channel || !THREAD_CHANNELS.includes(parent.channel) || !isPersonStarted(parent)) return null;
   const rows: Array<{ id: number }> = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
     .where(and(eq(opsChatMessages.channel, parent.channel), gte(opsChatMessages.createdAt, parent.createdAt), eq(opsChatMessages.threadParentId, parentId)));
   return rows.reduce((max, row) => Math.max(max, row.id), 0);

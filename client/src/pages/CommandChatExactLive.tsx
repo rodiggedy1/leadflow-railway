@@ -3406,6 +3406,98 @@ function ThreadPanel({ thread, doneInfo = null, callerName, draft, pending, phot
   return <section className="ccc-live-thread-panel" aria-label="Command thread"><header><div><MessageSquare /><span><strong>Thread</strong><small>Command discussion</small></span></div><button type="button" aria-label="Close command thread" onClick={onClose}><X /></button></header><div className="ccc-live-thread-messages">{!thread?.parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <><LiveThreadEntry entry={thread.parent} mine={thread.parent.from === callerName} photo={aiPostPhoto(thread.parent) ?? photoMap[thread.parent.from] ?? null} root />{thread.replies.map((entry) => <LiveThreadEntry entry={entry} key={entry.id} mine={entry.from === callerName} photo={aiPostPhoto(entry) ?? photoMap[entry.from] ?? null} />)}{doneInfo && (doneInfo.state === "handled" || doneInfo.state === "checked") ? <div className="bb-thread-wrapup"><WrapUpLine info={{ state: doneInfo.state, summary: doneInfo.summary, team: doneInfo.team?.length ? doneInfo.team : [doneInfo.name], startedAt: doneInfo.startedAt, doneAt: doneInfo.at }} /></div> : null}</>}</div><TypingLine typers={typers.names} agents={typers.agents} doing={typers.doing} photoFor={(name) => photoMap[name] ?? teammatePhoto(name)} /><footer className="ccc-live-dm-composer ccc-live-thread-composer">{mention.suggestions.length > 0 && <div className="ccc-live-mention-picker ccc-live-thread-mention-picker" role="listbox" aria-label="Mention a team member">{mention.suggestions.map((name) => <button type="button" role="option" aria-selected={false} key={name} onMouseDown={(event) => { event.preventDefault(); pickMention(name); }}>@{name}</button>)}</div>}{extras.threadMedia.length > 0 && <div className="ccc-live-attachments">{extras.threadMedia.map((url) => <PendingAttachment key={url} url={url} displayUrl={commandAttachmentUrl} onRemove={() => extras.setThreadMedia((current) => current.filter((item) => item !== url))} />)}</div>}<button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button><textarea ref={textareaRef} value={draft} onChange={(event) => { onDraft(event.target.value); setCaret(event.target.selectionStart ?? event.target.value.length); typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (mention.suggestions.length) pickMention(mention.suggestions[0]); else send(); } }} placeholder="Reply in thread…" /><button type="button" aria-label="Send thread reply" disabled={(!draft.trim() && !extras.threadMedia.length) || pending} onClick={send}>{pending ? <Loader2 className="animate-spin" /> : <Send />}</button><input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} /></footer></section>;
 }
 
+/**
+ * Threads page (owner, 2026-12-24: "they use the new thread design"): the boards' own thread pane for one thread, outside a
+ * board. The same ThreadPanel, header, replies, Add teammate, typing line and composer as on the board; replies and
+ * teammates go through the same sendMessage / threadTeammate calls. Only what the board page normally provides around the
+ * pane (photos, reactions, pins, the photo viewer, short notices) is supplied here.
+ */
+export function StandaloneBoardThread({ parentId, channel, callerName, onClose, onChanged }: { parentId: number; channel: string; callerName: string; onClose: () => void; onChanged?: () => void }) {
+  const utils = trpc.useUtils();
+  const aiTeam: readonly AiTeammate[] = channel === "command" ? COMMAND_AI_TEAM : boardTeam(channel);
+  const { data: thread } = trpc.opsChat.getThreadReplies.useQuery({ parentId }, { refetchInterval: 8_000, refetchOnWindowFocus: true });
+  const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { retry: false, staleTime: 5 * 60 * 1000 });
+  const photoMap = useMemo(() => ({ ...(photosData?.photos ?? {}), ...Object.fromEntries(aiTeam.map((member) => [member.name, member.photo])) }), [aiTeam, photosData?.photos]);
+  const mentionNames = useMemo(() => Object.keys(photosData?.photos ?? {}).filter((name) => name && name !== callerName).sort(), [callerName, photosData?.photos]);
+  const [draft, setDraft] = useState("");
+  const [threadMedia, setThreadMedia] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showNotice = useCallback((message: string) => {
+    setNotice(message);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(""), 3000);
+  }, []);
+  useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
+  const [lightbox, setLightbox] = useState<{ urls: string[]; index: number } | null>(null);
+  // Reactions on the thread's messages, as on the board.
+  const reactionIds = useMemo(() => [thread?.parent?.id ?? 0, ...(thread?.replies ?? []).map((reply) => reply.id)].filter((id) => id > 0), [thread]);
+  const reactionsMutation = trpc.opsChat.getReactions.useMutation();
+  const [reactionRows, setReactionRows] = useState<Array<{ messageId: number; callerName: string; emoji: string }>>([]);
+  const loadReactions = useCallback(() => {
+    if (!reactionIds.length) { setReactionRows([]); return; }
+    void reactionsMutation.mutateAsync({ messageIds: reactionIds }).then((result) => setReactionRows(result.reactions)).catch(() => setReactionRows([]));
+  }, [reactionIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadReactions(); }, [loadReactions]);
+  const toggleReaction = trpc.opsChat.toggleReaction.useMutation({ onSuccess: loadReactions });
+  const reactionsByMessage = useMemo(() => {
+    const grouped: Record<number, Record<string, { count: number; names: string[] }>> = {};
+    for (const item of reactionRows) {
+      const byEmoji = grouped[item.messageId] ?? (grouped[item.messageId] = {});
+      const entry = byEmoji[item.emoji] ?? (byEmoji[item.emoji] = { count: 0, names: [] });
+      entry.count += 1;
+      entry.names.push(item.callerName);
+    }
+    return grouped;
+  }, [reactionRows]);
+  // Pins, as on the board.
+  const { data: pins = [] } = trpc.opsChat.listCommandPins.useQuery(undefined, { retry: false, refetchInterval: 30_000 });
+  const refreshPins = () => { void utils.opsChat.listCommandPins.invalidate(); };
+  const addPin = trpc.opsChat.addCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => showNotice(error.message || "That could not be pinned. Please try again.") });
+  const removePin = trpc.opsChat.removeCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => { refreshPins(); showNotice(error.message || "The pin could not be removed. Please try again."); } });
+  const pinnedMessageIds = useMemo(() => new Map((pins as ChatPin[]).filter((pin) => pin.messageId).map((pin) => [pin.messageId!, pin.id])), [pins]);
+  const extras = useMemo<CommandChatExtras>(() => ({
+    mentionPattern: displayMentionPattern([...mentionNames, ...aiTeam.map((member) => member.name)]),
+    mentionNames,
+    reactionsByMessage,
+    onReaction: (messageId, emoji) => toggleReaction.mutate({ messageId, emoji }),
+    pinnedMessageIds,
+    onPinMessage: (messageId) => addPin.mutate({ messageId }, { onSuccess: () => showNotice("Pinned to the top of the channel.") }),
+    onUnpin: (pinId) => removePin.mutate({ pinId }),
+    onOpenPhoto: (url, group) => { const urls = group?.length ? group : [url]; setLightbox({ urls, index: Math.max(0, urls.indexOf(url)) }); },
+    onNotice: showNotice,
+    threadMedia,
+    setThreadMedia,
+    threadSeenBy: null,
+  }), [aiTeam, mentionNames, pinnedMessageIds, reactionsByMessage, showNotice, threadMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = trpc.opsChat.sendMessage.useMutation();
+  const teammate = trpc.opsChat.threadTeammate.useMutation();
+  const refresh = () => { void utils.opsChat.getThreadReplies.invalidate({ parentId }); onChanged?.(); };
+  const submit = () => {
+    const media = threadMedia;
+    if (!thread?.parent || (!draft.trim() && !media.length) || send.isPending) return;
+    send.mutate({ channel, body: draft.trim() || attachmentOnlyBody(media), mediaUrl: media.length ? JSON.stringify(media) : undefined, authorName: callerName || "MIB Team", authorRole: "office", threadParentId: parentId }, {
+      onSuccess: () => { setDraft(""); setThreadMedia([]); refresh(); },
+      onError: () => showNotice("Message could not be sent. Please try again."),
+    });
+  };
+  const changeTeammate = (name: string, action: "joined" | "left") => {
+    if (!thread?.parent || teammate.isPending) return;
+    teammate.mutate({ parentId, name, action, authorName: callerName || "MIB Team" }, {
+      onSuccess: refresh,
+      onError: (error) => showNotice(error.message || `${name} could not be ${action === "joined" ? "added" : "removed"}. Please try again.`),
+    });
+  };
+  return <CommandChatExtrasProvider value={extras}>
+    <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread">
+      <ThreadPanel thread={thread} callerName={callerName} draft={draft} pending={send.isPending} photoMap={photoMap} onDraft={setDraft} onSend={submit} onClose={onClose}
+        boardName={boardLabel(channel === "command" ? COMMAND_BOARD_KEY : channel)} aiTeam={aiTeam} onTeammate={changeTeammate} />
+      {notice && <div className="ccc-notice" role="status"><CircleDot />{notice}</div>}
+    </aside>
+    {lightbox && <PhotoLightbox urls={lightbox.urls} index={lightbox.index} onIndex={(index) => setLightbox((current) => current ? { ...current, index } : current)} onClose={() => setLightbox(null)} />}
+  </CommandChatExtrasProvider>;
+}
+
 function SmsInboxRow({ conversation, onOpen }: { conversation: SmsInboxConversation; onOpen: () => void }) {
   const textHistory = usePreloadTextHistory();
   const name = smsConversationName(conversation);

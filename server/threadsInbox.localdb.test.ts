@@ -17,10 +17,10 @@ const JO = { readerId: "jo-open-id", names: ["Jo Park"] };
 const SAM = { readerId: "41", names: ["Sam Lee"] };
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
 
-async function post(values: { channel: string | null; author: string; role?: string; body: string; parent?: number | null; minutesAgo: number; dm?: string | null; job?: number | null; metadata?: string | null }): Promise<number> {
+async function post(values: { channel: string | null; author: string; role?: string; body: string; parent?: number | null; minutesAgo: number; dm?: string | null; job?: number | null; metadata?: string | null; quickAction?: string | null; cardStatus?: string | null }): Promise<number> {
   const [result]: any = await pool.query(
-    "INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, threadParentId, createdAt, dmThread, cleanerJobId, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    [values.channel, values.author, values.role ?? "office", values.body, values.parent ?? null, at(values.minutesAgo), values.dm ?? null, values.job ?? null, values.metadata ?? null]);
+    "INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, threadParentId, createdAt, dmThread, cleanerJobId, metadata, quickAction, cardStatus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [values.channel, values.author, values.role ?? "office", values.body, values.parent ?? null, at(values.minutesAgo), values.dm ?? null, values.job ?? null, values.metadata ?? null, values.quickAction ?? null, values.cardStatus ?? "active"]); // "active" = the table's default
   return Number(result.insertId);
 }
 const snapshot = async () => {
@@ -29,7 +29,7 @@ const snapshot = async () => {
   return { messages: messages[0], reads };
 };
 
-let command = 0; let schedule = 0; let sales = 0; let old = 0; let lastScheduleReply = 0;
+let command = 0; let schedule = 0; let sales = 0; let old = 0; let lastScheduleReply = 0; let aiStarted = 0; let cardStarted = 0;
 
 run("Threads page on a local database", () => {
   beforeAll(async () => {
@@ -37,20 +37,21 @@ run("Threads page on a local database", () => {
     db = drizzle(pool);
     await pool.query("DELETE FROM ops_chat_messages");
     await pool.query("DELETE FROM ops_chat_reads");
-    command = await post({ channel: "command", author: "Maya", role: "agent", body: "Two new leads came in overnight.", minutesAgo: 300 });
+    // Threads are started by people (owner, 2026-12-24); AI teammates, the system and the app's cards reply in them.
+    command = await post({ channel: "command", author: "Sam Lee", body: "Two new leads came in overnight.", minutesAgo: 300 });
     await post({ channel: "command", author: "Jo Park", body: "@Maya call the first one", parent: command, minutesAgo: 290 });
     await post({ channel: "command", author: "Maya", role: "agent", body: "Done. Should I text the second?", parent: command, minutesAgo: 280 });
-    schedule = await post({ channel: "schedule", author: "Grant", role: "agent", body: "Vince Day wants Friday moved.", minutesAgo: 200 });
+    schedule = await post({ channel: "schedule", author: "Sam Lee", body: "Vince Day wants Friday moved.", minutesAgo: 200 });
     await post({ channel: "schedule", author: "Sam Lee", body: "@Jo Park can you check?", parent: schedule, minutesAgo: 190 });
     lastScheduleReply = await post({ channel: "schedule", author: "Grant", role: "agent", body: "Team 3 is free at 10.", parent: schedule, minutesAgo: 180 });
-    sales = await post({ channel: "sales", author: "Rafael", role: "agent", body: "Quote sent to Ana Ruiz.", minutesAgo: 100 });
+    sales = await post({ channel: "sales", author: "Kim Ode", body: "Quote sent to Ana Ruiz.", minutesAgo: 100 });
     await post({ channel: "sales", author: "Sam Lee", body: "Nice", parent: sales, minutesAgo: 90 });
     // A thread started 40 days ago with an old reply and a new one: shows up, with both replies.
-    old = await post({ channel: "payments", author: "Elena", role: "agent", body: "Card failed for Lee Ortiz.", minutesAgo: 40 * 1440 });
+    old = await post({ channel: "payments", author: "Sam Lee", body: "Card failed for Lee Ortiz.", minutesAgo: 40 * 1440 });
     await post({ channel: "payments", author: "Jo Park", body: "I'll call her", parent: old, minutesAgo: 39 * 1440 });
     await post({ channel: "payments", author: "Elena", role: "agent", body: "She paid.", parent: old, minutesAgo: 30 });
     // Not on the list: a thread with only old replies, a private message thread, a cleaner-job thread, a channel that is not a board.
-    const stale = await post({ channel: "renewals", author: "Marcus", role: "agent", body: "Old win-back idea", minutesAgo: 60 * 1440 });
+    const stale = await post({ channel: "renewals", author: "Kim Ode", body: "Old win-back idea", minutesAgo: 60 * 1440 });
     await post({ channel: "renewals", author: "Jo Park", body: "later", parent: stale, minutesAgo: 59 * 1440 });
     const dm = await post({ channel: "command", author: "Sam Lee", body: "private", minutesAgo: 50, dm: "dm:jo|sam" });
     await post({ channel: "command", author: "Jo Park", body: "private reply", parent: dm, minutesAgo: 49, dm: "dm:jo|sam" });
@@ -58,10 +59,21 @@ run("Threads page on a local database", () => {
     await post({ channel: null, author: "Jo Park", body: "job reply", parent: job, minutesAgo: 49, job: 9 });
     const other = await post({ channel: "urgent", author: "Ops", body: "old channel", minutesAgo: 50 });
     await post({ channel: "urgent", author: "Jo Park", body: "reply", parent: other, minutesAgo: 49 });
+    // Not on the list either: threads a bot started, even with people replying in them.
+    aiStarted = await post({ channel: "schedule", author: "Grant", role: "agent", body: "Route for Monday is ready.", minutesAgo: 60 });
+    await post({ channel: "schedule", author: "Jo Park", body: "@Grant thanks", parent: aiStarted, minutesAgo: 59 });
+    cardStarted = await post({ channel: "command", author: "New Widget Lead", body: "New lead: Ana Ruiz", quickAction: "new_lead", cardStatus: "active", minutesAgo: 40 });
+    await post({ channel: "command", author: "Jo Park", body: "I'll call her", parent: cardStarted, minutesAgo: 39 });
+    const booking = await post({ channel: "command", author: "New Booking", body: "New booking! Lee Ortiz", quickAction: "announce_booking", minutesAgo: 35 });
+    await post({ channel: "command", author: "Jo Park", body: "Nice", parent: booking, minutesAgo: 34 });
+    const note = await post({ channel: "payments", author: "Sam Lee", body: "Office note saved", quickAction: "booking_note", cardStatus: "resolved", minutesAgo: 33 });
+    await post({ channel: "payments", author: "Jo Park", body: "ok", parent: note, minutesAgo: 32 });
+    const alert = await post({ channel: "command", author: "System", role: "system", body: "Sync is behind", minutesAgo: 31 });
+    await post({ channel: "command", author: "Jo Park", body: "looking", parent: alert, minutesAgo: 30 });
   }, 120_000);
   afterAll(async () => { await pool?.end(); });
 
-  it("lists threads from Command Chat and the boards, newest first, and nothing else", async () => {
+  it("lists threads people started on Command Chat and the boards, newest first, and nothing else", async () => {
     const { threads, counts } = await loadThreadsInbox(db, JO, { now: NOW });
     expect(threads.map((t) => t.parentId)).toEqual([old, sales, schedule, command]);
     const byId = new Map(threads.map((t) => [t.parentId, t]));
@@ -118,6 +130,9 @@ run("Threads page on a local database", () => {
     expect(await latestReplyId(db, reply.id)).toBeNull();
     expect(await latestReplyId(db, urgent.id)).toBeNull();
     expect(await latestReplyId(db, 99_999_999)).toBeNull();
+    // threads a bot or the app started are not on the page, so they take no marks either
+    expect(await latestReplyId(db, aiStarted)).toBeNull();
+    expect(await latestReplyId(db, cardStarted)).toBeNull();
   });
 
   it("Show older reaches threads whose last reply is older than 30 days", async () => {
