@@ -22,7 +22,8 @@ export type LeadHistoryItemView = LeadHistoryTextView | LeadHistoryCallView;
 export type LeadHistoryData = { name: string | null; phone: string | null; items: LeadHistoryItemView[]; counts: { texts: number; calls: number }; more: number; generatedAtMs: number };
 
 export const HISTORY_REFRESH_MS = 30_000;
-const TZ = "America/New_York";
+// Clock (owner, 2026-12-24): the same clock as the texts drawer, i.e. this computer's own time zone.
+const TZ: string | undefined = undefined;
 const SOURCE_NAME: Record<PipelineSourceKey, string> = {
   thumbtack: "Thumbtack", website: "Website", phone: "Phone call", google: "Google", bark: "Bark", followups: "Follow-ups", past: "Past customer",
 };
@@ -44,9 +45,9 @@ const RESULT: Record<string, string> = { voicemail: "Left a voicemail", talked: 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "Lead";
 
 const dayKey = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
-/** "2:15 PM" in New York time. */
+/** "2:15 PM" on this computer's clock (same as the texts drawer). */
 export const timeWords = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(new Date(ms));
-/** "Today", "Yesterday", or "Mon, Dec 22" (New York days). */
+/** "Today", "Yesterday", or "Mon, Dec 22" (this computer's days). */
 export function dayWords(ms: number, nowMs: number): string {
   if (dayKey(ms) === dayKey(nowMs)) return "Today";
   if (dayKey(ms) === dayKey(nowMs - 86_400_000)) return "Yesterday";

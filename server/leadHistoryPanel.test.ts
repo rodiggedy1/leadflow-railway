@@ -9,7 +9,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import { easternToMs } from "./leads/leadFollowUpRules";
 import {
-  LeadHistoryPanelView, callOutcome, callTitle, dayWords, durationWords, historyDays, phoneWords,
+  LeadHistoryPanelView, callOutcome, callTitle, dayWords, durationWords, historyDays, phoneWords, timeWords,
   type LeadHistoryCallView, type LeadHistoryData, type LeadHistoryItemView,
 } from "../client/src/baseboard/LeadHistoryPanel";
 import type { PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
@@ -36,6 +36,16 @@ const items: LeadHistoryItemView[] = [
 const data: LeadHistoryData = { name: "Nova Test", phone: "+12155550401", items, counts: { texts: 2, calls: 3 }, more: 0, generatedAtMs: NOW };
 const render = (props: Partial<React.ComponentProps<typeof LeadHistoryPanelView>> = {}) =>
   renderToStaticMarkup(React.createElement(LeadHistoryPanelView, { lead, data, nowMs: NOW, openTexts: () => undefined, onClose: () => undefined, ...props }));
+
+describe("lead side panel: clock", () => {
+  it("shows times on the same clock as the texts drawer (this computer's own time zone)", () => {
+    for (const ms of [et(9, 7, 16), et(9, 10, 25), et(9, 23, 59), et(1, 0, 5)]) {
+      // The texts drawer's formatTime (client/src/pages/CommandChatExactLive.tsx).
+      expect(timeWords(ms)).toBe(new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+    }
+    expect(read("client/src/baseboard/LeadHistoryPanel.tsx")).not.toMatch(/America\//);
+  });
+});
 
 describe("lead side panel: words", () => {
   it("days, durations, phone and call lines", () => {
