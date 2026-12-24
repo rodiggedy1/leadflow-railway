@@ -16,6 +16,7 @@ import {
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
 import { LeadsColumnOpener } from "../client/src/baseboard/leadsColumn";
+import { splitLeadPipelineReply } from "./maya/chat";
 import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -339,5 +340,20 @@ describe("the card", () => {
     const tools = read("server/maya/tools.ts");
     expect(tools).toMatch(/const READ_ONLY = \[[^\]]*"show_lead_pipeline"/);
     expect(read("server/maya/chat.ts")).toMatch(/if \(options\.leadPipeline\) metadata\.leadPipeline = options\.leadPipeline;/);
+  });
+  it("a reply with the card: first paragraph with the card, the rest as a second message (owner 2026-12-24)", () => {
+    const reply = "@Jo Park, here's today so far:\n\n🔥 3 leads are waiting on a reply: Ava Quinn and Eli Park.\n\nWant me to draft replies?";
+    expect(splitLeadPipelineReply(reply)).toEqual({ intro: "@Jo Park, here's today so far:", rest: "🔥 3 leads are waiting on a reply: Ava Quinn and Eli Park.\n\nWant me to draft replies?" });
+    // One paragraph: nothing to split (one message, as before).
+    expect(splitLeadPipelineReply("4 leads so far today.")).toEqual({ intro: "4 leads so far today.", rest: "" });
+    expect(splitLeadPipelineReply("  Here you go:\n  \n  Ava is texting.  ")).toEqual({ intro: "Here you go:", rest: "Ava is texting." });
+    expect(splitLeadPipelineReply("Line one\nline two")).toEqual({ intro: "Line one\nline two", rest: "" });
+    const chat = read("server/maya/chat.ts");
+    // The card stays on the first message; the second is a plain message (no card, no quote) from the same teammate.
+    expect(chat).toContain("const id = await postMayaMessage(db, message, intro, deps, metadata, teammate, options);");
+    expect(chat).toContain("await postMayaMessage(db, message, rest, deps, null, teammate, { quote: false });");
+    // Only card replies split; plans and every other reply post as before.
+    expect(chat).toContain("if (!proposal && options.leadPipeline) {");
+    expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
   });
 });

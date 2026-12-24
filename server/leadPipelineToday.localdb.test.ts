@@ -124,4 +124,16 @@ run("Leads right now on a real local TiDB", () => {
     expect(metadata.mayaActions ?? []).toEqual([]);
     expect(await snapshot()).toEqual(before);
   });
+
+  it("a longer reply with the card: a one-line intro with the card, then the rest as a second message", async () => {
+    const [inserted]: any = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('command', 'Jo Park', 'office', '@Maya how are the leads today?')");
+    const id = Number(inserted.insertId);
+    script = [toolUse("show_lead_pipeline", {}), said("Here's today so far:\n\nAva is texting and Eli is on a call with Madison. Want me to draft a reply to Ava?")];
+    expect(await answerAsMaya(db, id, deps)).toBe("answered");
+    const [rows]: any = await pool.query("SELECT authorName, body, metadata, replyToId FROM ops_chat_messages WHERE id > ? ORDER BY id", [id]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ authorName: "Maya", body: "Here's today so far:" });
+    expect(JSON.parse(rows[0].metadata).leadPipeline).toEqual({ date: "2026-12-24" });
+    expect(rows[1]).toMatchObject({ authorName: "Maya", body: "Ava is texting and Eli is on a call with Madison. Want me to draft a reply to Ava?", metadata: null, replyToId: null });
+  });
 });

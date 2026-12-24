@@ -690,6 +690,15 @@ export function splitDoneTitle(text: string): { text: string; title: string | nu
   return { text: rest, title: match[1]!.replace(/\*+$/, "").trim() };
 }
 
+/** A reply with the "Leads right now" card (owner, 2026-12-24: "can they just put the 1 line intro of the leads and then a
+ * second message with the summary"): the first paragraph goes with the card, the rest is a second message. */
+export function splitLeadPipelineReply(text: string): { intro: string; rest: string } {
+  const trimmed = text.trim();
+  const at = trimmed.search(/\n[ \t]*\n/);
+  if (at < 0) return { intro: trimmed, rest: "" };
+  return { intro: trimmed.slice(0, at).trim(), rest: trimmed.slice(at).trim() };
+}
+
 /** Posts the teammate's reply; with a plan written this turn, the reply carries the checklist (and replaces their older
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
@@ -711,6 +720,14 @@ async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: str
   if (options.timers?.length) metadata.agentTimers = options.timers;
   if (options.groupText) metadata.groupText = { id: options.groupText };
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
+  if (!proposal && options.leadPipeline) {
+    const { intro, rest } = splitLeadPipelineReply(text);
+    if (intro && rest) {
+      const id = await postMayaMessage(db, message, intro, deps, metadata, teammate, options);
+      await postMayaMessage(db, message, rest, deps, null, teammate, { quote: false });
+      return id;
+    }
+  }
   if (!proposal) return postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options);
   const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
   if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
