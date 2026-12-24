@@ -127,7 +127,7 @@ const customerReplyManualSendMiddleware = t.middleware(async opts => {
       message: uncertain ? "The automatic customer reply is sending or its outcome needs review. No additional SMS was sent."
         : "The automatic customer reply status could not be checked. No SMS was sent." });
   }
-  // Owner, 2026-12-02: a staff text pauses Instinct for this customer for 3 hours. Recorded before the send so a customer
+  // Owner, 2026-12-02: a staff text pauses Instinct for this customer for 15 minutes. Recorded before the send so a customer
   // text arriving meanwhile already sees it; it never blocks or changes the send.
   try {
     const { recordStaffSendSafely } = await import("../instinct/conversationPause");

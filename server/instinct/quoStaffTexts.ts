@@ -1,5 +1,5 @@
 /**
- * Staff texts sent from the Quo app (owner, 2026-12-08): they pause Instinct for that customer for 3 hours, exactly like a
+ * Staff texts sent from the Quo app (owner, 2026-12-08): they pause Instinct for that customer for 15 minutes, exactly like a
  * staff text sent from LeadFlow. LeadFlow's own texts (Instinct's replies, booking confirmations, reminders and every other
  * text LeadFlow sends) never do.
  *

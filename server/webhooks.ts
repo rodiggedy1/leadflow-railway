@@ -2973,7 +2973,7 @@ async function handleCsOutboundMessage(msg: any) {
     } catch { /* ignore */ }
   }
   history.push({ role: "assistant", content: outboundText, ts: now, senderName: outboundSenderName, opMsgId: messageId });
-  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  // A staff text typed in the Quo app pauses Instinct for this customer for 15 minutes; LeadFlow's own texts never do.
   await (await import("./instinct/quoStaffTexts")).pauseForQuoStaffText(leadPhone, msg, outboundSenderName);
 
   // ── Step 1: Persist session with full summary fields + lastReadAt ─────────
@@ -3326,7 +3326,7 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   if (added === 0) return { added: 0, newestOutboundTs: null };
 
   console.log(`[Sync] Synced ${added} message(s) from OpenPhone for session ${sessionId} (${leadPhone})`);
-  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  // A staff text typed in the Quo app pauses Instinct for this customer for 15 minutes; LeadFlow's own texts never do.
   const { pauseForQuoStaffText } = await import("./instinct/quoStaffTexts");
   for (const { message, senderName } of newOutgoing) await pauseForQuoStaffText(leadPhone, message, senderName);
 

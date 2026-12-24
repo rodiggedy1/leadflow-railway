@@ -148,7 +148,8 @@ describe("desktop alerts", () => {
       expect(text).not.toContain("pushManager");
       expect(text).not.toContain("VAPID");
     }
-    expect(page).toContain("useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);");
+    // New-text alerts (owner-approved 2026-12-24): unopened texts also count in the tab title.
+    expect(page).toContain("useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount + smsUnreadCount);");
   });
 });
 

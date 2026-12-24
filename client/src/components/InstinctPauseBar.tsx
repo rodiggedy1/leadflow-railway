@@ -6,10 +6,12 @@ import "./instinct-pause-bar.css";
 /**
  * The AI switch beside Command chat's typing box (owner-approved 2026-12-02).
  *  - AI on: one quiet line and "Pause AI".
- *  - Paused (a staff text from LeadFlow in the last 3 hours, or "Pause AI"): who paused it, when it comes back on by itself,
+ *  - Paused (a staff text from LeadFlow in the last 15 minutes, or "Pause AI"): who paused it, when it comes back on by itself,
  *    a thin countdown line, and one clear "Turn AI back on" button.
  * Shows nothing for team conversations, conversations without a phone, or when Instinct's text replies are switched off.
  */
+/** "15 minutes" or "3 hours" (owner, 2026-12-24: the pause is 15 minutes). */
+export const pauseLengthLabel = (hours: number): string => hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${Math.round(hours * 60)} minutes`;
 const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 const left = (ms: number) => {
   const minutes = Math.max(1, Math.round(ms / 60_000));
@@ -72,7 +74,7 @@ export function InstinctPauseBar({ phone, hasDraft }: { phone: string | null | u
     <span className="ipb-live" aria-hidden="true" />
     <span className="ipb-text" role="status" aria-live="polite">
       <b>Instinct is answering this customer</b>
-      <small>{error || (resumedRecently ? `${data.resumedByName} turned it back on at ${clock(data.resumedAtMs!)}.` : `Any text you send pauses it for ${data.pauseHours || 3} hours.`)}</small>
+      <small>{error || (resumedRecently ? `${data.resumedByName} turned it back on at ${clock(data.resumedAtMs!)}.` : `Any text you send pauses it for ${pauseLengthLabel(data.pauseHours || 3)}.`)}</small>
     </span>
     <button type="button" className="ipb-pause" disabled={busy} onClick={() => pause.mutate({ phone: phone! })}>
       {pause.isPending ? <Loader2 className="ipb-spin" aria-hidden="true" /> : <Pause aria-hidden="true" />}

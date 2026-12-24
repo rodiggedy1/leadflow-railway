@@ -127,7 +127,7 @@ export interface NudgeDeps {
   writer: NudgeRunner;
   sendSms(input: { to: string; content: string }): Promise<{ success: boolean; messageId?: string; error?: string }>;
   appendToConversation(input: { phone: string; name: string | null; message: string; sentAtMs: number; messageId?: string }): Promise<void>;
-  /** Instinct is paused for the phone (a staff text in the last 3 hours, or Pause AI). */
+  /** Instinct is paused for the phone (a staff text in the last 15 minutes, or Pause AI). */
   isPaused(phone: string): Promise<boolean>;
 }
 

@@ -33,7 +33,7 @@ export const instinctPauseRouter = router({
   pause: agentProcedure.input(phoneInput).mutation(async ({ input, ctx }) => {
     const phone = key(input.phone);
     await pauseInstinct(await database(), { phone, source: "button", byName: ctx.agent.agentName, byAgentId: ctx.agent.agentId });
-    console.log(`[InstinctPause] ${ctx.agent.agentName} paused Instinct for ${maskPhone(phone)} (3 hours)`);
+    console.log(`[InstinctPause] ${ctx.agent.agentName} paused Instinct for ${maskPhone(phone)} (15 minutes)`);
     return status(phone);
   }),
 

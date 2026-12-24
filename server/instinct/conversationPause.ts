@@ -2,7 +2,7 @@
  * Staff take over a customer's texts (owner-approved 2026-12-02, simplified the same day).
  *
  *  - When staff send a text from LeadFlow (Command chat or any LeadFlow page), Instinct stops answering that customer for
- *    3 hours. Every further staff text starts the 3 hours again. "Pause AI" does the same; "Turn AI back on" ends it at once.
+ *    15 minutes (owner, 2026-12-24; was 3 hours). Every further staff text starts the 15 minutes again. "Pause AI" does the same; "Turn AI back on" ends it at once.
  *  - The pause belongs to the customer's phone number, so it holds in every conversation with that customer.
  *  - If the pause cannot be read (for example the database is briefly unavailable), Instinct behaves exactly as before and the
  *    problem is logged. Nothing here sends a text or changes a booking.
@@ -10,7 +10,8 @@
 import { sql } from "drizzle-orm";
 import { normalizePhone } from "../utils/phone";
 
-export const INSTINCT_PAUSE_MS = 3 * 60 * 60 * 1000;
+// Owner, 2026-12-24: 15 minutes (was 3 hours). When it ends, a customer text still waiting is answered (staffNoReply.ts).
+export const INSTINCT_PAUSE_MS = 15 * 60 * 1000;
 
 // "quo": a staff text typed in the Quo app (owner, 2026-12-08; see quoStaffTexts.ts).
 export type InstinctPauseSource = "leadflow" | "button" | "quo";
@@ -51,9 +52,9 @@ export async function readInstinctPause(db: Executor, phone: string, now = Date.
 }
 
 /**
- * Pause Instinct for this customer for 3 hours from `at` (the time of the staff text, or now for the button).
+ * Pause Instinct for this customer for 15 minutes from `at` (the time of the staff text, or now for the button).
  * An older event never shortens a longer pause, and never re-pauses a conversation someone handed back after it.
- * Returns false when nothing was stored (an old text whose 3 hours are already over, or an unusable phone).
+ * Returns false when nothing was stored (an old text whose 15 minutes are already over, or an unusable phone).
  */
 export async function pauseInstinct(db: Executor, input: { phone: string; source: InstinctPauseSource; byName?: string | null; byAgentId?: number | null; at?: number }, now = Date.now()): Promise<boolean> {
   const key = pausePhoneKey(input.phone);

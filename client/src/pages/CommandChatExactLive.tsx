@@ -71,6 +71,7 @@ import { BoardScrollPill } from "@/baseboard/BoardScrollPill";
 import { newSentText, NOT_SENT_NOTICE, restoreDraft, SEND_STATE_LABEL, sendOutcome, sendStateFor, withSendResult, type SentText } from "@/baseboard/sendingTexts";
 import { SAVED_TEAM_CONVERSATIONS, SAVED_TEAM_TEXTS, forgetBoardFeeds, keepAllRows, saveBoardFeed, savedBoardFeed } from "@/baseboard/boardFeedStore";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, ChatMessageLink, ChatTextSegment, CommandChatExtrasProvider, JumpToUnread, PendingAttachment, PinMessageButton, PinsBar, ReactionPicker, ReactionRow, SeenByLine, TeamChatText, TypingLine, UnreadDivider, attachmentOnlyBody, chatAttachmentProblem, firstUnreadMessageId, groupsWithPrevious, isChatFileUrl, mediaFits, useChatAttachmentUpload, useCommandChatExtras, useMentionSuggestions, systemAlertView, threadSummaryText, useTypers, useTypingSender, type ChatPin, type CommandChatExtras } from "@/components/CommandChatSlackExtras";
+import { SMS_SEEN_STORAGE_KEY, loadSmsSeenStore, markSmsSeen, newIncomingTexts, unreadSmsIds, type SmsAlertSnapshot } from "@/lib/smsTextAlerts";
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { openTextConversation, readOpenText, withoutOpenText, type BoardTextConversation } from "@/baseboard/boardTextsModel";
@@ -1839,7 +1840,25 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     focusCommandMessage(result.id);
   }, [focusCommandMessage, openDirectMessage, openThreadAt]);
   const desktopAlerts = useDesktopAlerts(showNotice);
-  useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);
+  // New-text alerts (owner-approved 2026-12-24): texts not yet opened on this computer are counted on the SMS tab and in the
+  // browser tab title, like Quo's blue dot. Opening the conversation clears it; other open tabs follow.
+  const [smsSeen, setSmsSeen] = useState(() => loadSmsSeenStore(typeof window === "undefined" ? null : window.localStorage?.getItem(SMS_SEEN_STORAGE_KEY), Date.now()));
+  useEffect(() => {
+    try { window.localStorage.setItem(SMS_SEEN_STORAGE_KEY, JSON.stringify(smsSeen)); } catch { /* storage unavailable: count stays for this page */ }
+  }, [smsSeen]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => { if (event.key === SMS_SEEN_STORAGE_KEY) setSmsSeen(loadSmsSeenStore(event.newValue, Date.now())); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const openSmsId = selectedSmsConversation?.id ?? null;
+  useEffect(() => {
+    if (openSmsId === null) return;
+    const open = smsInbox.find((conversation) => conversation.id === openSmsId);
+    if (open) setSmsSeen((store) => markSmsSeen(store, open));
+  }, [openSmsId, smsInbox]);
+  const smsUnreadCount = useMemo(() => unreadSmsIds(smsSeen, smsInbox).length, [smsInbox, smsSeen]);
+  useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount + smsUnreadCount);
 
   // ── Command Chat part 2 (owner-approved 2026-12-12): "New messages", "Seen by", "Typing…", thread extras ───────
   // Smooth boards (owner-approved 2026-12-20): switching boards keeps loaded data in memory, so where you stopped reading is
@@ -2490,6 +2509,23 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const alertSuperSeenRef = useRef<Set<number> | null>(null);
   const notifyDesktop = desktopAlerts.notify;
   const desktopAlertsOn = desktopAlerts.enabled && isNotifLeader;
+  // Every new customer or cleaner text (owner-approved 2026-12-24): the existing message sound (one tab only, mute respected)
+  // and a desktop pop-up when switched on. Nothing that was already there when the page opened; never staff or AI replies.
+  const smsAlertSnapshotRef = useRef<SmsAlertSnapshot | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated || !smsInboxData) return;
+    const { next, arrived } = newIncomingTexts(smsAlertSnapshotRef.current, smsInbox);
+    smsAlertSnapshotRef.current = next;
+    if (!arrived.length) return;
+    const watching = document.visibilityState === "visible" && document.hasFocus();
+    // No sound for the conversation already open in front of you.
+    if (isNotifLeader && !notifMuted && arrived.some((conversation) => !(watching && conversation.id === openSmsId))) playSound();
+    if (!desktopAlertsOn) return;
+    for (const conversation of arrived.slice(0, 3)) {
+      notifyDesktop({ title: `Text from ${smsConversationName(conversation)}`, body: firstLine(conversation.lastMessageText ?? ""), tag: `cmd-sms-${conversation.id}-${smsInboxTimestamp(conversation)}`,
+        onClick: () => { setLeftRailTab("sms"); setSelectedEmailThreadId(null); setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation(conversation); } });
+    }
+  }, [desktopAlertsOn, isAuthenticated, isNotifLeader, notifMuted, notifyDesktop, openSmsId, playSound, smsInbox, smsInboxData]);
   useEffect(() => {
     if (!isAuthenticated) { alertChannelSinceRef.current = undefined; return; }
     if (feedIsSavedCopy) return;
@@ -2737,7 +2773,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
               <header className="ccc-live-sms-header">
                 <div className="ccc-live-sms-title"><span><strong>{leftRailTab === "direct" ? "Direct" : leftRailTab === "email" ? "Email" : "SMS"}</strong><b>{leftRailTab === "direct" ? directInbox.length : leftRailTab === "email" ? emailInbox.length : smsInbox.length}</b></span>{leftRailTab !== "direct" && <a href={leftRailTab === "email" ? "/admin/emails" : "/admin/sms"} aria-label={leftRailTab === "email" ? "Open Email workspace" : "Open SMS workspace to compose a new message"}><SquarePen /></a>}</div>
                 <div className="ccc-live-sms-filter-tabs" role="tablist" aria-label="Command Chat conversation views">
-                  <button type="button" className={leftRailTab === "sms" ? "active" : ""} aria-selected={leftRailTab === "sms"} onClick={() => { setLeftRailTab("sms"); setSelectedEmailThreadId(null); }}>SMS</button><button type="button" className={leftRailTab === "email" ? "active" : ""} aria-selected={leftRailTab === "email"} onClick={() => { setLeftRailTab("email"); setSelectedSmsConversation(null); }}>Email</button><button type="button" className={leftRailTab === "direct" ? "active" : ""} aria-selected={leftRailTab === "direct"} aria-label={directUnreadTotal ? `Direct messages, ${directUnreadTotal} unread` : "Direct messages"} onClick={() => setLeftRailTab("direct")}>Direct{directUnreadTotal > 0 && <span className="ccc-live-tab-badge">{directUnreadTotal > 99 ? "99+" : directUnreadTotal}</span>}</button>
+                  <button type="button" className={leftRailTab === "sms" ? "active" : ""} aria-selected={leftRailTab === "sms"} aria-label={smsUnreadCount ? `SMS, ${smsUnreadCount} new` : "SMS"} onClick={() => { setLeftRailTab("sms"); setSelectedEmailThreadId(null); }}>SMS{smsUnreadCount > 0 && <span className="ccc-live-tab-badge">{smsUnreadCount > 99 ? "99+" : smsUnreadCount}</span>}</button><button type="button" className={leftRailTab === "email" ? "active" : ""} aria-selected={leftRailTab === "email"} onClick={() => { setLeftRailTab("email"); setSelectedSmsConversation(null); }}>Email</button><button type="button" className={leftRailTab === "direct" ? "active" : ""} aria-selected={leftRailTab === "direct"} aria-label={directUnreadTotal ? `Direct messages, ${directUnreadTotal} unread` : "Direct messages"} onClick={() => setLeftRailTab("direct")}>Direct{directUnreadTotal > 0 && <span className="ccc-live-tab-badge">{directUnreadTotal > 99 ? "99+" : directUnreadTotal}</span>}</button>
                 </div>
                 <div className="ccc-live-sms-search"><label><Search /><input value={smsSearch} onChange={(event) => setSmsSearch(event.target.value)} placeholder={leftRailTab === "direct" ? "Search staff..." : leftRailTab === "email" ? "Search email threads..." : "Search conversations..."} aria-label={leftRailTab === "direct" ? "Search staff for private messages" : leftRailTab === "email" ? "Search email threads" : "Search SMS conversations"} /></label><button type="button" aria-label="Conversation filter options"><SlidersHorizontal /></button></div>
               </header>

@@ -15,7 +15,7 @@
  *    Seven days a week, 9 AM–8 PM Eastern only. At most one automatic text a day to a phone (these and the B1 texts
  *    together), never more than 6 in 30 days, and never within an hour of any other text we sent.
  *  - Never for silences that started before the switch was turned to Preview/On (no historical blast).
- *  - Stops: booked, opted out (or STOP), lost, Instinct paused (a staff text in the last 3 hours or "Pause AI"), an open
+ *  - Stops: booked, opted out (or STOP), lost, Instinct paused (a staff text in the last 15 minutes or "Pause AI"), an open
  *    follow-up date set by staff or Instinct, or the AI deciding to hand the lead to staff or that a follow-up won't help.
  *  - "I'll reach out when I'm ready": no follow-up right away; if we still haven't heard from them after
  *    REACH_OUT_WAIT_MS, one light check-in (in place of the last follow-up). Owner: 2026-12-13.
@@ -146,7 +146,7 @@ export interface NudgeFacts {
   isBooked: boolean;
   isLost: boolean;
   optedOut: boolean;
-  /** Instinct is paused for this phone (staff texted in the last 3 hours, or Pause AI). */
+  /** Instinct is paused for this phone (staff texted in the last 15 minutes, or Pause AI). */
   paused: boolean;
   /** An open follow-up date (set by staff or Instinct) for this lead. */
   openFollowUp: boolean;
