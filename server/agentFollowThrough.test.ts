@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_BATCH, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
+  CARD_NOT_ALLOWED, cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_BATCH, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
   followThroughNote, followThroughTeammate, needsFollowThrough, readFollowKey,
 } from "./maya/followThrough";
 import { emailThreadOf, portalJobOf } from "./maya/followThroughTools";
@@ -125,6 +125,17 @@ describe("the tools on a card", () => {
     expect(changed[2]).toBe(definitions[2]);
     expect(definitions[0]!.description).not.toContain("card");
     expect(FINISH_CARD_TOOL.name).toBe("finish_card");
+  });
+  it("no prices from a card (owner 2026-12-24): get_price is taken off, and the list never tells an agent to text a price", () => {
+    const withPrice = [...definitions, { name: "get_price", description: "Price.", input_schema: { type: "object" as const, properties: {} } }];
+    const names = cardToolDefinitions(withPrice).map((tool) => tool.name);
+    expect(names).not.toContain("get_price");
+    expect(names).toEqual(["text_customer", "change_booking", "read_customer"]);
+    expect(CARD_NOT_ALLOWED.has("get_price")).toBe(true);
+    expect(FOLLOW_THROUGH_PLAYBOOK).not.toContain("get_price");
+    expect(FOLLOW_THROUGH_PLAYBOOK).not.toMatch(/answer with a price|with the price/);
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/36\. [^\n]*salesperson AI handles it\. Don't text them a price/);
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/37\. [^\n]*Don't give a price yourself/);
   });
   it("portal reply only for a card with a booking; email reply only for an email task card", () => {
     expect(portalJobOf({ metadata: JSON.stringify({ leadflowJobId: 7 }) })).toBe(7);

@@ -186,8 +186,8 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
   "34. Text that failed to deliver: try their other number on file, or email them.",
   "35. Customer emails: do the same as for a text, and answer by email (reply_by_email).",
   "SALES AND HIRING:",
-  "36. New lead: if the salesperson AI hasn't answered them yet, answer with a price the way it does (get_price; text_customer). If it already answered, nothing to do.",
-  "37. \"Call me for a quote\": call them back (call_person) with the price.",
+  "36. New lead or a price question: the salesperson AI handles it. Don't text them a price; nothing to do.",
+  "37. \"Call me for a quote\": call them back (call_person). Don't give a price yourself.",
   "38. New job application: the applicant already gets the automatic hiring text; don't text them again. Read the application and say in one line whether they look like a fit.",
   "SYSTEM CARDS:",
   "39. Gmail sign-in expired, sync error, job error: you can't fix these. Write one plain line on what broke and what a person needs to do, once.",
@@ -228,8 +228,10 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
 /** The teammate's tools for a card: the "only when the person in the chat asked" limits lifted (the card is the request). */
 const CARD_MAY_ACT = new Set(["text_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
 const CARD_PERMISSION = " For a card you picked up on your own (owner-approved): the card is the request, so you may do this when the card's work needs it.";
+/** Not on a card picked up on their own (owner, 2026-12-24: an agent texted a lead a price right away; "kill that"): prices come from the salesperson AI. */
+export const CARD_NOT_ALLOWED = new Set(["get_price"]);
 export function cardToolDefinitions(definitions: Anthropic.Tool[]): Anthropic.Tool[] {
-  return definitions.map((tool) => {
+  return definitions.filter((tool) => !CARD_NOT_ALLOWED.has(tool.name)).map((tool) => {
     if (!CARD_MAY_ACT.has(tool.name)) return tool;
     const schema = tool.input_schema as { properties?: Record<string, { description?: string }> };
     const properties = schema.properties ? Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => [key,
@@ -384,6 +386,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         return { output: { saved: true }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
       if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
+      if (CARD_NOT_ALLOWED.has(name)) return { output: { error: "Prices come from the salesperson AI, not from a card." }, action: { tool: name, ok: false, summary: "No prices from a card" } };
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
