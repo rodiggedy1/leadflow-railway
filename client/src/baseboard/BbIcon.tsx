@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export type BbIconName =
   | "inbox" | "leads" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll"
-  | "settings" | "chevrons" | "customers" | "tasks" | "search" | "bell";
+  | "settings" | "chevrons" | "customers" | "tasks" | "search" | "bell" | "threads";
 
 const NAV_PATHS: Partial<Record<BbIconName, ReactNode>> = {
   inbox: <path d="M4 4h16l2 10v6H2v-6zM2 14h6l2 3h4l2-3h6" />,
@@ -13,6 +13,7 @@ const NAV_PATHS: Partial<Record<BbIconName, ReactNode>> = {
   schedule: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2" /></>,
   bookings: <><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M7 3v5m10-5v5M3 11h18" /></>,
   invoices: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6m-6 4h6m-6 4h3" />,
+  threads: <><path d="M4 5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" /><path d="M19 9h1a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v2l-3-2h-4" /></>,
   payroll: <><rect x="3" y="5" width="18" height="14" rx="3" /><circle cx="12" cy="12" r="3" /><path d="M6 12h1m10 0h1" /></>,
 };
 

@@ -59,6 +59,7 @@ import { getAgentFromRequest } from "./_core/agentAuth";
 import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
+import { THREADS_MAX_WINDOW_DAYS, doneKey, followKey, latestReplyId, loadThreadsInbox, saveThreadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
@@ -1373,6 +1374,47 @@ export const opsChatRouter = router({
 
     return { markedThreadCount: latestReplyByParent.size };
   }),
+
+  /**
+   * Threads page (owner-approved 2026-12-24): every thread on Command Chat and the boards, with this person's unread,
+   * follow and done state. Read-only. See server/threadsInbox.ts.
+   */
+  threadsInbox: opsChatProcedure
+    .input(z.object({ days: z.number().int().min(1).max(THREADS_MAX_WINDOW_DAYS).optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      const { db, identity } = await slackChatContext(ctx);
+      return loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] }, { days: input?.days });
+    }),
+
+  /** The sidebar's Threads number: followed threads with new replies (not done). Read-only. */
+  threadsUnreadCount: opsChatProcedure.query(async ({ ctx }) => {
+    const { db, identity } = await slackChatContext(ctx);
+    const { counts } = await loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] });
+    return { count: counts.unread };
+  }),
+
+  /** Follow / unfollow a thread for this person only. */
+  setThreadFollow: opsChatProcedure
+    .input(z.object({ parentId: z.number().int().positive(), following: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      if ((await latestReplyId(db, input.parentId)) === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
+      await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, followKey(input.parentId), input.following ? 1 : 0);
+      return { ok: true as const };
+    }),
+
+  /** Mark a thread done (it comes back when someone replies) or reopen it, for this person only. */
+  setThreadDone: opsChatProcedure
+    .input(z.object({ parentId: z.number().int().positive(), done: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      const latest = await latestReplyId(db, input.parentId);
+      if (latest === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
+      await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, doneKey(input.parentId), input.done ? Math.max(latest, 1) : 0);
+      return { ok: true as const };
+    }),
 
   /**
    * Channel message counts for the sidebar badges.

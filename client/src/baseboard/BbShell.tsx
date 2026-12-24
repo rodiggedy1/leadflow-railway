@@ -249,6 +249,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
+  // Threads page (owner-approved 2026-12-24): followed threads with new replies.
+  const threadsUnread = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
   // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
   // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
@@ -272,6 +274,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     leads: badge((overview.data as { metrics?: { unrespondedLeads?: number } } | undefined)?.metrics?.unrespondedLeads),
     calls: badge((missed.data as { count?: number } | undefined)?.count),
     emails: badge((emails.data as { count?: number } | undefined)?.count),
+    threads: badge((threadsUnread.data as { count?: number } | undefined)?.count),
   };
   const unreadByBoard = (boardUnread.data ?? {}) as Record<string, number>;
   const now = Date.now();
@@ -295,7 +298,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
               onMouseEnter={() => warmPage(item.href)} onFocus={() => warmPage(item.href)}>
               {item.icon ? <BbIcon name={item.icon} /> : <span className="bb-nav-glyph" aria-hidden="true">{item.glyph}</span>}
               <span className="bb-nav-label">{item.label}</span>
-              {counts[item.key] ? <span className="bb-nav-count">{counts[item.key]}</span> : null}
+              {counts[item.key] ? <span className={`bb-nav-count${item.key === "threads" ? " bb-nav-count-threads" : ""}`}>{counts[item.key]}</span> : null}
             </a>
           ))}
         </nav>
