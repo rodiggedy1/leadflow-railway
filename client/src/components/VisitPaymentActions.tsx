@@ -95,6 +95,44 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
   return <div className="space-y-3 rounded-xl border border-[#cfe9df] bg-[#f3fbf7] p-3.5">
     <div className="flex items-start gap-3"><CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#168d61]" />
       <div><strong className="text-[12px] text-[#2a4539]">{title}</strong><p className="mt-1 text-[10px] leading-5 text-[#41695a]">{status}</p></div></div>
+    {payment?.status === "failed" && <RemovedCardNotice bookingId={bookingId} busy={busy} onChanged={refresh} />}
     {buttons && <div className="grid grid-cols-2 gap-2">{buttons}</div>}
+  </div>;
+}
+
+/**
+ * Removed card (owner-approved 2026-12-24), shown only after a failed pre-authorization: LeadFlow asks Stripe whether the
+ * saved card is still on the customer. If not, it says so plainly, points to Send card link, and offers the customer's
+ * current card in Stripe, which replaces the booking's card only after the confirm. Nothing is charged here.
+ */
+function RemovedCardNotice({ bookingId, busy, onChanged }: { bookingId: number; busy: boolean; onChanged: () => void }) {
+  const utils = trpc.useUtils();
+  const check = trpc.bookingPaymentAdmin.visits.cardCheck.useQuery({ bookingId }, { retry: false, staleTime: 60_000 });
+  const useCard = trpc.bookingPaymentAdmin.visits.useCurrentCard.useMutation({
+    onError: (error: { message: string }) => toast.error(error.message),
+    onSuccess: (card: { brand: string | null; last4: string }) => toast.success(`The booking now uses the ${card.brand ?? "card"} ending ${card.last4}. Nothing was charged.`),
+    onSettled: () => { onChanged(); void utils.bookingPaymentAdmin.visits.cardCheck.invalidate({ bookingId }); void utils.bookingPaymentLink.state.invalidate({ bookingId }); },
+  });
+  const data = check.data;
+  if (!data?.removed) return null;
+  const current = data.currentCard;
+  const label = current ? `${current.brand ? current.brand[0].toUpperCase() + current.brand.slice(1) : "Card"} ending ${current.last4}` : "";
+  // The booking's existing Send by text (card link) button, just below in the same Payment section: it opens its review;
+  // nothing is sent until Confirm & send.
+  const openCardLink = (from: HTMLElement) => {
+    const link = from.closest("section")?.querySelector<HTMLButtonElement>("[data-send-card-link]") ?? document.querySelector<HTMLButtonElement>("[data-send-card-link]");
+    if (!link) { toast.message("Use Send by text under Payment to send the customer a card link."); return; }
+    link.scrollIntoView({ block: "center", behavior: "smooth" });
+    link.click();
+  };
+  return <div className="rounded-lg border border-[#f0c9a8] bg-[#fff7ef] p-2.5 text-[10px] leading-5 text-[#7a3f12]" data-removed-card="true">
+    <p><strong>This card was removed in Stripe.</strong> Send the customer a card link.</p>
+    {current && <p className="mt-1">The customer has another card in Stripe: <strong>{label}</strong>{current.expMonth && current.expYear ? ` (expires ${String(current.expMonth).padStart(2, "0")}/${String(current.expYear).slice(-2)})` : ""}.</p>}
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <button type="button" className={solid} disabled={busy || useCard.isPending} onClick={event => openCardLink(event.currentTarget)}>Send card link</button>
+      {current && <button type="button" className={outline} disabled={busy || useCard.isPending}
+        onClick={() => { if (window.confirm(`Use ${label} instead?\n\nThis only changes the card saved on this booking. Nothing is charged until you press Pre-authorize or Charge.`)) useCard.mutate({ bookingId, last4: current.last4, expMonth: current.expMonth, expYear: current.expYear, confirmed: true }); }}>
+        Use {label} instead</button>}
+    </div>
   </div>;
 }

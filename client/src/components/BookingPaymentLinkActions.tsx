@@ -50,7 +50,7 @@ export function BookingPaymentLinkActions({ bookingId }: { bookingId: number }) 
     <p className="bcr-visit-payment">
       <em>{cardLabel(data)}</em>
       <button type="button" disabled={busy} onClick={() => { void copy().catch(() => undefined); }}><Copy size={12} /> Copy payment link</button>
-      <button type="button" disabled={busy || review !== null} onClick={() => { void startText().catch(() => undefined); }}><MessageSquare size={12} /> Send by text</button>
+      <button type="button" data-send-card-link="true" disabled={busy || review !== null} onClick={() => { void startText().catch(() => undefined); }}><MessageSquare size={12} /> Send by text</button>
     </p>
     {review ? <div className="bpl-review" data-payment-link-review="true">
       <p className="bcr-defaults-note">Review the text to {review.customerPhone}. Nothing is sent until you press Confirm &amp; send.</p>
