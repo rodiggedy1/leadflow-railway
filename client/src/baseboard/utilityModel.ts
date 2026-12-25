@@ -8,6 +8,20 @@ export const CUSTOMERS_HREF = "/admin/customers";
 export const BOARD_HREF = "/admin/boards/mib-command";
 export const BOARD_ROOM = "Command Chat"; // was "#mib-command" (renamed by the owner, 2026-12-18)
 
+// Private conversations open on the Command board (owner, 2026-12-25: "Fix board DM links"), by the person's staff
+// number (never their email); the board opens the chat in its side panel and takes the number off the address.
+export const dmBoardHref = (agentId: number) => `${BOARD_HREF}?dm=${agentId}`;
+export function readOpenDm(search: string): number | null {
+  const value = Number(new URLSearchParams(search).get("dm"));
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+export function withoutOpenDm(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("dm");
+  const rest = params.toString();
+  return rest ? `?${rest}` : "";
+}
+
 // ── Time ────────────────────────────────────────────────────────────────────────
 /** "9:18 AM" today, "Dec 16" before today (prototype notification and task rows). */
 export function shortWhen(ts: number, now = Date.now()): string {
@@ -51,7 +65,7 @@ type DmInfo = { key: string; agentId: number; name: string; photoUrl: string | n
 
 export function buildNotices({ messages, threads, people, myNames, lastSeenMentionId, photoFor, dmHref }: {
   messages: readonly RootMessage[]; threads: readonly ThreadInfo[]; people: readonly DmInfo[];
-  myNames: readonly string[]; lastSeenMentionId: number; photoFor: (name: string) => string | null; dmHref: string;
+  myNames: readonly string[]; lastSeenMentionId: number; photoFor: (name: string) => string | null; dmHref: string | ((agentId: number) => string);
 }): Notice[] {
   const pattern = mentionPatternFor(myNames);
   const mine = new Set(myNames.map((name) => name.trim().toLowerCase()));
@@ -65,7 +79,7 @@ export function buildNotices({ messages, threads, people, myNames, lastSeenMenti
   }));
   const dms: Notice[] = people.filter((person) => person.lastMessage && !person.lastMessage.mine).map((person) => ({
     key: `dm-${person.key}`, kind: "dm" as const, title: `Message from ${person.name}`, body: firstLineOf(person.lastMessage!.body), where: "Direct message",
-    ts: person.lastMessage!.ts, who: person.name, photoUrl: person.photoUrl, unread: person.unread > 0, href: dmHref,
+    ts: person.lastMessage!.ts, who: person.name, photoUrl: person.photoUrl, unread: person.unread > 0, href: typeof dmHref === "function" ? dmHref(person.agentId) : dmHref,
   }));
   return [...mentions, ...threadNotices, ...dms].sort((a, b) => b.ts - a.ts).slice(0, 40);
 }

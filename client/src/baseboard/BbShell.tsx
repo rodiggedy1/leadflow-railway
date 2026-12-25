@@ -14,7 +14,7 @@ import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
 import { LeadsColumnOpener } from "./leadsColumn";
-import { taskConversationHref } from "./utilityModel";
+import { dmBoardHref, taskConversationHref } from "./utilityModel";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
 import { PORTRAITS } from "./homeBriefing";
@@ -333,7 +333,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             const status = statusById.get(person.agentId);
             const unread = badge(person.unread);
             return (
-              <a key={person.agentId} href={COMMAND_CHAT_HREF} className={`bb-room${unread ? " has-unread" : ""}`}>
+              <a key={person.agentId} href={dmBoardHref(person.agentId)} className={`bb-room${unread ? " has-unread" : ""}`}>
                 {person.photoUrl ? <img className="bb-avatar" src={person.photoUrl} alt="" /> : <span className="bb-avatar" aria-hidden="true">{initials(person.name)}</span>}
                 <span className="bb-room-name">{person.name}</span>
                 {/* Green dot always shown for now (owner, 2026-12-18); "online" in the tooltip only when the person really is. */}

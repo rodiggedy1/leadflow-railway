@@ -6,12 +6,11 @@ import { PhoneCall } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { TeamAvailabilityButton } from "@/pages/CommandChatTeamAvailability";
 import { BbIcon } from "./BbIcon";
-import { COMMAND_CHAT_HREF } from "./shellModel";
 import { taskUrgency } from "./boardTasksModel";
 import { counterLabel } from "./commandBarModel";
 import "./baseboard-utility.css";
 import {
-  AI_CALLS_HREF, buildNotices, filterNotices, initialsOf, mentionSeenKey, shortWhen,
+  AI_CALLS_HREF, buildNotices, dmBoardHref, filterNotices, initialsOf, mentionSeenKey, shortWhen,
   type NoticeFilter,
 } from "./utilityModel";
 
@@ -87,7 +86,7 @@ export function UtilityNotifications({ myName }: { myName: string }) {
     messages: (messages.data ?? []) as Array<{ id: number; ts: number; from: string; body: string; threadParentId: number | null }>,
     threads: (threads.data ?? []) as Array<{ parentId: number; parentBody: string; lastReplyFrom: string | null; lastReplyBody: string | null; lastReplyTs: number; hasUnread: boolean }>,
     people: (dms.data ?? []) as Array<{ key: string; agentId: number; name: string; photoUrl: string | null; unread: number; lastMessage: { body: string; ts: number; mine: boolean } | null }>,
-    myNames: [callerName, profileName], lastSeenMentionId: seenId, photoFor: (name) => photoMap[name] ?? null, dmHref: COMMAND_CHAT_HREF,
+    myNames: [callerName, profileName], lastSeenMentionId: seenId, photoFor: (name) => photoMap[name] ?? null, dmHref: dmBoardHref,
   }), [messages.data, threads.data, dms.data, callerName, profileName, seenId, photoMap]);
   const unread = notices.filter((notice) => notice.unread).length;
   const shown = filterNotices(notices, filter);

@@ -110,6 +110,7 @@ import { HandoffChip, HandoffOpenCard } from "@/baseboard/AgentHandoffs";
 import { AgentActionLines } from "@/baseboard/AgentActionLines";
 import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
+import { readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
 import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, agentPlanFromMetadata } from "@/baseboard/AgentPlanSteps";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
@@ -2253,6 +2254,16 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     // On the boards the open thread stays in the address (owner-approved 2026-12-23), so the link is kept there.
     if (layout !== "board") window.history.replaceState(window.history.state, "", `${window.location.pathname}${withoutOpenThread(window.location.search)}${window.location.hash}`);
   }, [locationSearch, layout]);
+  // A name under Direct messages, or a private message in the bell (owner, 2026-12-25: "Fix board DM links"), arrives
+  // here as ?dm=<staff number> and opens that conversation in the side panel; the number is then taken off the address.
+  useEffect(() => {
+    if (layout !== "board") return;
+    const agentId = readOpenDm(locationSearch);
+    if (!agentId || !directInboxData) return;
+    const person = directInboxData.find((entry) => entry.agentId === agentId);
+    if (person) openDirectMessage(person.key);
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${withoutOpenDm(window.location.search)}${window.location.hash}`);
+  }, [locationSearch, layout, directInboxData, openDirectMessage]);
   const openSmsDrawerFromLead = useCallback((lead: CommandLead) => {
     const phone = normalizedLeadPhone(lead.phone);
     const inboxConversation = phone
