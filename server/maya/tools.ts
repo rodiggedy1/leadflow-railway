@@ -98,13 +98,18 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: {} } },
     { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. Before texting anyone, count every customer the person asked you to text: if it's 3 or more (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" for all of them from the start, never text_customer one by one.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
-    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
+    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team switch (reassign_team with the new team's name in teamName, scope visit for that cleaning or future for it and every later one) is made only when a person in the chat asked for it; LeadFlow first checks the team is an active team and isn't marked off that day. Otherwise it's left on the task card for staff. Add preferredTeam true when the customer's preferred team should change too. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
         phone: phoneProp,
         title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
         bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
         textCustomer: TEXT_CUSTOMER_PROP,
       }, required: ["phone", "title", "bookingAction"] } },
+    // Preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the customer's LeadFlow booking; moves nothing.
+    { name: "preferred_team", description: "Save, change or clear a customer's preferred team on their LeadFlow booking (shown beside the assigned team, on the schedule and in the morning check). It never moves a cleaning: to switch the team on the schedule use change_booking (reassign_team).",
+      input_schema: { type: "object", properties: { phone: phoneProp,
+        team: string("The team's name, \"last\" for the team on their last cleaning, or \"none\" to clear it."),
+        said: string("The words the preference comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
     { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
       input_schema: withTextCustomer(bookingSchema) },
     { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
@@ -142,7 +147,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 isn't listed and means the whole day wasn't charged), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["card_holds", "uncharged", "declined", "missing_cards", "discrepancies"] },
         description: "Which checks to run. Empty or left out: all five." } } } },
-    { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
+    { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned, or a customer's saved preferred team isn't the team assigned in the next 7 days), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_complaints", "open_complaints", "complaint_customers_tomorrow", "low_ratings", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team", "team_trends"] },
         description: "Which checks to run. Empty or left out: all ten." } } } },
     { name: "sales_check", description: "Check sales leads, from LeadFlow's own records (lead conversations from every source: website quotes, web forms, Thumbtack, Bark, Yelp, email, texts and calls; lead calls and their results; follow-up dates; booking links; quote records), with the same rules as the Command chat lead list. Read-only: it never texts, calls, claims or changes a lead. Checks: new_not_called (leads of the last 14 days not called yet, and whether we texted them; website quotes with no conversation are listed here too), waiting_on_us (the customer texted last and nobody answered), missed_calls (the lead called us, nobody picked up and nobody called back), unclaimed (open leads nobody on staff claimed), follow_ups_due (callbacks and follow-ups due today, and overdue ones), calls_due (calls 2 to 5 of the call plan due today), call_plan_finished (5 calls or 7 days and never reached), started_paying (opened the booking link and started paying but didn't finish), quiet_after_link (got the booking link, no booking and no answer since), quiet_after_price (got the price, never answered), yesterday_results (yesterday's new leads by source, how many booked or were lost, the booking rate, and every lead booked yesterday), lost_leads (leads of the last 7 days that are lost or not interested, with the reason). Leave checks empty for all twelve.",
@@ -526,12 +531,25 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const source = sourceFromBinding(await binding(phone, "booking"));
         const persistence = createClaudeCustomerTaskPersistence();
         const action = { ...(input.bookingAction as Record<string, unknown>), evidenceQuote: source.sourceText };
+        // A team switch (owner-approved 2026-12-25, "Approve team plan"): only when a person in the chat asked for it (a staff
+        // message, not a card, a timer or another teammate), to an active team that isn't marked off that day.
+        const teamPicks = await import("../teams/teamPreferences");
+        let team: { id: number; name: string } | undefined;
+        if ((input.bookingAction as Record<string, unknown>).type === "reassign_team" && message.authorRole === "office") {
+          const picked = teamPicks.pickTeam(await teamPicks.activeTeams(db), text((input.bookingAction as Record<string, unknown>).teamName));
+          if ("error" in picked) return fail(name, picked.error);
+          const date = text((input.bookingAction as Record<string, unknown>).visitDate);
+          const off = /^\d{4}-\d{2}-\d{2}$/.test(date) ? await teamPicks.teamMarkedOff(db, picked.team.id, date) : null;
+          if (off !== null) return fail(name, `${picked.team.name} is marked off on ${date}${off ? ` (${off})` : ""}. Nothing was changed.`);
+          team = picked.team;
+        }
         let attached = false;
         const taskId = await db.transaction(async (tx: Db) => {
           const id = await persistence.createTask(tx, source, { replyText: "No reply was sent for this message.", task: { title, items: [{ title, evidenceQuote: source.sourceText }] } },
             `${source.sourceMessageId}`.slice(0, 128));
           if (id === null) return null;
-          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText);
+          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText,
+            { ...(team ? { team } : {}), preferenceBy: { source: "agent", setBy: ACTOR.name } });
           const task = persistence.parseTask(await persistence.taskRow(tx, id));
           await persistence.saveTask(tx, { ...task, reply: { text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null } } as never);
           return id;
@@ -540,12 +558,31 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
+        const outcome = await runBookingAutopilot(db, taskId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
+          readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
         return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}` } };
+      }
+      case "preferred_team": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const prefs = await import("../teams/teamPreferences");
+        const wanted = text(input.team);
+        const said = text(input.said) || null;
+        const today = (await import("../leadflowJobsService")).getEasternBusinessDate();
+        if (/^(none|clear|no preference|remove)$/i.test(wanted)) {
+          const bookingIds = await prefs.preferenceBookingsForPhone(db, phone, today);
+          if (!bookingIds.length) return fail(name, "This customer has no open LeadFlow booking.");
+          const { changed } = await prefs.saveTeamPreference(db, { bookingIds, team: null, source: "agent", setBy: ACTOR.name, quote: said, nowMs: now() });
+          return done(name, { cleared: true, bookings: bookingIds, changed: changed.length }, changed.length ? "Cleared the preferred team" : "No preferred team was saved");
+        }
+        const saved = await prefs.setPreferredTeamForPhone(db, { phone, team: wanted, source: "agent", setBy: ACTOR.name, quote: said, nowMs: now(), today });
+        if (!saved.saved) return fail(name, saved.error);
+        return done(name, { saved: true, team: saved.team.name, bookings: saved.bookingIds, changed: saved.changed.length, note: "Nothing on the schedule was moved." },
+          `Preferred team: ${saved.team.name}`);
       }
       case "book_cleaning": {
         const phone = await phoneOf(input.phone);

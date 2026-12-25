@@ -113,7 +113,8 @@ describe("3. team checks cover today and tomorrow", () => {
     const avoid = { kind: "avoid" as const, teamId: 7, teamName: "Team Alba", quote: "Not Alba" };
     const report = run({ today: [job({ jobId: 1, customer: "Today Wants", teamRequest: want }), job({ jobId: 2, customer: "Today Avoids", teamRequest: avoid })],
       tomorrow: [job({ jobId: 3, customer: "Tomorrow Wants", teamRequest: want })] });
-    expect(report.requested_team.covers).toBe("today (2026-12-20) and tomorrow (2026-12-21)");
+    // Plus saved preferred teams for the next 7 days (owner-approved 2026-12-25, "Approve team plan").
+    expect(report.requested_team.covers).toBe("today (2026-12-20) and tomorrow (2026-12-21); saved preferred teams through 2026-12-27");
     expect(report.requested_team.items).toEqual([
       expect.objectContaining({ day: "today", customer: "Today Wants", teamToday: "Team Alba", asked: "Team Bloom" }),
       expect.objectContaining({ day: "tomorrow", customer: "Tomorrow Wants", teamTomorrow: "Team Alba", asked: "Team Bloom" })]);
@@ -149,9 +150,9 @@ describe("3. team checks cover today and tomorrow", () => {
     const source = read("server/maya/qualityCheck.ts");
     expect(source).toContain("const todayJobs: TomorrowJob[] = needToday ? await dayJobs(today) : [];");
     expect(source).toContain("const offTeamsToday = checks.has(\"called_out_team\") ? await offTeamsOn(today) : new Map<number, string | null>();");
-    expect(source).toContain("return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard, today: todayJobs, offTeamsToday };");
+    expect(source).toContain("return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard, today: todayJobs, offTeamsToday, preferredAhead };");
     const tools = read("server/maya/tools.ts");
     expect(tools).toContain("called_out_team (a team marked off today or tomorrow still has cleanings that day)");
-    expect(tools).toContain("requested_team (today's or tomorrow's notes ask for a team that isn't assigned)");
+    expect(tools).toContain("requested_team (today's or tomorrow's notes ask for a team that isn't assigned, or a customer's saved preferred team isn't the team assigned in the next 7 days)");
   });
 });

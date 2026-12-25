@@ -24,6 +24,7 @@ import { reviewRouter } from "./reviewRouter";
 import { launch27Router } from "./launch27Router";
 import { launch27MigrationRouter } from "./launch27MigrationRouter";
 import { teamPhonesRouter } from "./teamPhones";
+import { teamPreferencesRouter } from "./teams/teamPreferencesRouter";
 import { alwaysOnRouter } from "./alwaysOnRouter";
 import { syncHealthRouter } from "./syncHealthRouter";
 import { campaignApprovalRouter } from "./campaignApprovalRouter";
@@ -7638,6 +7639,7 @@ Return JSON with exactly these fields:
   launch27: launch27Router,
   launch27Migration: launch27MigrationRouter,
   teamPhones: teamPhonesRouter,
+  teamPreferences: teamPreferencesRouter,
   alwaysOn: alwaysOnRouter,
   syncHealth: syncHealthRouter,
   campaignApproval: campaignApprovalRouter,

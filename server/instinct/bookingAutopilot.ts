@@ -30,6 +30,9 @@ export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   senderName?: string;
   /** Who marks the task done when the change is fully finished (default LeadFlow AI, i.e. Instinct; Maya's own when she ran it). */
   closer?: { id: string; name: string };
+  /** A board teammate switching a team because a person asked it to (owner-approved 2026-12-25, "Approve team plan"). Instinct
+   * never sets this, so a team change from a customer's text stays on the card for staff, as before. */
+  teamChangeAskedByPerson?: boolean;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 type SmsTask = Extract<CustomerTask, { sessionId: number }>;
@@ -38,6 +41,9 @@ const rowsOf = (result: unknown): Array<Record<string, any>> => {
   const first = Array.isArray(result) ? result[0] : result;
   return Array.isArray(first) ? first as Array<Record<string, any>> : [];
 };
+/** Not a saved switch: the key a teammate's team switch is read under (its readSetting answers "true", like every change it
+ * was asked for). */
+const TEAMMATE_TEAM_CHANGE = "teammateTeamChangeAskedByPerson";
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : "unknown error").slice(0, 200);
 const when = (date: string, time: string | null, window: { start: string; end: string } | null = null) =>
   `${formatBookingDate(date)}${window ? `, ${formatArrivalWindow(window)} window` : time ? ` at ${formatBookingTime(time)}` : ""}`;
@@ -56,7 +62,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   if (!view) return "off";
   const { record, assessment } = view;
   // One appointment: the reschedule switch. The recurring schedule ("this and future"): its own switch (owner, 2026-11-30).
-  const setting = autopilotSettingFor(record.request);
+  const setting = autopilotSettingFor(record.request)
+    ?? (deps.teamChangeAskedByPerson && record.request.type === "reassign_team" && record.request.teamId ? TEAMMATE_TEAM_CHANGE : undefined);
   if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return "off";
   // Only Claude's own proposal, untouched by staff, and only once.
   if (record.source !== "claude" || record.status !== "proposed" || record.revision !== 1 || record.autopilot) return "off";

@@ -20,6 +20,7 @@ const childModules: Record<string, unknown> = {
   "@/components/BookingPaymentActions": { BookingPaymentActions },
   "@/components/PortalRequestPaymentActions": { PortalRequestPaymentActions: noop },
   "@/components/BookingTeamMagicLink": { BookingTeamMagicLink: noop },
+  "@/components/BookingPreferredTeam": { BookingPreferredTeam: noop },
   "@/components/NativeBookingAmountEditor": { NativeBookingAmountEditor: noop },
   "@/components/BookingCancelReinstate": { CancelBookingDialog: noop, CancelledPanel: noop, ReinstateDialog: noop },
   "@/components/BookingActivity": { BookingActivityPanel: noop },

@@ -62,6 +62,7 @@ import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
 import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
 import { BookingDatePicker } from "@/components/BookingDatePicker";
+import { BookingPreferredTeam } from "@/components/BookingPreferredTeam";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -1736,6 +1737,10 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
                 assignmentVersionRef={model.teamPortalLinkVersion}
                 disabled={active.source === "booking" && (model.assignBookingTeam.isPending || model.detailQuery.isFetching)}
               />
+            )}
+            {/* The customer's preferred team (owner-approved 2026-12-25): right under the assigned team, red when different. */}
+            {active.source === "booking" && (
+              <BookingPreferredTeam bookingId={active.id} assignedTeamId={active.assignedTeamId ?? null} teams={model.bookingTeams} />
             )}
           </section>
           </div>

@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "table": "booking_team_preferences",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "bigint",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "bookingId",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "teamId",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "teamName",
+      "columnType": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "name": "source",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "setBy",
+      "columnType": "varchar(255)",
+      "nullable": false
+    },
+    {
+      "name": "quote",
+      "columnType": "varchar(500)",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_btp_booking",
+      "columns": [
+        "bookingId",
+        "id"
+      ],
+      "unique": false
+    }
+  ]
+}

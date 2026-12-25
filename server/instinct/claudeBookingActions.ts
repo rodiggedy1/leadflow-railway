@@ -217,8 +217,11 @@ async function noteStopServiceCheck(tx: Tx, taskId: number, inboundText: string)
 }
 
 /** Called inside the task-creation transaction. Never throws. An unusable proposal leaves a manual task that says why. */
+/** options (owner-approved 2026-12-25, "Approve team plan"): a board teammate asked by a person to switch the team passes
+ * the team it already found (teamId), and who saves a preferred team (preferenceBy; Instinct: the customer's text). */
 export async function attachProposedBookingAction(tx: Tx, task: { id: number; items: Array<{ id: string; evidenceQuote: string }> },
-  raw: unknown, inboundText: string): Promise<boolean> {
+  raw: unknown, inboundText: string,
+  options: { team?: { id: number; name: string }; preferenceBy?: { source: "customer_text" | "staff" | "agent"; setBy: string } } = {}): Promise<boolean> {
   if (raw === undefined || raw === null) return false;
   try {
     // Team notice: Claude's translations are optional; unusable ones are dropped without losing the proposal.
@@ -260,6 +263,11 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     const asSkip = p.type === "cancel_visit" && await recurringVisitOn(tx, task.id, p.visitDate);
     const type = asSkip ? "skip_visit" as const : p.type;
     const now = Date.now();
+    // Preferred team (owner-approved 2026-12-25, "Approve team plan"): "make GoGreen / my last team my preferred team" or
+    // "this team from now on" saves the booking's preferred team right away. The switch itself stays on the card for staff.
+    const preferred = p.type === "reassign_team" && (p.preferredTeam === true || p.scope === "future")
+      ? await savePreferredTeamFromText(tx, task.id, options.team?.name ?? p.teamName ?? null, p.evidenceQuote, now, options.preferenceBy) : null;
+    const teamNameForCard = options.team?.name ?? preferred?.team ?? p.teamName ?? null;
     await insertRecord(tx, {
       version: 1, taskId: task.id, source: "claude", itemId: matching?.id ?? (task.items.length === 1 ? task.items[0].id : null),
       request: { type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
@@ -268,17 +276,37 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
         ...(p.type === "reschedule_visit" && p.scope === "future" ? { scope: "future" as const } : {}),
         ...(p.type === "reschedule_visit" && p.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
         ...(isVisitChangeType(type) ? normalizeRequest({ type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
-          scope: p.scope ?? "visit", instructions: p.instructions?.trim() || (extras ? `Extras: ${extrasWords(extras)}` : null), teamId: null, teamName: p.teamName ?? null,
+          scope: p.scope ?? "visit", instructions: p.instructions?.trim() || (extras ? `Extras: ${extrasWords(extras)}` : null), teamId: p.type === "reassign_team" ? options.team?.id ?? null : null, teamName: teamNameForCard,
           ...(extras ? { extras } : {}),
           ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
             ? { teamTranslations: { source: p.instructions!.trim(), es: translations.data.es ?? null, pt: translations.data.pt ?? null } } : {}) }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
-      history: [{ action: "proposed", actor: null, at: now, note: asSkip ? "Proposed by Claude (cancel one appointment of a recurring booking = skip it)" : "Proposed by Claude" }],
+      history: [{ action: "proposed", actor: null, at: now, note: asSkip ? "Proposed by Claude (cancel one appointment of a recurring booking = skip it)" : "Proposed by Claude" },
+        ...(preferred ? [{ action: "proposed" as const, actor: null, at: now, note: preferred.note }] : [])],
     });
     return true;
   } catch (error) {
     console.warn("[ClaudeBookingAction] proposal not attached:", error instanceof Error ? error.message : "unknown");
     return false;
+  }
+}
+
+/** Saves the preferred team the customer asked for (team name, or "last"). Never throws and never moves a visit; returns
+ * the team's real name for the card and a history note, or null when it couldn't be saved (the card still asks staff). */
+async function savePreferredTeamFromText(tx: Tx, taskId: number, teamName: string | null, quote: string, nowMs: number,
+  by: { source: "customer_text" | "staff" | "agent"; setBy: string } = { source: "customer_text", setBy: "Instinct (customer's text)" }): Promise<{ team: string | null; note: string } | null> {
+  try {
+    if (!teamName?.trim()) return null;
+    const task = await readTask(tx, taskId);
+    const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
+    if (!phone) return null;
+    const { setPreferredTeamForPhone } = await import("../teams/teamPreferences");
+    const result = await setPreferredTeamForPhone(tx, { phone, team: teamName, source: by.source, setBy: by.setBy, quote, nowMs, today: getEasternBusinessDate() });
+    if (!result.saved) return { team: /^(last|previous|same)$/i.test(teamName.trim()) ? null : teamName, note: `Preferred team not saved: ${result.error}` };
+    return { team: result.team.name, note: `Preferred team saved: ${result.team.name}` };
+  } catch (error) {
+    console.warn("[ClaudeBookingAction] preferred team not saved:", error instanceof Error ? error.message : "unknown");
+    return null;
   }
 }
 

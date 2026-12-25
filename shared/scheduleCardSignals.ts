@@ -88,10 +88,11 @@ export function cardSmarts(job: { assignedTeamId: number | null; assignedTeamNam
   const request = s?.teamRequest ?? null;
   if (request) {
     spot.add("team_requests");
-    const where = request.source === "appointment" ? "appointment notes" : request.source === "office" ? "office notes" : request.source === "general" ? "general instructions" : "booking notes";
+    const where = request.source === "preferred" ? "customer's preferred team" : request.source === "appointment" ? "appointment notes" : request.source === "office" ? "office notes" : request.source === "general" ? "general instructions" : "booking notes";
     if (request.kind === "avoid") {
       if (request.teamId === job.assignedTeamId) add("avoid_team", `Asked not to send ${request.teamName}`, "red", `The ${where} ask not to send ${request.teamName}, and that team is booked.`);
     } else if (request.teamId === job.assignedTeamId) add("requested_team", `Requested ${request.teamName} ✓`, "green");
+    else if (request.source === "preferred") add("wrong_team", `Prefers ${request.teamName}`, "amber", `The customer's preferred team is ${request.teamName}${job.assignedTeamName ? `, but ${job.assignedTeamName} is booked` : " and no team is assigned yet"}.`);
     else add("wrong_team", `Asked for ${request.teamName}`, "amber", `The ${where} ask for ${request.teamName}${job.assignedTeamName ? `, but ${job.assignedTeamName} is booked` : " and no team is assigned yet"}.`);
   }
   if (s?.confirmationProblem) {

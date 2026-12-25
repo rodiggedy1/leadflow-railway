@@ -35,6 +35,8 @@ const bookingActionSchema = obj({
   instructions: str("\"\" if none"),
   teamName: str("\"\" if none"),
   shortGapConfirmed: { type: "boolean" },
+  // Preferred team (owner-approved 2026-12-25): reassign_team only.
+  preferredTeam: { type: "boolean" },
   extras: list(obj({ name: str(), action: { type: "string", enum: ["add", "remove"] }, quantity: { type: "integer" } }), "[] if none"),
   teamTranslations: obj({ es: str("\"\" if none"), pt: str("\"\" if none") }),
 }, "A booking change LeadFlow makes automatically, as described in the instructions.");
@@ -128,6 +130,7 @@ function bookingAction(raw: Json): Json {
     ...(orNull(raw.instructions) ? { instructions: text(raw.instructions) } : {}),
     ...(orNull(raw.teamName) ? { teamName: text(raw.teamName) } : {}),
     ...(raw.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
+    ...(raw.type === "reassign_team" && raw.preferredTeam === true ? { preferredTeam: true } : {}),
     ...(extras.length ? { extras } : {}),
     ...(translations && (translations.es || translations.pt) ? { teamTranslations: translations } : {}) };
 }

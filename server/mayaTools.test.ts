@@ -6,7 +6,8 @@ import { resolve } from "node:path";
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
   attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
-  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
+  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(),
+  teams: vi.fn(), markedOff: vi.fn(), setPreferred: vi.fn(), prefBookings: vi.fn(), savePreference: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
 vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED" } }));
@@ -24,6 +25,8 @@ vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: 
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
 vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
+vi.mock("./teams/teamPreferences", async (original) => ({ ...(await original<typeof import("./teams/teamPreferences")>()), activeTeams: fakes.teams,
+  teamMarkedOff: fakes.markedOff, setPreferredTeamForPhone: fakes.setPreferred, preferenceBookingsForPhone: fakes.prefBookings, saveTeamPreference: fakes.savePreference }));
 
 import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
@@ -47,7 +50,10 @@ describe("Maya's tools: what she can do", () => {
   it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls, reminders, team texts, group texts, plans; no charges or refunds", async () => {
     const { definitions } = await tools();
     expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
-      "text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
+      "text_customer", "change_booking",
+      // A customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
+      "preferred_team",
+      "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
       "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "group_text", "plan_steps", "tick_step", "my_duties",
       "attach_document", "attach_photos", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
       "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "day_texts",
@@ -114,7 +120,7 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
     expect(key).toBe(identity.sourceMessageId);
     expect(plan.task.title).toBe("Move Friday's cleaning to Monday");
     expect(fakes.attach).toHaveBeenCalledWith(tx, { id: 900, items: [{ id: "item-1", evidenceQuote: identity.sourceText }] },
-      { ...change, evidenceQuote: identity.sourceText }, identity.sourceText);
+      { ...change, evidenceQuote: identity.sourceText }, identity.sourceText, { preferenceBy: { source: "agent", setBy: "Maya" } });
     expect(fakes.saveTask.mock.calls[0][1].reply).toEqual({ text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null });
     const deps = fakes.autopilot.mock.calls[0][2];
     expect(await deps.readSetting("instinctAutopilotEnabled")).toBe("true");
@@ -136,11 +142,63 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
     expect(fakes.autopilot).not.toHaveBeenCalled();
     expect(result.output).toMatchObject({ taskId: 900, changed: false });
   });
-  it("a team reassignment stays on the card for staff (the autopilot doesn't make it)", async () => {
+  it("a team switch nobody asked for (a card, a timer, another teammate) stays on the card for staff", async () => {
     fakes.autopilot.mockResolvedValue("off");
+    for (const authorRole of ["system", "agent"]) {
+      const { run } = await createMayaTools(db, { ...message, authorRole }, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+      const result = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team", teamName: "Go Green" } });
+      expect(result.output).toMatchObject({ outcome: "off", note: expect.stringContaining("staff") });
+    }
+    expect(fakes.teams).not.toHaveBeenCalled();
+    for (const call of fakes.autopilot.mock.calls) expect(call[2].teamChangeAskedByPerson).toBeUndefined();
+    for (const call of fakes.attach.mock.calls) expect(call[4]).toEqual({ preferenceBy: { source: "agent", setBy: "Maya" } });
+  });
+  it("a team switch a person asked for: finds the active team, checks it isn't off that day, then makes it (owner-approved 2026-12-25)", async () => {
+    fakes.teams.mockResolvedValue([{ id: 4, name: "Team Go Green" }, { id: 5, name: "Team Blue" }]);
+    fakes.markedOff.mockResolvedValue(null);
     const { run } = await tools();
-    const result = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team" } });
-    expect(result.output).toMatchObject({ outcome: "off", note: expect.stringContaining("staff") });
+    const change = { type: "reassign_team", visitDate: "2026-12-26", teamName: "gogreen", scope: "future" };
+    const result = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: change });
+    expect(fakes.markedOff).toHaveBeenCalledWith(db, 4, "2026-12-26");
+    expect(fakes.attach.mock.calls[0][4]).toEqual({ team: { id: 4, name: "Team Go Green" }, preferenceBy: { source: "agent", setBy: "Maya" } });
+    expect(fakes.autopilot.mock.calls[0][2]).toMatchObject({ teamChangeAskedByPerson: true, textCustomer: false });
+    expect(result.action).toMatchObject({ ok: true });
+  });
+  it("refuses a team that is marked off that day, or a name that isn't one active team, and changes nothing", async () => {
+    fakes.teams.mockResolvedValue([{ id: 4, name: "Team Go Green" }, { id: 5, name: "Team Blue" }]);
+    fakes.markedOff.mockResolvedValue("sick");
+    const { run } = await tools();
+    const off = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team", visitDate: "2026-12-26", teamName: "Blue" } });
+    expect(off).toMatchObject({ output: { error: "Team Blue is marked off on 2026-12-26 (sick). Nothing was changed." }, action: { ok: false } });
+    const unknown = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team", visitDate: "2026-12-26", teamName: "Purple" } });
+    expect(unknown.action).toMatchObject({ ok: false });
+    expect(fakes.createTask).not.toHaveBeenCalled();
+    expect(fakes.autopilot).not.toHaveBeenCalled();
+  });
+});
+
+describe("Maya's tools: a customer's preferred team (owner-approved 2026-12-25)", () => {
+  it("saves it as the teammate, never moves a cleaning", async () => {
+    fakes.setPreferred.mockResolvedValue({ saved: true, team: { id: 4, name: "Team Go Green" }, bookingIds: [31], changed: [31] });
+    const { run } = await tools();
+    const result = await run("preferred_team", { phone: "(202) 555-0101", team: "last", said: "same team as last time" });
+    expect(fakes.setPreferred).toHaveBeenCalledWith(db, expect.objectContaining({ phone: "+12025550101", team: "last", source: "agent", setBy: "Maya", quote: "same team as last time" }));
+    expect(fakes.attach).not.toHaveBeenCalled();
+    expect(fakes.autopilot).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ output: { saved: true, team: "Team Go Green" }, action: { ok: true, summary: "Preferred team: Team Go Green" } });
+  });
+  it("clears it with \"none\"; a customer without an open booking is told plainly", async () => {
+    fakes.prefBookings.mockResolvedValueOnce([31]).mockResolvedValueOnce([]);
+    fakes.savePreference.mockResolvedValue({ changed: [31] });
+    const { run } = await tools();
+    expect(await run("preferred_team", { phone: "2025550101", team: "none" })).toMatchObject({ output: { cleared: true }, action: { ok: true } });
+    expect(fakes.savePreference).toHaveBeenCalledWith(db, expect.objectContaining({ bookingIds: [31], team: null, source: "agent", setBy: "Maya" }));
+    expect(await run("preferred_team", { phone: "2025550101", team: "none" })).toMatchObject({ action: { ok: false } });
+  });
+  it("a failed save says why", async () => {
+    fakes.setPreferred.mockResolvedValue({ saved: false, error: "There's no active team called Purple." });
+    const { run } = await tools();
+    expect(await run("preferred_team", { phone: "2025550101", team: "Purple" })).toMatchObject({ output: { error: "There's no active team called Purple." }, action: { ok: false } });
   });
 });
 

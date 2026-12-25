@@ -14,6 +14,7 @@ import { bookingNoteRecords, currentNoteRecords } from "./bookingNotesService";
 import { launch27BillingSwitch } from "./launch27CardMigration";
 import { LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
 import { isVipCustomer } from "./scheduleClientProfile";
+import { readTeamPreferences, type TeamPreference } from "./teams/teamPreferences";
 import type { getDb } from "./db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -74,6 +75,8 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
       AND (${sql.join(bookingIds.map(id => sql`metadata LIKE ${`%"bookingId":${id},%`}`), sql` OR `)}) ORDER BY id DESC LIMIT 2000`).then(rowsOf) : none<Record<string, any>>(),
     launch27BillingSwitch(db),
   ]);
+  // The booking's saved preferred team (owner-approved 2026-12-25). Unreadable: the notes are used, as before.
+  const preferred = await readTeamPreferences(db, bookingIds).catch(() => new Map<number, TeamPreference>());
 
   // Per customer (phone).
   const historyByPhone = new Map(history.map(row => [digits10(row.phone), { totalBookings: Number(row.n), lifetimeValue: Number(row.total) }]));
@@ -134,7 +137,10 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
     const appointmentNote = bookingNotes.filter(note => note.kind === "appointment_instructions" && note.jobId === job.id).at(-1)?.text ?? null;
     const officeNotes = bookingNotes.filter(note => note.kind === "office_note").sort((a, b) => b.at - a.at).map(note => ({ source: "office" as const, text: note.text }));
     const special = Array.isArray(booking?.specialRequestNotes) ? (booking!.specialRequestNotes as unknown[]).filter((item): item is string => typeof item === "string").join("\n") : null;
-    const teamRequest = findTeamRequest([
+    const saved = job.bookingId != null ? preferred.get(job.bookingId) : undefined;
+    const teamRequest = saved && saved.teamId != null
+      ? { kind: "want" as const, teamId: saved.teamId, teamName: teams.find(team => team.id === saved.teamId)?.name ?? saved.teamName ?? `Team ${saved.teamId}`, quote: saved.quote ?? "Preferred team", source: "preferred" as const }
+      : findTeamRequest([
       { source: "appointment", text: [job.customerNotes, appointmentNote].filter(Boolean).join("\n") },
       ...officeNotes,
       { source: "general", text: booking?.companyNotes ?? null },
