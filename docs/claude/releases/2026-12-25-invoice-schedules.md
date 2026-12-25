@@ -76,6 +76,20 @@ DROP TABLE invoice_schedule_runs;
 DROP TABLE invoice_schedules;
 ```
 
+## Release (owner, on your Mac)
+
+Owner asked to release straight to production (skipping staging). The script checks that `main` is still cadcfe34
+and that this is a fast-forward:
+
+```
+git fetch origin
+git checkout -B claude/invoice-schedules origin/claude/invoice-schedules
+scripts/push-main-safe.sh cadcfe342494e711d52f7ca4c3f3e040b22b359b pre-production-2026-12-25-invoice-schedules
+```
+
+After the deploy: the three tables are added at boot. Nothing is sent until someone confirms a set-up on a board, so the
+8:07 AM job does nothing on day one.
+
 ## Staging test (invented customer and your own test email only)
 
 1. On a board: "create an invoice every week for <invented customer> and email it to <your test email>".
