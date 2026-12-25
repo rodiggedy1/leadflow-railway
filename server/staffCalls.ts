@@ -74,6 +74,25 @@ function newCallId(now: number) {
   return `call_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** The log's reason: the error's message plus its hidden network causes ("fetch failed" hides e.g. ENOTFOUND or a
+ *  timeout in `cause`), owner-approved 2026-12-25 ("Add reason to log"). Never includes the key: only error names,
+ *  codes and messages. */
+export function failureReason(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; current && depth < 4; depth += 1) {
+    if (current instanceof Error) {
+      const code = (current as { code?: unknown }).code;
+      parts.push([current.name !== "Error" ? current.name : "", typeof code === "string" ? code : "", current.message].filter(Boolean).join(" "));
+      current = (current as { cause?: unknown }).cause;
+    } else {
+      parts.push(String(current));
+      break;
+    }
+  }
+  return parts.join(" ← ").slice(0, 500);
+}
+
 async function daily(path: string, method: string, apiKey: string, fetcher: DailyFetch, body?: unknown): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
@@ -88,7 +107,7 @@ async function daily(path: string, method: string, apiKey: string, fetcher: Dail
     return method === "DELETE" ? null : await response.json();
   } catch (error) {
     // The details go to the server log; the person sees a plain sentence.
-    console.warn(`[StaffCalls] Daily ${method} ${path.split("/")[1]} failed:`, error instanceof Error ? error.message : error);
+    console.warn(`[StaffCalls] Daily ${method} ${path.split("/")[1]} failed:`, failureReason(error));
     throw new ChatActionError("BAD_REQUEST", "The call service didn't answer. Please try again.");
   } finally {
     clearTimeout(timer);
