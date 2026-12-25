@@ -10,14 +10,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import {
-  customerTexts, leadActivity, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
+  bookingVia, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
   type PipelineLead,
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
 import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
 import { LeadsColumnOpener } from "../client/src/baseboard/leadsColumn";
 import { splitLeadPipelineReply } from "./maya/chat";
-import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
+import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, otherBookingFaces, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOTICE = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
@@ -392,5 +392,82 @@ describe("the card", () => {
     // Only card replies split; plans and every other reply post as before.
     expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps)) {");
     expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
+  });
+});
+
+describe("every booking made today counts (owner 2026-12-25: \"you should count every booking\")", () => {
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
+  const booking = (over: Record<string, unknown>) => ({ id: 1, customerName: "Nova Test", customerPhone: "+12025550150", source: "full_page", status: "needs_attention",
+    firstCleaningTotalCents: 21400, bookedByAgentName: null, createdAt: at(30), funnelSource: "book-page", ...over });
+
+  it("how it was booked, in plain words", () => {
+    expect(bookingVia({ funnelSource: "book-page" })).toBe("Website");
+    expect(bookingVia({ funnelSource: "widget-popup", bookedByAgentName: "Rosa Prueba" })).toBe("Website");
+    expect(bookingVia({ funnelSource: "internal", bookedByAgentName: "Rosa Prueba" })).toBe("Rosa");
+    expect(bookingVia({ funnelSource: "internal" })).toBe("Staff");
+    expect(bookingVia({ funnelSource: "customer-booking-link" })).toBe("Booking link");
+    expect(bookingVia({})).toBe("Booking");
+  });
+
+  it("counts website, staff and link bookings; leaves out unfinished checkouts, cancelled, moved-from-Launch27, re-cleans and today's leads", () => {
+    const rows = [
+      booking({ id: 1 }), // website checkout, finished
+      booking({ id: 1, funnelSource: "book-page" }), // the same booking twice (two checkout records): once
+      booking({ id: 2, customerName: "Rosa Prueba", customerPhone: "2025550151", funnelSource: "internal", bookedByAgentName: "Lena Staff", firstCleaningTotalCents: 18900, createdAt: at(20) }),
+      booking({ id: 3, customerPhone: "+12025550152", status: "pending_payment" }),
+      booking({ id: 4, customerPhone: "+12025550153", status: "cancelled" }),
+      booking({ id: 5, customerPhone: "+12025550154", source: "launch27_migration" }),
+      booking({ id: 6, customerPhone: "+12025550155", source: "reclean" }),
+      booking({ id: 7, customerPhone: "+12025550104" }), // one of today's leads: already on their lead
+      booking({ id: 8, customerPhone: "+12025550151", firstCleaningTotalCents: 5000, createdAt: at(10) }), // Rosa's second booking: one face
+      booking({ id: 9, customerName: "Kit Noone", customerPhone: null, firstCleaningTotalCents: null, funnelSource: "customer-booking-link", createdAt: at(5) }),
+    ];
+    const others = otherBookingsToday(rows, new Set(["2025550104"]));
+    expect(others.map((b) => [b.name, b.via, b.bookedCents])).toEqual([
+      ["Nova Test", "Website", 21400], ["Rosa Prueba", "Lena", 23900], ["Kit Noone", "Booking link", null],
+    ]);
+    const sum = summarize([], "2026-12-24", NOW, [], others);
+    expect(sum.bookedCents).toBe(45300);
+    expect(sum.leads).toEqual([]); // not leads: no lead count, source count or lead cost
+    expect(sum.sources.every((s) => s.count === 0)).toBe(true);
+    expect(pipelineForMaya(sum).otherBookingsToday).toEqual([{ name: "Nova", via: "Website", amount: "$214" }, { name: "Rosa", via: "Lena", amount: "$239" }, { name: "Kit", via: "Booking link", amount: null }]);
+  });
+
+  it("a booking by someone who isn't one of today's leads shows on the card (reads only)", async () => {
+    const db = fakeDb([
+      [{ id: 14, leadPhone: "+12025550104", leadName: "Dev Shah", leadSource: "form", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" }],
+      [], // their other conversations
+      [{ customerPhone: "+12025550104", firstCleaningTotalCents: 18900, createdAt: at(40) }], // Dev booked
+      [], // booking links
+      [booking({ id: 2, createdAt: at(40) }), booking({ id: 3, customerPhone: "+12025550104", firstCleaningTotalCents: 18900 })], // every booking today
+    ]);
+    const result = await readLeadPipelineToday(db, NOW, new Set());
+    expect(result.leads.map((l) => [l.name, l.stage])).toEqual([["Dev Shah", "booked"]]);
+    expect(result.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]); // Dev isn't counted twice
+    expect(result.bookedCents).toBe(18900 + 21400);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+    // With no leads today at all, the bookings still show.
+    const empty = await readLeadPipelineToday(fakeDb([[], [booking({ id: 2 })]]), NOW, new Set());
+    expect(empty.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]);
+    expect(empty.bookedCents).toBe(21400);
+  });
+
+  it("the card puts them in the Booked column with how they booked; leads today, sources and cost per lead don't change", () => {
+    const otherBookings = [{ key: "booking:2025550150", bookingId: 2, name: "Nova Test", phone: "+12025550150", bookedAtMs: NOW - 60_000, bookedCents: 21400, via: "Website" }];
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400 + 18900, costCents: 2200, sources: [{ source: "thumbtack" as const, count: 1 }],
+      leads: [view({ key: "a", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 18900 })], otherBookings };
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data }));
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("1 lead today");
+    expect(text).toContain("$403 booked today");
+    expect(text).toContain("$22 per lead");
+    expect(html).toContain('aria-label="2 booked"');
+    expect(text).toContain("Nova Test");
+    expect(text).toContain("$214 · Website");
+    expect(ledgerNote(otherBookingFaces(otherBookings)[0], NOW)).toBe("$214 · Website");
+    // No leads today, one booking: the columns still show.
+    const onlyBooking = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, leads: [], costCents: 0, bookedCents: 21400 } }));
+    expect(onlyBooking).not.toContain("No leads yet today.");
+    expect(onlyBooking).toContain('aria-label="1 booked"');
   });
 });
