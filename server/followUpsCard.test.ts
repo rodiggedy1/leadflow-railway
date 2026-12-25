@@ -9,7 +9,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import { easternToMs } from "./leads/leadFollowUpRules";
 import {
-  FOLLOW_UP_FACES, FollowUpPanel, FollowUpsView, columnPeople, followUpNote, followUpsFromMetadata, modeLine, whenWords, whyWords,
+  FOLLOW_UP_FACES, FollowUpPanel, FollowUpsView, columnPeople, followUpNote, followUpsFromMetadata, modeLine, rowTime, whenWords, whyWords,
   type FollowUpBoardView, type FollowUpPersonView,
 } from "../client/src/baseboard/FollowUpsCard";
 
@@ -76,10 +76,36 @@ describe("Follow-ups card: picture", () => {
     expect(html).toContain("1 due today");
     expect(html).toContain("1 came back (24 hr)");
     for (const label of ["Next hour", "Later today", "Tomorrow", "This week & later", "Came back", "Never replied", "Went quiet", "Follow-up date"]) expect(html).toContain(label);
-    expect(html).toContain("Ivy Test Text 1 of 4 · in 20 min");
+    // One line per person (owner, 2026-12-25): name and a short time; the full words stay in the tooltip.
+    expect(html).toContain("Ivy Test 20 min");
     expect(html).toContain("Next: Ivy · Text 1 of 4 in 20 min");
-    expect(html).toContain("Mo Test Replied · 30 min ago");
+    expect(html).toContain("Mo Test 30 min ago");
+    expect(html).not.toContain("Ivy Test Text 1 of 4");
     expect(html).not.toContain("Nothing is sent"); // both switches on
+  });
+  it("one-line rows: the full words in the tooltip, the plan's dots, late in red, empty columns narrow and say Nobody", () => {
+    const raw = renderToStaticMarkup(React.createElement(FollowUpsView, { data: board([
+      person({ name: "Ivy Test", column: "hour", plan: "quiet", nextLabel: "Follow-up 2 of 3", nextAtMs: NOW - 3 * 86_400_000, steps: [
+        { label: "Follow-up 1", state: "done", atMs: null, note: "Sent" }, { label: "Follow-up 2", state: "next", atMs: null, note: null }, { label: "Follow-up 3", state: "later", atMs: null, note: null }] }),
+      person({ name: "Kai Test", column: "tomorrow", nextLabel: "Text 2 of 4", nextAtMs: et(10, 10, 30) }),
+    ]) }));
+    expect(raw).toContain('title="Ivy Test · Follow-up 2 of 3 · overdue since');
+    expect(raw).toMatch(/<span class="bb-fu-pips" aria-hidden="true"><i class="is-done"><\/i><i class="is-next"><\/i><i class="is-later"><\/i><\/span><span class="bb-fu-when is-late">late<\/span>/);
+    expect(decode(raw)).toContain("Kai Test 10:30 AM");
+    expect(raw).toContain("--bb-fu-cols:minmax(0,1fr) minmax(0,.4fr) minmax(0,1fr) minmax(0,.4fr) minmax(0,.4fr)");
+    expect(decode(raw)).toContain("0 Came back Nobody yet");
+    expect(decode(raw)).toContain("late = should have gone already");
+  });
+  it("row times", () => {
+    const at = (nextAtMs: number | null, column: FollowUpPersonView["column"] = "today") => rowTime(person({ nextAtMs, column }), NOW).words;
+    expect(rowTime(person({ nextAtMs: NOW - 2 * 3_600_000 }), NOW)).toEqual({ words: "late", late: true });
+    expect(at(NOW - 10 * 60_000)).toBe("now");
+    expect(at(NOW + 25 * 60_000)).toBe("25 min");
+    expect(at(et(9, 15, 40))).toBe("3:40 PM");
+    expect(at(et(10, 10, 30))).toBe("10:30 AM");
+    expect(at(et(11, 11))).toBe("Fri");
+    expect(at(null)).toBe("after a call");
+    expect(at(NOW - 12 * 60_000, "back")).toBe("12 min ago");
   });
   it("with the switches off it says nothing is sent; with nobody it says so", () => {
     expect(text(React.createElement(FollowUpsView, { data: board([person()], { texts: "off", conversations: "off" }) }))).toContain("this is who would be texted. Nothing is sent.");

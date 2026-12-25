@@ -40,7 +40,7 @@ export function followUpsFromMetadata(metadata: string | null | undefined): bool
 
 export const FOLLOW_UPS_REFRESH_MS = 60_000;
 /** People listed in one column; the rest are "+N more". */
-export const FOLLOW_UP_FACES = 10;
+export const FOLLOW_UP_FACES = 14;
 
 export const PLANS: Record<FollowUpPlanKey, { label: string; dot: string; ink: string; fill: string }> = {
   never: { label: "Never replied", dot: "#3d74a8", ink: "#2c5687", fill: "#e9f0f8" },
@@ -83,6 +83,27 @@ const dateWords = (ms: number | null) => ms === null ? "" : fmt(ms, { weekday: "
 export function followUpNote(person: FollowUpPersonView, nowMs: number): string {
   if (person.column === "back") return `${person.nextLabel} · ${person.nextAtMs ? agoWords(person.nextAtMs, nowMs) : ""}`;
   return `${person.nextLabel} · ${whenWords(person.nextAtMs, nowMs)}`;
+}
+
+/** The short time at the end of a one-line row (owner-approved 2026-12-25): "late" when the text should have gone more than
+ * an hour ago, "now", "in 25 min" as "25 min", a clock time today or tomorrow, a weekday this week, else a date. Came back:
+ * how long ago. The full words stay in the row's tooltip and in the side panel. */
+export function rowTime(person: FollowUpPersonView, nowMs: number): { words: string; late: boolean } {
+  if (person.column === "back") return { words: person.nextAtMs ? agoWords(person.nextAtMs, nowMs) : "", late: false };
+  if (person.nextAtMs === null) return { words: "after a call", late: false };
+  const minutes = Math.round((person.nextAtMs - nowMs) / 60_000);
+  if (minutes <= -60) return { words: "late", late: true };
+  if (minutes <= 0) return { words: "now", late: false };
+  if (minutes < 60) return { words: `${minutes} min`, late: false };
+  if (dayOf(person.nextAtMs) === dayOf(nowMs) || dayOf(person.nextAtMs) === dayOf(nowMs + 86_400_000)) return { words: fmt(person.nextAtMs, { hour: "numeric", minute: "2-digit" }), late: false };
+  if (person.nextAtMs - nowMs < 6 * 86_400_000) return { words: fmt(person.nextAtMs, { weekday: "short" }), late: false };
+  return { words: fmt(person.nextAtMs, { month: "short", day: "numeric" }), late: false };
+}
+
+/** Small dots for the plan's texts: filled = sent, ring = the next one, pale = later or skipped. */
+function Pips({ steps }: { steps: FollowUpStepView[] }) {
+  if (!steps.length) return <span aria-hidden="true" />;
+  return <span className="bb-fu-pips" aria-hidden="true">{steps.map((step, index) => <i key={index} className={`is-${step.state}`} />)}</span>;
 }
 
 /** "Why they're here", in plain words. */
@@ -184,7 +205,8 @@ export function FollowUpsView({ data, loading = false, failed = false }: { data:
         Next: <strong>{firstName(next.name)}</strong> · {next.nextLabel} {whenWords(next.nextAtMs, nowMs)}<span>Preview</span>
       </button>}
     </div>
-    {data.people.length === 0 ? <p className="bb-ledger-note">Nobody is in follow-ups right now.</p> : <div className="bb-ledger-cols">
+    {data.people.length === 0 ? <p className="bb-ledger-note">Nobody is in follow-ups right now.</p> : <div className="bb-ledger-cols"
+      style={{ ["--bb-fu-cols" as string]: COLUMNS.map((column) => people.some((p) => p.column === column.key) ? "minmax(0,1fr)" : "minmax(0,.4fr)").join(" ") } as React.CSSProperties}>
       {COLUMNS.map((column) => {
         const { shown, more } = columnPeople(people, column.key, Boolean(expanded[column.key]));
         const count = people.filter((p) => p.column === column.key).length;
@@ -193,17 +215,24 @@ export function FollowUpsView({ data, loading = false, failed = false }: { data:
           <div className="bb-ledger-people">
             {shown.map((person) => {
               const note = followUpNote(person, nowMs);
-              return <button key={person.key} type="button" className="bb-ledger-person" title={`${person.name} · ${note}`} aria-label={`${person.name}, ${PLANS[person.plan].label}, ${note}. Open plan`} onClick={() => setOpenKey(person.key)}>
+              const time = rowTime(person, nowMs);
+              // One line per person (owner-approved 2026-12-25): face, name, the plan's dots and a short time.
+              return <button key={person.key} type="button" className="bb-ledger-person bb-fu-row" title={`${person.name} · ${note}`} aria-label={`${person.name}, ${PLANS[person.plan].label}, ${note}. Open plan`} onClick={() => setOpenKey(person.key)}>
                 <Face person={person} />
-                <span className="bb-ledger-who"><strong>{person.name}</strong><small className={person.column === "back" ? "bb-fu-back" : undefined}>{note}</small></span>
+                <strong className="bb-fu-name">{person.name}</strong>
+                <Pips steps={person.steps} />
+                <span className={`bb-fu-when${time.late ? " is-late" : ""}${person.column === "back" ? " is-back" : ""}`}>{time.words}</span>
               </button>;
             })}
+            {!count && <p className="bb-fu-none">{column.key === "back" ? "Nobody yet" : "Nobody"}</p>}
             {more > 0 && <button type="button" className="bb-ledger-more" onClick={() => setExpanded({ ...expanded, [column.key]: true })}>+{more} more</button>}
           </div>
         </section>;
       })}
     </div>}
     <div className="bb-ledger-foot">
+      <span className="bb-fu-legend"><span className="bb-fu-pips" aria-hidden="true"><i className="is-done" /><i className="is-next" /><i className="is-later" /></span>next text
+        · <b>late</b> = should have gone already</span>
       <span>Stops by itself when they reply, book or text STOP · follow-up dates are for staff, not texted</span>
       <a className="bb-ledger-open" href={LEADS_PAGE_HREF}>Open Leads</a>
     </div>
