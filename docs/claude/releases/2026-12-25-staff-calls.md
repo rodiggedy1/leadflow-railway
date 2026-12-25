@@ -1,6 +1,6 @@
 # 2026-12-25 — Calls between office staff (like Slack huddles), with Daily
 
-Branch: `claude/staff-calls`: one plain commit (no merge commits) on top of main
+Branch: `claude/staff-calls`: two plain commits (no merge commits) on top of main
 `1941d87c7aa13bc1431613d8f5772e7236f119ac` (search-box release).
 
 ## What it does (owner-approved 2026-12-25: "Approve calls plan"; video wanted too)
@@ -49,9 +49,19 @@ says "… is on another call." Pressing 📞 while that person is calling you an
 - Type check: 580 (baseline). Build: OK.
 - Not tested here: a real call (Daily can't be reached from Claude's sandbox). Test on staging with two people.
 
+## Also in this release: board private-message links (owner, 2026-12-25: "Fix board DM links")
+- On the boards, a name under **Direct messages** in the sidebar, or a private message in the 🔔 bell, now opens that
+  conversation in the MIB Command board's side panel (link `/admin/boards/mib-command?dm=<staff number>`, never an
+  email; the number is taken off the address once it opens). Before, both jumped to the classic Command Chat page.
+- Unchanged: the classic page, the "Command Chat" menu item and the + beside Direct messages (still the classic page).
+- Screen only: no server or database change. Tests: `server/boardDmLinks.test.ts` (4 passing). Board, chat and
+  Baseboard tests (112 files): 22 failed / 1,510 passed before and after — the same already-failing tests.
+  Type check 580; build OK. Not checked in a real browser here.
+- Rollback: same as below (code only).
+
 ## Staging test (owner, 2 people, 2 computers)
 1. Add `DAILY_API_KEY` to the staging service; wait for it to restart.
-2. Person A opens a private conversation with person B and presses 📞. B sees the ring box (on any board).
+2. Person A clicks person B under Direct messages on the MIB Command board and presses 📞. B sees the ring box (on any board).
 3. B presses Join; both allow the microphone. Try mute, camera, share screen.
 4. Hang up. Both see "📞 Call · N min" in the private conversation.
 5. Try again and let it ring 45 seconds → "📞 Missed call". Try once more and Decline → "📞 Declined call".
