@@ -126,6 +126,21 @@ export const leadBoardRouter = router({
     const { readFollowUpBoard } = await import("./leads/followUpBoard");
     return readFollowUpBoard(await database(), Date.now());
   }),
+  // Waiting on reply (owner-approved 2026-12-25): customers we asked something by text who haven't answered. Read only;
+  // every board's top bar asks for it, so one read serves everyone for a minute.
+  waitingOnReply: agentProcedure.query(async () => {
+    const { cachedWaitingOnReply } = await import("./leads/waitingOnReplyCache");
+    return cachedWaitingOnReply(await database(), Date.now());
+  }),
+  dismissWaitingOnReply: agentProcedure.input(z.object({
+    phone: z.string().min(1).max(40), askedAtMs: z.number().finite(),
+  })).mutation(async ({ input }) => {
+    const { dismissWaiting } = await import("./leads/waitingOnReply");
+    const { forgetWaitingOnReply } = await import("./leads/waitingOnReplyCache");
+    await dismissWaiting(await database(), input.phone, input.askedAtMs);
+    forgetWaitingOnReply();
+    return { ok: true as const };
+  }),
   // Lead side panel (owner-approved 2026-12-24): one lead's calls and texts, newest first. Read only.
   history: agentProcedure.input(z.object({
     sessionId: z.number().int().positive().nullable(), phone: z.string().max(40).nullable(),

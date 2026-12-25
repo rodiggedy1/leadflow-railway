@@ -387,6 +387,28 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] MorningUpdate: scheduled (7 AM ET daily; only teammates with duties)");
 
+  // ── Waiting on reply (owner-approved 2026-12-25): 9:00 AM ET daily ────────────────────────────────────────────────────
+  // Maya posts one line on the MIB Command board saying how many customers haven't answered our question and the oldest
+  // wait; nothing when nobody is waiting. Once a day (the message carries the day's unique key). Reads conversations
+  // only; sends no texts and places no calls.
+  cron.schedule("0 0 9 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { postWaitingOnReplyMorningLine } = await import("./leads/waitingOnReply");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const result = await postWaitingOnReplyMorningLine(db, Date.now(), (event, data) => broadcastOpsUpdate(event as never, data as never));
+      const summary = `waiting: ${result.count}, posted: ${result.posted}`;
+      console.log(`[InternalCron] WaitingOnReply — ${summary}`);
+      await recordHeartbeat("waiting-on-reply-line", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] WaitingOnReply failed:", err);
+      await recordHeartbeat("waiting-on-reply-line", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] WaitingOnReply: scheduled (9 AM ET daily; one Maya line when customers haven't answered)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {

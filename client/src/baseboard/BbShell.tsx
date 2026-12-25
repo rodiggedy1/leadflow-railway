@@ -10,6 +10,7 @@ import { easternIsoDate } from "./metricsToday";
 import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
 import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
 import { NewTextsButton } from "./NewTextsButton";
+import { WaitingOnReplyButton } from "./WaitingOnReplyButton";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
@@ -358,6 +359,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
               notifications and your account menu. Every button opens what it opened before. */}
           <CommandSearch texts={searchTexts} onSearchMessages={onSearchMessages} shortcut={shortcutOnPage(active)} />
           <div className="bb-utility-end">
+            {/* Owner-approved 2026-12-25: customers we asked something who haven't answered (every board and page). */}
+            {signedIn ? <WaitingOnReplyButton texts={searchTexts} /> : null}
             {/* Owner-approved 2026-12-24: "N new texts", whose list opens by itself when a text comes in (boards only). */}
             {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
