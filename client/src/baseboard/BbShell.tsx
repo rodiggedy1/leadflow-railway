@@ -255,6 +255,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
   // Threads page (owner-approved 2026-12-24): followed threads with new replies.
   const threadsUnread = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
+  // Money Desk (owner-approved 2026-12-25): how many people are on today's lists.
+  const moneyDesk = trpc.moneyDesk.count.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000, refetchInterval: 15 * 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
   // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
   // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
@@ -279,6 +281,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     calls: badge((missed.data as { count?: number } | undefined)?.count),
     emails: badge((emails.data as { count?: number } | undefined)?.count),
     threads: badge((threadsUnread.data as { count?: number } | undefined)?.count),
+    money: badge((moneyDesk.data as { count?: number | null } | undefined)?.count ?? undefined),
   };
   const unreadByBoard = (boardUnread.data ?? {}) as Record<string, number>;
   const now = Date.now();

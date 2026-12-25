@@ -101,6 +101,7 @@ import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, type SmsSenderPro
 import { projectAcceptedCustomerSmsSenders } from './instinct/customerSmsAttribution';
 import { instinctPauseRouter } from './instinctPauseRouter';
 import { leadBoardRouter } from './leadBoardRouter';
+import { moneyDeskRouter } from './moneyDeskRouter';
 // CS_SUPPORT_NUMBER: customer service line that receives new lead alerts
 const CS_SUPPORT_NUMBER = "+12028885362";
 
@@ -171,6 +172,8 @@ export const appRouter = router({
   responseTemplates: responseTemplatesRouter,
   instinctPause: instinctPauseRouter,
   leadBoard: leadBoardRouter,
+  // Money Desk page (owner-approved 2026-12-25): read-only lists; texts go through the existing sends.
+  moneyDesk: moneyDeskRouter,
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),

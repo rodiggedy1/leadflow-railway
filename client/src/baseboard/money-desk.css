@@ -1,0 +1,60 @@
+/* Money Desk page (owner-approved 2026-12-25): the approved demo's look, scoped under .bb-root .md-page. */
+.bb-root .md-page { min-height: 100%; background: #f7f7f5; color: #242522; font-size: 14px; }
+.bb-root .md-bar { min-height: 60px; background: #fff; border-bottom: 1px solid #ecece9; display: flex; align-items: center; flex-wrap: wrap; padding: 10px 24px; gap: 4px 12px; }
+.bb-root .md-bar h1 { font-size: 18px; margin: 0; font-weight: 700; }
+.bb-root .md-sub { color: #8b8c84; font-size: 13px; }
+.bb-root .md-updated { margin-left: auto; font-size: 12.5px; color: #8b8c84; }
+.bb-root .md-feed { padding: 22px 28px 60px; display: flex; flex-direction: column; gap: 22px; max-width: 980px; }
+.bb-root .md-loading { color: #77786f; font-size: 13.5px; }
+.bb-root .md-sum { background: linear-gradient(135deg, #1f3d31, #315a49); color: #fff; border-radius: 16px; padding: 18px 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.bb-root .md-sum > div { background: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 12px; }
+.bb-root .md-sum small { display: block; font-size: 11.5px; opacity: 0.8; }
+.bb-root .md-sum strong { display: block; font-size: 22px; letter-spacing: -0.01em; }
+.bb-root .md-sum span { display: block; font-size: 11.5px; opacity: 0.75; margin-top: 2px; }
+.bb-root .md-sum p { grid-column: 1 / -1; margin: 0 0 2px; font-size: 13px; opacity: 0.9; }
+.bb-root .md-msg { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
+.bb-root .md-face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.bb-root .md-face-letter { display: grid; place-items: center; background: #eef2ef; color: #315a49; font-weight: 700; }
+.bb-root .md-whoami { font-size: 13px; color: #8b8c84; margin-bottom: 6px; }
+.bb-root .md-whoami b { color: #242522; font-size: 14px; margin-right: 6px; }
+.bb-root .md-line { margin: 0 0 8px; font-size: 14px; line-height: 1.45; }
+.bb-root .md-card { background: #fff; border: 1px solid #e6e6e1; border-radius: 14px; overflow: hidden; }
+.bb-root .md-ch { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; padding: 14px 16px 10px; border-bottom: 1px solid #f0f0ec; }
+.bb-root .md-ch strong { font-size: 15px; }
+.bb-root .md-total { margin-left: auto; font-size: 20px; font-weight: 800; color: #1f6b4a; }
+.bb-root .md-total.is-red { color: #b23a3a; }
+.bb-root .md-meta { font-size: 12px; color: #8b8c84; }
+.bb-root .md-order { font-size: 11px; font-weight: 600; color: #7a5200; background: #fff3d6; border-radius: 6px; padding: 2px 7px; }
+.bb-root .md-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; padding: 11px 16px; border-bottom: 1px solid #f4f4f1; align-items: center; }
+.bb-root .md-row:last-child { border-bottom: 0; }
+.bb-root .md-av { width: 36px; height: 36px; border-radius: 50%; background: #eef2ef; color: #315a49; display: grid; place-items: center; font-weight: 700; font-size: 12px; }
+.bb-root .md-nm { font-weight: 600; }
+.bb-root .md-tag { margin-left: 6px; font-size: 11px; font-weight: 600; color: #55564f; background: #f1f1ee; border-radius: 6px; padding: 2px 6px; }
+.bb-root .md-tag.is-risk { color: #8a2b2b; background: #fbecec; }
+.bb-root .md-dt { font-size: 12.5px; color: #77786f; margin-top: 2px; }
+.bb-root .md-sent { font-size: 11.5px; color: #1f6b4a; font-weight: 600; margin-top: 3px; }
+.bb-root .md-right { display: flex; align-items: center; }
+.bb-root .md-amt { text-align: right; font-weight: 700; white-space: nowrap; }
+.bb-root .md-amt small { display: block; font-weight: 500; color: #8b8c84; font-size: 11.5px; }
+.bb-root .md-amt.is-late { color: #b23a3a; }
+.bb-root .md-acts { display: flex; gap: 6px; margin-left: 12px; }
+.bb-root .md-b { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid #e3e3de; border-radius: 8px; padding: 5px 10px; color: #44453f; background: #fff; white-space: nowrap; cursor: pointer; text-decoration: none; line-height: 1.4; }
+.bb-root .md-b:hover { background: #f6f6f3; }
+.bb-root .md-b.is-primary { background: #315a49; color: #fff; border-color: #315a49; }
+.bb-root .md-b.is-primary:hover { background: #284b3c; }
+.bb-root .md-b:disabled { opacity: 0.55; cursor: default; }
+.bb-root .md-compose { grid-column: 2 / -1; background: #f7faf8; border: 1px solid #d7e5dc; border-radius: 10px; padding: 10px 12px; margin-top: 4px; }
+.bb-root .md-compose label { font-size: 11.5px; color: #55564f; font-weight: 600; }
+.bb-root .md-txt { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; background: #fff; border: 1px solid #d7e5dc; border-radius: 8px; padding: 9px 10px; line-height: 1.45; font: inherit; font-size: 13.5px; color: #242522; resize: vertical; }
+.bb-root .md-txt.is-loading { color: #8b8c84; }
+.bb-root .md-cb { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; align-items: center; }
+.bb-root .md-hint { margin-right: auto; font-size: 11.5px; color: #8b8c84; }
+.bb-root .md-more { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid #f4f4f1; padding: 9px 16px; font: inherit; font-size: 12.5px; color: #315a49; font-weight: 600; background: #fbfbfa; cursor: pointer; }
+.bb-root .md-more.is-note { color: #8b8c84; font-weight: 500; cursor: default; }
+.bb-root .md-empty { padding: 14px 16px; font-size: 13px; color: #8b8c84; }
+@media (max-width: 760px) {
+  .bb-root .md-feed { padding: 16px 12px 48px; }
+  .bb-root .md-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bb-root .md-row { grid-template-columns: 36px minmax(0, 1fr); }
+  .bb-root .md-right { grid-column: 2 / -1; justify-content: space-between; }
+}

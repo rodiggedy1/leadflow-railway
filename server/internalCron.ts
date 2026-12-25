@@ -409,6 +409,41 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] WaitingOnReply: scheduled (9 AM ET daily; one Maya line when customers haven't answered)");
 
+  // ── Money Desk (owner-approved 2026-12-25): lists built at 7:02 AM ET, Maya's line at 9:01 AM ET ─────────────────────
+  // Reads LeadFlow's own records and stores the day's lists in app_settings ("moneyDeskSnapshot"); the 9 AM line is one
+  // Maya message on the MIB Command board, once a day (the message carries the day's unique key). Sends no texts.
+  cron.schedule("0 2 7 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { refreshMoneyDesk } = await import("./money/moneyDesk");
+      const snapshot = await refreshMoneyDesk(db, Date.now());
+      const summary = snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ");
+      console.log(`[InternalCron] MoneyDesk — ${summary}`);
+      await recordHeartbeat("money-desk", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] MoneyDesk failed:", err);
+      await recordHeartbeat("money-desk", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  cron.schedule("0 1 9 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { postMoneyDeskMorningLine } = await import("./money/moneyDesk");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const result = await postMoneyDeskMorningLine(db, Date.now(), (event, data) => broadcastOpsUpdate(event as never, data as never));
+      console.log(`[InternalCron] MoneyDesk line — posted: ${result.posted}`);
+      await recordHeartbeat("money-desk-line", `posted: ${result.posted}`, true);
+    } catch (err) {
+      console.error("[InternalCron] MoneyDesk line failed:", err);
+      await recordHeartbeat("money-desk-line", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] MoneyDesk: scheduled (lists 7:02 AM ET, Maya line 9:01 AM ET)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {

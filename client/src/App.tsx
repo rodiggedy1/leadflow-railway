@@ -16,7 +16,7 @@ import "./components/public-booking-cohesion.css";
 import { BoardCommandPage, BoardRoomPage } from "./baseboard/boardNav";
 import {
   SidebarBookingsPage, SidebarCallsPage, SidebarCustomersPage, SidebarEmailsPage, SidebarHomePage, SidebarInboxPage, SidebarInvoicesPage,
-  SidebarLeadsPage, SidebarMetricsPage, SidebarPayrollPage, SidebarSchedulePage, SidebarTasksPage, SidebarThreadsPage,
+  SidebarLeadsPage, SidebarMetricsPage, SidebarPayrollPage, SidebarSchedulePage, SidebarTasksPage, SidebarThreadsPage, SidebarMoneyDeskPage,
 } from "./baseboard/boardNav";
 
 // Route-level code splitting — each page loads only when its route is visited.
@@ -79,6 +79,8 @@ const BaseboardSchedule = SidebarSchedulePage; // smooth pages: loads ahead of t
 const BaseboardBookings = SidebarBookingsPage; // smooth pages: loads ahead of time (boardNav.ts)
 // Threads page (owner-approved 2026-12-24): every thread on Command Chat and the boards in one list.
 const BaseboardThreads = SidebarThreadsPage; // smooth pages: loads ahead of time (boardNav.ts)
+// Money Desk (owner-approved 2026-12-25): money we can win back, refreshed every morning.
+const BaseboardMoneyDesk = SidebarMoneyDeskPage;
 // Baseboard Payroll (owner, 2026-12-17): the prototype's Payroll page with the live Payroll Summary's functions.
 // /admin/payroll-summary-live and /admin/payroll-summary are unchanged.
 const BaseboardPayroll = SidebarPayrollPage; // smooth pages: loads ahead of time (boardNav.ts)
@@ -359,6 +361,7 @@ function Router() {
         <Route path={"/admin/schedule-board"} component={BaseboardSchedule} />
         <Route path={"/admin/bookings-board"} component={BaseboardBookings} />
         <Route path={"/admin/threads"} component={BaseboardThreads} />
+        <Route path={"/admin/money-desk"} component={BaseboardMoneyDesk} />
         <Route path={"/admin/payroll-board"} component={BaseboardPayroll} />
         <Route path={"/admin/invoices-board"} component={AdminBaseboardInvoicesRoute} />
         <Route path={"/admin/tasks"} component={BaseboardTasks} />

@@ -1,0 +1,132 @@
+// Money Desk (owner-approved 2026-12-25) on a real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), invented
+// people and 555 numbers only: the readers, the stored lists, texted marks, drafts and Maya's 9 AM line once a day.
+// Skipped otherwise. Nothing is sent.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+import {
+  buildMoneyDesk, draftMoneyText, markTexted, postMoneyDeskMorningLine, readAtRiskVisits, readOneTimeFacts, readQuotedFacts, readRegularFacts,
+  readTextedMarks, refreshMoneyDesk, storedPeopleCount, todaysMoneyDesk, SNAPSHOT_SETTING, TEXTED_SETTING,
+} from "./money/moneyDesk";
+import { addDays, easternDate } from "./maya/paymentsCheck";
+
+const url = process.env.BOOKING_ACTIONS_TEST_DB;
+const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
+const run = local ? describe : describe.skip;
+let pool: mysql.Pool, db: any;
+
+const DAY = 86_400_000;
+const now = Date.now();
+const today = easternDate(now);
+const P = { nova: "5555550181", rosa: "5555550182", kit: "5555550183", ann: "5555550184", bob: "5555550185", cat: "5555550186" };
+const ALL = Object.values(P);
+
+async function addLead(phone: string, name: string, booked: number, price: string, atMs: number) {
+  await pool.query(`INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, quotedPrice, isBooked, messageHistory, createdAt, updatedAt)
+    VALUES (?, ?, 'thumbtack', ?, ?, ?, ?, ?)`, [`+1${phone}`, name, price, booked,
+    JSON.stringify([{ role: "user", content: "How much for a deep clean?", ts: atMs - 60_000 }, { role: "assistant", content: `Your deep clean would be ${price}.`, ts: atMs }]),
+    new Date(atMs - 60_000), new Date(atMs)]);
+}
+async function addJob(phone: string, name: string, date: string, frequency: string, status = "completed", cents = 16500, service = "Standard Cleaning") {
+  await pool.query(`INSERT INTO leadflow_jobs (origin, jobDate, customerName, customerPhone, frequency, bookingStatus, jobTotalCents, serviceName)
+    VALUES ('launch27', ?, ?, ?, ?, ?, ?, ?)`, [date, name, `+1${phone}`, frequency, status, cents, service]);
+}
+async function cleanup() {
+  const marks = ALL.map(() => "?").join(",");
+  await pool.query(`DELETE FROM conversation_sessions WHERE RIGHT(leadPhone, 10) IN (${marks})`, ALL);
+  await pool.query(`DELETE FROM leadflow_jobs WHERE RIGHT(customerPhone, 10) IN (${marks})`, ALL);
+  await pool.query("DELETE FROM app_settings WHERE `key` IN (?, ?)", [SNAPSHOT_SETTING, TEXTED_SETTING]);
+  await pool.query("DELETE FROM ops_chat_messages WHERE activeDedupKey LIKE 'money-desk:%'");
+}
+
+run("Money Desk on a real local database", () => {
+  beforeAll(async () => {
+    pool = mysql.createPool(url!);
+    db = drizzle(pool);
+    await cleanup();
+    // Nova: quoted $180 two days ago, not booked. Rosa: quoted, booked.
+    await addLead(P.nova, "Nova Test", 0, "$180", now - 2 * DAY);
+    await addLead(P.rosa, "Rosa Prueba", 1, "$240", now - 2 * DAY);
+    // Kit: one-time deep clean 5 days ago, nothing since. Ann: one-time, booked again next week. Bob: a regular.
+    await addJob(P.kit, "Kit Noone", addDays(today, -5), "One Time", "completed", 30000, "Deep Cleaning");
+    await addJob(P.ann, "Ann Example", addDays(today, -10), "One Time");
+    await addJob(P.ann, "Ann Example", addDays(today, 7), "One Time", "scheduled");
+    await addJob(P.bob, "Bob Sample", addDays(today, -3), "Bi-weekly");
+    // Cat: every 2 weeks, then stopped 58 days ago.
+    for (const back of [100, 86, 72, 58]) await addJob(P.cat, "Cat Owner", addDays(today, -back), "Bi-weekly");
+  });
+  afterAll(async () => {
+    await cleanup();
+    await pool?.end();
+  });
+
+  it("reads quoted-not-booked leads", async () => {
+    const facts = (await readQuotedFacts(db, now)).filter(fact => ALL.includes(fact.phone));
+    const nova = facts.find(fact => fact.phone === P.nova);
+    expect(nova).toMatchObject({ name: "Nova Test", amountCents: 18000, source: "thumbtack" });
+    expect(facts.find(fact => fact.phone === P.rosa)?.outcome).toBe("booked");
+  });
+
+  it("reads one-time customers with nothing booked since, not regulars or rebooked ones", async () => {
+    const facts = (await readOneTimeFacts(db, now)).filter(fact => ALL.includes(fact.phone));
+    expect(facts.map(fact => fact.name)).toEqual(["Kit Noone"]);
+    expect(facts[0]).toMatchObject({ service: "Deep Cleaning", jobDate: addDays(today, -5) });
+  });
+
+  it("reads regulars who stopped with their price and frequency", async () => {
+    const facts = (await readRegularFacts(db, now)).filter(fact => ALL.includes(fact.phone));
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ phone: P.cat, name: "Cat Owner", priceCents: 16500, frequency: "Bi-weekly", usualGapDays: 14 });
+  });
+
+  it("reads money at risk without errors", async () => {
+    const result = await readAtRiskVisits(db, now);
+    expect(result.today).toBe(today);
+    expect(Array.isArray(result.visits)).toBe(true);
+  });
+
+  it("stores today's lists once and reads them back; the sidebar number counts them", async () => {
+    const built = await refreshMoneyDesk(db, now);
+    const quoted = built.cards.find(card => card.key === "quoted")!;
+    expect(quoted.rows.some(row => row.phone === P.nova)).toBe(true);
+    expect(quoted.rows.some(row => row.phone === P.rosa)).toBe(false);
+    expect(built.cards.find(card => card.key === "regulars")!.rows.some(row => row.phone === P.cat)).toBe(true);
+    expect(built.cards.find(card => card.key === "one_time")!.rows.some(row => row.phone === P.kit)).toBe(true);
+    const again = await todaysMoneyDesk(db, now + 60_000);
+    expect(again.builtAtMs).toBe(built.builtAtMs);
+    expect(await storedPeopleCount(db, now)).toBe(built.cards.reduce((sum, card) => sum + card.count, 0));
+    expect(await storedPeopleCount(db, now + 2 * DAY)).toBeNull();
+    const fresh = await buildMoneyDesk(db, now);
+    expect(fresh.cards.map(card => card.key)).toEqual(["quoted", "regulars", "one_time", "at_risk"]);
+  });
+
+  it("marks a row as texted, by whom", async () => {
+    await markTexted(db, "quoted", `+1${P.nova}`, "Lena Staff", now);
+    const marks = await readTextedMarks(db);
+    expect(marks[`quoted:${P.nova}`]).toEqual({ atMs: now, by: "Lena Staff" });
+  });
+
+  it("drafts with the AI when it answers, the plain draft when it doesn't; never for someone not on the list", async () => {
+    const prompts: string[] = [];
+    const ai = await draftMoneyText(db, "one_time", P.kit, now, async ({ userPrompt }) => { prompts.push(userPrompt); return JSON.stringify({ text: "Hi Kit! Want us every 2 weeks?" }); });
+    expect(ai).toEqual({ text: "Hi Kit! Want us every 2 weeks?", fromAi: true });
+    expect(prompts[0]).toContain("Customer's first name: Kit");
+    const plain = await draftMoneyText(db, "quoted", P.nova, now, async () => { throw new Error("AI down"); });
+    expect(plain.fromAi).toBe(false);
+    expect(plain.text).toMatch(/^Hi Nova, it's Maids in Black\./);
+    await expect(draftMoneyText(db, "quoted", P.rosa, now, null)).rejects.toThrow("isn't on today's list");
+  });
+
+  it("posts Maya's line on MIB Command once a day", async () => {
+    const posts: string[] = [];
+    const first = await postMoneyDeskMorningLine(db, now, (event) => posts.push(event));
+    expect(first.posted).toBe(true);
+    expect(first.line).toMatch(/^Money Desk: /);
+    const second = await postMoneyDeskMorningLine(db, now, (event) => posts.push(event));
+    expect(second.posted).toBe(false);
+    const [rows] = await pool.query("SELECT channel, authorName, body FROM ops_chat_messages WHERE activeDedupKey = ?", [`money-desk:${today}`]) as any;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ channel: "command", authorName: "Maya" });
+    expect(posts).toEqual(["new_message"]);
+  });
+});

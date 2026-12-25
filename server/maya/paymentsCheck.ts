@@ -53,10 +53,10 @@ export const cardExpiresBefore = (card: CardOnFile, date: string) => {
 const who = (visit: VisitFacts) => ({ customer: visit.customer, phone: visit.phone, bookingNumber: visit.bookingNumber, date: visit.date,
   ...(visit.time ? { time: visit.time } : {}), price: money(visit.priceCents) });
 const latest = (visit: VisitFacts) => visit.payments[0] ?? null;
-const isCharged = (visit: VisitFacts) => visit.payments.some((payment) => payment.status === "captured");
-const paidOtherwise = (visit: VisitFacts) => visit.coveredBy === "invoice_paid" || visit.coveredBy === "marked_paid" || visit.coveredBy === "booking_paid" || visit.coveredBy === "cash_app";
+export const isCharged = (visit: VisitFacts) => visit.payments.some((payment) => payment.status === "captured");
+export const paidOtherwise = (visit: VisitFacts) => visit.coveredBy === "invoice_paid" || visit.coveredBy === "marked_paid" || visit.coveredBy === "booking_paid" || visit.coveredBy === "cash_app";
 /** Billed by card in LeadFlow and not paid another way: the appointments a hold, a charge and a card are expected for. */
-const cardBilled = (visit: VisitFacts) => visit.active && !visit.launch27Billed && visit.paymentMethod === "card" && !visit.coveredBy;
+export const cardBilled = (visit: VisitFacts) => visit.active && !visit.launch27Billed && visit.paymentMethod === "card" && !visit.coveredBy;
 
 function skipped(visits: VisitFacts[]) {
   const active = visits.filter((visit) => visit.active);
