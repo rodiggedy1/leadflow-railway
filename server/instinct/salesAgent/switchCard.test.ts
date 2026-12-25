@@ -12,6 +12,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
     salesAgentSwitch: { useQuery: () => h.state },
     setSalesAgentSwitch: { useMutation: () => ({ mutate: (input: unknown) => h.saved.push(input), isPending: false, error: null }) },
     setSalesAgentTestPhones: { useMutation: () => ({ mutate: (input: unknown) => h.saved.push(input), isPending: false, error: null }) },
+    setSalesAgentModel: { useMutation: () => ({ mutate: (input: unknown) => h.saved.push(input), isPending: false, error: null }) },
   },
 } }));
 

@@ -543,10 +543,20 @@ export const settingsRouter = router({
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     await seedDefaultSettings();
-    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, ["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones"]));
+    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, ["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones", "instinctSalesAgentModel"]));
     // Test phones only (owner-approved 2026-12-15): while any are listed, the salesperson answers only these numbers.
     const testPhones = rows.find(row => row.key === "instinctSalesAgentTestPhones")?.value ?? "";
-    return { enabled: rows.find(row => row.key === "instinctSalesAgentNewCustomers")?.value === "true", testPhones };
+    // Model (owner-approved 2026-12-25): Sonnet 5.6 unless set to Opus 5.6.
+    const model: "sonnet" | "opus" = rows.find(row => row.key === "instinctSalesAgentModel")?.value?.trim() === "opus" ? "opus" : "sonnet";
+    return { enabled: rows.find(row => row.key === "instinctSalesAgentNewCustomers")?.value === "true", testPhones, model };
+  }),
+  setSalesAgentModel: adminAgentProcedure.input(z.object({ model: z.enum(["sonnet", "opus"]) })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await db.insert(appSettings).values({ key: "instinctSalesAgentModel", value: input.model, label: "AI salesperson: model",
+      description: "Which AI model writes the AI salesperson's replies: sonnet (Sonnet 5.6, the usual) or opus (Opus 5.6, costs 2x). Settings → AI salesperson.", fieldType: "text" })
+      .onDuplicateKeyUpdate({ set: { value: input.model } });
+    return { model: input.model };
   }),
   setSalesAgentTestPhones: adminAgentProcedure.input(z.object({ testPhones: z.string().max(400) })).mutation(async ({ input }) => {
     const db = await getDb();
