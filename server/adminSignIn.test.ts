@@ -83,3 +83,12 @@ describe("wiring", () => {
     }
   });
 });
+
+describe("old Command Chat address", () => {
+  const app = readFileSync(resolve(__dirname, "../client/src/App.tsx"), "utf8");
+  it("sends /admin/command-chat to the Command board, keeping ?thread= and the rest of the address", () => {
+    expect(app).toContain('<Route path={"/admin/command-chat"} component={OldCommandChatRedirect} />');
+    expect(app).toContain("window.location.replace(`${ADMIN_LANDING_PATH}${window.location.search}${window.location.hash}`)");
+    expect(app).not.toContain("component={AdminCommandChatExactLiveRoute}");
+  });
+});
