@@ -9,6 +9,8 @@ export type AlertableTextConversation = {
   lastSenderRole: string | null;
   lastMsgTs: number | null;
   lastMessageTs?: number | null;
+  /** When the customer (or cleaner) last texted, even if a reply came after it. */
+  lastCustomerMessageTs?: number | null;
 };
 
 /** Where "seen" is kept in this browser. */
@@ -21,6 +23,11 @@ export type SmsSeenStore = { since: number; seen: Record<string, number> };
 const textTime = (conversation: AlertableTextConversation): number => conversation.lastMsgTs ?? conversation.lastMessageTs ?? 0;
 /** The newest message is from the customer (or cleaner), so it is a text that came in. */
 const isIncoming = (conversation: AlertableTextConversation): boolean => conversation.lastSenderRole === "user";
+/** When the customer last texted (owner, 2026-12-25: a text the AI answered within seconds still counts as a new text).
+ * Without that time, the newest message counts only when it is the customer's (as before). 0 = no customer text. */
+const customerTime = (conversation: AlertableTextConversation): number =>
+  conversation.lastCustomerMessageTs && conversation.lastCustomerMessageTs > 0 ? conversation.lastCustomerMessageTs
+    : isIncoming(conversation) ? textTime(conversation) : 0;
 
 export function loadSmsSeenStore(raw: string | null | undefined, now: number): SmsSeenStore {
   try {
@@ -44,7 +51,7 @@ export function markSmsSeen(store: SmsSeenStore, conversation: AlertableTextConv
 
 /** Conversations with a text that came in and hasn't been opened on this computer. */
 export function unreadSmsIds(store: SmsSeenStore, list: readonly AlertableTextConversation[]): number[] {
-  return list.filter(conversation => isIncoming(conversation) && textTime(conversation) > Math.max(store.since, store.seen[String(conversation.id)] ?? 0))
+  return list.filter(conversation => customerTime(conversation) > Math.max(store.since, store.seen[String(conversation.id)] ?? 0))
     .map(conversation => conversation.id);
 }
 
@@ -56,9 +63,8 @@ export type SmsAlertSnapshot = { opened: number; times: Map<number, number> };
  * already there makes a sound). Each text alerts once; a staff or AI reply never alerts.
  */
 export function newIncomingTexts<T extends AlertableTextConversation>(previous: SmsAlertSnapshot | null, list: readonly T[]): { next: SmsAlertSnapshot; arrived: T[] } {
-  const times = new Map(list.map(conversation => [conversation.id, textTime(conversation)] as const));
-  if (!previous) return { next: { opened: Math.max(0, ...Array.from(times.values())), times }, arrived: [] };
-  const arrived = list.filter(conversation => isIncoming(conversation)
-    && textTime(conversation) > Math.max(previous.opened, previous.times.get(conversation.id) ?? 0));
+  const times = new Map(list.map(conversation => [conversation.id, customerTime(conversation)] as const));
+  if (!previous) return { next: { opened: Math.max(0, ...list.map(textTime)), times }, arrived: [] };
+  const arrived = list.filter(conversation => customerTime(conversation) > Math.max(previous.opened, previous.times.get(conversation.id) ?? 0));
   return { next: { opened: previous.opened, times }, arrived };
 }

@@ -21,6 +21,27 @@ describe("new-text alerts", () => {
     expect(again.arrived.map(c => c.id)).toEqual([1]);
   });
 
+  it("a customer text the AI answered before the page checked still alerts once and counts as new (owner, 2026-12-25)", () => {
+    // Customer texted at 150, the AI answered at 155; the page's next look only sees the AI's reply as the newest message.
+    const answered = (id: number, customerTs: number, replyTs: number) => ({ id, lastSenderRole: "assistant", lastMsgTs: replyTs, lastCustomerMessageTs: customerTs });
+    const first = newIncomingTexts(null, [answered(1, 100, 105)]);
+    expect(first.arrived).toEqual([]); // opening the page stays silent
+    const second = newIncomingTexts(first.next, [answered(1, 150, 155)]);
+    expect(second.arrived.map(c => c.id)).toEqual([1]);
+    expect(newIncomingTexts(second.next, [answered(1, 150, 160)]).arrived).toEqual([]); // another AI reply: no second alert
+    let store = loadSmsSeenStore(null, 120);
+    expect(unreadSmsIds(store, [answered(1, 150, 155), answered(2, 110, 130)])).toEqual([1]); // 2's text is older than this computer
+    store = markSmsSeen(store, answered(1, 150, 155));
+    expect(unreadSmsIds(store, [answered(1, 150, 155)])).toEqual([]);
+    expect(unreadSmsIds(store, [answered(1, 170, 175)])).toEqual([1]); // a newer customer text counts again
+  });
+
+  it("without the customer-text time, the newest message counts only when it is the customer's (as before)", () => {
+    const first = newIncomingTexts(null, [{ id: 1, lastSenderRole: "user", lastMsgTs: 100, lastCustomerMessageTs: null }]);
+    expect(newIncomingTexts(first.next, [{ id: 1, lastSenderRole: "user", lastMsgTs: 130, lastCustomerMessageTs: null }]).arrived.map(c => c.id)).toEqual([1]);
+    expect(newIncomingTexts(first.next, [{ id: 1, lastSenderRole: "assistant", lastMsgTs: 130, lastCustomerMessageTs: null }]).arrived).toEqual([]);
+  });
+
   it("an old conversation showing up in the list later doesn't alert unless its text is new", () => {
     const first = newIncomingTexts(null, [text(1, 100)]);
     expect(newIncomingTexts(first.next, [text(1, 100), text(9, 50)]).arrived).toEqual([]);
@@ -51,6 +72,15 @@ describe("Command Chat wiring", () => {
     expect(page).toContain("title: `Text from ${smsConversationName(conversation)}`");
     expect(page).toContain("useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount + smsUnreadCount);");
     expect(page).toMatch(/SMS\{smsUnreadCount > 0 && <span className="ccc-live-tab-badge">/);
+  });
+  it("the conversation already open in front of you still makes no sound and doesn't pop the list (owner kept this, 2026-12-25)", () => {
+    expect(page).toContain("arrived.some((conversation) => !(watching && conversation.id === openSmsId))) playSound();");
+    expect(page).toContain("arrived.some((conversation) => !(watching && conversation.id === openSmsId))) setSmsArrivals(");
+  });
+  it("the texts list sends the time of the customer's last text", () => {
+    const router = readFileSync(new URL("./commandCenterRouter.ts", import.meta.url), "utf8");
+    const list = router.slice(router.indexOf("listCommandChatInbox:"), router.indexOf(".from(conversationSessions)", router.indexOf("listCommandChatInbox:")));
+    expect(list).toContain("lastCustomerMessageTs: conversationSessions.lastCustomerMessageTs,");
   });
 });
 
