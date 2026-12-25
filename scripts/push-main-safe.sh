@@ -37,6 +37,10 @@ LIVE_SHA="$(printf '%s' "$LIVE_REF" | awk '{print $1}')"
 LOCAL_SHA="$(git rev-parse HEAD)"
 [[ "$LOCAL_SHA" != "$LIVE_SHA" ]] || fail "HEAD already matches live $TARGET_BRANCH; there is nothing to release"
 git merge-base --is-ancestor "$LIVE_SHA" "$LOCAL_SHA" || fail "HEAD is not a descendant of live $TARGET_BRANCH; refusing a rollback or divergent push"
+# main requires linear history: GitHub refuses any push that adds a merge commit (GH006). Catch it here, in dry runs too,
+# before a rollback tag is created.
+MERGE_COMMITS="$(git rev-list --merges "$LIVE_SHA..$LOCAL_SHA")"
+[[ -z "$MERGE_COMMITS" ]] || fail "release contains merge commits, which $TARGET_BRANCH's linear-history rule refuses: $(printf '%s' "$MERGE_COMMITS" | tr '\n' ' ')- rebuild the release branch as plain commits on top of live $TARGET_BRANCH"
 
 git fetch "$REMOTE" "refs/heads/$TARGET_BRANCH:refs/remotes/$REMOTE/$TARGET_BRANCH"
 TRACKED_SHA="$(git rev-parse "refs/remotes/$REMOTE/$TARGET_BRANCH")"
@@ -54,7 +58,7 @@ printf 'Rollback tag: %s\n' "$ROLLBACK_TAG"
 git diff --stat "$LIVE_SHA..$LOCAL_SHA"
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  printf 'SAFE DRY RUN: release is a protected fast-forward descendant of live %s.\n' "$TARGET_BRANCH"
+  printf 'SAFE DRY RUN: release is a protected fast-forward descendant of live %s with no merge commits.\n' "$TARGET_BRANCH"
   exit 0
 fi
 
