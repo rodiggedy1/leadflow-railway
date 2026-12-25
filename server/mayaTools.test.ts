@@ -7,7 +7,7 @@ const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
   attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
   createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(),
-  teams: vi.fn(), markedOff: vi.fn(), setPreferred: vi.fn(), prefBookings: vi.fn(), savePreference: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
+  teams: vi.fn(), markedOff: vi.fn(), setPreferred: vi.fn(), prefBookings: vi.fn(), savePreference: vi.fn(), avoided: vi.fn(), setAvoid: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
 vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED" } }));
@@ -26,7 +26,8 @@ vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, se
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
 vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
 vi.mock("./teams/teamPreferences", async (original) => ({ ...(await original<typeof import("./teams/teamPreferences")>()), activeTeams: fakes.teams,
-  teamMarkedOff: fakes.markedOff, setPreferredTeamForPhone: fakes.setPreferred, preferenceBookingsForPhone: fakes.prefBookings, saveTeamPreference: fakes.savePreference }));
+  teamMarkedOff: fakes.markedOff, setPreferredTeamForPhone: fakes.setPreferred, preferenceBookingsForPhone: fakes.prefBookings, saveTeamPreference: fakes.savePreference,
+  readAvoidedTeams: fakes.avoided, setAvoidTeamForPhone: fakes.setAvoid }));
 
 import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
@@ -53,6 +54,7 @@ describe("Maya's tools: what she can do", () => {
       "text_customer", "change_booking",
       // A customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
       "preferred_team",
+      "dont_send_team",
       "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
       "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "group_text", "plan_steps", "tick_step", "my_duties",
       "attach_document", "attach_photos", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
@@ -164,6 +166,17 @@ describe("Maya's tools: booking changes (Instinct's own path)", () => {
     expect(fakes.autopilot.mock.calls[0][2]).toMatchObject({ teamChangeAskedByPerson: true, textCustomer: false });
     expect(result.action).toMatchObject({ ok: true });
   });
+  it("a person asks for a team the customer is tagged don't send: the switch is made, with a heads-up (owner, 2026-12-25)", async () => {
+    fakes.teams.mockResolvedValue([{ id: 4, name: "Team Go Green" }, { id: 5, name: "Team Blue" }]);
+    fakes.markedOff.mockResolvedValue(null);
+    fakes.prefBookings.mockResolvedValueOnce([31]);
+    fakes.avoided.mockResolvedValueOnce(new Map([[31, [{ bookingId: 31, kind: "avoid", teamId: 5, teamName: "Team Blue", source: "customer_text", setBy: "Instinct", quote: "don't send them again", createdAtMs: 1 }]]]));
+    const { run } = await tools();
+    const result = await run("change_booking", { phone: "2025550101", title: "Team", bookingAction: { type: "reassign_team", visitDate: "2026-12-26", teamName: "Blue" } });
+    expect(fakes.autopilot.mock.calls[0][2]).toMatchObject({ teamChangeAskedByPerson: true });
+    expect(result.output).toMatchObject({ headsUp: 'Heads up: this customer is tagged don\'t send Team Blue ("don\'t send them again").' });
+    expect(result.action.summary).toContain("Heads up: this customer is tagged don't send Team Blue");
+  });
   it("refuses a team that is marked off that day, or a name that isn't one active team, and changes nothing", async () => {
     fakes.teams.mockResolvedValue([{ id: 4, name: "Team Go Green" }, { id: 5, name: "Team Blue" }]);
     fakes.markedOff.mockResolvedValue("sick");
@@ -199,6 +212,26 @@ describe("Maya's tools: a customer's preferred team (owner-approved 2026-12-25)"
     fakes.setPreferred.mockResolvedValue({ saved: false, error: "There's no active team called Purple." });
     const { run } = await tools();
     expect(await run("preferred_team", { phone: "2025550101", team: "Purple" })).toMatchObject({ output: { error: "There's no active team called Purple." }, action: { ok: false } });
+  });
+});
+
+describe("Maya's tools: don't-send teams (owner, 2026-12-25: the teammate adds the don't send tag in Booking CRM)", () => {
+  it("adds it as the teammate, never moves a cleaning", async () => {
+    fakes.setAvoid.mockResolvedValue({ saved: true, team: { id: 5, name: "Team Blue" }, bookingIds: [31], changed: [31] });
+    const { run } = await tools();
+    const result = await run("dont_send_team", { phone: "(202) 555-0101", team: "last", said: "don't send that team again" });
+    expect(fakes.setAvoid).toHaveBeenCalledWith(db, expect.objectContaining({ phone: "+12025550101", team: "last", avoid: true, source: "agent", setBy: "Maya", quote: "don't send that team again" }));
+    expect(fakes.attach).not.toHaveBeenCalled();
+    expect(fakes.autopilot).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ output: { saved: true, dontSend: true, team: "Team Blue" }, action: { ok: true, summary: "Don't send: Team Blue" } });
+  });
+  it("remove true takes it off; a failed save says why", async () => {
+    fakes.setAvoid.mockResolvedValueOnce({ saved: true, team: { id: 5, name: "Team Blue" }, bookingIds: [31], changed: [31] })
+      .mockResolvedValueOnce({ saved: false, error: "This customer has no don't-send teams." });
+    const { run } = await tools();
+    expect(await run("dont_send_team", { phone: "2025550101", team: "Blue", remove: true })).toMatchObject({ action: { ok: true, summary: "Took Team Blue off the don't-send list" } });
+    expect(fakes.setAvoid.mock.calls[0][1]).toMatchObject({ avoid: false });
+    expect(await run("dont_send_team", { phone: "2025550101", team: "Blue", remove: true })).toMatchObject({ output: { error: "This customer has no don't-send teams." }, action: { ok: false } });
   });
 });
 

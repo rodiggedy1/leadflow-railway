@@ -167,7 +167,7 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
   "17. Portal add-extras request: add the extras (change_booking, extras) with textCustomer true so they get the new price.",
   "18. Skip a week, pause, or change how often: do it (change_booking) and confirm. Stopping service for good stays with a person.",
   "19. \"An extra cleaning before my party\": book it (book_cleaning with textCustomer true: confirmation and payment link).",
-  "20. Same cleaner as last time / not that cleaner: save it as their preferred team (preferred_team). Switching the team on the schedule stays with a person.",
+  "20. Same cleaner as last time / not that cleaner: save it as their preferred team (preferred_team) or a don't-send team (dont_send_team). Switching the team on the schedule stays with a person.",
   "21. Arrival time change: do it (change_booking) and confirm.",
   "22. Launch27 change cards: compare with LeadFlow (upcoming_visits, read_customer). If they match, say so; if not, say exactly what's different.",
   "23. A cleaner is off on some dates: list the cleanings affected, find free teams (team_availability), and leave the moves for a person to approve.",

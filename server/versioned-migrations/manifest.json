@@ -711,6 +711,14 @@
       "sha256": "7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0094_create_booking_team_preferences.postconditions.json"
+    },
+    {
+      "id": "0095_add_booking_team_preference_kind",
+      "mode": "additive-columns-existing-table",
+      "sqlFile": "0095_add_booking_team_preference_kind.sql",
+      "sha256": "66c4985c5f0714da3e8d99ff190fb86067538671f5a08d1994b4db2c256a096b",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0095_add_booking_team_preference_kind.postconditions.json"
     }
   ]
 }

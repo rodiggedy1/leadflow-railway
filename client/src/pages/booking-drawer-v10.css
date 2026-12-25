@@ -338,6 +338,10 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team s
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team span small { color: var(--v10-muted); font-size: 12px; overflow-wrap: anywhere; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team[data-different] strong,
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team[data-different] span small { color: #ff8a8a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send-team { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send-team button { height: 24px; padding: 0 8px; font-size: 11px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send[data-different] .bcr-dont-send-team:not([data-assigned]) strong,
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send[data-different] .bcr-dont-send-team:not([data-assigned]) small { color: var(--v10-muted); }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team select { flex: 0 1 200px; width: auto; min-width: 120px; height: 32px; margin: 0; padding: 0 28px 0 10px; font-size: 12px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option { width: auto; flex: 1 1 auto; height: auto; margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option strong { font-size: 13px; }

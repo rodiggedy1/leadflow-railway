@@ -7,7 +7,8 @@
  * - complaint_customers_tomorrow: customers who complained in the last 60 days and have a cleaning tomorrow;
  * - low_ratings: 1-3 star ratings given yesterday with no text from us since (and nothing recorded on the complaint);
  * - requested_team / avoided_team: today's or tomorrow's notes clearly ask for (or not to send) a team and the assignment
- *   differs (the schedule's own team-request reader, shared/scheduleTeamRequest.ts, via readScheduleDaySignals);
+ *   differs (the schedule's own team-request reader, shared/scheduleTeamRequest.ts, via readScheduleDaySignals); also a
+ *   saved preferred team that isn't assigned, or a saved don't-send team that is, in the next 7 days (owner, 2026-12-25);
  * - same_team_after_complaint: the team a customer complained about in the last 90 days is with them today or tomorrow;
  * - called_out_team: a team marked off today or tomorrow on the schedule (a cleaner's text or staff) still has cleanings
  *   that day;
@@ -58,8 +59,11 @@ export type QualityFacts = { complaints: Complaint[]; ratings: LowRating[]; last
   /** Today's cleanings and teams marked off today, for the five team checks (owner, 2026-12-20). */
   today?: TomorrowJob[]; offTeamsToday?: Map<number, string | null>;
   /** Cleanings from today through 7 days ahead whose booking's saved preferred team isn't the team assigned (owner-approved 2026-12-25). */
-  preferredAhead?: PreferredAheadJob[] };
+  preferredAhead?: PreferredAheadJob[];
+  /** Cleanings from today through 7 days ahead with a team the customer is tagged don't send (owner, 2026-12-25). */
+  avoidedAhead?: AvoidedAheadJob[] };
 export type PreferredAheadJob = { date: string; jobId: number; customer: string; phone10: string | null; time: string | null; teamName: string | null; preferred: string; quote: string | null };
+export type AvoidedAheadJob = { date: string; jobId: number; customer: string; phone10: string | null; time: string | null; teamName: string; quote: string | null };
 
 const digits10 = (phone: unknown) => { const d = String(phone ?? "").replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : null; };
 const phoneLabel = (phone10: string | null) => phone10 ? `(${phone10.slice(0, 3)}) ${phone10.slice(3, 6)}-${phone10.slice(6)}` : null;
@@ -151,9 +155,13 @@ export function buildQualityReport(input: { today: string; nowMs: number; facts:
     report.requested_team = { covers: `${teamCovers}; saved preferred teams through ${addDays(today, 7)}`, ...limited([...items, ...ahead]) };
   }
   if (wanted.has("avoided_team")) {
-    const items = teamDays.filter((job) => job.teamRequest?.kind === "avoid" && job.teamRequest.teamId === job.teamId)
-      .map((job) => ({ ...jobView(job), notes: job.teamRequest!.quote }));
-    report.avoided_team = { covers: teamCovers, ...limited(items) };
+    const notSent = teamDays.filter((job) => job.teamRequest?.kind === "avoid" && job.teamRequest.teamId === job.teamId);
+    const items = notSent.map((job) => ({ ...jobView(job), notes: job.teamRequest!.quote }));
+    // Saved don't-send teams, today through the next 7 days (owner, 2026-12-25); a cleaning already listed from its notes once.
+    const listed = new Set(notSent.map((job) => job.jobId));
+    const ahead = (facts.avoidedAhead ?? []).filter((job) => !listed.has(job.jobId)).map((job) => ({ day: job.date, customer: job.customer, phone: phoneLabel(job.phone10), ...(job.time ? { time: job.time } : {}),
+      teamThatDay: job.teamName, notes: job.quote ?? "Don't send" }));
+    report.avoided_team = { covers: `${teamCovers}; saved don't-send teams through ${addDays(today, 7)}`, ...limited([...items, ...ahead]) };
   }
   if (wanted.has("same_team_after_complaint")) {
     const items = teamDays.flatMap((job) => {
@@ -277,19 +285,27 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
   const tomorrowJobs: TomorrowJob[] = needTomorrow ? await dayJobs(tomorrow) : [];
   const todayJobs: TomorrowJob[] = needToday ? await dayJobs(today) : [];
 
-  // Saved preferred teams for the 5 days after tomorrow (owner-approved 2026-12-25): LeadFlow bookings only, where the
-  // assigned team differs (or none is assigned). Unreadable preferences: left out, the rest of the report is unchanged.
+  // Saved preferred teams, today through 7 days ahead (owner-approved 2026-12-25): LeadFlow bookings only, where the
+  // assigned team differs (or none is assigned). Saved don't-send teams (owner, 2026-12-25): where that team is assigned.
+  // Unreadable preferences: left out, the rest of the report is unchanged.
   const preferredAhead: PreferredAheadJob[] = [];
-  if (checks.has("requested_team")) {
+  const avoidedAhead: AvoidedAheadJob[] = [];
+  if (checks.has("requested_team") || checks.has("avoided_team")) {
     const aheadRows = (await rowsOf(db, sql`SELECT id, bookingId, jobDate, customerName, customerPhone, serviceDateTime, teamId, teamName, bookingStatus FROM leadflow_jobs
       WHERE jobDate >= ${today} AND jobDate <= ${addDays(today, 7)} AND bookingId IS NOT NULL ORDER BY jobDate, serviceDateTime, id LIMIT 3000`))
       .filter((row) => !INACTIVE.has(String(row.bookingStatus ?? "").trim().toLowerCase()) && String(row.bookingStatus ?? "").trim().toLowerCase() !== "completed");
     if (aheadRows.length) {
-      const { readTeamPreferences } = await import("../teams/teamPreferences");
-      const preferences = await readTeamPreferences(db, aheadRows.map((row) => Number(row.bookingId))).catch(() => new Map());
+      const { readAvoidedTeams, readTeamPreferences } = await import("../teams/teamPreferences");
+      const bookingIdsAhead = aheadRows.map((row) => Number(row.bookingId));
+      const [preferences, avoided] = await Promise.all([
+        checks.has("requested_team") ? readTeamPreferences(db, bookingIdsAhead).catch(() => new Map()) : new Map(),
+        checks.has("avoided_team") ? readAvoidedTeams(db, bookingIdsAhead).catch(() => new Map()) : new Map()]);
       for (const row of aheadRows) {
         const preference = preferences.get(Number(row.bookingId));
         const assigned = row.teamId == null ? null : Number(row.teamId);
+        const notSent = assigned === null ? undefined : (avoided.get(Number(row.bookingId)) ?? []).find((one: { teamId: number | null }) => one.teamId === assigned) as { quote: string | null } | undefined;
+        if (notSent && assigned !== null) avoidedAhead.push({ date: String(row.jobDate), jobId: Number(row.id), customer: String(row.customerName ?? "a customer"),
+          phone10: digits10(row.customerPhone), time: startClock(row.serviceDateTime), teamName: teamName.get(assigned) ?? row.teamName ?? `Team ${assigned}`, quote: clip(notSent.quote) });
         if (!preference || preference.teamId == null || preference.teamId === assigned) continue;
         preferredAhead.push({ date: String(row.jobDate), jobId: Number(row.id), customer: String(row.customerName ?? "a customer"), phone10: digits10(row.customerPhone),
           time: startClock(row.serviceDateTime), teamName: assigned !== null ? teamName.get(assigned) ?? row.teamName ?? null : null,
@@ -338,7 +354,7 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
         : [{ teamId: Number(team.id), name: team.name, total: Math.round(team.score.total * 10) / 10 }]) };
     }
   }
-  return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard, today: todayJobs, offTeamsToday, preferredAhead };
+  return { complaints, ratings, lastTextedAt, tomorrow: tomorrowJobs, offTeams, leaderboard, today: todayJobs, offTeamsToday, preferredAhead, avoidedAhead };
 }
 
 /** The quality check: reads the records and builds the report. Never texts, assigns, changes or charges anything. */

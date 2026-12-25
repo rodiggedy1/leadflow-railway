@@ -91,6 +91,9 @@ export const modelBookingActionSchema = z.object({
   /** reassign_team only (owner-approved 2026-12-25, "Approve team plan"): the customer wants this as their preferred team
    * (teamName "last" = the team on their last cleaning). LeadFlow saves the preference right away; the switch stays with staff. */
   preferredTeam: z.boolean().nullable().optional(),
+  /** reassign_team only (owner, 2026-12-25: "don't send that team again"): the team the customer never wants sent again
+   * ("last" = the team on their last cleaning). LeadFlow saves it as a don't-send team right away; the switch stays with staff. */
+  avoidTeam: z.string().trim().min(1).max(120).nullable().optional(),
 }).strict();
 export type ModelBookingAction = z.infer<typeof modelBookingActionSchema>;
 

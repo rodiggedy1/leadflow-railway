@@ -83,6 +83,7 @@ async function request(c: { phone: string }, inbound: string, proposal: Record<s
 const view = async (id: number) => (await actions.getBookingActionView(db, id))!;
 const jobOf = async (id: number) => (await db.select().from(leadflowJobs).where(eq(leadflowJobs.id, id)))[0];
 const current = async (b: number) => (await prefs.readTeamPreferences(db, [b])).get(b) ?? null;
+const avoided = async (b: number) => ((await prefs.readAvoidedTeams(db, [b])).get(b) ?? []).map(one => one.teamId);
 
 run("A customer's preferred team on a real local TiDB (fake settings and text service)", { timeout: 180_000 }, () => {
   beforeAll(async () => {
@@ -104,7 +105,7 @@ run("A customer's preferred team on a real local TiDB (fake settings and text se
   it("the migration made the table, with its booking index", async () => {
     const [rows] = await pool.query("SHOW CREATE TABLE booking_team_preferences") as any;
     const create = String(rows[0]["Create Table"]);
-    for (const column of ["`bookingId` int", "`teamId` int", "`teamName` varchar(255)", "`source` varchar(16)", "`setBy` varchar(255)", "`quote` varchar(500)", "`createdAtMs` bigint"])
+    for (const column of ["`bookingId` int", "`kind` varchar(8)", "`teamId` int", "`teamName` varchar(255)", "`source` varchar(16)", "`setBy` varchar(255)", "`quote` varchar(500)", "`createdAtMs` bigint"])
       expect(create).toContain(column);
     expect(create).toMatch(/KEY `ix_btp_booking` \(`bookingId`,`id`\)/);
   });
@@ -193,7 +194,7 @@ run("A customer's preferred team on a real local TiDB (fake settings and text se
     const c = await customer();
     const { teamPreferencesRouter } = await import("../teams/teamPreferencesRouter");
     const api = teamPreferencesRouter.createCaller({ req: { headers: {}, originalUrl: "/test" }, res: {} } as any);
-    expect(await api.forBooking({ bookingId: c.b })).toEqual({ preference: null, history: [] });
+    expect(await api.forBooking({ bookingId: c.b })).toEqual({ preference: null, avoided: [], history: [] });
     expect(await api.setForBooking({ bookingId: c.b, teamId: goGreen })).toEqual({ changed: true });
     expect(await api.forBooking({ bookingId: c.b })).toMatchObject({ preference: { teamId: goGreen, source: "staff", setBy: "Jo Park" } });
     await expect(api.setForBooking({ bookingId: c.b, teamId: retired })).rejects.toThrow();
@@ -207,6 +208,91 @@ run("A customer's preferred team on a real local TiDB (fake settings and text se
     const { readScheduleDaySignals } = await import("../scheduleDaySignals");
     const signals = (await readScheduleDaySignals(db, c.nextDate)).find(one => one.jobId === c.next);
     expect(signals?.teamRequest).toMatchObject({ kind: "want", teamId: goGreen, teamName: GO_GREEN().name, source: "preferred" });
+  });
+
+  // Don't-send teams (owner, 2026-12-25: "don't send that team again"; "if staff asks a teammate the teammate should add the don't send tag in booking crm").
+  it("don't send: several teams per booking, the same team again changes nothing, taking one off hides it; nothing on the schedule moves", async () => {
+    const c = await customer(), at = { source: "staff" as const, setBy: "Jo Park" };
+    expect(await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: BLUE(), avoid: true, nowMs: 1000 })).toEqual({ changed: [c.b] });
+    expect(await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: BLUE(), avoid: true, nowMs: 2000 })).toEqual({ changed: [] });
+    await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: GO_GREEN(), avoid: true, nowMs: 3000 });
+    expect(await avoided(c.b)).toEqual([goGreen, blue]);
+    expect(await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: GO_GREEN(), avoid: false, nowMs: 4000 })).toEqual({ changed: [c.b] });
+    expect(await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: GO_GREEN(), avoid: false, nowMs: 5000 })).toEqual({ changed: [] });
+    expect(await avoided(c.b)).toEqual([blue]);
+    expect(await current(c.b)).toBeNull(); // a don't-send row is never read as the preferred team
+    for (const id of [c.past, c.next, c.later]) expect((await jobOf(id)).teamId).toBe(blue);
+  });
+
+  it("don't send the preferred team clears the preference; preferring a don't-send team takes it off the list", async () => {
+    const c = await customer(), at = { source: "staff" as const, setBy: "Jo Park" };
+    await prefs.saveTeamPreference(db, { ...at, bookingIds: [c.b], team: BLUE(), nowMs: 1000 });
+    await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: BLUE(), avoid: true, nowMs: 2000 });
+    expect(await current(c.b)).toBeNull();
+    expect(await avoided(c.b)).toEqual([blue]);
+    await prefs.saveTeamPreference(db, { ...at, bookingIds: [c.b], team: BLUE(), nowMs: 3000 });
+    expect(await current(c.b)).toMatchObject({ teamId: blue });
+    expect(await avoided(c.b)).toEqual([]);
+  });
+
+  it("by phone: \"that team\" is the team on their most recent cleaning, today's once it's finished; taking off reads their own list", async () => {
+    const c = await customer(), at = { source: "agent" as const, setBy: "Grant", nowMs: Date.now(), today: today() };
+    expect(await prefs.setAvoidTeamForPhone(db, { ...at, phone: c.phone, team: "that team", avoid: true })).toMatchObject({ saved: true, team: BLUE() });
+    expect(await avoided(c.b)).toEqual([blue]);
+    // Go Green cleaned today and finished: "that team" is now Go Green.
+    await db.update(leadflowJobs).set({ jobDate: today(), serviceDateTime: iso(today(), "08:00"), teamId: goGreen, teamName: GO_GREEN().name, bookingStatus: "completed" } as any).where(eq(leadflowJobs.id, c.next));
+    expect(await prefs.setAvoidTeamForPhone(db, { ...at, phone: c.phone, team: "that", avoid: true })).toMatchObject({ saved: true, team: GO_GREEN() });
+    expect(await prefs.setAvoidTeamForPhone(db, { ...at, phone: c.phone, team: "blue", avoid: false })).toMatchObject({ saved: true, team: BLUE() });
+    expect(await avoided(c.b)).toEqual([goGreen]);
+    expect(await prefs.setAvoidTeamForPhone(db, { ...at, phone: c.phone, team: "Purple", avoid: false })).toEqual({ saved: false, error: 'Their don\'t-send list has no team called "Purple".' });
+    expect(await prefs.setAvoidTeamForPhone(db, { ...at, phone: "+13025559998", team: "Blue", avoid: true })).toMatchObject({ saved: false, error: expect.stringContaining("no open LeadFlow booking") });
+  });
+
+  it("Instinct: \"don't send that team again\" saves the tag from the customer's words, never as the team to switch to; the card goes to staff", async () => {
+    const c = await customer(), quote = "please don't send that team again";
+    const { id, attached } = await request(c, quote, { type: "reassign_team", visitDate: c.nextDate, newDate: null, newTime: null, evidenceQuote: quote,
+      scope: "future", teamName: "last", avoidTeam: "last" });
+    expect(attached).toBe(true);
+    expect(await avoided(c.b)).toEqual([blue]);
+    expect(((await prefs.readAvoidedTeams(db, [c.b])).get(c.b) ?? [])[0]).toMatchObject({ source: "customer_text", setBy: "Instinct (customer's text)", quote });
+    const record = (await view(id)).record;
+    expect(record.request).not.toMatchObject({ teamName: BLUE().name });
+    expect(record.history.map(h => h.note)).toContain(`Don't-send team saved: ${BLUE().name}`);
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("off");
+    expect(f.texts).toHaveLength(0);
+    for (const job of [c.next, c.later]) expect((await jobOf(job)).teamId).toBe(blue);
+  });
+
+  it("the drawer's router: staff add and take off a don't-send team in their own name; it is read back with the preference", async () => {
+    const c = await customer();
+    const { teamPreferencesRouter } = await import("../teams/teamPreferencesRouter");
+    const api = teamPreferencesRouter.createCaller({ req: { headers: {}, originalUrl: "/test" }, res: {} } as any);
+    expect(await api.setAvoidForBooking({ bookingId: c.b, teamId: blue, avoid: true })).toEqual({ changed: true });
+    expect((await api.forBooking({ bookingId: c.b })).avoided).toMatchObject([{ kind: "avoid", teamId: blue, source: "staff", setBy: "Jo Park" }]);
+    await expect(api.setAvoidForBooking({ bookingId: c.b, teamId: retired, avoid: true })).rejects.toThrow();
+    expect(await api.setAvoidForBooking({ bookingId: c.b, teamId: blue, avoid: false })).toEqual({ changed: true });
+    expect((await api.forBooking({ bookingId: c.b })).avoided).toEqual([]);
+  });
+
+  it("the schedule card: a booked don't-send team comes first (red Asked not to send tag), before a preferred team", async () => {
+    const c = await customer(), at = { source: "staff" as const, setBy: "Jo Park", nowMs: Date.now() };
+    await prefs.saveTeamPreference(db, { ...at, bookingIds: [c.b], team: GO_GREEN() });
+    await prefs.saveTeamAvoid(db, { ...at, bookingIds: [c.b], team: BLUE(), avoid: true, quote: "not Blue again" });
+    const { readScheduleDaySignals } = await import("../scheduleDaySignals");
+    const signals = (await readScheduleDaySignals(db, c.nextDate)).find(one => one.jobId === c.next);
+    expect(signals?.teamRequest).toMatchObject({ kind: "avoid", teamId: blue, teamName: BLUE().name, quote: "not Blue again", source: "preferred" });
+  });
+
+  it("the morning check lists an upcoming cleaning booked with a don't-send team", async () => {
+    const c = await customer();
+    await prefs.saveTeamAvoid(db, { bookingIds: [c.b], team: BLUE(), avoid: true, source: "customer_text", setBy: "Instinct (customer's text)", quote: "never Blue again", nowMs: Date.now() });
+    const { qualityCheck } = await import("../maya/qualityCheck");
+    const report = await qualityCheck(db, Date.now(), ["avoided_team"]) as any;
+    const listed = JSON.stringify(report.avoided_team);
+    expect(listed).toContain(`"day":"${c.nextDate}"`);
+    expect(listed).toContain(`"teamThatDay":"${BLUE().name}","notes":"never Blue again"`);
+    expect(report.avoided_team.covers).toContain("saved don't-send teams through");
   });
 
   it("the morning check lists an upcoming cleaning whose preferred team isn't the team booked", async () => {

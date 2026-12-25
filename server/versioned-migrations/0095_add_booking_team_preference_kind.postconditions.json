@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "table": "booking_team_preferences",
+  "columns": [
+    { "name": "kind", "columnType": "varchar(8)", "nullable": false, "default": "prefer" }
+  ],
+  "indexes": []
+}

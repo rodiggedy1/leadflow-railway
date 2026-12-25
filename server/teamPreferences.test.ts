@@ -43,6 +43,11 @@ describe("schedule cards: the saved preferred team", () => {
     const smarts = cardSmarts(job, signals({ kind: "want", teamId: 5, teamName: "Team Blue", quote: "Preferred team", source: "preferred" }));
     expect(smarts.tags).toContainEqual({ key: "requested_team", label: "Requested Team Blue ✓", tone: "green" });
   });
+  it("a booked don't-send team: the red tag, saying the customer is tagged", () => {
+    const smarts = cardSmarts(job, signals({ kind: "avoid", teamId: 5, teamName: "Team Blue", quote: "don't send them again", source: "preferred" }));
+    expect(smarts.tags).toContainEqual({ key: "avoid_team", label: "Asked not to send Team Blue", tone: "red" });
+    expect(smarts.reasons).toContain("The customer is tagged don't send Team Blue, and that team is booked.");
+  });
   it("notes asking for a team still read Asked for, as before", () => {
     const smarts = cardSmarts(job, signals({ kind: "want", teamId: 4, teamName: "Team Go Green", quote: "Go Green please", source: "appointment" }));
     expect(smarts.tags).toContainEqual({ key: "wrong_team", label: "Asked for Team Go Green", tone: "amber" });
@@ -51,6 +56,10 @@ describe("schedule cards: the saved preferred team", () => {
     const source = read("server/scheduleDaySignals.ts");
     expect(source).toContain("readTeamPreferences(db, bookingIds).catch(() => new Map<number, TeamPreference>())");
     expect(source).toContain('source: "preferred"');
+    // A booked don't-send team comes before the preference; the job's own team is read for it.
+    expect(source).toContain("readAvoidedTeams(db, bookingIds).catch(() => new Map<number, TeamPreference[]>())");
+    expect(source).toContain("customerNotes: leadflowJobs.customerNotes, teamId: leadflowJobs.teamId })");
+    expect(source.indexOf("const teamRequest = notSent")).toBeGreaterThan(0);
   });
 });
 
@@ -72,10 +81,19 @@ describe("the morning check (quality_check requested_team): saved preferred team
       preferredAhead: [{ date: "2026-12-21", jobId: 31, customer: "Nova Test", phone10: "3025550101", time: "10:00 AM", teamName: "Team Blue", preferred: "Team Go Green", quote: null }] }) }) as any;
     expect(JSON.stringify(report.requested_team).match(/Nova Test/g)).toHaveLength(1);
   });
-  it("the loader reads booking_team_preferences only when requested_team is checked, and never fails the check", () => {
+  it("avoided_team lists each cleaning in the next 7 days with a team the customer is tagged don't send", () => {
+    const report = buildQualityReport({ today: "2026-12-20", nowMs: Date.parse("2026-12-20T12:00:00Z"), checks: ["avoided_team"], facts: facts({
+      avoidedAhead: [{ date: "2026-12-25", jobId: 41, customer: "Kit Noone", phone10: "3025550102", time: "9:00 AM", teamName: "Team Blue", quote: "don't send that team again" }] }) }) as any;
+    expect(report.avoided_team.covers).toBe("today (2026-12-20) and tomorrow (2026-12-21); saved don't-send teams through 2026-12-27");
+    expect(JSON.stringify(report.avoided_team)).toContain('"day":"2026-12-25","customer":"Kit Noone"');
+    expect(JSON.stringify(report.avoided_team)).toContain('"teamThatDay":"Team Blue","notes":"don\'t send that team again"');
+  });
+  it("the loader reads booking_team_preferences only for these two checks, and never fails the check", () => {
     const source = read("server/maya/qualityCheck.ts");
     expect(source).toContain("WHERE jobDate >= ${today} AND jobDate <= ${addDays(today, 7)} AND bookingId IS NOT NULL");
-    expect(source).toContain("readTeamPreferences(db, aheadRows.map((row) => Number(row.bookingId))).catch(() => new Map())");
+    expect(source).toContain('if (checks.has("requested_team") || checks.has("avoided_team")) {');
+    expect(source).toContain('checks.has("requested_team") ? readTeamPreferences(db, bookingIdsAhead).catch(() => new Map()) : new Map()');
+    expect(source).toContain('checks.has("avoided_team") ? readAvoidedTeams(db, bookingIdsAhead).catch(() => new Map()) : new Map()');
   });
 });
 
@@ -88,7 +106,18 @@ describe("Instinct saves the preferred team from a customer's text, and leaves t
   });
   it("the instructions add one short sentence for it", () => {
     expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split('"preferredTeam":true').length - 1).toBe(1);
-    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('; "preferredTeam":true when they want it as their regular team (teamName "last" = their last team).');
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS.split('"avoidTeam"').length - 1).toBe(1);
+    expect(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS).toContain('; "preferredTeam":true if they want it as their regular team, "avoidTeam":"the team" if they never want one again ("last" = their last team).');
+  });
+  it("a don't-send team is a short optional name on a team change, passed through only for reassign_team", async () => {
+    const base = { type: "reassign_team", visitDate: "2026-12-26", newDate: null, newTime: null, evidenceQuote: "don't send that team again", teamName: null };
+    expect(modelBookingActionSchema.safeParse({ ...base, avoidTeam: "last" }).success).toBe(true);
+    expect(modelBookingActionSchema.safeParse({ ...base, avoidTeam: "x".repeat(121) }).success).toBe(false);
+    const answer = read("server/instinct/structuredAnswer.ts");
+    expect(answer).toContain('...(raw.type === "reassign_team" && orNull(raw.avoidTeam) ? { avoidTeam: text(raw.avoidTeam) } : {}),');
+    const attach = read("server/instinct/claudeBookingActions.ts");
+    // Never the team to switch to: a team name equal to the don't-send team is dropped from the card.
+    expect(attach).toContain("const asked = p.teamName && p.avoidTeam && (sameTeam(p.teamName, p.avoidTeam) || (avoided?.team && sameTeam(p.teamName, avoided.team))) ? null : p.teamName;");
   });
   it("the team switch runs only for a teammate a person asked: nothing else sets teamChangeAskedByPerson", () => {
     const files: string[] = [];
@@ -99,7 +128,7 @@ describe("Instinct saves the preferred team from a customer's text, and leaves t
     const tools = read("server/maya/tools.ts");
     expect(tools).toContain('if ((input.bookingAction as Record<string, unknown>).type === "reassign_team" && message.authorRole === "office") {');
     const followThrough = read("server/maya/followThrough.ts");
-    expect(followThrough).toContain("save it as their preferred team (preferred_team). Switching the team on the schedule stays with a person.");
+    expect(followThrough).toContain("save it as their preferred team (preferred_team) or a don't-send team (dont_send_team). Switching the team on the schedule stays with a person.");
   });
 });
 
@@ -116,10 +145,27 @@ describe("the new table (owner-approved schema change: one table)", () => {
     expect(entry.sha256).toBe(createHash("sha256").update(file).digest("hex"));
     expect(JSON.stringify(JSON.parse(read(`server/versioned-migrations/${id}.postconditions.json`)))).toContain("booking_team_preferences");
   });
-  it("comes right after 0093, last in the list", () => {
+  it("comes right after 0093", () => {
     const at = (one: string) => manifest.findIndex((entry) => entry.id === one);
     expect(at(id)).toBe(at("0093_create_group_text_recipients") + 1);
-    expect(at(id)).toBe(manifest.length - 1);
+  });
+  // 0094 is released (production ran it): it stays as released. The don't-send kind column (owner, 2026-12-25) is a new
+  // migration that only adds that one column, re-runnable; existing rows read as 'prefer' (preferred team), unchanged.
+  it("0095 adds only the kind column (default 'prefer'), re-runnable, right after 0094, last in the list", () => {
+    const kind = "0095_add_booking_team_preference_kind";
+    const file = read(`server/versioned-migrations/${kind}.sql`);
+    expect(file).toBe("ALTER TABLE `booking_team_preferences`\n  ADD COLUMN IF NOT EXISTS `kind` varchar(8) NOT NULL DEFAULT 'prefer';\n");
+    const entry = manifest.find((one) => one.id === kind);
+    expect(entry).toMatchObject({ mode: "additive-columns-existing-table", replayMode: "verified-idempotent" });
+    expect(entry.sha256).toBe(createHash("sha256").update(file).digest("hex"));
+    expect(JSON.parse(read(`server/versioned-migrations/${kind}.postconditions.json`))).toEqual({ format: 1, table: "booking_team_preferences",
+      columns: [{ name: "kind", columnType: "varchar(8)", nullable: false, default: "prefer" }], indexes: [] });
+    const at = (one: string) => manifest.findIndex((one2) => one2.id === one);
+    expect(at(kind)).toBe(at(id) + 1);
+    expect(at(kind)).toBe(manifest.length - 1);
+  });
+  it("0094 is unchanged from the release (its checksum is the one production recorded)", () => {
+    expect(manifest.find((one) => one.id === id).sha256).toBe("7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942");
   });
   it("only the store and the migration name the table", () => {
     const files: string[] = [];

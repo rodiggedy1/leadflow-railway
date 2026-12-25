@@ -14,7 +14,7 @@ import { bookingNoteRecords, currentNoteRecords } from "./bookingNotesService";
 import { launch27BillingSwitch } from "./launch27CardMigration";
 import { LAUNCH27_MIGRATION_SOURCE } from "./launch27MigrationRegistry";
 import { isVipCustomer } from "./scheduleClientProfile";
-import { readTeamPreferences, type TeamPreference } from "./teams/teamPreferences";
+import { readAvoidedTeams, readTeamPreferences, type TeamPreference } from "./teams/teamPreferences";
 import type { getDb } from "./db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -33,7 +33,7 @@ const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:
 const clip = (text: string | null | undefined, max = 140) => !text ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.now()): Promise<ScheduleJobSignals[]> {
-  const jobs = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId, customerPhone: leadflowJobs.customerPhone, customerNotes: leadflowJobs.customerNotes })
+  const jobs = await db.select({ id: leadflowJobs.id, bookingId: leadflowJobs.bookingId, customerPhone: leadflowJobs.customerPhone, customerNotes: leadflowJobs.customerNotes, teamId: leadflowJobs.teamId })
     .from(leadflowJobs).where(and(eq(leadflowJobs.jobDate, date), notInArray(leadflowJobs.bookingStatus, NOT_ON_SCHEDULE)));
   if (!jobs.length) return [];
   const jobIds = jobs.map(job => job.id);
@@ -77,6 +77,8 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
   ]);
   // The booking's saved preferred team (owner-approved 2026-12-25). Unreadable: the notes are used, as before.
   const preferred = await readTeamPreferences(db, bookingIds).catch(() => new Map<number, TeamPreference>());
+  // Don't-send teams (owner, 2026-12-25): a booked don't-send team comes first.
+  const avoided = await readAvoidedTeams(db, bookingIds).catch(() => new Map<number, TeamPreference[]>());
 
   // Per customer (phone).
   const historyByPhone = new Map(history.map(row => [digits10(row.phone), { totalBookings: Number(row.n), lifetimeValue: Number(row.total) }]));
@@ -138,7 +140,10 @@ export async function readScheduleDaySignals(db: Db, date: string, nowMs = Date.
     const officeNotes = bookingNotes.filter(note => note.kind === "office_note").sort((a, b) => b.at - a.at).map(note => ({ source: "office" as const, text: note.text }));
     const special = Array.isArray(booking?.specialRequestNotes) ? (booking!.specialRequestNotes as unknown[]).filter((item): item is string => typeof item === "string").join("\n") : null;
     const saved = job.bookingId != null ? preferred.get(job.bookingId) : undefined;
-    const teamRequest = saved && saved.teamId != null
+    const notSent = job.bookingId != null ? (avoided.get(job.bookingId) ?? []).find(one => one.teamId != null && one.teamId === job.teamId) : undefined;
+    const teamRequest = notSent && notSent.teamId != null
+      ? { kind: "avoid" as const, teamId: notSent.teamId, teamName: teams.find(team => team.id === notSent.teamId)?.name ?? notSent.teamName ?? `Team ${notSent.teamId}`, quote: notSent.quote ?? "Don't send", source: "preferred" as const }
+      : saved && saved.teamId != null
       ? { kind: "want" as const, teamId: saved.teamId, teamName: teams.find(team => team.id === saved.teamId)?.name ?? saved.teamName ?? `Team ${saved.teamId}`, quote: saved.quote ?? "Preferred team", source: "preferred" as const }
       : findTeamRequest([
       { source: "appointment", text: [job.customerNotes, appointmentNote].filter(Boolean).join("\n") },
