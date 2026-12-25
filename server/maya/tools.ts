@@ -229,7 +229,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["board", "text"] } },
     // Invoices (owner-approved 2026-12-25: "create an invoice every week for <customer> and automatically email it to her and
     // set up an email reminder until the invoice is paid"; ../invoiceSchedules). Drafting only: a person presses Confirm.
-    { name: "invoice_setup", description: `Set up invoices for a customer when someone asks: repeat "weekly" (every week the customer's unpaid cleanings from the week before are invoiced and emailed with the PDF; it goes out Monday morning for the Monday to Sunday before, due 7 days later) or "once" (one invoice now for the dates given, for example "send her invoice for this month"). Reminder emails go out every 3 days once an invoice is past due, until it's paid, unless they say no reminders. This only drafts it: a card under your reply shows what will happen and nothing is created or emailed until someone presses Confirm, so say that. Look the customer up first (find_customer or read_customer) for their name, phone and email; you need their email.`,
+    { name: "invoice_setup", description: `Set up invoices for a customer when someone asks: repeat "weekly" (every week the customer's unpaid cleanings from the week before are invoiced and emailed with the PDF; it goes out Monday morning for the Monday to Sunday before, due 7 days later) or "once" (one invoice now for the dates given, for example "send her invoice for this month"). Reminder emails go out every 3 days once an invoice is past due, until it's paid, unless they say no reminders. Nothing is emailed until someone presses Confirm on the card under your reply, so say that. With weekly it only drafts the set-up. With once the invoice itself is made right away (not emailed) so it can be checked first: its PDF is attached to your reply and the card shows its number and link; Confirm and send emails that same invoice. Look the customer up first (find_customer or read_customer) for their name, phone and email; you need their email.`,
       input_schema: { type: "object", properties: {
         repeat: { type: "string", enum: ["weekly", "once"], description: "weekly, or once (one invoice now)." },
         name: string("The customer's name."),
@@ -1216,10 +1216,17 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!drafted.ok) return fail(name, drafted.reason);
         invoiceSetupCard = drafted.id;
         const shown = drafted.preview;
+        // A one-off draft's invoice is already made (not emailed): its PDF goes under the reply so it can be checked before Confirm.
+        let draftPdf: string | null = null;
+        if (drafted.invoice && attached.length < MAX_DOCUMENTS_PER_MESSAGE) {
+          const pdf = await (await invoiceDeps()).storePdf(drafted.invoice.invoice, drafted.invoice.url).catch(() => null);
+          if (pdf) { attached.push(pdf); draftPdf = pdf.name; }
+        }
         return done(name, { drafted: true, setupId: drafted.id, cleanings: shown.cleanings.length, totalCents: shown.totalCents, period: periodLabel(shown.from, shown.to),
           next: repeat === "weekly"
             ? `The card under your reply shows it. Nothing is sent until someone presses Confirm; then every ${days[weekday === undefined || weekday < 0 ? 1 : weekday]} morning it invoices the week before. For example last week (${periodLabel(shown.from, shown.to)}) would have been ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}.`
-            : `The card under your reply shows the ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}. Nothing is created or emailed until someone presses Confirm.` },
+            : `Invoice ${drafted.invoice?.invoice.number ?? ""} is made but NOT emailed. ${draftPdf ? "Its PDF is attached to your reply and the" : "The"} card under your reply shows the ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}, and the invoice link. Nothing is emailed until someone presses Confirm and send.`,
+          ...(drafted.invoice ? { invoiceNumber: drafted.invoice.invoice.number, link: drafted.invoice.url, pdfAttached: Boolean(draftPdf) } : {}) },
           `Drafted ${repeat === "weekly" ? "weekly invoices" : "an invoice"} for ${text(input.name)} (waiting for Confirm)`);
       }
       case "invoice_status": {
@@ -1320,8 +1327,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
   return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
-    invoiceCards: () => invoiceSetupCard || invoicePersonCard !== null
-      ? { ...(invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : {}), ...(invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : {}) } : null };
+    // A set-up card already shows the draft, so the same reply doesn't also get the person's list (it showed the draft twice).
+    invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };
 }
 
 /** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */

@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { API } from "@/baseboard/invoiceApi";
 import "./invoice-cards.css";
 
 export function invoiceCardsFromMetadata(metadata: string | null | undefined): { setupId: number | null; personSearch: string | null } {
@@ -36,6 +37,7 @@ const SETUP_STATUS: Record<string, { text: string; className: string }> = {
 };
 const RUN_STATE: Record<string, string> = {
   sent: "Invoice emailed", send_unsure: "Email not confirmed", no_cleanings: "Nothing to bill", failed: "Not made", working: "Working…",
+  draft: "Made, not emailed yet",
 };
 
 /** Paid / Open / Overdue / Part paid (and the invoice service's other states). */
@@ -54,6 +56,7 @@ type Setup = {
   nextRun: { sendDate: string; from: string; to: string } | null;
   runs: Array<{ periodFrom: string; periodTo: string; state: string; invoiceId: number | null; invoiceNumber: string | null; note: string | null }>;
   preview: { from: string; to: string; cleanings: Array<{ date: string; description: string; amountCents: number }>; totalCents: number; skipped: Array<{ date: string; reason: string }> } | null;
+  draftInvoice?: { id: number; number: string; url: string } | null;
 };
 
 function useSetupButtons(refresh: () => void) {
@@ -106,7 +109,14 @@ function SetupBody({ setup, refresh, compact = false }: { setup: Setup; refresh:
           {setup.preview.skipped.length > 0 && <p className="bb-ic-muted">Not billed: {setup.preview.skipped.map((s) => `${day(s.date)} (${s.reason})`).join(", ")}</p>}
         </div>
       )}
-      {setup.runs.length > 0 && (
+      {setup.status === "draft" && setup.draftInvoice && (
+        <div className="bb-ic-sec">
+          <div className="bb-ic-label">Invoice {setup.draftInvoice.number} · made, not emailed yet</div>
+          <p className="bb-ic-text"><a href={`${API}/admin/${setup.draftInvoice.id}/pdf`} target="_blank" rel="noopener noreferrer">Open the PDF</a></p>
+          <p className="bb-ic-text">Invoice link: <a href={setup.draftInvoice.url} target="_blank" rel="noopener noreferrer">{setup.draftInvoice.url}</a></p>
+        </div>
+      )}
+      {setup.runs.length > 0 && setup.status !== "draft" && (
         <div className="bb-ic-sec">
           <div className="bb-ic-label">Recent weeks</div>
           <ul className="bb-ic-runs">
@@ -122,7 +132,7 @@ function SetupBody({ setup, refresh, compact = false }: { setup: Setup; refresh:
           <button type="button" className="bb-ic-btn is-primary" disabled={buttons.busy} onClick={() => buttons.confirm.mutate({ id: setup.id })}>
             {buttons.confirm.isPending ? "Confirming…" : setup.kind === "weekly" ? "Confirm" : "Confirm and send"}</button>
           <button type="button" className="bb-ic-btn" disabled={buttons.busy} onClick={() => buttons.cancel.mutate({ id: setup.id })}>Cancel</button>
-          <span className="bb-ic-muted">Nothing is created or emailed until Confirm.</span>
+          <span className="bb-ic-muted">{setup.draftInvoice ? "Nothing is emailed until Confirm and send. Cancel leaves this invoice unsent." : "Nothing is created or emailed until Confirm."}</span>
         </>}
         {setup.status === "active" && setup.kind === "weekly" && <button type="button" className="bb-ic-btn" disabled={buttons.busy} onClick={() => buttons.pause.mutate({ id: setup.id })}>Pause</button>}
         {setup.status === "paused" && <button type="button" className="bb-ic-btn is-primary" disabled={buttons.busy} onClick={() => buttons.resume.mutate({ id: setup.id })}>Resume</button>}

@@ -302,20 +302,47 @@ run("invoices on a schedule on a real local TiDB", () => {
     expect(issued.length).toBe(1);
   });
 
-  it("one invoice now: Confirm creates and emails it at once, posts it in the thread, and the set-up is done", async () => {
+  it("one invoice now: the draft makes the real invoice (PDF and link to check, not emailed); Confirm emails that same invoice; the set-up is done", async () => {
     const draft = await draftInvoiceSetup(deps, { kind: "once", name: "Dana Test", phone: "", email: "dana.test@example.com", from: "2026-12-01", to: "2026-12-24", place, requestedBy: "Owner" });
-    expect(draft).toMatchObject({ ok: true, preview: { totalCents: 62000 } });
+    expect(draft).toMatchObject({ ok: true, preview: { totalCents: 62000 }, invoice: { invoice: { number: "MIB-TEST-1" }, url: expect.stringContaining("/invoice/") } });
     if (!draft.ok) return;
-    expect([issued.length, invoiceEmails.length]).toEqual([0, 0]);
+    // Made, not emailed, nothing posted yet; the card shows its number and link.
+    expect([issued.length, invoiceEmails.length, posts.length]).toEqual([1, 0, 0]);
+    const view = await setupView(deps, draft.id, true);
+    expect(view!.draftInvoice).toEqual({ id: expect.any(Number), number: "MIB-TEST-1", url: expect.stringContaining("/invoice/") });
+    expect(await rows("SELECT state FROM invoice_schedule_runs WHERE scheduleId = ?", [draft.id])).toEqual([{ state: "draft" }]);
+    // Confirmed the next day: the same invoice (same number and due date) is emailed, not a new one.
+    clock += DAY;
     expect(await confirmSetup(deps, draft.id, "Owner")).toEqual({ ok: true });
     expect((await readSchedule(pool as any, draft.id))!.status).toBe("done");
-    const [invoice] = await rows("SELECT * FROM payable_invoices");
-    expect(invoice).toMatchObject({ periodFrom: "2026-12-01", periodTo: "2026-12-24", dueDate: "2027-01-01" });
-    expect(invoiceEmails).toHaveLength(1);
+    const invoices = await rows("SELECT * FROM payable_invoices");
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]).toMatchObject({ periodFrom: "2026-12-01", periodTo: "2026-12-24", dueDate: "2027-01-01" });
+    expect(invoiceEmails).toEqual([{ to: "dana.test@example.com", number: "MIB-TEST-1" }]);
     expect(posts[0].place).toEqual({ channel: "payments", threadParentId: 77, teammate: "Maya" });
+    expect(await rows("SELECT state, invoiceId FROM invoice_schedule_runs WHERE scheduleId = ?", [draft.id])).toEqual([{ state: "sent", invoiceId: invoices[0].id }]);
+    // A second click does nothing.
+    expect(await confirmSetup(deps, draft.id, "Owner")).toMatchObject({ ok: false });
+    expect(invoiceEmails).toHaveLength(1);
     // Nothing to bill: refused at the draft, no row saved.
     const none = await draftInvoiceSetup(deps, { kind: "once", name: "Dana Test", phone: "", email: "dana.test@example.com", from: "2026-11-01", to: "2026-11-30", place, requestedBy: "Owner" });
     expect(none).toMatchObject({ ok: false, reason: expect.stringContaining("nothing to invoice") });
+  });
+
+  it("one invoice now: Cancel emails nothing (the made invoice stays unsent); no payments set up makes nothing", async () => {
+    const draft = await draftInvoiceSetup(deps, { kind: "once", name: "Dana Test", phone: "", email: "dana.test@example.com", from: "2026-12-01", to: "2026-12-24", place, requestedBy: "Owner" });
+    if (!draft.ok) throw new Error(draft.reason);
+    expect(await cancelSetup(deps, draft.id)).toEqual({ ok: true });
+    expect(await confirmSetup(deps, draft.id, "Owner")).toMatchObject({ ok: false });
+    expect([issued.length, invoiceEmails.length, posts.length]).toEqual([1, 0, 0]);
+    // Those cleanings are on the unsent invoice now, so the same dates can't be drafted again.
+    const again = await draftInvoiceSetup(deps, { kind: "once", name: "Dana Test", phone: "", email: "dana.test@example.com", from: "2026-12-01", to: "2026-12-24", place, requestedBy: "Owner" });
+    expect(again).toMatchObject({ ok: false, reason: expect.stringContaining("Already invoiced") });
+    paymentsReady = false;
+    const refused = await draftInvoiceSetup(deps, { kind: "once", name: "Dana Test", phone: "", email: "dana.test@example.com", from: "2026-12-29", to: "2026-12-29", place, requestedBy: "Owner" });
+    expect(refused).toMatchObject({ ok: false, reason: expect.stringContaining("Nothing was sent") });
+    expect(issued.length).toBe(1);
+    expect(await rows("SELECT status FROM invoice_schedules ORDER BY id")).toEqual([{ status: "cancelled" }, { status: "cancelled" }]);
   });
 
   it("refuses without an email, and makes nothing when payments aren't set up", async () => {

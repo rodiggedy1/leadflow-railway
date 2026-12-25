@@ -151,7 +151,7 @@ async function preview(deps: InvoiceAutomationDeps, phone: string, email: string
 }
 
 /** Saves a draft set-up (nothing is created or emailed) and says what the card will show. */
-export async function draftInvoiceSetup(deps: InvoiceAutomationDeps, input: SetupInput): Promise<{ ok: true; id: number; preview: Preview } | { ok: false; reason: string }> {
+export async function draftInvoiceSetup(deps: InvoiceAutomationDeps, input: SetupInput): Promise<{ ok: true; id: number; preview: Preview; invoice?: { invoice: PayableInvoice; url: string } } | { ok: false; reason: string }> {
   const email = input.email.trim().toLowerCase();
   const phone = input.phone.replace(/\D/g, "").replace(/^1(\d{10})$/, "$1").slice(0, 20);
   const name = input.name.trim().slice(0, 255);
@@ -183,13 +183,45 @@ export async function draftInvoiceSetup(deps: InvoiceAutomationDeps, input: Setu
     [input.kind, name, phone, email, weekday, INVOICE_DEFAULTS.dueDays, input.remind === false ? 0 : 1, INVOICE_DEFAULTS.remindEveryDays,
       input.kind === "once" ? from : null, input.kind === "once" ? to : null, input.place.channel.slice(0, 64), input.place.threadParentId,
       input.place.teammate.slice(0, 64), input.requestedBy?.slice(0, 255) ?? null, now, now]);
+  if (input.kind === "once") {
+    // The owner checks the real PDF and link before Confirm (owner, 2026-12-25: "i can't confirm if i can't see it"): a one-off
+    // draft makes the invoice now, not emailed. Confirm and send emails this same invoice; Cancel leaves it unsent.
+    const made = await makeDraftInvoice(deps, result.insertId, { phone, email, from, to, dueDate: addDays(today, INVOICE_DEFAULTS.dueDays) });
+    if ("reason" in made) {
+      await moveStatus(deps, result.insertId, ["draft"], "cancelled");
+      return { ok: false, reason: `I couldn't make the invoice: ${made.reason} Nothing was sent.` };
+    }
+    return { ok: true, id: result.insertId, preview: shown, invoice: made };
+  }
   return { ok: true, id: result.insertId, preview: shown };
+}
+
+/** A one-off draft's invoice: made (same request id Confirm would use), recorded as a 'draft' run, never emailed here. */
+async function makeDraftInvoice(deps: InvoiceAutomationDeps, scheduleId: number, d: { phone: string; email: string; from: string; to: string; dueDate: string }):
+  Promise<{ invoice: PayableInvoice; url: string } | { reason: string }> {
+  if (!deps.paymentsReady()) return { reason: "invoice payments aren't set up on this server." };
+  try {
+    const lookup = await deps.service.lookup(d.phone, d.email, d.from, d.to);
+    const { rows } = billable(lookup.services);
+    const issued = await deps.service.issue({ requestId: requestIdFor("invoice-schedule", scheduleId, d.from), clientId: lookup.client?.id ?? 0,
+      phone: d.phone || undefined, email: d.email, from: d.from, to: d.to, serviceIds: rows.map(row => row.id), confirmedUnpaid: true, dueDate: d.dueDate,
+      reviewHash: lookup.reviewHash });
+    const pool = await deps.pool();
+    const now = deps.now();
+    await pool.execute("INSERT INTO invoice_schedule_runs (scheduleId, periodFrom, periodTo, state, invoiceId, createdAtMs, updatedAtMs) VALUES (?, ?, ?, 'draft', ?, ?, ?)",
+      [scheduleId, d.from, d.to, issued.invoice.id, now, now]);
+    return issued;
+  } catch (error) {
+    return { reason: error instanceof InvoiceError ? error.message : "the invoice couldn't be created." };
+  }
 }
 
 // ─── The card (view, Confirm, Cancel, Pause, Resume, Stop) ─────────────────────────────────────────────────────────────
 
 export type RunView = { periodFrom: string; periodTo: string; state: string; invoiceId: number | null; invoiceNumber: string | null; note: string | null; atMs: number };
-export type SetupView = InvoiceSchedule & { weekdayName: string; nextRun: { sendDate: string; from: string; to: string } | null; runs: RunView[]; preview: Preview | null };
+export type SetupView = InvoiceSchedule & { weekdayName: string; nextRun: { sendDate: string; from: string; to: string } | null; runs: RunView[]; preview: Preview | null;
+  /** A one-off draft's invoice (made, not emailed): shown on the card with its PDF and link before Confirm. */
+  draftInvoice: { id: number; number: string; url: string } | null };
 
 export function nextRunFor(schedule: Pick<InvoiceSchedule, "kind" | "status" | "weekday" | "firstRunDate">, today: string): { sendDate: string; from: string; to: string } | null {
   if (schedule.kind !== "weekly" || (schedule.status !== "active" && schedule.status !== "draft")) return null;
@@ -212,8 +244,14 @@ export async function setupView(deps: InvoiceAutomationDeps, id: number, withPre
       : weeklyPeriod(latestWeekdayOnOrBefore(easternDate(deps.now()), schedule.weekday));
     shown = await preview(deps, schedule.clientPhone, schedule.clientEmail, period.from, period.to).catch(() => null);
   }
+  let draftInvoice: SetupView["draftInvoice"] = null;
+  const draftRun = schedule.status === "draft" ? runs.find(row => row.state === "draft" && row.invoiceId) : undefined;
+  if (draftRun) {
+    const found = await deps.service.adminInvoice(num(draftRun.invoiceId)).catch(() => null);
+    if (found) draftInvoice = { id: found.invoice.id, number: found.invoice.number, url: found.url };
+  }
   return {
-    ...schedule, weekdayName: WEEKDAYS[schedule.weekday] ?? "Monday", nextRun: nextRunFor(schedule, easternDate(deps.now())), preview: shown,
+    ...schedule, weekdayName: WEEKDAYS[schedule.weekday] ?? "Monday", nextRun: nextRunFor(schedule, easternDate(deps.now())), preview: shown, draftInvoice,
     runs: runs.map(row => ({ periodFrom: String(row.periodFrom), periodTo: String(row.periodTo), state: String(row.state), invoiceId: numOrNull(row.invoiceId),
       invoiceNumber: row.number ?? null, note: row.note ?? null, atMs: num(row.updatedAtMs) })),
   };
@@ -242,7 +280,11 @@ export async function confirmSetup(deps: InvoiceAutomationDeps, id: number, by: 
     [by.slice(0, 255), now, firstRunDate, now, id]);
   if (result.affectedRows !== 1) return { ok: false, reason: "This was already confirmed or cancelled." };
   if (schedule.kind === "once" && schedule.periodFrom && schedule.periodTo) {
-    try { await billPeriod(deps, { ...schedule, status: "active" }, schedule.periodFrom, schedule.periodTo, today, { threadParentId: schedule.threadParentId }); }
+    try {
+      const [drafts] = await pool.execute<RowDataPacket[]>("SELECT invoiceId FROM invoice_schedule_runs WHERE scheduleId = ? AND periodFrom = ? AND state = 'draft'", [id, schedule.periodFrom]);
+      if (drafts[0]?.invoiceId) await sendDraftInvoice(deps, { ...schedule, status: "active" }, num(drafts[0].invoiceId), { threadParentId: schedule.threadParentId });
+      else await billPeriod(deps, { ...schedule, status: "active" }, schedule.periodFrom, schedule.periodTo, today, { threadParentId: schedule.threadParentId });
+    }
     finally { await moveStatus(deps, id, ["active"], "done"); }
   }
   return { ok: true };
@@ -310,7 +352,29 @@ export async function billPeriod(deps: InvoiceAutomationDeps, schedule: InvoiceS
       phone: schedule.clientPhone || undefined, email: schedule.clientEmail, from, to, serviceIds: rows.map(row => row.id), confirmedUnpaid: true,
       dueDate, reviewHash: lookup.reviewHash });
   } catch (error) { return fail(error instanceof InvoiceError ? error.message : "the invoice couldn't be created."); }
-  const { invoice, url } = issued;
+  return deliverInvoice(deps, schedule, place, from, issued.invoice, issued.url);
+}
+
+/** Confirm on a one-off draft: emails the invoice the draft already made (claims its 'draft' run once). */
+async function sendDraftInvoice(deps: InvoiceAutomationDeps, schedule: InvoiceSchedule, invoiceId: number, options: { threadParentId?: number | null }): Promise<BillResult> {
+  const pool = await deps.pool();
+  const from = schedule.periodFrom ?? "";
+  const place: Place = { channel: schedule.channel, threadParentId: options.threadParentId ?? null, teammate: schedule.teammate };
+  const [claimed] = await pool.execute<ResultSetHeader>("UPDATE invoice_schedule_runs SET state = 'working', updatedAtMs = ? WHERE scheduleId = ? AND periodFrom = ? AND state = 'draft'",
+    [deps.now(), schedule.id, from]);
+  if (claimed.affectedRows !== 1) return { state: "skipped" };
+  let found: { invoice: PayableInvoice; url: string };
+  try { found = await deps.service.adminInvoice(invoiceId); }
+  catch {
+    await finishRun(pool, schedule.id, from, "failed", "The invoice couldn't be read.", null, deps.now());
+    await deps.post(place, `I couldn't send ${schedule.clientName}'s invoice: it couldn't be read. Nothing was sent.`, { dedupKey: `invoice-run:${schedule.id}:${from}` }).catch(() => null);
+    return { state: "failed" };
+  }
+  return deliverInvoice(deps, schedule, place, from, found.invoice, found.url);
+}
+
+async function deliverInvoice(deps: InvoiceAutomationDeps, schedule: InvoiceSchedule, place: Place, from: string, invoice: PayableInvoice, url: string): Promise<BillResult> {
+  const pool = await deps.pool();
   await finishRun(pool, schedule.id, from, "working", null, invoice.id, deps.now());
   if (schedule.remind) await turnOnReminders(pool, invoice.id, { scheduleId: schedule.id, everyDays: schedule.remindEveryDays, by: schedule.confirmedBy, channel: schedule.channel, now: deps.now() });
   let emailed = true;

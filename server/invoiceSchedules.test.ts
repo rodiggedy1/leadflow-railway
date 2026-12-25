@@ -68,7 +68,7 @@ describe("the teammates' invoice tools", () => {
   const names = tools.map(tool => tool.name);
   it("are there, and setting up only drafts (a person presses Confirm)", () => {
     expect(names).toEqual(expect.arrayContaining(["invoice_setup", "invoice_status", "change_invoice_setup", "invoice_reminders", "invoice_pdf"]));
-    expect(tools.find(tool => tool.name === "invoice_setup")!.description).toContain("nothing is created or emailed until someone presses Confirm");
+    expect(tools.find(tool => tool.name === "invoice_setup")!.description).toContain("Nothing is emailed until someone presses Confirm on the card under your reply");
   });
   it("set-up on any board; invoices shown only on boards that read the Invoices page (like invoices_list)", () => {
     expect(toolAllowed("invoice_setup", [])).toBe(true);
@@ -113,5 +113,20 @@ describe("wiring", () => {
     expect(invoiceStatusLabel({ ...row, status: "partially_paid", paidCents: 100 }, "2027-01-01").text).toBe("Part paid");
     expect(invoiceStatusLabel({ ...row, status: "partially_paid", paidCents: 100 }, "2027-01-05").text).toBe("Overdue · part paid");
     expect(invoiceStatusLabel({ ...row, status: "paid", balanceCents: 0 }, "2027-02-01").text).toBe("Paid");
+  });
+});
+
+describe("one-off draft fixes (owner, 2026-12-25: two cards, and no PDF or link before Confirm)", () => {
+  it("a reply with a set-up card doesn't also get the person's list (it showed the draft twice)", () => {
+    expect(read("server/maya/tools.ts")).toContain(
+      "invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };");
+  });
+  it("the one-off draft's PDF goes under the reply, and the card shows the PDF and the invoice link before Confirm", () => {
+    const tools = read("server/maya/tools.ts");
+    expect(tools).toContain("if (drafted.invoice && attached.length < MAX_DOCUMENTS_PER_MESSAGE) {");
+    const card = read("client/src/baseboard/InvoiceCards.tsx");
+    expect(card).toContain('href={`${API}/admin/${setup.draftInvoice.id}/pdf`}');
+    expect(card).toContain("Invoice link: <a href={setup.draftInvoice.url}");
+    expect(card).toContain('"Nothing is emailed until Confirm and send. Cancel leaves this invoice unsent."');
   });
 });
