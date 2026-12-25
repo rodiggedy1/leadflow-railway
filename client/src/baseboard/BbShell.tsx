@@ -4,6 +4,7 @@
 import { Suspense, lazy, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
+import { SIGN_IN_PATH } from "@/lib/adminSignIn";
 import { NAV_ENTRIES } from "@/components/AdminHeader";
 import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
@@ -114,7 +115,7 @@ function OwnerMenu({ name, compact = false }: { name: string; compact?: boolean 
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, () => setOpen(false));
   // Signing out also removes the saved board feed from this browser (boardFeedStore.ts); it never holds up signing out.
-  const logout = trpc.agents.logout.useMutation({ onSettled: () => { void forgetBoardFeeds().finally(() => { window.location.href = AGENT_WORKSPACE_HREF; }); } });
+  const logout = trpc.agents.logout.useMutation({ onSettled: () => { void forgetBoardFeeds().finally(() => { window.location.href = SIGN_IN_PATH; }); } });
   return (
     <div className={`bb-owner${compact ? " bb-owner-compact" : ""}`} ref={ref}>
       {compact ? (
