@@ -347,7 +347,14 @@ const approvedAgentScheduleWeekChanges: Record<string, Array<[string, string]>> 
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Live refresh (owner-approved 2026-12-25): the schedule also refreshes when a booking changes. Undone first. */
+const approvedLiveRefreshChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [[
+  "  // Booking changes (staff, Instinct, a teammate) show straight away too (owner, 2026-12-25).\n  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }), onBookingFunnelUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });",
+  "  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });"
+ ]],
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedLiveRefreshChanges, approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

@@ -102,6 +102,36 @@ describe("Maya's tools: texting a customer", () => {
   });
 });
 
+describe("Live screens after a teammate's booking change (owner, 2026-12-25)", () => {
+  beforeEach(() => {
+    fakes.createTask.mockResolvedValue(900);
+    fakes.taskRow.mockResolvedValue({});
+    fakes.parseTask.mockReturnValue({ id: 900, reply: { status: "prepared" } });
+    fakes.attach.mockResolvedValue(true);
+    fakes.view.mockResolvedValue({ record: { autopilot: { done: [], remaining: [] } } });
+  });
+  it("a change that runs tells Booking CRM and the schedule straight away; one left for staff doesn't", async () => {
+    const { broadcastOpsUpdate } = await import("./sseBroadcast");
+    const funnel = () => (broadcastOpsUpdate as any).mock.calls.filter((call: unknown[]) => call[0] === "booking_funnel_update").length;
+    fakes.autopilot.mockResolvedValueOnce("resolved").mockResolvedValueOnce("off");
+    const { run } = await tools();
+    const change = { type: "reschedule_visit", visitDate: "2026-12-26", newDate: "2026-12-28", newTime: null, evidenceQuote: "x" };
+    await run("change_booking", { phone: "2025550101", title: "Move", bookingAction: change });
+    expect(funnel()).toBe(1);
+    await run("change_booking", { phone: "2025550101", title: "Move", bookingAction: change });
+    expect(funnel()).toBe(1);
+  });
+  it("both schedule pages refresh on it; the cleaner portal refreshes after every finished change (team switches included)", () => {
+    const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
+    for (const page of ["client/src/pages/LeadflowScheduleCRMExactLive.tsx", "client/src/pages/BaseboardSchedule.tsx"])
+      expect(read(page)).toContain("onBookingFunnelUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date })");
+    expect(read("client/src/components/NativeBookingsWorkspace.tsx")).toContain("onBookingFunnelUpdate: refreshBookingAndFunnelQueries,");
+    expect(read("server/instinct/claudeBookingActions.ts")).toMatch(/if \(result\.executedNow\) \{\n\s+try \{ \(await import\("\.\.\/cleanerPortalUpdates"\)\)\.broadcastCleanerPortalJobsChanged\(\); \}/);
+    expect(read("server/instinct/bookingAutopilot.ts")).toContain("await actions.executeBookingAction(db, taskId,");
+    expect(read("client/src/hooks/useCleanerPortalUpdates.ts")).toContain('if (update.type === "jobs_changed") refresh();');
+  });
+});
+
 describe("Maya's tools: booking changes (Instinct's own path)", () => {
   beforeEach(() => {
     fakes.createTask.mockResolvedValue(900);

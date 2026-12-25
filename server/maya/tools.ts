@@ -575,6 +575,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
         const outcome = await runBookingAutopilot(db, taskId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
           readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
+        // Booking CRM and the schedule show the change straight away (owner, 2026-12-25), the same signal Instinct's changes send.
+        if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}) };

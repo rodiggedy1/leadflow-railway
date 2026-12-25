@@ -299,7 +299,8 @@ export default function LeadflowScheduleCRMExactLive() {
   const { data: analysisData, isFetching: analysisFetching } = trpc.leadflowSchedule.analyzeSchedule.useQuery({ date }, { enabled: showAnalysis, staleTime: 60_000 });
   const { data: dayIssues = [] } = trpc.leadflowScheduleCalls.getDayIssues.useQuery({ jobDate: date }, { refetchInterval: 30_000 });
   const { data: suggestionData, isFetching: suggestionFetching } = trpc.leadflowSchedule.suggestSlots.useQuery({ address: suggestAddress, date }, { enabled: suggestAddress.length > 5, staleTime: 60_000 });
-  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });
+  // Booking changes (staff, Instinct, a teammate) show straight away too (owner, 2026-12-25).
+  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }), onBookingFunnelUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });
 
   const optimize = trpc.leadflowSchedule.optimizeDay.useMutation({ onSuccess: () => { utils.leadflowSchedule.getSchedule.invalidate({ date }); utils.leadflowSchedule.getJobLocks.invalidate({ date }); toast.success("Routes optimized"); }, onError: error => toast.error(error.message) });
   const reset = trpc.leadflowSchedule.resetOptimization.useMutation({ onSuccess: () => { utils.leadflowSchedule.getSchedule.invalidate({ date }); utils.leadflowSchedule.getJobLocks.invalidate({ date }); toast.success("Owned assignments and locks cleared"); }, onError: error => toast.error(error.message) });

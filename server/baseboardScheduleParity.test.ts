@@ -41,7 +41,7 @@ const CHECKLIST: Array<[string, Array<[string, string]>]> = [
   ["Analyze: schedule analysis and its issues", [[PAGE, "trpc.leadflowSchedule.analyzeSchedule.useQuery({ date }, { enabled: showAnalysis, staleTime: 60_000 });"], [PAGE, "analysisData.issues.map("]]],
   ["Find best slot for an address", [[PAGE, "trpc.leadflowSchedule.suggestSlots.useQuery({ address: suggestAddress, date }, { enabled: suggestAddress.length > 5, staleTime: 60_000 });"], [PAGE, "Best slots for {suggestionData.geocodedAddress}"]]],
   ["Weekly team schedule (available or off today)", [[PAGE, "Weekly Team Schedule"], [PAGE, "{team.workScheduleUnavailable ? \"Off today\" : \"Available\"}"]]],
-  ["The schedule refreshes by itself when a job changes", [[PAGE, "useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });"]]],
+  ["The schedule refreshes by itself when a job changes", [[PAGE, "useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }), onBookingFunnelUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });"]]],
   ["Team filter (show one team or Unassigned)", [[PAGE, "scheduleTeamVisible(teamFilter, job.assignment?.teamId ?? null)"], [PAGE, "<option value=\"unassigned\">Unassigned</option>"]]],
   ["Timeline by team from 7 AM to 9 PM with the Now line and live status colours", [[PAGE, TIMELINE], [DB, "const BOARD_END_HOUR = 21;"], [DB, "<span>Now</span>"], [DB, "const statusConfig: Record<LiveStatus"]]],
   ["Five-day date row and date picker", [[PAGE, "[-1, 0, 1, 2, 3].map(offset => addDays(date, offset))"], [PAGE, "aria-label=\"Choose service date\""]]],
