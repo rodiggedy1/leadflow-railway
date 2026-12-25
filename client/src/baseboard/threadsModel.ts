@@ -89,6 +89,7 @@ const BOARD_TONES: Record<string, { color: string; bg: string }> = {
   announcements: { color: "#55606e", bg: "#eef0f3" },
   "same-day-operations": { color: "#c2553d", bg: "#fbece8" },
   sales: { color: "#7a4fc9", bg: "#f2ecfb" },
+  "money-desk": { color: "#2e7d32", bg: "#e8f5e9" },
   renewals: { color: "#16857a", bg: "#e6f5f3" },
   payments: { color: "#a86f1d", bg: "#fbf1e1" },
   schedule: { color: "#2f6fd6", bg: "#eaf1fc" },

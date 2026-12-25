@@ -51,7 +51,7 @@ describe("thread rules", () => {
   });
 
   it("names the board and links to the thread on it", () => {
-    expect(THREAD_CHANNELS).toHaveLength(9);
+    expect(THREAD_CHANNELS).toHaveLength(10); // Command Chat + nine boards (Money Desk added 2026-12-25)
     expect(THREAD_CHANNELS[0]).toBe("command");
     expect(boardLabelFor("command")).toBe("Command Chat");
     expect(boardLabelFor("office")).toBe("Quality control");

@@ -1,13 +1,16 @@
 /**
- * Money Desk page (owner-approved 2026-12-25). Read the day's lists, get a draft for a row, and mark a row as texted.
- * Texts are sent by the page through the Inbox's existing send (leads.sendWorkspaceMessage) or the Booking CRM's
- * existing card link send (bookingPaymentLink.send), only when staff press Send. Nothing here sends anything.
+ * Money Desk board (owner-approved 2026-12-25; a board since "money desk should be a board not a page"). The lists are
+ * posted into the board every morning (server/money/moneyDeskBoard.ts); this router gives the board's cards their
+ * "Texted by" marks, a draft for a row, and marks a row as texted. Texts are sent by the card through the Inbox's
+ * existing send (leads.sendWorkspaceMessage) or the Booking CRM's existing card link send (bookingPaymentLink.send),
+ * only when staff press Send. Nothing here sends anything.
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { agentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
-import { MONEY_CARD_KEYS, draftMoneyText, markTexted, readTextedMarks, storedPeopleCount, todaysMoneyDesk, DRAFT_OUTPUT_SCHEMA, type DraftRunner } from "./money/moneyDesk";
+import { easternDate } from "./maya/paymentsCheck";
+import { MONEY_CARD_KEYS, draftMoneyText, markTexted, readTextedMarks, DRAFT_OUTPUT_SCHEMA, type DraftRunner } from "./money/moneyDesk";
 
 const rowInput = z.object({ card: z.enum(MONEY_CARD_KEYS), phone: z.string().min(10).max(30) });
 const DRAFT_TIMEOUT_MS = 25_000;
@@ -27,14 +30,11 @@ async function liveDraftRunner(): Promise<DraftRunner | null> {
 }
 
 export const moneyDeskRouter = router({
-  board: agentProcedure.query(async () => {
+  /** The "Texted by" marks, and today's date (Text buttons show on today's lists only). */
+  texted: agentProcedure.query(async () => {
     const db = await requireDb();
-    const nowMs = Date.now();
-    const [snapshot, texted] = await Promise.all([todaysMoneyDesk(db, nowMs), readTextedMarks(db)]);
-    return { snapshot, texted };
+    return { today: easternDate(Date.now()), texted: await readTextedMarks(db) };
   }),
-  /** The sidebar number (reads the stored lists only). */
-  count: agentProcedure.query(async () => ({ count: await storedPeopleCount(await requireDb(), Date.now()) })),
   draft: agentProcedure.input(rowInput).mutation(async ({ input }) => {
     const db = await requireDb();
     try {

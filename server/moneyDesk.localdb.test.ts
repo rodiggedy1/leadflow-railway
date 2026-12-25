@@ -1,13 +1,14 @@
 // Money Desk (owner-approved 2026-12-25) on a real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), invented
-// people and 555 numbers only: the readers, the stored lists, texted marks, drafts and Maya's 9 AM line once a day.
+// people and 555 numbers only: the readers, the stored lists, texted marks, drafts, the morning board posts and Maya's 9 AM line once a day.
 // Skipped otherwise. Nothing is sent.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
   buildMoneyDesk, draftMoneyText, markTexted, postMoneyDeskMorningLine, readAtRiskVisits, readOneTimeFacts, readQuotedFacts, readRegularFacts,
-  readTextedMarks, refreshMoneyDesk, storedPeopleCount, todaysMoneyDesk, SNAPSHOT_SETTING, TEXTED_SETTING,
+  readTextedMarks, refreshMoneyDesk, todaysMoneyDesk, SNAPSHOT_SETTING, TEXTED_SETTING,
 } from "./money/moneyDesk";
+import { postMoneyDeskBoard } from "./money/moneyDeskBoard";
 import { addDays, easternDate } from "./maya/paymentsCheck";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
@@ -36,7 +37,7 @@ async function cleanup() {
   await pool.query(`DELETE FROM conversation_sessions WHERE RIGHT(leadPhone, 10) IN (${marks})`, ALL);
   await pool.query(`DELETE FROM leadflow_jobs WHERE RIGHT(customerPhone, 10) IN (${marks})`, ALL);
   await pool.query("DELETE FROM app_settings WHERE `key` IN (?, ?)", [SNAPSHOT_SETTING, TEXTED_SETTING]);
-  await pool.query("DELETE FROM ops_chat_messages WHERE activeDedupKey LIKE 'money-desk:%'");
+  await pool.query("DELETE FROM ops_chat_messages WHERE activeDedupKey LIKE 'money-desk:%' OR activeDedupKey LIKE 'money-desk-board:%'");
 }
 
 run("Money Desk on a real local database", () => {
@@ -85,7 +86,7 @@ run("Money Desk on a real local database", () => {
     expect(Array.isArray(result.visits)).toBe(true);
   });
 
-  it("stores today's lists once and reads them back; the sidebar number counts them", async () => {
+  it("stores today's lists once and reads them back", async () => {
     const built = await refreshMoneyDesk(db, now);
     const quoted = built.cards.find(card => card.key === "quoted")!;
     expect(quoted.rows.some(row => row.phone === P.nova)).toBe(true);
@@ -94,8 +95,6 @@ run("Money Desk on a real local database", () => {
     expect(built.cards.find(card => card.key === "one_time")!.rows.some(row => row.phone === P.kit)).toBe(true);
     const again = await todaysMoneyDesk(db, now + 60_000);
     expect(again.builtAtMs).toBe(built.builtAtMs);
-    expect(await storedPeopleCount(db, now)).toBe(built.cards.reduce((sum, card) => sum + card.count, 0));
-    expect(await storedPeopleCount(db, now + 2 * DAY)).toBeNull();
     const fresh = await buildMoneyDesk(db, now);
     expect(fresh.cards.map(card => card.key)).toEqual(["quoted", "regulars", "one_time", "at_risk"]);
   });
@@ -128,5 +127,19 @@ run("Money Desk on a real local database", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ channel: "command", authorName: "Maya" });
     expect(posts).toEqual(["new_message"]);
+  });
+
+  it("posts the morning lists into the Money Desk board once a day, with each list in the message", async () => {
+    const snapshot = await todaysMoneyDesk(db, now);
+    const events: string[] = [];
+    expect(await postMoneyDeskBoard(db, snapshot, (event) => events.push(event))).toEqual({ posted: 5 });
+    expect(await postMoneyDeskBoard(db, snapshot, (event) => events.push(event))).toEqual({ posted: 0 });
+    const [rows] = await pool.query("SELECT channel, authorName, authorRole, metadata FROM ops_chat_messages WHERE activeDedupKey LIKE ? ORDER BY id", [`money-desk-board:${today}:%`]) as any;
+    expect(rows.map((row: any) => row.authorName)).toEqual(["Maya", "Rafael", "Rafael", "Rafael", "Sofia"]);
+    expect(rows.every((row: any) => row.channel === "money-desk" && row.authorRole === "agent")).toBe(true);
+    const quoted = JSON.parse(rows[1].metadata).moneyDeskCard;
+    expect(quoted).toMatchObject({ kind: "list", day: today, card: { key: "quoted" } });
+    expect(quoted.card.rows.some((row: any) => row.phone === P.nova)).toBe(true);
+    expect(events).toEqual(["new_message"]);
   });
 });

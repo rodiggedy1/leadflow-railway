@@ -19,6 +19,8 @@ export const BOARD_ROOM_KEYS = [
   "announcements",
   "same-day-operations",
   "sales",
+  // Owner, 2026-12-25: Money Desk is a board, after Sales.
+  "money-desk",
   "renewals",
   "payments",
   "schedule",

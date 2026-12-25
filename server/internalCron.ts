@@ -419,7 +419,11 @@ export function startInternalCron(): void {
       if (!db) return;
       const { refreshMoneyDesk } = await import("./money/moneyDesk");
       const snapshot = await refreshMoneyDesk(db, Date.now());
-      const summary = snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ");
+      // Owner, 2026-12-25: the lists are posted into the Money Desk board (messages only; no texts are sent).
+      const { postMoneyDeskBoard } = await import("./money/moneyDeskBoard");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const board = await postMoneyDeskBoard(db, snapshot, (event, data) => broadcastOpsUpdate(event as never, data as never));
+      const summary = `${snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ")}; board posts: ${board.posted}`;
       console.log(`[InternalCron] MoneyDesk — ${summary}`);
       await recordHeartbeat("money-desk", summary, true);
     } catch (err) {

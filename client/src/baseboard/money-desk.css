@@ -1,23 +1,13 @@
-/* Money Desk page (owner-approved 2026-12-25): the approved demo's look, scoped under .bb-root .md-page. */
-.bb-root .md-page { min-height: 100%; background: #f7f7f5; color: #242522; font-size: 14px; }
-.bb-root .md-bar { min-height: 60px; background: #fff; border-bottom: 1px solid #ecece9; display: flex; align-items: center; flex-wrap: wrap; padding: 10px 24px; gap: 4px 12px; }
-.bb-root .md-bar h1 { font-size: 18px; margin: 0; font-weight: 700; }
-.bb-root .md-sub { color: #8b8c84; font-size: 13px; }
-.bb-root .md-updated { margin-left: auto; font-size: 12.5px; color: #8b8c84; }
-.bb-root .md-feed { padding: 22px 28px 60px; display: flex; flex-direction: column; gap: 22px; max-width: 980px; }
-.bb-root .md-loading { color: #77786f; font-size: 13.5px; }
+/* Money Desk board cards (owner-approved 2026-12-25; a board since "money desk should be a board not a page"): the approved
+   demo's look, under the board message that posts them. Scoped under .bb-root .md-. */
+.bb-root .md-board-card { margin-top: 8px; max-width: 760px; color: #242522; font-size: 14px; }
+.bb-root .md-old { margin: 8px 0 0; font-size: 12px; color: #8b8c84; }
 .bb-root .md-sum { background: linear-gradient(135deg, #1f3d31, #315a49); color: #fff; border-radius: 16px; padding: 18px 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .bb-root .md-sum > div { background: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 12px; }
 .bb-root .md-sum small { display: block; font-size: 11.5px; opacity: 0.8; }
 .bb-root .md-sum strong { display: block; font-size: 22px; letter-spacing: -0.01em; }
 .bb-root .md-sum span { display: block; font-size: 11.5px; opacity: 0.75; margin-top: 2px; }
 .bb-root .md-sum p { grid-column: 1 / -1; margin: 0 0 2px; font-size: 13px; opacity: 0.9; }
-.bb-root .md-msg { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
-.bb-root .md-face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
-.bb-root .md-face-letter { display: grid; place-items: center; background: #eef2ef; color: #315a49; font-weight: 700; }
-.bb-root .md-whoami { font-size: 13px; color: #8b8c84; margin-bottom: 6px; }
-.bb-root .md-whoami b { color: #242522; font-size: 14px; margin-right: 6px; }
-.bb-root .md-line { margin: 0 0 8px; font-size: 14px; line-height: 1.45; }
 .bb-root .md-card { background: #fff; border: 1px solid #e6e6e1; border-radius: 14px; overflow: hidden; }
 .bb-root .md-ch { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; padding: 14px 16px 10px; border-bottom: 1px solid #f0f0ec; }
 .bb-root .md-ch strong { font-size: 15px; }
@@ -53,7 +43,6 @@
 .bb-root .md-more.is-note { color: #8b8c84; font-weight: 500; cursor: default; }
 .bb-root .md-empty { padding: 14px 16px; font-size: 13px; color: #8b8c84; }
 @media (max-width: 760px) {
-  .bb-root .md-feed { padding: 16px 12px 48px; }
   .bb-root .md-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bb-root .md-row { grid-template-columns: 36px minmax(0, 1fr); }
   .bb-root .md-right { grid-column: 2 / -1; justify-content: space-between; }

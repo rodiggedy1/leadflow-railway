@@ -1,6 +1,7 @@
 /**
- * Money Desk (owner-approved 2026-12-25, "Build it overnight"): one page with four lists of money we can win back,
- * refreshed every morning at 7 AM, and one Maya line on the MIB Command board at 9 AM.
+ * Money Desk (owner-approved 2026-12-25, "Build it overnight"; a board since "money desk should be a board not a page"):
+ * four lists of money we can win back, built every morning at 7 AM and posted into the Money Desk board
+ * (moneyDeskBoard.ts), and one Maya line on the MIB Command board at 9 AM.
  *
  * 1. Quoted, not booked: leads we sent a price to in the last 14 days who haven't booked (biggest amount first).
  * 2. Regulars who stopped: regulars overdue for their next cleaning (most overdue first).
@@ -8,7 +9,7 @@
  * 4. Money at risk: cleanings of the next 7 days with no usable card or a declined card, and cleanings finished in the
  *    last 2 days that weren't charged (soonest first).
  *
- * Read-only: it reads LeadFlow's own records and never texts anyone. Staff text a customer from the page with the Inbox's
+ * Read-only: it reads LeadFlow's own records and never texts anyone. Staff text a customer from the board's cards with the Inbox's
  * existing send (nothing is sent until they press Send). Stored state is two app_settings rows (no schema change): today's
  * lists and the "Texted by" marks.
  */
@@ -408,7 +409,7 @@ export function parseTexted(value: unknown): TextedMarks {
 export async function refreshMoneyDesk(db: Db, nowMs: number): Promise<MoneySnapshot> {
   const snapshot = await buildMoneyDesk(db, nowMs);
   await writeSetting(db, SNAPSHOT_SETTING, JSON.stringify(snapshot), "Money Desk: today's lists (internal)",
-    "Built every morning at 7 AM for the Money Desk page. Not edited by hand.");
+    "Built every morning at 7 AM for the Money Desk board. Not edited by hand.");
   return snapshot;
 }
 
@@ -417,13 +418,6 @@ export async function todaysMoneyDesk(db: Db, nowMs: number): Promise<MoneySnaps
   const stored = parseSnapshot(await readSetting(db, SNAPSHOT_SETTING));
   if (stored && stored.day === easternDate(nowMs)) return stored;
   return refreshMoneyDesk(db, nowMs);
-}
-
-/** The sidebar number: the people on today's stored lists, all four added up (null before today's lists are built). Never builds. */
-export async function storedPeopleCount(db: Db, nowMs: number): Promise<number | null> {
-  const stored = parseSnapshot(await readSetting(db, SNAPSHOT_SETTING));
-  if (!stored || stored.day !== easternDate(nowMs)) return null;
-  return stored.cards.reduce((sum, card) => sum + card.count, 0);
 }
 
 export const textedKey = (card: MoneyCardKey, phone: string) => `${card}:${phone10(phone) ?? phone}`;
@@ -472,7 +466,7 @@ export async function postMoneyDeskMorningLine(db: Db, nowMs: number, broadcast:
     await db.insert(opsChatMessages).values({
       channel: "command", authorName: "Maya", authorRole: "agent", body,
       activeDedupKey: `money-desk:${snapshot.day}`,
-      metadata: JSON.stringify({ moneyDesk: { day: snapshot.day, totals: snapshot.cards.map(card => ({ key: card.key, count: card.count, totalCents: card.totalCents })), href: "/admin/money-desk" } }),
+      metadata: JSON.stringify({ moneyDesk: { day: snapshot.day, totals: snapshot.cards.map(card => ({ key: card.key, count: card.count, totalCents: card.totalCents })), href: "/admin/boards/money-desk" } }),
     });
   } catch {
     // Today's line is already there.

@@ -172,8 +172,9 @@ describe("board page", async () => {
     expect(new Set(teams).size).toBe(keys.length);
     for (const key of keys) {
       const team = boardTeam(key);
-      // Outbound Sales became Human resources with two agents (owner-approved 2026-12-20).
-      const size = key === "same-day-operations" || key === "outbound-sales" ? 3 : 4;
+      // Outbound Sales became Human resources with two agents (owner-approved 2026-12-20). Money Desk has Rafael and Sofia
+      // (owner-approved 2026-12-25).
+      const size = key === "same-day-operations" || key === "outbound-sales" || key === "money-desk" ? 3 : 4;
       expect(team, key).toHaveLength(size);
       expect(new Set(team.map((member) => member.name)).size, key).toBe(size);
       for (const member of team) expect(member.photo, `${key} ${member.name}`).toBeTruthy();

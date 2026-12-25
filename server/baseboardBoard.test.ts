@@ -36,9 +36,10 @@ describe("Baseboard #mib-command board", () => {
     expect(SHELL).toContain("aria-current={board.key === activeBoard ? \"page\" : undefined}");
   });
 
+  // Owner, 2026-12-25: Money Desk is a board, "AFTER SALES".
   it("boards list is the owner's list, in order (owner, 2026-12-18; Marketing then changed to Payments)", () => {
     expect(BB_BOARDS.map((board) => board.label)).toEqual([
-      "Command Chat", "Announcements", "Same day operations", "Sales", "Renewals", "Payments", "Schedule", "Human resources", "Quality control",
+      "Command Chat", "Announcements", "Same day operations", "Sales", "Money Desk", "Renewals", "Payments", "Schedule", "Human resources", "Quality control",
     ]);
     expect(new Set(BB_BOARDS.map((board) => board.key)).size).toBe(BB_BOARDS.length);
   });

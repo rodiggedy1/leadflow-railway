@@ -20,6 +20,9 @@ export const BOARD_TEAM_ROSTER: Record<string, { label: string; team: readonly B
   "announcements": { label: "Announcements", team: [mate("Vivian", "Company updates"), mate("Desmond", "Operations news"), mate("Leela", "Team news"), MANAGER] },
   "same-day-operations": { label: "Same day operations", team: [mate("Maya", "Customer success"), mate("Felix", "Operations"), mate("Mabel", "Invoicing")] },
   "sales": { label: "Sales", team: [mate("Rafael", "Sales lead"), mate("Scarlett", "Marketing"), mate("Bloom", "New inquiries"), MANAGER] },
+  // Owner, 2026-12-25 ("money desk should be a board not a page", "APPROVED AFTER SALES"): the morning lists of money to
+  // win back, posted by Rafael and Sofia (server/money/moneyDeskBoard.ts).
+  "money-desk": { label: "Money Desk", team: [mate("Rafael", "Sales lead"), mate("Sofia", "Payment reports"), MANAGER] },
   "renewals": { label: "Renewals", team: [mate("Marcus", "Customer success"), mate("Diego", "Renewal offers"), mate("Zuri", "Win-back ideas"), MANAGER] },
   "payments": { label: "Payments", team: [mate("Elena", "Finance lead"), mate("Arjun", "Accountant"), mate("Sofia", "Payment reports"), MANAGER] },
   "schedule": { label: "Schedule", team: [mate("Grant", "Scheduling lead"), mate("Kai", "Route planning"), mate("Sofia", "Schedule numbers"), MANAGER] },

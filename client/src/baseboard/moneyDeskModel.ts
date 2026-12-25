@@ -1,4 +1,5 @@
-// Money Desk page (owner-approved 2026-12-25): small pure helpers for the page (tested in server/moneyDeskUi.test.ts).
+// Money Desk board cards (owner-approved 2026-12-25; a board since "money desk should be a board not a page"): small pure
+// helpers for the cards (tested in server/moneyDeskUi.test.ts).
 
 export type MoneyCardKey = "quoted" | "regulars" | "one_time" | "at_risk";
 export type MoneyRow = {
@@ -15,13 +16,6 @@ export type TextedMarks = Record<string, { atMs: number; by: string }>;
 /** Rows shown before "Show all". */
 export const ROWS_FIRST = 5;
 
-export const CARD_INTRO: Record<MoneyCardKey, string> = {
-  quoted: "These people got a price from us in the last 14 days and never booked. A quick text usually brings a few back.",
-  regulars: "These regulars have gone quiet: they're late compared with how often they usually book.",
-  one_time: "These customers had a one-time or deep clean in the last 30 days and haven't booked again. Each one comes with the regular price we'd offer (every 2 weeks).",
-  at_risk: "Money we could lose this week if nobody acts: cleanings with no card, charges that failed, and finished jobs still unpaid.",
-};
-export const TEAMMATE_ROLE: Record<MoneyCard["teammate"], string> = { Rafael: "Sales lead", Sofia: "Payment reports" };
 export const SUMMARY_LABEL: Record<MoneyCardKey, string> = {
   quoted: "Quoted, not booked", regulars: "Regulars who stopped", one_time: "One-time → regular", at_risk: "Money at risk",
 };
@@ -55,22 +49,6 @@ export function whenLabel(atMs: number, nowMs: number): string {
   return new Date(atMs).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
 }
 
-export function updatedLabel(snapshot: Pick<MoneySnapshot, "builtAtMs">, nowMs: number): string {
-  return `Updated ${whenLabel(snapshot.builtAtMs, nowMs)}`;
-}
-
-/** Maya's greeting on the page: the biggest list by money. */
-export function mayaGreeting(snapshot: MoneySnapshot): string {
-  const withMoney = snapshot.cards.filter((card) => card.count > 0 && card.totalCents > 0).sort((a, b) => b.totalCents - a.totalCents);
-  if (!snapshot.cards.some((card) => card.count > 0)) return "Good morning! Nothing on the Money Desk today.";
-  const biggest = withMoney[0];
-  if (!biggest) return "Good morning! Here's the money on the table today.";
-  const what = biggest.key === "regulars" ? `the ${biggest.count} regular${biggest.count === 1 ? "" : "s"} who stopped`
-    : biggest.key === "one_time" ? `turning ${biggest.count} one-time customer${biggest.count === 1 ? "" : "s"} into regulars`
-    : biggest.key === "quoted" ? `the ${biggest.count} quote${biggest.count === 1 ? "" : "s"} not booked yet` : "the money at risk this week";
-  return `Good morning! Here's the money on the table today. The biggest win is ${what}: ${money(biggest.totalCents)}${biggest.totalLabel === "a year" ? " a year" : ""}.`;
-}
-
 /** Which send a row's button uses. */
 export function sendKind(card: MoneyCardKey, row: Pick<MoneyRow, "tag" | "bookingId">): "card_link" | "text" {
   return card === "at_risk" && row.bookingId && row.tag !== "Unpaid" ? "card_link" : "text";
@@ -80,4 +58,22 @@ export function sendKind(card: MoneyCardKey, row: Pick<MoneyRow, "tag" | "bookin
 export function peopleLabel(card: Pick<MoneyCard, "key" | "count">): string {
   if (card.key === "at_risk") return `${card.count} item${card.count === 1 ? "" : "s"}`;
   return `${card.count} ${card.count === 1 ? "person" : "people"}`;
+}
+
+/** What a Money Desk board message carries (server/money/moneyDeskBoard.ts). */
+export type MoneyDeskCardMeta =
+  | { day: string; kind: "summary"; totals: Array<Pick<MoneyCard, "key" | "count" | "totalCents" | "totalLabel">> }
+  | { day: string; kind: "list"; index: number; card: MoneyCard };
+
+export function moneyDeskCardFromMetadata(metadata: string | null | undefined): MoneyDeskCardMeta | null {
+  if (!metadata || !metadata.includes("moneyDeskCard")) return null;
+  try {
+    const meta = (JSON.parse(metadata) as { moneyDeskCard?: MoneyDeskCardMeta }).moneyDeskCard;
+    if (!meta || typeof meta.day !== "string") return null;
+    if (meta.kind === "summary" && Array.isArray(meta.totals)) return meta;
+    if (meta.kind === "list" && meta.card && Array.isArray(meta.card.rows)) return meta;
+    return null;
+  } catch {
+    return null;
+  }
 }
