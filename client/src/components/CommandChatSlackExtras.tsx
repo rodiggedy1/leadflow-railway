@@ -9,7 +9,7 @@
  * The server (server/commandChatSlack.ts) checks every rule; this file only shows what the server allows.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Loader2, Pin, PinOff, SmilePlus, X } from "lucide-react";
+import { ArrowUp, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Loader2, Maximize2, Minimize2, Pin, PinOff, SmilePlus, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
 // ── Formatting and link chips (team chat only) ──────────────────────────────────────────────────────────────
@@ -229,22 +229,75 @@ export function isProposalPdf(url: string) {
   return chatFileExtension(url) === "pdf" && /\/proposals\/[a-f0-9]{20}\//.test(url.split(/[?#]/)[0]);
 }
 
-/** Proposals (owner-approved 2026-12-25): the PDF opens large right in the chat, and closes again. */
+/** How much of page 1 the preview shows: the top band, the price strip and the house photo. */
+const PROPOSAL_PREVIEW_CROP = 0.53;
+
+/** "Maids in Black proposal for Jordan Ellis" (the PDF's title) → "Jordan Ellis". */
+export function proposalCustomerName(pdfTitle: unknown) {
+  const match = typeof pdfTitle === "string" ? pdfTitle.match(/proposal for (.+)$/i) : null;
+  return match ? match[1].trim().slice(0, 80) : null;
+}
+
+/** Draws the top of page 1 with the PDF reader (loaded only when a proposal is on screen). */
+async function drawProposalTop(href: string, canvas: HTMLCanvasElement) {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+  const pdf = await pdfjs.getDocument({ url: href, disableRange: true, disableStream: true }).promise;
+  try {
+    const title = (await pdf.getMetadata().catch(() => null))?.info as { Title?: unknown } | undefined;
+    const page = await pdf.getPage(1);
+    const cssWidth = Math.min(canvas.parentElement?.clientWidth || 640, 760);
+    const scale = (cssWidth * Math.min(window.devicePixelRatio || 1, 2)) / page.getViewport({ scale: 1 }).width;
+    const viewport = page.getViewport({ scale });
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height * PROPOSAL_PREVIEW_CROP);
+    await page.render({ canvas, viewport }).promise;
+    return proposalCustomerName(title?.Title);
+  } finally {
+    void pdf.destroy();
+  }
+}
+
+/** Proposals (owner-approved 2026-12-25): a picture of the top of page 1 with the expand icon; expanding shows the PDF
+ *  large right in the chat (unchanged), and closes again. If the picture cannot be drawn, the card still opens. */
 function ProposalPreview({ url }: { url: string }) {
   const [open, setOpen] = useState(false);
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [name, setName] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const href = chatFileHref(url);
+  useEffect(() => {
+    let live = true;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    drawProposalTop(href, canvas).then((customer) => { if (live) { setName(customer); setState("ready"); } }, () => { if (live) setState("failed"); });
+    return () => { live = false; };
+  }, [href]);
+  const toggle = () => setOpen((value) => !value);
   return <div className="ccc-proposal-preview">
-    <button type="button" className="ccc-proposal-expand" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {open ? <><X size={13} /> Close proposal</> : <><ExternalLink size={13} /> Expand proposal</>}
-    </button>
-    {open && <iframe className="ccc-proposal-frame" src={chatFileHref(url)} title="Cleaning proposal" />}
+    <div className="ccc-proposal-card" data-state={state}>
+      <button type="button" className="ccc-proposal-shot" onClick={toggle} aria-label={open ? "Close proposal" : "Expand proposal"} hidden={state === "failed"}>
+        <canvas ref={canvasRef} aria-hidden="true" />
+      </button>
+      <div className="ccc-proposal-bar">
+        <FileText aria-hidden="true" />
+        <a href={href} target="_blank" rel="noreferrer" title="Open the PDF in a new tab"><b>{name ? `${name} · Proposal` : "Cleaning proposal"}</b></a>
+        <span>Proposal</span>
+        <button type="button" className="ccc-proposal-expand" aria-expanded={open} aria-label={open ? "Close proposal" : "Expand proposal"} onClick={toggle}>
+          {open ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+        </button>
+      </div>
+    </div>
+    {open && <iframe className="ccc-proposal-frame" src={href} title="Cleaning proposal" />}
   </div>;
 }
 
 export function ChatFileList({ urls }: { urls: readonly string[] }) {
   if (!urls.length) return null;
+  const files = urls.filter((url) => !isProposalPdf(url));
   const proposals = urls.filter(isProposalPdf);
   return <>
-    <div className="ccc-live-file-list">{urls.map((url) => <ChatFileChip key={url} url={url} />)}</div>
+    {files.length > 0 && <div className="ccc-live-file-list">{files.map((url) => <ChatFileChip key={url} url={url} />)}</div>}
     {proposals.map((url) => <ProposalPreview key={`preview-${url}`} url={url} />)}
   </>;
 }
