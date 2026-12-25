@@ -59,15 +59,18 @@
 /* One line per person (owner-approved 2026-12-25): face, name, the plan's dots and a short time; empty columns narrow. */
 .bb-fu .bb-ledger-cols{grid-template-columns:var(--bb-fu-cols,repeat(5,minmax(0,1fr)))}
 .bb-fu .bb-ledger-people{gap:1px}
-.bb-fu .bb-fu-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto auto;align-items:center;gap:7px;box-sizing:border-box;width:calc(100% + 12px);height:32px;padding:0 6px;margin:0 -6px}
+.bb-fu .bb-fu-row{display:grid;grid-template-columns:26px minmax(min(5em,calc(100% - 110px)),1fr) minmax(0,auto) auto;align-items:center;gap:7px;box-sizing:border-box;width:calc(100% + 12px);height:32px;padding:0 6px;margin:0 -6px}
 .bb-fu .bb-fu-row .bb-ledger-face{width:26px;height:26px}
 .bb-fu-name{font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bb-fu-pips{display:inline-flex;gap:2px;vertical-align:middle}
+.bb-fu-pips{display:inline-flex;gap:2px;vertical-align:middle;overflow:hidden;min-width:0}
+/* Names keep room first (owner, 2026-12-25): with four or more full columns the dots are left out (full words stay on hover). */
+.bb-fu-pips i{flex:none}
+.bb-fu .is-tight .bb-fu-pips{display:none}
 .bb-fu-pips i{width:5px;height:5px;border-radius:50%;background:#e2e0d9}
 .bb-fu-pips i.is-done{background:#9a9890}
 .bb-fu-pips i.is-next{background:#fff;box-shadow:inset 0 0 0 1.5px #242522}
 .bb-fu-pips i.is-skipped{background:#efeee9}
-.bb-fu-when{min-width:0;text-align:right;font-size:12px;color:#6f706b;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bb-fu-when{text-align:right;font-size:12px;color:#6f706b;font-variant-numeric:tabular-nums;white-space:nowrap}
 .bb-fu-when.is-late{color:#c2473b;font-weight:650}
 .bb-fu-when.is-back{color:#2a6b40;font-weight:600}
 .bb-fu-none{margin:2px 0 0;font-size:12px;color:#8d8b84}

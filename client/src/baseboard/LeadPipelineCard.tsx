@@ -17,6 +17,7 @@ import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
 import { LeadHistoryPanel } from "./LeadHistoryPanel";
 import "./lead-pipeline.css";
+import { LedgerEnteredProvider, RollingNumber, useLedgerArrivals, useLedgerEntrance } from "./ledgerMotion";
 
 export type PipelineSourceKey = "thumbtack" | "website" | "phone" | "google" | "bark" | "followups" | "past";
 export type PipelineStageKey = "new" | "talking" | "quoted" | "booked" | "lost";
@@ -107,8 +108,12 @@ export function LeadPipelineCard() {
   const query = trpc.leadBoard.pipelineToday.useQuery(undefined, {
     enabled: onScreen, refetchInterval: onScreen ? REFRESH_MS : false, refetchIntervalInBackground: false, refetchOnWindowFocus: onScreen, retry: 1,
   });
+  const entered = useLedgerEntrance(ref, Boolean(query.data));
+  useLedgerArrivals(ref, query.data?.generatedAtMs ?? null);
   return <article ref={ref} className="bb-ledger" aria-label="Leads right now">
-    <LeadPipelineView data={query.data ?? null} loading={query.isLoading && onScreen} failed={Boolean(query.error) && !query.data} />
+    <LedgerEnteredProvider value={entered}>
+      <LeadPipelineView data={query.data ?? null} loading={query.isLoading && onScreen} failed={Boolean(query.error) && !query.data} />
+    </LedgerEnteredProvider>
   </article>;
 }
 
@@ -153,7 +158,8 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       <span className="bb-ledger-who"><strong>{lead.name}</strong><small>{note}</small></span>
     </>;
     const label = `${lead.name} · ${note} · ${sourceName(lead)}`;
-    return <button key={lead.key} type="button" className="bb-ledger-person" title={label} aria-label={`${label}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>{inside}</button>;
+    return <button key={lead.key} type="button" className="bb-ledger-person" title={label} aria-label={`${label}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}
+      data-motion-key={`${lead.key}:${lead.stage}`} data-motion-good={lead.stage === "booked" ? "1" : undefined}>{inside}</button>;
   };
   const newCount = leads.filter((lead) => lead.stage === "new").length;
   const panelLead = panelKey ? leads.find((lead) => lead.key === panelKey) ?? null : null;
@@ -161,12 +167,12 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
 
   return <>
     <div className="bb-ledger-top">
-      <div className="bb-ledger-big"><strong>{leads.length}</strong><span>{leads.length === 1 ? "lead today" : "leads today"}</span></div>
-      <div className="bb-ledger-big is-money"><strong>{dollars(bookedCents)}</strong><span>booked today</span></div>
-      <div className="bb-ledger-big is-new"><strong>{newCount}</strong><span>new</span></div>
+      <div className="bb-ledger-big"><strong><RollingNumber value={leads.length} /></strong><span>{leads.length === 1 ? "lead today" : "leads today"}</span></div>
+      <div className="bb-ledger-big is-money"><strong><RollingNumber value={bookedCents} format={dollars} /></strong><span>booked today</span></div>
+      <div className="bb-ledger-big is-new"><strong><RollingNumber value={newCount} /></strong><span>new</span></div>
       {/* Lead cost (owner, 2026-12-24): what today's leads cost, and blended cost per lead = total cost / all leads today. */}
-      <div className="bb-ledger-big is-cost"><strong>{dollars(costCents)}</strong><span>lead cost</span></div>
-      <div className="bb-ledger-big is-cost"><strong>{leads.length ? dollars(costCents / leads.length) : "—"}</strong><span>per lead</span></div>
+      <div className="bb-ledger-big is-cost"><strong><RollingNumber value={costCents} format={dollars} /></strong><span>lead cost</span></div>
+      <div className="bb-ledger-big is-cost"><strong>{leads.length ? <RollingNumber value={costCents / leads.length} format={dollars} /> : "—"}</strong><span>per lead</span></div>
       <span className="bb-ledger-live" title={`Updated ${clock(data.generatedAtMs)}`}><i aria-hidden="true" />Live · updated {clock(data.generatedAtMs)}</span>
     </div>
     {leads.length === 0 ? <p className="bb-ledger-note">No leads yet today.</p> : <div className="bb-ledger-cols">

@@ -16,6 +16,7 @@ import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
 import "./lead-pipeline.css";
 import "./follow-ups.css";
+import { LedgerEnteredProvider, RollingNumber, useLedgerArrivals, useLedgerEntrance } from "./ledgerMotion";
 
 export type FollowUpPlanKey = "never" | "quiet" | "date";
 export type FollowUpColumnKey = "hour" | "today" | "tomorrow" | "later" | "back";
@@ -153,8 +154,13 @@ export function FollowUpsCard() {
   const query = trpc.leadBoard.followUps.useQuery(undefined, {
     enabled: onScreen, refetchInterval: onScreen ? FOLLOW_UPS_REFRESH_MS : false, refetchIntervalInBackground: false, refetchOnWindowFocus: onScreen, retry: 1,
   });
+  const data = (query.data as FollowUpBoardView | undefined) ?? null;
+  const entered = useLedgerEntrance(ref, Boolean(data));
+  useLedgerArrivals(ref, data?.generatedAtMs ?? null);
   return <article ref={ref} className="bb-ledger bb-fu" aria-label="Follow-ups right now">
-    <FollowUpsView data={(query.data as FollowUpBoardView | undefined) ?? null} loading={query.isLoading && onScreen} failed={Boolean(query.error) && !query.data} />
+    <LedgerEnteredProvider value={entered}>
+      <FollowUpsView data={data} loading={query.isLoading && onScreen} failed={Boolean(query.error) && !query.data} />
+    </LedgerEnteredProvider>
   </article>;
 }
 
@@ -186,9 +192,9 @@ export function FollowUpsView({ data, loading = false, failed = false }: { data:
 
   return <>
     <div className="bb-ledger-top">
-      <div className="bb-ledger-big"><strong>{data.counts.inFollowUps}</strong><span>in follow-ups</span></div>
-      <div className="bb-ledger-big is-new"><strong>{data.counts.dueToday}</strong><span>due today</span></div>
-      <div className="bb-ledger-big is-money"><strong>{data.counts.cameBack}</strong><span>came back (24 hr)</span></div>
+      <div className="bb-ledger-big"><strong><RollingNumber value={data.counts.inFollowUps} /></strong><span>in follow-ups</span></div>
+      <div className="bb-ledger-big is-new"><strong><RollingNumber value={data.counts.dueToday} /></strong><span>due today</span></div>
+      <div className="bb-ledger-big is-money"><strong><RollingNumber value={data.counts.cameBack} /></strong><span>came back (24 hr)</span></div>
       <span className="bb-ledger-live" title={`Updated ${fmt(nowMs, { hour: "numeric", minute: "2-digit" })}`}><i aria-hidden="true" />Live · updated {fmt(nowMs, { hour: "numeric", minute: "2-digit" })}</span>
     </div>
     {notice && <p className="bb-fu-mode" role="note">{notice}</p>}
@@ -205,7 +211,7 @@ export function FollowUpsView({ data, loading = false, failed = false }: { data:
         Next: <strong>{firstName(next.name)}</strong> · {next.nextLabel} {whenWords(next.nextAtMs, nowMs)}<span>Preview</span>
       </button>}
     </div>
-    {data.people.length === 0 ? <p className="bb-ledger-note">Nobody is in follow-ups right now.</p> : <div className="bb-ledger-cols"
+    {data.people.length === 0 ? <p className="bb-ledger-note">Nobody is in follow-ups right now.</p> : <div className={`bb-ledger-cols${COLUMNS.filter((column) => people.some((p) => p.column === column.key)).length >= 4 ? " is-tight" : ""}`}
       style={{ ["--bb-fu-cols" as string]: COLUMNS.map((column) => people.some((p) => p.column === column.key) ? "minmax(0,1fr)" : "minmax(0,.4fr)").join(" ") } as React.CSSProperties}>
       {COLUMNS.map((column) => {
         const { shown, more } = columnPeople(people, column.key, Boolean(expanded[column.key]));
@@ -217,7 +223,8 @@ export function FollowUpsView({ data, loading = false, failed = false }: { data:
               const note = followUpNote(person, nowMs);
               const time = rowTime(person, nowMs);
               // One line per person (owner-approved 2026-12-25): face, name, the plan's dots and a short time.
-              return <button key={person.key} type="button" className="bb-ledger-person bb-fu-row" title={`${person.name} · ${note}`} aria-label={`${person.name}, ${PLANS[person.plan].label}, ${note}. Open plan`} onClick={() => setOpenKey(person.key)}>
+              return <button key={person.key} type="button" className="bb-ledger-person bb-fu-row" title={`${person.name} · ${note}`} aria-label={`${person.name}, ${PLANS[person.plan].label}, ${note}. Open plan`} onClick={() => setOpenKey(person.key)}
+                data-motion-key={`${person.key}:${person.column}`} data-motion-good={person.column === "back" ? "1" : undefined}>
                 <Face person={person} />
                 <strong className="bb-fu-name">{person.name}</strong>
                 <Pips steps={person.steps} />

@@ -1,0 +1,21 @@
+/* Movement for the Leads and Follow-ups cards (owner-approved 2026-12-25); see ledgerMotion.tsx. */
+.bb-motion-pre .bb-ledger-person,.bb-motion-pre .bb-ledger-more,.bb-motion-pre .bb-fu-none,.bb-motion-pre .bb-ledger-big strong{opacity:0}
+.bb-motion-enter .bb-ledger-person,.bb-motion-enter .bb-ledger-more,.bb-motion-enter .bb-fu-none{animation:bb-motion-in .42s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--bb-motion-row,0) * 28ms + 140ms)}
+/* Column lines draw in, left to right (wide card only; the narrow card's lines run down the side). */
+@container (min-width:621px){
+  .bb-motion-pre .bb-ledger-col,.bb-motion-enter .bb-ledger-col{border-top-color:transparent !important;position:relative}
+  .bb-motion-enter .bb-ledger-col::before{content:"";position:absolute;left:0;right:0;top:-2px;height:2px;background:var(--bb-ledger-rule);transform-origin:left;animation:bb-motion-line .5s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--bb-motion-col,0) * 70ms)}
+}
+.bb-ledger-big .bb-motion-num{font-size:inherit;color:inherit}
+.bb-motion-tick{display:inline-block;animation:bb-motion-bump .9s ease-out}
+.bb-ledger-person.bb-motion-fresh{animation:bb-motion-fresh 3s ease-out both}
+.bb-ledger-person.bb-motion-good{animation:bb-motion-good 3s ease-out both}
+@keyframes bb-motion-in{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@keyframes bb-motion-line{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes bb-motion-bump{0%{transform:none}20%{transform:translateY(-3px)}100%{transform:none}}
+@keyframes bb-motion-fresh{0%{opacity:0;transform:translateY(-6px);background:#fbefcf}12%{opacity:1;transform:none;background:#fbefcf}100%{background:transparent}}
+@keyframes bb-motion-good{0%{opacity:0;transform:translateY(-6px);background:#d9efe1}12%{opacity:1;transform:none;background:#d9efe1}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){
+  .bb-motion-pre .bb-ledger-person,.bb-motion-pre .bb-ledger-more,.bb-motion-pre .bb-fu-none,.bb-motion-pre .bb-ledger-big strong{opacity:1}
+  .bb-motion-enter *,.bb-motion-tick,.bb-motion-fresh,.bb-motion-good{animation:none !important}
+}
