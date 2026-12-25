@@ -18,6 +18,7 @@
  */
 import { sql } from "drizzle-orm";
 import { findUnlistedLeads, leadPhoneKey, type LeadSessionFacts } from "./leadCallStore";
+import { readBookedSince } from "./bookedSince";
 import { isTextableLeadPhone, leadFirstName, parseMode, parseTestPhones, type FollowUpTextMode } from "./leadFollowUpTexts";
 import { INSTINCT_FOLLOW_UP_BY, listOpenLeadFollowUps, setLeadFollowUp } from "./leadFollowUpStore";
 import { threadMessages, type ThreadMessage } from "./conversationThread";
@@ -108,6 +109,8 @@ export async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts
   const bookings = rowsOf(await db.execute(sql`SELECT customerPhone FROM bookings
     WHERE customerPhone IN (${sql.join(activeVariants, sql`, `)}) AND createdAt >= ${new Date(oldestLead - DAY)} AND status NOT IN ('cancelled', 'canceled')`));
   for (const row of bookings) { const entry = facts.get(leadPhoneKey(row.customerPhone) ?? ""); if (entry) entry.isBooked = true; }
+  // Also booked in Launch27, on the schedule or in the booking records (owner, 2026-12-25).
+  for (const key of Array.from(await readBookedSince(db, active, oldestLead - DAY))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
   return facts;
 }
 

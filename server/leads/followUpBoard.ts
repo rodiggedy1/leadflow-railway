@@ -29,6 +29,7 @@ import { BEFORE_LEAD_MS, LEAD_LOOKBACK_MS, readNudgeSettings, readPhoneFacts as 
 import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import { listAllOpenLeadFollowUps, listOpenLeadFollowUps } from "./leadFollowUpStore";
 import { pipelineSource, type PipelineSource } from "./leadPipelineToday";
+import { readBookedSince } from "./bookedSince";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -298,12 +299,17 @@ async function followUpDates(db: Executor, now: number): Promise<FollowUpPerson[
     sessionIds: open.map(item => item.sessionId).filter((id): id is number => id !== null),
     phones: open.filter(item => item.sessionId === null).map(item => item.leadPhone),
   });
+  // Booked anywhere (another conversation, LeadFlow, Launch27, the booking records) since the lead came in takes them off
+  // (owner, 2026-12-25).
+  const leadsOf = open.map(item => (item.sessionId !== null ? sessions.byId.get(item.sessionId) : undefined) ?? sessions.byPhone.get(leadPhoneKey(item.leadPhone) ?? ""));
+  const starts = leadsOf.map(lead => lead?.createdAtMs).filter((ms): ms is number => typeof ms === "number");
+  const booked = await readBookedSince(db, open.map(item => item.leadPhone), (starts.length ? Math.min(...starts) : now) - DAY);
   const people: FollowUpPerson[] = [];
   const seen = new Set<string>();
   for (const item of open) { // newest first: an older open one for the same phone is left out
     const key = leadPhoneKey(item.leadPhone);
     const lead = (item.sessionId !== null ? sessions.byId.get(item.sessionId) : undefined) ?? (key ? sessions.byPhone.get(key) : undefined);
-    if (!key || !lead || seen.has(key) || lead.isBooked || lead.optedOut) continue;
+    if (!key || !lead || seen.has(key) || lead.isBooked || lead.optedOut || booked.has(key)) continue;
     seen.add(key);
     const due = item.dueAtMs <= now;
     people.push({
