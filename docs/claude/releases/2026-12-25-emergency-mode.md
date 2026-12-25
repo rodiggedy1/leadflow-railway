@@ -74,12 +74,14 @@ Branch: `claude/emergency-mode` (from main 3abde13d).
   server/instinct/instinctHandledWork.ts, server/maya/tools.ts, server/maya/doingLabels.ts,
   server/leadflowScheduleRouter.ts (one function exported, unchanged), client/src/pages/CommandChatExactLive.tsx,
   client/src/pages/LeadflowScheduleCRMExactLive.tsx
-- Tests: server/emergencyCase.test.ts (25, offline), server/emergencyCase.localdb.test.ts (10, local database); updated
+- Tests: server/emergencyCase.test.ts (25, offline), server/emergencyCase.localdb.test.ts (11, local database); updated
   server/mayaTools.test.ts, agentLookupsA.test.ts, teamPreferences.test.ts (0095 is no longer the last migration),
   scheduleCustomerCardColor.test.ts (records the two approved file changes).
 
 ## Tests run
-- New offline tests 25/25; new local-database tests 10/10, run three times (invented data, fake text service, no AI).
+- New offline tests 25/25; new local-database tests 11/11 (invented data, fake text service, no AI). One of them checks
+  the new table with the same after-checks the deploy runs, so the deploy will not stop on it.
+- Every migration-related test (46 files): same results as main, nothing new failing.
   They cover: two teams accepting at the same moment (only one wins), a restart re-running the offers (nothing sent
   twice), switch off (texts wait), test numbers only, opted-out people never texted, the 15-minute alert.
 - Nearby existing tests (34 files: Schedule, Command Chat, webhooks, scheduled jobs, Maya, cleaner texts, lockouts):
@@ -87,6 +89,36 @@ Branch: `claude/emergency-mode` (from main 3abde13d).
   work: all pass.
 - Type check: 580 errors, same as main. Build: passes.
 - Not checked in a browser: the card and the Schedule popup. Please look at them on staging.
+
+## Release (owner, on the Mac)
+Main was 3abde13d when this was prepared and this branch sits directly on top of it. If main has moved, tell Claude
+first and do not release.
+
+Steps, one at a time:
+
+```bash
+cd ~/leadflow-railway
+```
+
+```bash
+git fetch origin
+```
+
+```bash
+git checkout -B claude/emergency-mode origin/claude/emergency-mode
+```
+
+```bash
+scripts/push-main-safe.sh 3abde13da82f771cbbe396b8643dd09da1ff8de6 pre-production-20261225-emergency-mode
+```
+
+What happens on deploy: the usual boot steps, plus the migration runner creates `emergency_job_offers` (one new empty
+table). Nothing is texted at deploy; nothing happens until a team reports it can't work or staff start a case.
+
+After deploy, quick checks:
+1. The site loads and Command Chat opens.
+2. Schedule shows the **Emergency: team can't work** button; open it and close it without starting.
+3. Settings → the urgent same-day texts switch is where you want it (off = every emergency text waits for a button).
 
 ## Rollback
 - **Code:** redeploy the main commit from before this release (the usual way, from its pre-production tag). The button,

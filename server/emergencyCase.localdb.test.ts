@@ -8,6 +8,7 @@ import {
   acceptJob, closeEmergency, emergencyWaitingOn, handleEmergencyTeamText, offerAgain, offerJobs, readEmergencyCard, runEmergencyChecks,
   sendHeldTexts, startEmergency, textToReschedule, type EmergencyDeps, type TeamContact, type TodayJob,
 } from "./emergencyCase";
+import { evaluatePostconditions } from "./migrations/postconditions";
 
 const url = process.env.EMERGENCY_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -72,6 +73,23 @@ run("emergency mode on a real local TiDB", () => {
       today({ jobId: 10, teamId: 1, customerName: "Kit Noone", portalStatus: "completed" }),
       today({ jobId: 21, teamId: 2 }), today({ jobId: 31, teamId: 3 }), today({ jobId: 41, teamId: 4 }),
     ];
+  });
+
+  it("the table the migration creates passes the deploy's own after-checks (same queries as the migration runner)", async () => {
+    const expected = JSON.parse(readFileSync("server/versioned-migrations/0096_create_emergency_job_offers.postconditions.json", "utf8"));
+    const columns = (await rows(`SELECT column_name, column_type, is_nullable, extra, column_default
+         FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position`, [expected.table]))
+      .map(row => ({ name: row.column_name, columnType: row.column_type, nullable: String(row.is_nullable).toUpperCase() === "YES",
+        autoIncrement: String(row.extra).toLowerCase().includes("auto_increment"), default: row.column_default }));
+    const indexMap = new Map<string, { name: string; unique: boolean; columns: string[] }>();
+    for (const row of await rows(`SELECT index_name, non_unique, seq_in_index, column_name
+         FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? ORDER BY index_name, seq_in_index`, [expected.table])) {
+      const current = indexMap.get(row.index_name) ?? { name: row.index_name, unique: Number(row.non_unique) === 0, columns: [] };
+      current.columns[row.seq_in_index - 1] = row.column_name;
+      indexMap.set(row.index_name, current);
+    }
+    expect(columns.length).toBe(10);
+    expect(evaluatePostconditions(expected, true, columns, Array.from(indexMap.values()))).toEqual({ tableExists: true, valid: true, differences: [] });
   });
 
   it("asks the team which jobs (completed jobs left out); a second report of the same team opens no second case", async () => {
