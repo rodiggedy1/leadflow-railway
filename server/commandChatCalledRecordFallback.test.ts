@@ -477,9 +477,10 @@ describe("Production-only retained-call read pause", () => {
       .replace(membership, "and(retainedOutboundCallActivityFilter, isNull(conversationSessions.csResolvedAt))")
       .replace(late, "if (calledPhoneDigits.length > 0)");
     // Team texts in Command Chat (owner-approved 2026-12-19): the team-profile read also takes the profile's name
-    // (teamName), so the frozen handler's fingerprint moved from 617fdd7e… to this one. Nothing else in it changed.
+    // (teamName), so the frozen handler's fingerprint moved from 617fdd7e… to 505ab96c…. New-text popup (owner-approved
+    // 2026-12-25): the list also reads lastCustomerMessageTs, so it moved again to this one. Nothing else in it changed.
     expect(createHash("sha256").update(original).digest("hex"))
-      .toBe("505ab96c7f53411a7bd236fafc27f096ff3a69bdb079a91d7d586adc0a42ed1f");
+      .toBe("cc9f96229088ce2051bb85ae89697ded59d5e757498328dab74336dbc6c0162d");
   });
 
   it.each(["false", "true", undefined])("pauses both actual recording reads in production with PREVIEW_MODE=%s", async previewMode => {
@@ -532,6 +533,8 @@ describe("Production-only retained-call read pause", () => {
       "id", "leadPhone", "leadName", "leadSource", "csQueue", "aiSummary", "lastInboundPhoneNumberId", "lastMessageText", "lastMessageTs", "lastMessageRole", "lastCalledAt", "createdAt", "updatedAt", "lastMsgTs", "calledAt", "receivedAt", "hasUnanswered", "lastSenderRole", "personType",
       // Team texts in Command Chat (owner-approved 2026-12-19): the team's name from its cleaner profile.
       "teamName",
+      // New-text popup (owner-approved 2026-12-25): when the customer last texted, even if the AI already answered.
+      "lastCustomerMessageTs",
     ].sort());
   });
 
