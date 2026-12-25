@@ -162,7 +162,8 @@ describe("the new table (owner-approved schema change: one table)", () => {
       columns: [{ name: "kind", columnType: "varchar(8)", nullable: false, default: "prefer" }], indexes: [] });
     const at = (one: string) => manifest.findIndex((one2) => one2.id === one);
     expect(at(kind)).toBe(at(id) + 1);
-    expect(manifest.slice(at(kind) + 1).map((one) => one.id)).toEqual(["0096_create_emergency_job_offers"]);
+    expect(manifest.slice(at(kind) + 1).map((one) => one.id)).toEqual(["0096_create_emergency_job_offers", "0097_create_invoice_schedules",
+      "0098_create_invoice_schedule_runs", "0099_create_invoice_reminders"]);
   });
   it("0094 is unchanged from the release (its checksum is the one production recorded)", () => {
     expect(manifest.find((one) => one.id === id).sha256).toBe("7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942");

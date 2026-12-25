@@ -50,6 +50,9 @@ export const READ_TOOL_PAGES: Readonly<Record<string, Page>> = {
   calls_list: "calls",
   emails_list: "emails",
   invoices_list: "payments",
+  // One person's invoices and an invoice's PDF: the same boards as invoices_list (owner-approved 2026-12-25).
+  invoice_status: "payments",
+  invoice_pdf: "payments",
   payroll_report: "payroll",
   sales_check: "leads",
   show_lead_pipeline: "leads",

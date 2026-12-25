@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "table": "invoice_reminders",
+  "columns": [
+    {
+      "name": "invoiceId",
+      "columnType": "int unsigned",
+      "nullable": false
+    },
+    {
+      "name": "scheduleId",
+      "columnType": "int unsigned",
+      "nullable": true
+    },
+    {
+      "name": "everyDays",
+      "columnType": "smallint unsigned",
+      "nullable": false,
+      "default": "3"
+    },
+    {
+      "name": "active",
+      "columnType": "tinyint",
+      "nullable": false,
+      "default": "1"
+    },
+    {
+      "name": "sentCount",
+      "columnType": "int unsigned",
+      "nullable": false,
+      "default": "0"
+    },
+    {
+      "name": "lastSentAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": true
+    },
+    {
+      "name": "stoppedReason",
+      "columnType": "varchar(32)",
+      "nullable": true
+    },
+    {
+      "name": "createdBy",
+      "columnType": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "name": "channel",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "updatedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "invoiceId"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_invoice_reminder_active",
+      "columns": [
+        "active"
+      ],
+      "unique": false
+    }
+  ]
+}

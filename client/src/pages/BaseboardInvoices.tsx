@@ -9,6 +9,7 @@
 // The prototype's Void / Save draft / Send reminder buttons were demo-only and are not built (see PARITY.md).
 // Checklist: docs/claude/baseboard/PARITY.md; server/baseboardInvoicesParity.test.ts fails if a function goes missing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { InvoicePersonPanel } from "@/baseboard/InvoiceCards";
 import { ArrowRight, Check, Copy, Download, ExternalLink, FileText, Loader2, LockKeyhole, Plus, RefreshCw, Search, X } from "lucide-react";
 import { BbShell } from "@/baseboard/BbShell";
 import { BbLoadingRows } from "@/baseboard/BbLoadingRows";
@@ -503,6 +504,8 @@ export default function BaseboardInvoices() {
         </div>
         {matchedSearch ? <p className="bb-inv-hint">Showing every saved invoice matching “{matchedSearch}”. <button type="button" className="bb-inv-link" onClick={clearSearch}>Show recent invoices</button></p> : null}
         {error && <p className="bb-inv-error" role="alert">{error}</p>}
+        {/* One person's invoices, emails, reminders and weekly set-ups (owner-approved 2026-12-25, server/invoiceSchedules.ts). */}
+        {matchedSearch ? <InvoicePersonPanel key={matchedSearch} search={matchedSearch} title={`Repeat invoices & reminders · ${matchedSearch}`} /> : null}
 
         <div className="bb-inv-tablewrap">
           <table className="bb-inv-table">

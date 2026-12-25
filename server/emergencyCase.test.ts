@@ -140,7 +140,8 @@ describe("the new table (owner-approved: one table)", () => {
     expect(JSON.stringify(JSON.parse(read(`server/versioned-migrations/${id}.postconditions.json`)))).toContain("emergency_job_offers");
     const at = (one: string) => manifest.findIndex((entry2) => entry2.id === one);
     expect(at(id)).toBe(at("0095_add_booking_team_preference_kind") + 1);
-    expect(at(id)).toBe(manifest.length - 1);
+    // Only the invoice tables (owner-approved 2026-12-25) come after it.
+    expect(manifest.slice(at(id) + 1).map((one: { id: string }) => one.id)).toEqual(["0097_create_invoice_schedules", "0098_create_invoice_schedule_runs", "0099_create_invoice_reminders"]);
   });
   it("released migrations are unchanged (0094, 0095)", () => {
     expect(manifest.find((one) => one.id === "0094_create_booking_team_preferences").sha256).toBe("7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942");

@@ -474,6 +474,15 @@ LeadFlow invoices have no draft or void step and no reminder email, and adding t
 communications or need new database fields, so they are not built. Paid lines are recorded with the existing
 "already paid" step above.
 
+### Added later: repeat invoices and reminders (owner-approved 2026-12-25)
+
+After "Search all" with a name, email, phone or invoice number, a "Repeat invoices & reminders" panel shows that
+person's invoices (number, dates, amount, paid, balance, Paid / Open / Overdue / Part paid, when it was emailed, its
+reminders, with Turn on / Stop reminders) and their weekly invoice set-ups (with Pause, Resume and Stop). It uses the
+`invoiceSchedule` tRPC router (server/invoiceScheduleRouter.ts; admins only, like the rest of this page). Set-ups are
+made by an AI teammate on a board and confirmed there; a morning job (8:07 AM New York) sends the weekly invoices and
+the reminder emails (every 3 days once past due, until paid). Everything above on this page is unchanged.
+
 ---
 
 ## Utility bar (top right of every Baseboard page)

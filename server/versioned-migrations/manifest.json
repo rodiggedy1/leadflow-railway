@@ -727,6 +727,30 @@
       "sha256": "d1dda91ab35163703e4b910b7ea780e6d23c4890c8721f260cf2f32e0131ee12",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0096_create_emergency_job_offers.postconditions.json"
+    },
+    {
+      "id": "0097_create_invoice_schedules",
+      "mode": "create-table",
+      "sqlFile": "0097_create_invoice_schedules.sql",
+      "sha256": "490214d18cbf5ffa641d96809b3702526beed67d946c1324ecb0c4e6ab55ef40",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0097_create_invoice_schedules.postconditions.json"
+    },
+    {
+      "id": "0098_create_invoice_schedule_runs",
+      "mode": "create-table",
+      "sqlFile": "0098_create_invoice_schedule_runs.sql",
+      "sha256": "1fc1f9e52d02ecc47515a8531044e702e0943421ab9b98eff41980ab3234b21b",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0098_create_invoice_schedule_runs.postconditions.json"
+    },
+    {
+      "id": "0099_create_invoice_reminders",
+      "mode": "create-table",
+      "sqlFile": "0099_create_invoice_reminders.sql",
+      "sha256": "70a30dc0755786904d46ee94fe0991b05035662abf0a5431ca684dae5b165542",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0099_create_invoice_reminders.postconditions.json"
     }
   ]
 }

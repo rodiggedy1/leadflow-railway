@@ -448,6 +448,24 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] MoneyDesk: scheduled (lists 7:02 AM ET, Maya line 9:01 AM ET)");
 
+  // ── Invoices (owner-approved 2026-12-25, "Approve with defaults"): weekly invoices and reminder emails at 8:07 AM ET ────
+  // Each confirmed weekly set-up bills the 7 days before its send day (Monday by default) once, emails it with its PDF and
+  // posts it on its board; then reminder emails for past-due invoices (every 3 days until paid). ./invoiceSchedules.
+  cron.schedule("0 7 8 * * *", async () => {
+    try {
+      const { runInvoiceMorning } = await import("./invoiceSchedules");
+      const { liveInvoiceDeps } = await import("./invoiceSchedulesLive");
+      const result = await runInvoiceMorning(liveInvoiceDeps());
+      const summary = `invoices: ${result.invoices}, nothing to bill: ${result.noCleanings}, failed: ${result.failed}, email unsure: ${result.unsure}; reminders sent: ${result.reminders.sent}, stopped: ${result.reminders.stopped}, unsure: ${result.reminders.unsure}`;
+      console.log(`[InternalCron] Invoices — ${summary}`);
+      await recordHeartbeat("invoice-schedules", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] Invoices failed:", err);
+      await recordHeartbeat("invoice-schedules", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] Invoices: scheduled (8:07 AM ET daily; weekly invoices and reminder emails)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {

@@ -604,6 +604,8 @@ function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): Agen
 /** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
  * first and then call"). */
 export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void>;
+  /** Invoice cards under the reply (owner-approved 2026-12-25): { invoiceSetup: { id } } and/or { invoicePerson: { search } }. */
+  invoiceCards?: () => Record<string, unknown> | null;
   /** The steps of a plan the teammate wrote this turn (./plans): posted under their reply, to be OK'd. */
   planProposal?: () => string[] | null;
   /** The plan the teammate finished this turn: its checklist, all ticked, goes under their reply. */
@@ -707,7 +709,7 @@ export function splitLeadPipelineReply(text: string): { intro: string; rest: str
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean; mediaUrl?: string | null; photos?: Record<string, unknown> | null; leadPipeline?: { date: string } | null; followUps?: { atMs: number } | null; moneyDesk?: Record<string, unknown> | null; cards?: CardPick[]; timers?: AgentTimer[]; groupText?: number | null } = {}, finished: AgentPlan | null = null): Promise<number> {
+  options: { quote?: boolean; mediaUrl?: string | null; photos?: Record<string, unknown> | null; leadPipeline?: { date: string } | null; followUps?: { atMs: number } | null; moneyDesk?: Record<string, unknown> | null; cards?: CardPick[]; timers?: AgentTimer[]; groupText?: number | null; invoiceCards?: Record<string, unknown> | null } = {}, finished: AgentPlan | null = null): Promise<number> {
   // The "Done: …" title goes on the green done line, not in the message (owner, 2026-12-23: "a bit of context on the green bar").
   const done = splitDoneTitle(text);
   text = done.text;
@@ -727,6 +729,8 @@ async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: str
   if (options.moneyDesk) metadata.moneyDeskCard = options.moneyDesk;
   if (options.timers?.length) metadata.agentTimers = options.timers;
   if (options.groupText) metadata.groupText = { id: options.groupText };
+  // Invoice cards (owner-approved 2026-12-25, ../invoiceSchedules): a set-up waiting for Confirm, one person's invoices.
+  if (options.invoiceCards) Object.assign(metadata, options.invoiceCards);
   if (finished && !proposal) metadata.agentPlanDone = { steps: finished.steps };
   if (!proposal && (options.leadPipeline || options.followUps || options.moneyDesk)) {
     const { intro, rest } = splitLeadPipelineReply(text);
@@ -852,7 +856,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await tools.placeGroupTexts?.(null); await after(); return failed; }
   const timers = tools.timers?.();
   stopTyping();
-  const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null }, tools.finishedPlan?.() ?? null);
+  const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
   progress.posted = true;
   await tools.placeGroupTexts?.(replyId);
   armReplyTimers(deps, replyId, timers);
@@ -892,7 +896,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     }
     const timers = tools.timers?.();
     stopTyping();
-    const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null }, tools.finishedPlan?.() ?? null);
+    const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
     await tools.placeGroupTexts?.(replyId);
     armReplyTimers(deps, replyId, timers);
     await after();

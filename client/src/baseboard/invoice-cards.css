@@ -1,0 +1,45 @@
+/* Invoice cards (owner-approved 2026-12-25): the same look as the group text card. Every rule is scoped to
+   .bb-invoice-card, so nothing else on the page changes. */
+.bb-invoice-card { --inv-green: #315a49; --inv-green-soft: #e8f1ec; --inv-muted: #6b7570; --inv-line: #e6e9e7; --inv-red: #b4443a;
+  --inv-red-soft: #fbeceb; --inv-amber: #a8741a; --inv-amber-soft: #fbf3e3;
+  margin-top: 10px; max-width: 860px; background: #ffffff; border: 1px solid var(--inv-line); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03); font-size: 14px; line-height: 1.45; color: #1d2321; }
+.bb-invoice-card .bb-ic-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--inv-line); flex-wrap: wrap; }
+.bb-invoice-card .bb-ic-title { font-weight: 700; }
+.bb-invoice-card .bb-ic-sub { color: var(--inv-muted); font-size: 12.5px; margin-left: auto; }
+.bb-invoice-card .bb-ic-pill { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+.bb-invoice-card .bb-ic-pill.is-draft, .bb-invoice-card .bb-ic-pill.is-open, .bb-invoice-card .bb-ic-pill.is-void { background: #eef0ef; color: var(--inv-muted); }
+.bb-invoice-card .bb-ic-pill.is-live { background: var(--inv-green-soft); color: var(--inv-green); }
+.bb-invoice-card .bb-ic-pill.is-done, .bb-invoice-card .bb-ic-pill.is-paid { background: var(--inv-green); color: #ffffff; }
+.bb-invoice-card .bb-ic-pill.is-warn { background: var(--inv-amber-soft); color: var(--inv-amber); }
+.bb-invoice-card .bb-ic-pill.is-stopped, .bb-invoice-card .bb-ic-pill.is-overdue { background: var(--inv-red-soft); color: var(--inv-red); }
+.bb-invoice-card .bb-ic-sec { padding: 12px 16px; border-bottom: 1px solid var(--inv-line); }
+.bb-invoice-card .bb-ic-label { font-size: 11.5px; color: var(--inv-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px; }
+.bb-invoice-card .bb-ic-text { margin: 0; }
+.bb-invoice-card .bb-ic-muted { color: var(--inv-muted); font-size: 12.5px; margin: 4px 0 0; }
+.bb-invoice-card .bb-ic-lines, .bb-invoice-card .bb-ic-runs { list-style: none; margin: 0; padding: 0; }
+.bb-invoice-card .bb-ic-lines li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px; padding: 5px 0; border-top: 1px dashed #eef0ef; font-size: 13.5px; }
+.bb-invoice-card .bb-ic-lines li:first-child { border-top: 0; }
+.bb-invoice-card .bb-ic-desc { overflow-wrap: anywhere; }
+.bb-invoice-card .bb-ic-total { font-weight: 700; }
+.bb-invoice-card .bb-ic-runs li { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; font-size: 13px; }
+.bb-invoice-card .bb-ic-runs small { flex-basis: 100%; color: var(--inv-muted); }
+.bb-invoice-card .bb-ic-run.is-sent { color: var(--inv-green); font-weight: 600; }
+.bb-invoice-card .bb-ic-run.is-failed, .bb-invoice-card .bb-ic-run.is-send_unsure { color: var(--inv-red); font-weight: 600; }
+.bb-invoice-card .bb-ic-run.is-no_cleanings { color: var(--inv-muted); }
+.bb-invoice-card .bb-ic-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 16px; }
+.bb-invoice-card .bb-ic-actions:empty { display: none; }
+.bb-invoice-card .bb-ic-btn { border: 1px solid var(--inv-line); background: #ffffff; border-radius: 10px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: inherit; }
+.bb-invoice-card .bb-ic-btn:disabled { opacity: 0.55; cursor: default; }
+.bb-invoice-card .bb-ic-btn.is-primary { background: var(--inv-green); border-color: var(--inv-green); color: #ffffff; }
+.bb-invoice-card .bb-ic-btn.is-danger { background: var(--inv-red); border-color: var(--inv-red); color: #ffffff; }
+.bb-invoice-card .bb-ic-link { display: block; border: 0; background: none; padding: 2px 0 0; color: var(--inv-green); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.bb-invoice-card .bb-ic-error { color: var(--inv-red); font-size: 13px; margin: 0; padding: 0 16px 12px; }
+.bb-invoice-card .bb-ic-nested { border-bottom: 1px solid var(--inv-line); background: #fbfcfb; }
+.bb-invoice-card .bb-ic-nested .bb-ic-head { border-bottom: 0; padding-bottom: 4px; }
+.bb-invoice-card .bb-ic-nested .bb-ic-sec { border-bottom: 0; padding-top: 4px; padding-bottom: 4px; }
+.bb-invoice-card .bb-ic-table-wrap { overflow-x: auto; }
+.bb-invoice-card .bb-ic-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bb-invoice-card .bb-ic-table th { text-align: left; font-size: 11px; color: var(--inv-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 8px; border-bottom: 1px solid var(--inv-line); white-space: nowrap; }
+.bb-invoice-card .bb-ic-table td { padding: 7px 8px; border-bottom: 1px dashed #eef0ef; vertical-align: top; }
+.bb-invoice-card .bb-ic-table td small { display: block; color: var(--inv-muted); font-size: 11.5px; }

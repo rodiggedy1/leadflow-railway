@@ -49,7 +49,9 @@ describe("reading stays separate from acting", () => {
     "team_emergency", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
     "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document",
     // Photos under the reply (owner-approved 2026-12-23): like attach_document, it only adds to the teammate's own post.
-    "attach_photos", "post_on_board"];
+    "attach_photos", "post_on_board",
+    // Invoices (owner-approved 2026-12-25): drafting a set-up (a person presses Confirm), pause/stop, reminders on/off.
+    "invoice_setup", "change_invoice_setup", "invoice_reminders"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.
@@ -63,7 +65,9 @@ describe("reading stays separate from acting", () => {
     // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), also read-only.
     "show_follow_ups",
     // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), also read-only.
-    "show_money_desk"];
+    "show_money_desk",
+    // One person's invoices and an invoice's PDF (owner-approved 2026-12-25), read-only, on boards that read the Invoices page.
+    "invoice_status", "invoice_pdf"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);

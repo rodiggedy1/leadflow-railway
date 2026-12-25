@@ -57,6 +57,8 @@ import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type Agen
 import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
+import type { InvoiceAutomationDeps } from "../invoiceSchedules";
+import type { InvoiceExistingSummary } from "../../shared/payableInvoice";
 import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } from "./pageAccess";
@@ -225,6 +227,33 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         documentTitle: string("Optional: the title of a PDF with the full detail."),
         documentText: string("Optional: the PDF's full text."),
       }, required: ["board", "text"] } },
+    // Invoices (owner-approved 2026-12-25: "create an invoice every week for <customer> and automatically email it to her and
+    // set up an email reminder until the invoice is paid"; ../invoiceSchedules). Drafting only: a person presses Confirm.
+    { name: "invoice_setup", description: `Set up invoices for a customer when someone asks: repeat "weekly" (every week the customer's unpaid cleanings from the week before are invoiced and emailed with the PDF; it goes out Monday morning for the Monday to Sunday before, due 7 days later) or "once" (one invoice now for the dates given, for example "send her invoice for this month"). Reminder emails go out every 3 days once an invoice is past due, until it's paid, unless they say no reminders. This only drafts it: a card under your reply shows what will happen and nothing is created or emailed until someone presses Confirm, so say that. Look the customer up first (find_customer or read_customer) for their name, phone and email; you need their email.`,
+      input_schema: { type: "object", properties: {
+        repeat: { type: "string", enum: ["weekly", "once"], description: "weekly, or once (one invoice now)." },
+        name: string("The customer's name."),
+        email: string("The customer's email (where the invoice goes)."),
+        phone: string("The customer's phone, if known."),
+        from: string("With once: the first date to bill, YYYY-MM-DD."),
+        to: string("With once: the last date to bill, YYYY-MM-DD."),
+        weekday: { type: "string", enum: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], description: "With weekly: the day it goes out, only if they asked for a day other than Monday." },
+        reminders: { type: "boolean", description: "false only when they said no reminders." },
+      }, required: ["repeat", "name", "email"] } },
+    { name: "invoice_status", description: "One person's invoices and invoice set-ups: each invoice's number, dates, amount, paid, balance and status (paid, open, overdue, part paid), when it was emailed and its reminders, and any weekly set-up (running, paused or stopped). A card under your reply shows them with Pause, Resume and Stop buttons. Search by the customer's name, email, phone or an invoice number; leave search empty for every running weekly set-up.",
+      input_schema: { type: "object", properties: { search: string("Name, email, phone or invoice number; empty for all running set-ups.") } } },
+    { name: "change_invoice_setup", description: "Pause or stop a weekly invoice set-up when someone asks (invoice_status gives its number). Pause stops new invoices until someone presses Resume on the card; stop ends it. Invoices already sent keep their reminders unless they ask to stop those too (invoice_reminders).",
+      input_schema: { type: "object", properties: {
+        setupId: integer("The set-up's number."),
+        action: { type: "string", enum: ["pause", "stop"], description: "pause or stop." },
+      }, required: ["setupId", "action"] } },
+    { name: "invoice_reminders", description: "Turn reminder emails on or off for one invoice when someone asks (invoice_status or invoices_list gives its number). On: once it's past due the customer gets a reminder every 3 days until it's paid. Off: no more reminders for it.",
+      input_schema: { type: "object", properties: {
+        invoiceId: integer("The invoice's id."),
+        on: { type: "boolean", description: "true to turn reminders on, false to stop them." },
+      }, required: ["invoiceId", "on"] } },
+    { name: "invoice_pdf", description: "Attach an invoice's PDF (exactly what the customer gets) to your reply, and get its link to put in your reply, when someone wants to see an invoice.",
+      input_schema: { type: "object", properties: { invoiceId: integer("The invoice's id (from invoice_status or invoices_list).") }, required: ["invoiceId"] } },
   ];
 }
 
@@ -319,6 +348,10 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   continueAfterCall?: (note: string) => Promise<void>;
   /** Tests only: where PDFs are made and stored (./documents; the chat's file storage otherwise). */
   document?: DocumentStore;
+  /** Tests only: the invoice set-up pieces (../invoiceSchedulesLive otherwise). */
+  invoices?: InvoiceAutomationDeps;
+  /** Tests only: saved invoices by name, number, email or phone (the Invoices page's search otherwise). */
+  invoiceSearch?: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -330,7 +363,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -374,6 +407,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let followUpsCard: { atMs: number } | null = null;
   /** The Money Desk cards under this reply (show_money_desk): the lists as built for this reply. */
   let moneyDeskCard: Record<string, unknown> | null = null;
+  /** Invoice cards under this reply (owner-approved 2026-12-25): a set-up waiting for Confirm, and one person's invoices. */
+  let invoiceSetupCard: number | null = null;
+  let invoicePersonCard: string | null = null;
+  const invoiceDeps = async () => deps.invoices ?? (await import("../invoiceSchedulesLive")).liveInvoiceDeps();
   /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
    * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
@@ -1168,13 +1205,79 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { posted: true, board: label, messageId: id, ...(document ? { attached: document.name } : {}) },
           `Posted on ${label === COMMAND_LABEL ? label : `the ${label} board`}${document ? ` with ${document.name}` : ""}`);
       }
+      case "invoice_setup": {
+        if (invoiceSetupCard) return fail(name, "One invoice set-up per reply.");
+        const repeat = text(input.repeat) === "once" ? "once" : "weekly";
+        const weekday = input.weekday ? ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(text(input.weekday).toLowerCase()) : undefined;
+        const { draftInvoiceSetup, periodLabel, money: dollars, WEEKDAYS: days } = await import("../invoiceSchedules");
+        const drafted = await draftInvoiceSetup(await invoiceDeps(), { kind: repeat, name: text(input.name), email: text(input.email), phone: text(input.phone),
+          weekday: weekday === undefined || weekday < 0 ? undefined : weekday, remind: input.reminders !== false, from: text(input.from) || undefined, to: text(input.to) || undefined,
+          place: { channel: planPlace.channel, threadParentId: message.threadParentId ?? null, teammate: teammateName }, requestedBy: message.authorName ?? null });
+        if (!drafted.ok) return fail(name, drafted.reason);
+        invoiceSetupCard = drafted.id;
+        const shown = drafted.preview;
+        return done(name, { drafted: true, setupId: drafted.id, cleanings: shown.cleanings.length, totalCents: shown.totalCents, period: periodLabel(shown.from, shown.to),
+          next: repeat === "weekly"
+            ? `The card under your reply shows it. Nothing is sent until someone presses Confirm; then every ${days[weekday === undefined || weekday < 0 ? 1 : weekday]} morning it invoices the week before. For example last week (${periodLabel(shown.from, shown.to)}) would have been ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}.`
+            : `The card under your reply shows the ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}. Nothing is created or emailed until someone presses Confirm.` },
+          `Drafted ${repeat === "weekly" ? "weekly invoices" : "an invoice"} for ${text(input.name)} (waiting for Confirm)`);
+      }
+      case "invoice_status": {
+        const { personView } = await import("../invoiceSchedules");
+        const search = text(input.search).slice(0, 320);
+        const list = deps.invoiceSearch ?? (async (value: string) => (await import("../payableInvoiceRoutes")).runtimeInvoiceService().searchExisting({ search: value }));
+        const view = await personView(await invoiceDeps(), search, list);
+        invoicePersonCard = search;
+        return { output: { search: view.search || "(all running set-ups)", next: "The card under your reply shows these. Keep your reply to the gist.",
+          setups: view.setups.map(s => ({ setupId: s.id, customer: s.clientName, email: s.clientEmail, repeat: s.kind, status: s.status, day: s.weekdayName,
+            nextInvoice: s.nextRun ? `${s.nextRun.sendDate} (bills ${s.nextRun.from} to ${s.nextRun.to})` : null, reminders: s.remind,
+            recent: s.runs.slice(0, 4).map(r => ({ period: `${r.periodFrom} to ${r.periodTo}`, result: r.state, invoice: r.invoiceNumber, note: r.note })) })),
+          invoices: view.invoices.map(i => ({ invoiceId: i.id, number: i.number, customer: i.clientName, period: `${i.from} to ${i.to}`, due: i.dueDate, status: i.status,
+            amountCents: i.amountCents, paidCents: i.paidCents, balanceCents: i.balanceCents, emailed: i.emailedAtMs ? new Date(i.emailedAtMs).toISOString() : null,
+            reminders: i.reminders ? { on: i.reminders.on, sent: i.reminders.sentCount, last: i.reminders.lastSentAtMs ? new Date(i.reminders.lastSentAtMs).toISOString() : null, stopped: i.reminders.stoppedReason } : null })) } };
+      }
+      case "change_invoice_setup": {
+        const id = Number(input.setupId);
+        if (!Number.isSafeInteger(id) || id <= 0) return fail(name, "Give the set-up's number (invoice_status shows it).");
+        const { pauseSetup, stopSetup, readSchedule } = await import("../invoiceSchedules");
+        const live = await invoiceDeps();
+        const schedule = await readSchedule(await live.pool(), id);
+        if (!schedule) return fail(name, "There's no invoice set-up with that number.");
+        const action = text(input.action) === "stop" ? "stop" : "pause";
+        const result = action === "stop" ? await stopSetup(live, id) : await pauseSetup(live, id);
+        if (!result.ok) return fail(name, result.reason ?? "That didn't work.");
+        return done(name, { [action === "stop" ? "stopped" : "paused"]: true, setupId: id },
+          `${action === "stop" ? "Stopped" : "Paused"} the weekly invoices for ${schedule.clientName}`);
+      }
+      case "invoice_reminders": {
+        const id = Number(input.invoiceId);
+        if (!Number.isSafeInteger(id) || id <= 0) return fail(name, "Give the invoice's id.");
+        const { setReminders } = await import("../invoiceSchedules");
+        const on = input.on === true;
+        const result = await setReminders(await invoiceDeps(), id, on, message.authorName ?? null, planPlace.channel);
+        if (!result.ok) return fail(name, result.reason ?? "That didn't work.");
+        return done(name, { reminders: on ? "on" : "off", invoiceId: id }, on ? `Turned on reminder emails for invoice ${id}` : `Stopped reminder emails for invoice ${id}`);
+      }
+      case "invoice_pdf": {
+        const id = Number(input.invoiceId);
+        if (!Number.isSafeInteger(id) || id <= 0) return { output: { error: "Give the invoice's id." } };
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return { output: { error: `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.` } };
+        const live = await invoiceDeps();
+        let found;
+        try { found = await live.service.adminInvoice(id); } catch { return { output: { error: "I can't find that invoice." } }; }
+        const pdf = await live.storePdf(found.invoice, found.url).catch(() => null);
+        if (!pdf) return { output: { error: "The PDF couldn't be made just now.", link: found.url } };
+        attached.push(pdf);
+        return { output: { attached: pdf.name, number: found.invoice.number, status: found.invoice.status, link: found.url,
+          next: "The PDF is attached to your reply. Put the link in your reply too." } };
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1216,7 +1319,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
   return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
-    groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts };
+    groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
+    invoiceCards: () => invoiceSetupCard || invoicePersonCard !== null
+      ? { ...(invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : {}), ...(invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : {}) } : null };
 }
 
 /** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */

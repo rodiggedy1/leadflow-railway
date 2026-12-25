@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "table": "invoice_schedules",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "int unsigned",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "kind",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "status",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "clientName",
+      "columnType": "varchar(255)",
+      "nullable": false
+    },
+    {
+      "name": "clientPhone",
+      "columnType": "varchar(20)",
+      "nullable": false
+    },
+    {
+      "name": "clientEmail",
+      "columnType": "varchar(320)",
+      "nullable": false
+    },
+    {
+      "name": "weekday",
+      "columnType": "tinyint unsigned",
+      "nullable": false,
+      "default": "1"
+    },
+    {
+      "name": "dueDays",
+      "columnType": "smallint unsigned",
+      "nullable": false,
+      "default": "7"
+    },
+    {
+      "name": "remind",
+      "columnType": "tinyint",
+      "nullable": false,
+      "default": "1"
+    },
+    {
+      "name": "remindEveryDays",
+      "columnType": "smallint unsigned",
+      "nullable": false,
+      "default": "3"
+    },
+    {
+      "name": "periodFrom",
+      "columnType": "varchar(10)",
+      "nullable": true
+    },
+    {
+      "name": "periodTo",
+      "columnType": "varchar(10)",
+      "nullable": true
+    },
+    {
+      "name": "firstRunDate",
+      "columnType": "varchar(10)",
+      "nullable": true
+    },
+    {
+      "name": "channel",
+      "columnType": "varchar(64)",
+      "nullable": false
+    },
+    {
+      "name": "threadParentId",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "teammate",
+      "columnType": "varchar(64)",
+      "nullable": false
+    },
+    {
+      "name": "requestedBy",
+      "columnType": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "name": "confirmedBy",
+      "columnType": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "updatedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "confirmedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": true
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_invoice_schedule_status",
+      "columns": [
+        "status"
+      ],
+      "unique": false
+    },
+    {
+      "name": "ix_invoice_schedule_email",
+      "columns": [
+        "clientEmail"
+      ],
+      "unique": false
+    }
+  ]
+}
