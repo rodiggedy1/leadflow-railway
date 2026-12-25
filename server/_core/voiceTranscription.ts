@@ -192,7 +192,9 @@ function getFileExtension(mimeType: string): string {
     'audio/mp4': 'm4a',
   };
   
-  return mimeToExt[mimeType] || 'audio';
+  // Browsers label recordings like "audio/webm;codecs=opus" (Chrome); the part after ";" is not part of the type
+  // (owner-approved fix 2026-12-25: voice input on the boards). Plain types are unchanged.
+  return mimeToExt[mimeType.split(';')[0].trim().toLowerCase()] || 'audio';
 }
 
 /**
