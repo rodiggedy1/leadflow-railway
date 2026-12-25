@@ -233,6 +233,10 @@ export default defineConfig(({ mode }) => {
           if (id.includes("node_modules/exceljs") || id.includes("node_modules/jszip")) {
             return "vendor-payroll-xlsx";
           }
+          // PDF reader — large and loaded only when a proposal preview is on screen
+          if (id.includes("node_modules/pdfjs-dist")) {
+            return "vendor-pdf-preview";
+          }
           // CommandChat — very large component, split into its own chunk
           if (id.includes("components/CommandChat")) {
             return "CommandChat";
