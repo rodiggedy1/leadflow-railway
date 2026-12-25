@@ -645,3 +645,8 @@
 .ccc-live .ccc-live-team-sms-card .ccc-sms-english{margin:-4px 16px 12px;color:#bfe6d5;font-size:13px}
 /* Instant send (owner-approved 2026-12-22): "Not sent" in red under a text that could not be sent. */
 .ccc-live-sms-message .ccc-live-sms-send-state.is-failed{color:#ff6b6b;font-weight:600}
+/* Cleaning proposals (owner-approved 2026-12-25): Expand opens the PDF large, inline. */
+.ccc-proposal-preview{margin-top:8px;width:100%}
+.ccc-proposal-expand{display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(187,98,65,.45);background:rgba(187,98,65,.08);color:#BB6241;border-radius:8px;padding:5px 10px;font:600 12px/1.2 inherit;cursor:pointer}
+.ccc-proposal-expand:hover{background:rgba(187,98,65,.16)}
+.ccc-proposal-frame{display:block;width:100%;max-width:980px;height:min(82vh,1100px);margin-top:8px;border:1px solid rgba(0,0,0,.12);border-radius:10px;background:#fff}

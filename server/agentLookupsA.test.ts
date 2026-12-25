@@ -51,7 +51,9 @@ describe("reading stays separate from acting", () => {
     // Photos under the reply (owner-approved 2026-12-23): like attach_document, it only adds to the teammate's own post.
     "attach_photos", "post_on_board",
     // Invoices (owner-approved 2026-12-25): drafting a set-up (a person presses Confirm), pause/stop, reminders on/off.
-    "invoice_setup", "change_invoice_setup", "invoice_reminders"];
+    "invoice_setup", "change_invoice_setup", "invoice_reminders",
+    // Cleaning proposals (owner-approved 2026-12-25): makes a booking link and the PDF; texts no one.
+    "make_proposal"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.

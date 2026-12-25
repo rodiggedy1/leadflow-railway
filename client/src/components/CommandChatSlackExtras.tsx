@@ -224,9 +224,29 @@ export function ChatFileChip({ url }: { url: string }) {
   </a>;
 }
 
+/** A cleaning proposal's PDF (server/proposals/makeProposal: stored under proposals/<code>/). */
+export function isProposalPdf(url: string) {
+  return chatFileExtension(url) === "pdf" && /\/proposals\/[a-f0-9]{20}\//.test(url.split(/[?#]/)[0]);
+}
+
+/** Proposals (owner-approved 2026-12-25): the PDF opens large right in the chat, and closes again. */
+function ProposalPreview({ url }: { url: string }) {
+  const [open, setOpen] = useState(false);
+  return <div className="ccc-proposal-preview">
+    <button type="button" className="ccc-proposal-expand" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      {open ? <><X size={13} /> Close proposal</> : <><ExternalLink size={13} /> Expand proposal</>}
+    </button>
+    {open && <iframe className="ccc-proposal-frame" src={chatFileHref(url)} title="Cleaning proposal" />}
+  </div>;
+}
+
 export function ChatFileList({ urls }: { urls: readonly string[] }) {
   if (!urls.length) return null;
-  return <div className="ccc-live-file-list">{urls.map((url) => <ChatFileChip key={url} url={url} />)}</div>;
+  const proposals = urls.filter(isProposalPdf);
+  return <>
+    <div className="ccc-live-file-list">{urls.map((url) => <ChatFileChip key={url} url={url} />)}</div>
+    {proposals.map((url) => <ProposalPreview key={`preview-${url}`} url={url} />)}
+  </>;
 }
 
 /** A photo or file waiting to be sent, with a remove button. */

@@ -57,6 +57,7 @@ const FIXED: Record<string, string> = {
   change_invoice_setup: "changing invoice set-up",
   invoice_reminders: "changing invoice reminders",
   invoice_pdf: "getting the invoice PDF",
+  make_proposal: "writing a proposal",
   attach_document: "writing up a document",
   finish_card: "wrapping up",
   group_text: "drafting a group text",

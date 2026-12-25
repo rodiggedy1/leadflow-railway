@@ -21,7 +21,7 @@ vi.mock("./instinct/claudeCustomerTasksStore", () => ({
 vi.mock("./instinct/claudeBookingActions", () => ({ attachProposedBookingAction: fakes.attach, getBookingActionView: fakes.view, upcomingVisits: fakes.upcoming }));
 vi.mock("./instinct/bookingAutopilot", () => ({ runBookingAutopilot: fakes.autopilot }));
 vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeof import("./instinct/etaRequest")>()), createInstinctTask: fakes.instinctTask, startInstinctEtaRequest: fakes.eta }));
-vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
+vi.mock("./instinct/salesAgent/booking", async (original) => ({ salesBookingInput: (await original<typeof import("./instinct/salesAgent/booking")>()).salesBookingInput, createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
 vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
@@ -62,6 +62,8 @@ describe("Maya's tools: what she can do", () => {
       "attach_document", "attach_photos", "post_on_board",
       // Invoices (owner-approved 2026-12-25): set up (drafts only, a person confirms), status, pause/stop, reminders, PDF.
       "invoice_setup", "invoice_status", "change_invoice_setup", "invoice_reminders", "invoice_pdf",
+      // Cleaning proposals (owner-approved 2026-12-25): the PDF under the reply, with its link; texts no one.
+      "make_proposal",
       "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
       "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "day_texts",
       // A cleaning's before/after photos (owner-approved 2026-12-23); attach_photos (above) puts them under the reply.
@@ -445,5 +447,32 @@ describe("show_records (live meeting cards, owner-approved 2026-12-20)", () => {
     expect(fakes.sendSms).not.toHaveBeenCalled();
     expect(fakes.createTask).not.toHaveBeenCalled();
     expect(fakes.note).not.toHaveBeenCalled();
+  });
+});
+
+describe("make_proposal (owner-approved 2026-12-25)", () => {
+  const request = { name: "Jordan Ellis", phone: "2035550142", service: "standard", bedrooms: 3, bathrooms: 2, frequency: "biweekly",
+    date: "2027-01-07", time: "10:30", checklist: [{ area: "Kitchen", items: ["Counters"] }], regularPrice: 150 };
+  it("attaches the PDF to the reply and returns the proposal link; prepared by the person who asked; texts no one", async () => {
+    const createLink = vi.fn(async () => ({ token: "mib-jordan-ellis-abc", urlPath: "/book/mib-jordan-ellis-abc" }));
+    const store = vi.fn(async (key: string) => ({ url: `https://files.example.test/${key}` }));
+    const { run, documents } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z"), proposal: { createLink, store, origin: "https://app.example.test" } });
+    const result = await run("make_proposal", request);
+    const output = result.output as Record<string, unknown>;
+    expect(output.proposalLink).toMatch(/^https:\/\/app\.example\.test\/proposal\/[a-f0-9]{20}$/);
+    expect(output.bookingLink).toBe("https://app.example.test/book/mib-jordan-ellis-abc");
+    expect(output.eachRegularCleaning).toBe("$150");
+    expect(result.action).toMatchObject({ tool: "make_proposal", ok: true, summary: "Made a proposal for Jordan Ellis" });
+    expect(JSON.parse(documents()!)).toEqual([expect.stringMatching(/\/proposals\/[a-f0-9]{20}\/Maids-in-Black-proposal\.pdf$/)]);
+    expect(createLink.mock.calls[0][2]).toBe("Jo (proposal)");
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+  });
+  it("says what's missing and makes nothing", async () => {
+    const createLink = vi.fn();
+    const { run, documents } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z"), proposal: { createLink, store: vi.fn(), origin: "https://x.test" } });
+    const result = await run("make_proposal", { ...request, checklist: [] });
+    expect(result.action).toMatchObject({ ok: false });
+    expect(createLink).not.toHaveBeenCalled();
+    expect(documents()).toBeNull();
   });
 });

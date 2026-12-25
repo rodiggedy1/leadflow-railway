@@ -18,6 +18,9 @@ export const customerBookingLinkPricingSchema = z.object({
   extras: z.array(z.object({ id: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(50) })).max(50),
   recurrence: z.enum(["one-time", "weekly", "biweekly", "monthly"]),
   customPriceCents: z.number().int().min(1).max(1_000_000).optional(),
+  /** Proposals (owner-approved 2026-12-25): the agreed price of every regular cleaning, for the frequency it was agreed for. */
+  customFutureVisitPriceCents: z.number().int().min(1).max(1_000_000).optional(),
+  customFutureVisitRecurrence: z.enum(["weekly", "biweekly", "monthly"]).optional(),
 });
 export type CustomerBookingLinkPricing = z.infer<typeof customerBookingLinkPricingSchema>;
 

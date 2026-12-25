@@ -254,6 +254,29 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["invoiceId", "on"] } },
     { name: "invoice_pdf", description: "Attach an invoice's PDF (exactly what the customer gets) to your reply, and get its link to put in your reply, when someone wants to see an invoice.",
       input_schema: { type: "object", properties: { invoiceId: integer("The invoice's id (from invoice_status or invoices_list).") }, required: ["invoiceId"] } },
+    // Cleaning proposals (owner-approved 2026-12-25).
+    { name: "make_proposal", description: "Make a cleaning proposal PDF for a lead or customer when someone asks: the price from our price engine (or the final price they tell you), what each cleaning includes, the year of cleanings, and an \"Accept and book\" button that opens the customer's booking page (they confirm, give their address and email if we don't have them, book, and save their card). The PDF is attached to your reply: put its proposal link in your reply. It texts no one: text the link only when someone asks, with text_customer. Use what the customer asked for in their texts, call or Thumbtack request (read_customer). Address and email can be missing; ask the person in the chat for anything else you need (service, bedrooms, bathrooms, how often, date and time, what to clean) rather than guess.",
+      input_schema: { type: "object", properties: {
+        name: string("The customer's full name."),
+        phone: phoneProp,
+        email: string("Their email, if we have it."),
+        address: string("The home's address, if we have it."),
+        service: { type: "string", enum: ["standard", "deep", "moveout"], description: "The cleaning: standard, deep or moveout (move-in/move-out)." },
+        bedrooms: integer("Bedrooms (0 for a studio)."),
+        bathrooms: { type: "number", description: "Bathrooms (halves allowed, like 2.5)." },
+        frequency: { type: "string", enum: ["one-time", "weekly", "biweekly", "monthly", "every-3-weeks", "every-4-weeks"], description: "How often." },
+        extras: { type: "array", description: "Extras for the first cleaning.", items: { type: "object", properties: {
+          id: { type: "string", enum: ["inside-cabinets", "inside-fridge", "inside-oven", "interior-windows", "basement", "organizing-hour", "laundry-load", "wipe-walls-room", "sweep-garage"] },
+          quantity: integer("How many (windows, hours, loads, rooms); 1 otherwise.") }, required: ["id"] } },
+        condition: { type: "integer", minimum: 1, maximum: 10, description: "1 = already clean, 5 = normal, 10 = heavy buildup. Leave out when unknown (priced as normal)." },
+        date: string("The first cleaning's date, YYYY-MM-DD."),
+        time: string("The arrival time, HH:MM in 24 hours (for example 10:30)."),
+        checklist: { type: "array", description: "What every cleaning includes, from what the customer asked for: 1 to 4 areas (Kitchen, Bathrooms, ...), each with up to 6 short items in the customer's own terms.",
+          items: { type: "object", properties: { area: string("The room or area."), items: { type: "array", items: { type: "string" } } }, required: ["area", "items"] } },
+        notes: string("Anything else from the customer the team should know (pets, access, rooms to skip). Optional."),
+        firstCleaningPrice: { type: "number", description: "Only if the person in the chat gave a final price for the first cleaning, in dollars. Otherwise leave it out: the price engine's price is used." },
+        regularPrice: { type: "number", description: "Only if the person in the chat gave a final price for each regular cleaning, in dollars. It becomes the price of every regular cleaning. Otherwise leave it out." },
+      }, required: ["name", "phone", "service", "bedrooms", "bathrooms", "frequency", "date", "time", "checklist"] } },
   ];
 }
 
@@ -352,6 +375,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   invoices?: InvoiceAutomationDeps;
   /** Tests only: saved invoices by name, number, email or phone (the Invoices page's search otherwise). */
   invoiceSearch?: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>;
+  /** Tests only: where a proposal's PDF is stored and its booking link made (../proposals/makeProposal otherwise). */
+  proposal?: Pick<import("../proposals/makeProposal").ProposalDeps, "store" | "createLink" | "origin">;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -1277,6 +1302,22 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         attached.push(pdf);
         return { output: { attached: pdf.name, number: found.invoice.number, status: found.invoice.status, link: found.url,
           next: "The PDF is attached to your reply. Put the link in your reply too." } };
+      }
+      case "make_proposal": {
+        // Cleaning proposals (owner-approved 2026-12-25): the PDF under the reply, its link for the reply; texts no one.
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return fail(name, `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.`);
+        const [{ makeProposal }, { getEasternBusinessDate }] = await Promise.all([import("../proposals/makeProposal"), import("../leadflowJobsService")]);
+        const request = { ...input, preparedBy: String(message.authorName ?? "").trim() || teammateName } as unknown as import("../proposals/proposalPlan").ProposalRequest;
+        const made = await makeProposal(db, request, { today: getEasternBusinessDate(new Date(now())), ...deps.proposal });
+        if (!made.ok) return fail(name, made.problem);
+        attached.push(made.document);
+        const plan = made.plan;
+        const { money: dollars } = await import("../proposals/proposalPlan");
+        return done(name, { attached: made.document.name, proposalLink: made.proposalUrl, bookingLink: made.bookUrl,
+          firstCleaning: dollars(plan.firstCleaning.totalCents), ...(plan.regular ? { eachRegularCleaning: dollars(plan.regular.eachCents), how: plan.frequencyLabel } : {}),
+          addressGiven: Boolean(plan.customer.address), emailGiven: Boolean(plan.customer.email),
+          next: "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link)." },
+          `Made a proposal for ${plan.customer.name}`);
       }
       default:
         return { output: { error: `Unknown tool ${name}.` } };

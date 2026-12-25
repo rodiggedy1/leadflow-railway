@@ -1016,6 +1016,13 @@ async function startServer() {
 
   // Storage proxy — serves /manus-storage/* assets via signed URLs
   registerStorageProxy(app);
+  // Cleaning proposals (owner-approved 2026-12-25): the short link texted to a customer opens the stored proposal PDF.
+  app.get("/proposal/:code", async (req, res) => {
+    const { proposalRedirect } = await import("../proposals/makeProposal");
+    const target = proposalRedirect(String(req.params.code ?? ""));
+    if (!target) return res.status(404).send("This proposal link is not valid.");
+    return res.redirect(302, target);
+  });
   // Media proxy — serves R2/S3 audio/images with correct CORS headers so all users can view them
   app.get("/api/media-proxy", async (req, res) => {
     const url = req.query.url as string;
