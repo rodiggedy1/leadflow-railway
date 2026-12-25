@@ -68,13 +68,13 @@ describe("the list", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ phoneKey: "5555550101", leadName: "Nova Test", line: "Customer line", askedBy: "Instinct", waitedInWindowMs: WAIT_AFTER_MS });
   });
-  it("oldest first; opted-out phones and dismissed questions are left out", () => {
+  it("most recent first (owner, 2026-12-25); opted-out phones and dismissed questions are left out", () => {
     const older = session({ id: 2, leadPhone: "+15555550102", leadName: "Rosa Prueba", leadSource: "thumbtack",
       messageHistory: history({ role: "assistant", content: "How many bathrooms?", ts: at(19, 10) }) });
     const optedOut = session({ id: 3, leadPhone: "+15555550103", smsOptOut: 1, messageHistory: asked });
     const rows = waitingRows([session({ messageHistory: asked }), older, optedOut], {}, at(21, 12));
-    expect(rows.map(row => row.leadName)).toEqual(["Rosa Prueba", "Nova Test"]);
-    expect(rows[0].line).toBe("Thumbtack");
+    expect(rows.map(row => row.leadName)).toEqual(["Nova Test", "Rosa Prueba"]);
+    expect(rows[1].line).toBe("Thumbtack");
     expect(waitingRows([session({ messageHistory: asked })], { "5555550101": at(20, 9) }, at(21, 12))).toEqual([]);
   });
   it("a dismissed phone comes back when we ask a new question", () => {
@@ -100,7 +100,7 @@ describe("labels", () => {
   it("Maya's 9 AM line", () => {
     const row = (waitedMs: number) => ({ waitedMs }) as never;
     expect(morningLine([])).toBeNull();
-    expect(morningLine([row(2.5 * 24 * HOUR), row(5 * HOUR), row(5 * HOUR)])).toBe("3 customers haven't answered us. Oldest: 2 days.");
+    expect(morningLine([row(5 * HOUR), row(5 * HOUR), row(2.5 * 24 * HOUR)])).toBe("3 customers haven't answered us. Oldest: 2 days.");
     expect(morningLine([row(5 * HOUR)])).toBe("1 customer hasn't answered us. Oldest: 5 hours.");
   });
   it("saved dismissals tolerate bad values", () => {

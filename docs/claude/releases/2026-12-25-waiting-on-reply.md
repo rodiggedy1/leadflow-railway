@@ -4,7 +4,7 @@ Branch: `claude/waiting-on-reply` (from main 2aecb173).
 
 ## What it does
 - **Top bar, every board and page:** a "⏳ Waiting on reply N" button. Amber when anyone is waiting.
-- **The list:** customers we asked a question by text who haven't answered. Oldest first. Each row shows the name, the
+- **The list:** customers we asked a question by text who haven't answered. Most recent question at the top (owner, 2026-12-25). Each row shows the name, the
   line (Customer line, Thumbtack, Website…), the question, who asked (Instinct or the staff member), and how long
   (red over a day, amber in hours). Buttons: **Open** (the same text drawer as the Texts list), **Done**, **Not needed**.
 - **Rule:** our text is the last one, it has a "?", and the customer hasn't answered for 4 hours, counting only

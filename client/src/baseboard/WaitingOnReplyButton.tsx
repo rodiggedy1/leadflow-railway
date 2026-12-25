@@ -1,6 +1,6 @@
 // Waiting on reply (owner-approved 2026-12-25, "Build it like this"): an amber "⏳ Waiting on reply N" button on every
 // board's top bar and its list: customers we asked something by text who haven't answered for 4 hours (9 AM–8 PM),
-// oldest first. Open shows the conversation; Done / Not needed takes the row off (it comes back if we ask again). A row
+// most recent first. Open shows the conversation; Done / Not needed takes the row off (it comes back if we ask again). A row
 // also goes away by itself when the customer replies. Nothing here sends a text.
 import React, { useState } from "react";
 import { X } from "lucide-react";
@@ -53,7 +53,7 @@ export function WaitingOnReplyList({ rows, texts, onClose }: { rows: readonly Wa
         <strong>Waiting on reply</strong>{shown.length ? <span>{shown.length}</span> : null}
         <button type="button" className="bb-wr-close" aria-label="Close waiting on reply list" title="Close" onClick={onClose}><X aria-hidden="true" /></button>
       </header>
-      <p className="bb-wr-note">We asked, they haven't answered for 4+ hours (counting 9 AM–8 PM). Oldest first.</p>
+      <p className="bb-wr-note">We asked, they haven't answered for 4+ hours (counting 9 AM–8 PM). Most recent first.</p>
       <div className="bb-wr-rows">
         {shown.map((row) => {
           const wait = waitLabel(row.waitedMs);

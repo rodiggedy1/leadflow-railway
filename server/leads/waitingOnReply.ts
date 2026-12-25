@@ -3,7 +3,7 @@
  *
  * A conversation is listed when our text is the last one, that text asks something (it has a "?"), and the customer has
  * not answered for 4 hours, counting only 9 AM–8 PM Eastern. New leads and the customer-service line are both covered,
- * booked customers included. A row goes away by itself when the customer replies; staff can also mark it Done / Not
+ * booked customers included. Most recent question at the top. A row goes away by itself when the customer replies; staff can also mark it Done / Not
  * needed (saved in app_settings, no new table). It comes back if we ask a new question later.
  *
  * Read only: nothing is sent to customers, no conversation is changed.
@@ -142,7 +142,7 @@ export interface SessionInput {
   updatedAt: Date | number | null;
 }
 
-/** The list, oldest question first, from a phone's saved conversations. Pure: no database. */
+/** The list, most recent question first (owner, 2026-12-25: "put the most recent at the top"), from a phone's saved conversations. Pure: no database. */
 export function waitingRows(sessions: SessionInput[], dismissed: Record<string, number>, nowMs: number): WaitingRow[] {
   const byPhone = new Map<string, SessionInput[]>();
   for (const session of sessions) {
@@ -168,7 +168,7 @@ export function waitingRows(sessions: SessionInput[], dismissed: Record<string, 
       leadSource: (lead ?? newest).leadSource, line: lineLabel((lead ?? newest).leadSource), waitedInWindowMs, waitedMs: nowMs - waiting.askedAtMs,
     });
   }
-  return rows.sort((a, b) => a.askedAtMs - b.askedAtMs);
+  return rows.sort((a, b) => b.askedAtMs - a.askedAtMs);
 }
 
 // ── Database ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -212,7 +212,7 @@ export async function dismissWaiting(db: Db, phone: string, askedAtMs: number, n
 /** Maya's 9 AM line, or null when nobody is waiting. */
 export function morningLine(rows: WaitingRow[]): string | null {
   if (!rows.length) return null;
-  const oldest = rows[0].waitedMs;
+  const oldest = Math.max(...rows.map(row => row.waitedMs));
   const days = Math.floor(oldest / DAY);
   const age = days >= 1 ? `${days} day${days === 1 ? "" : "s"}` : `${Math.max(1, Math.floor(oldest / HOUR))} hour${Math.floor(oldest / HOUR) === 1 ? "" : "s"}`;
   const who = rows.length === 1 ? "1 customer hasn't" : `${rows.length} customers haven't`;
@@ -235,7 +235,7 @@ export async function postWaitingOnReplyMorningLine(db: Db, nowMs: number, broad
     await db.insert(opsChatMessages).values({
       channel: "command", authorName: "Maya", authorRole: "agent", body,
       activeDedupKey: `waiting-on-reply:${day}`,
-      metadata: JSON.stringify({ waitingOnReply: { count: rows.length, oldestMs: rows[0].waitedMs, at: nowMs } }),
+      metadata: JSON.stringify({ waitingOnReply: { count: rows.length, oldestMs: Math.max(...rows.map(row => row.waitedMs)), at: nowMs } }),
     });
   } catch {
     // Today's line is already there.
