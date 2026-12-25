@@ -116,6 +116,12 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         team: string("The team's name, or \"last\" for the team on their last cleaning."),
         remove: { type: "boolean", description: "true to take the team off their don't-send list." },
         said: string("The words it comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
+    // Emergency mode (owner-approved 2026-12-25): a team can't work today (car broke down, can't come in).
+    { name: "team_emergency", description: "Start emergency mode when someone tells you a team can't make it to one or more of today's jobs, for any reason (car broke down, sick, family emergency, stuck, just can't make it). LeadFlow checks with that team which of today's jobs they can't make (or takes the jobs you give in jobIds), texts those customers that we're sorting it out, offers the jobs to the other teams working today, gives each job to the first team that takes it, and tells the customer. Its card in Command Chat shows how it's going. Only when a person in the chat said the team can't work; one emergency per team per day.",
+      input_schema: { type: "object", properties: { team: string("The team's name (\"Rosa\" works for \"Team Rosa\")."),
+        reason: string("What happened, in a few words (for example \"car broke down\")."),
+        jobIds: { type: "array", items: { type: "integer" }, description: "Only if the person said which jobs: the LeadFlow job ids (from schedule_for_day). Leave it out to ask the team." } },
+        required: ["team", "reason"] } },
     { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
       input_schema: withTextCustomer(bookingSchema) },
     { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
@@ -582,6 +588,20 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}) };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
         return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}${headsUp ? `. ${headsUp}` : ""}` } };
+      }
+      case "team_emergency": {
+        const wanted = text(input.team);
+        const teams = matchTeams((await (await import("../teamPhones")).listTeamPhones(db)).map((team) => ({ ...team })), wanted);
+        if (!teams.length) return fail(name, `No active team is called "${wanted}".`);
+        if (teams.length > 1) return fail(name, `"${wanted}" could be ${teams.map((team) => team.teamName).join(", ")}. Which one?`);
+        const team = teams[0]!;
+        const jobIds = Array.isArray(input.jobIds) ? input.jobIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 30) : [];
+        const started = await (await import("../emergencyCase")).startEmergency(db, { teamId: team.teamId, reason: text(input.reason) || null, startedBy: ACTOR.name,
+          jobIds: jobIds.length ? jobIds : null });
+        if (started.error) return fail(name, started.error);
+        return done(name, { cardId: started.cardId, alreadyOpen: started.alreadyOpen, team: team.teamName,
+          next: jobIds.length ? "The customers are being told and the jobs offered to the other teams." : "I asked the team which of today's jobs they can't make." },
+          started.alreadyOpen ? `${team.teamName}'s emergency was already open` : `Emergency started: ${team.teamName}`);
       }
       case "dont_send_team": {
         const phone = await phoneOf(input.phone);

@@ -55,6 +55,8 @@ describe("Maya's tools: what she can do", () => {
       // A customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
       "preferred_team",
       "dont_send_team",
+      // Emergency mode: a team can't work today (owner-approved 2026-12-25).
+      "team_emergency",
       "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
       "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "group_text", "plan_steps", "tick_step", "my_duties",
       "attach_document", "attach_photos", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",

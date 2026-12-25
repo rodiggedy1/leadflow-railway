@@ -2598,6 +2598,20 @@ async function handleCsInboundMessage(msg: any) {
     }
   }
 
+  // ── Emergency mode (owner-approved 2026-12-25) ─────────────────────────────
+  // While a team can't work today, LeadFlow waits for that team to say which jobs, and for other teams to answer the job
+  // offers (server/emergencyCase.ts). Such an answer is handled there and the usual AI reply is skipped, so the team gets
+  // one answer. Any other text from a team goes on as usual. A failure is only logged.
+  let emergencyHandled = false;
+  if (isCleaner && inboundText.trim()) {
+    try {
+      const emergency = await import("./emergencyCase");
+      if (await emergency.emergencyWaitingOn(db, fromPhone)) emergencyHandled = await emergency.handleEmergencyTeamText(db, fromPhone, inboundText);
+    } catch (err) {
+      console.error("[CS] emergency reply error:", err);
+    }
+  }
+
   let syncedCustomerSessionId: number | null = null;
   if (persistedCustomerSessionId !== null) {
     if (Number.isSafeInteger(persistedCustomerSessionId) && persistedCustomerSessionId > 0
@@ -2608,7 +2622,7 @@ async function handleCsInboundMessage(msg: any) {
       );
       syncedCustomerSessionId = persistedCustomerSessionId;
     }
-    claudeCustomerOwnsReply = await dispatchPersistedClaudeCustomerSms({ sessionId: persistedCustomerSessionId, providerMessageId: msg.id,
+    claudeCustomerOwnsReply = emergencyHandled || await dispatchPersistedClaudeCustomerSms({ sessionId: persistedCustomerSessionId, providerMessageId: msg.id,
       fromPhone: normalizePhone(fromPhone), receivingPhoneNumberId: msg.phoneNumberId,
       inboundText, createdAt: msg.createdAt, receivedAt: now, isCleaner: persistedNonCustomer, direction: msg.direction });
   }

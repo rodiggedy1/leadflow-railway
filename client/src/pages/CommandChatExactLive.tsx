@@ -98,6 +98,7 @@ import { FollowThroughCards, FollowThroughLine, followThroughByCard, type Follow
 import { FollowThroughDone } from "@/baseboard/DoneReceipt";
 import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
+import { EmergencyCaseCard, emergencyIntro } from "@/baseboard/EmergencyCaseCard";
 import { agentColor, workingLabel } from "@/baseboard/workingFaces";
 import "@/baseboard/working-faces.css";
 import { AgentCallResult, agentCallFromMetadata } from "@/baseboard/AgentCallResult";
@@ -2978,6 +2979,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     }
     // Lockouts (owner-approved 2026-12-18): Felix (operations) reports what was done and asks before any call.
     if (message.quickAction === "lockout_case") { const who = poster(BOARD_PERSONAS.felix); return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={lockoutIntro(message.body)} />, <LockoutCaseCard messageId={message.id} />); }
+    // Emergencies (owner-approved 2026-12-25): a team can't make it today; Felix finds another team for each job.
+    if (message.quickAction === "emergency_case") { const who = poster(BOARD_PERSONAS.felix); return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={emergencyIntro(message.body)} />, <EmergencyCaseCard messageId={message.id} />); }
     if (message.quickAction === "launch27_change") {
       const who = poster(BOARD_PERSONAS.felix);
       return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
@@ -3016,6 +3019,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   // Launch27 change by a migrated customer (owner, 2026-12-16): the customer, booking and buttons, in this page's alert-card style.
   if (message.quickAction === "launch27_change") return <div id={`ccc-command-message-${message.id}`}><LiveLaunch27ChangeCard message={message} /></div>;
   if (message.quickAction === "lockout_case") return <div id={`ccc-command-message-${message.id}`}><LockoutCaseCard messageId={message.id} /></div>;
+  if (message.quickAction === "emergency_case") return <div id={`ccc-command-message-${message.id}`}><EmergencyCaseCard messageId={message.id} /></div>;
   if (confirmationReply) return <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   if (resolvedCallHandoff) return <IncomingCallHandoffCard handoff={resolvedCallHandoff} evidence={voiceEvidence} timestamp={message.ts} />;
   // Command Chat polish (owner-approved 2026-12-12): alarms and longer notices read as a card; short notices keep the pill.

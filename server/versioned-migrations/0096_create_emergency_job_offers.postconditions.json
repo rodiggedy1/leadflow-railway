@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "table": "emergency_job_offers",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "bigint",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "caseId",
+      "columnType": "bigint",
+      "nullable": false
+    },
+    {
+      "name": "leadflowJobId",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "teamId",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "teamName",
+      "columnType": "varchar(255)",
+      "nullable": false
+    },
+    {
+      "name": "teamPhone",
+      "columnType": "varchar(20)",
+      "nullable": true
+    },
+    {
+      "name": "status",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "wonKey",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "offeredAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "decidedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": true
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "uq_ejo_case_job_team",
+      "columns": [
+        "caseId",
+        "leadflowJobId",
+        "teamId"
+      ],
+      "unique": true
+    },
+    {
+      "name": "uq_ejo_won",
+      "columns": [
+        "wonKey"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_ejo_case_status",
+      "columns": [
+        "caseId",
+        "status"
+      ],
+      "unique": false
+    }
+  ]
+}

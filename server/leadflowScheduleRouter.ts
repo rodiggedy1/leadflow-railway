@@ -93,7 +93,7 @@ function parseTime(value: string | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function estimateDurationHours(serviceName: string | null, bedrooms: number | null): number {
+export function estimateDurationHours(serviceName: string | null, bedrooms: number | null): number {
   const value = (serviceName ?? "").toLowerCase();
   if (/move.?in|move.?out/.test(value)) return 5;
   if (value.includes("deep")) return 4;

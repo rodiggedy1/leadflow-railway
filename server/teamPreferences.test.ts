@@ -151,7 +151,7 @@ describe("the new table (owner-approved schema change: one table)", () => {
   });
   // 0094 is released (production ran it): it stays as released. The don't-send kind column (owner, 2026-12-25) is a new
   // migration that only adds that one column, re-runnable; existing rows read as 'prefer' (preferred team), unchanged.
-  it("0095 adds only the kind column (default 'prefer'), re-runnable, right after 0094, last in the list", () => {
+  it("0095 adds only the kind column (default 'prefer'), re-runnable, right after 0094 (only 0096, emergency mode, comes after it)", () => {
     const kind = "0095_add_booking_team_preference_kind";
     const file = read(`server/versioned-migrations/${kind}.sql`);
     expect(file).toBe("ALTER TABLE `booking_team_preferences`\n  ADD COLUMN IF NOT EXISTS `kind` varchar(8) NOT NULL DEFAULT 'prefer';\n");
@@ -162,7 +162,7 @@ describe("the new table (owner-approved schema change: one table)", () => {
       columns: [{ name: "kind", columnType: "varchar(8)", nullable: false, default: "prefer" }], indexes: [] });
     const at = (one: string) => manifest.findIndex((one2) => one2.id === one);
     expect(at(kind)).toBe(at(id) + 1);
-    expect(at(kind)).toBe(manifest.length - 1);
+    expect(manifest.slice(at(kind) + 1).map((one) => one.id)).toEqual(["0096_create_emergency_job_offers"]);
   });
   it("0094 is unchanged from the release (its checksum is the one production recorded)", () => {
     expect(manifest.find((one) => one.id === id).sha256).toBe("7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942");

@@ -28,6 +28,9 @@ import {
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import ScheduleClientHistory from "@/components/ScheduleClientHistory";
+// Emergency mode (owner-approved 2026-12-25): a team can't work today.
+import { Siren } from "lucide-react";
+import { EmergencyStartPopup } from "@/baseboard/EmergencyStartPopup";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import { toast } from "sonner";
 import LeadflowScheduleCallLogPanel from "@/components/LeadflowScheduleCallLogPanel";
@@ -288,6 +291,7 @@ export default function LeadflowScheduleCRMExactLive() {
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [showTeams, setShowTeams] = useState(false);
   const [showCalls, setShowCalls] = useState(false);
+  const [showEmergency, setShowEmergency] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [suggestion, setSuggestion] = useState("");
   const [suggestAddress, setSuggestAddress] = useState("");
@@ -343,7 +347,7 @@ export default function LeadflowScheduleCRMExactLive() {
   return <main className="ocr-shell scr-shell schedule-crm-exact-live" id="schedule">
     <ScheduleSidebar />
     <section className="scr-workspace">
-      <header className="scr-page-head"><div><div className="scr-title-line"><h1>Schedule</h1><span><i />Live workspace</span></div><p>Route planning, team availability, and day-of assignments.</p></div><div className="scr-head-actions"><button type="button" onClick={() => setShowTeams(true)}><Settings2 />Teams</button><button type="button" onClick={() => setShowCalls(true)}><Phone />Calls{dayIssues.length > 0 && <span className="scr-counter">{dayIssues.length}</span>}</button><button type="button" disabled={optimize.isPending || activeJobs.length === 0} onClick={() => optimize.mutate({ date })}><Sparkles />{hasAssignments ? "Re-optimize" : "Optimize Routes"}</button><button className={showAnalysis ? "is-active" : ""} type="button" onClick={() => setShowAnalysis(value => !value)}><ShieldAlert />Analyze</button></div></header>
+      <header className="scr-page-head"><div><div className="scr-title-line"><h1>Schedule</h1><span><i />Live workspace</span></div><p>Route planning, team availability, and day-of assignments.</p></div><div className="scr-head-actions"><button type="button" onClick={() => setShowTeams(true)}><Settings2 />Teams</button><button type="button" onClick={() => setShowCalls(true)}><Phone />Calls{dayIssues.length > 0 && <span className="scr-counter">{dayIssues.length}</span>}</button><button type="button" disabled={optimize.isPending || activeJobs.length === 0} onClick={() => optimize.mutate({ date })}><Sparkles />{hasAssignments ? "Re-optimize" : "Optimize Routes"}</button><button type="button" onClick={() => setShowEmergency(true)}><Siren />Emergency: team can't work</button><button className={showAnalysis ? "is-active" : ""} type="button" onClick={() => setShowAnalysis(value => !value)}><ShieldAlert />Analyze</button></div></header>
       <nav className="scr-workspace-tabs"><a href="/admin/field-management?tab=board">Day Board</a><a href="/admin/field-management?tab=tower">Control Tower</a><button className="is-active" type="button">Schedule</button><a href="/admin/field-management?tab=log">Job Log</a><a href="/admin/field-management?tab=workflow">Workflow</a><a href="/admin/field-management?tab=concierge">✦ AI Concierge</a></nav>
       <section className="scr-schedule-toolbar"><div className="scr-date-nav"><button type="button" aria-label="Previous day" onClick={() => setDate(value => addDays(value, -1))}><ChevronLeft /></button><Calendar /><b>{dayLabel(date)}</b><button type="button" aria-label="Next day" onClick={() => setDate(value => addDays(value, 1))}><ChevronRight /></button></div><span className="scr-count"><Users />{activeJobs.length} jobs · {currentTeamCount} teams</span><div className="scr-toolbar-right">{hasAssignments && <button type="button" disabled={reset.isPending || optimize.isPending} onClick={() => { if (window.confirm("Clear owned assignments and locks for this day? Jobs will remain unassigned until you assign or optimize them.")) reset.mutate({ date }); }}><RotateCcw />Reset</button>}{hasAssignments && <button type="button" disabled={rerunDistances.isPending || optimize.isPending} onClick={() => rerunDistances.mutate({ date })}><MapPin />Rerun Distances</button>}{assignedUnlocked.length > 0 && <button type="button" disabled={lockJob.isPending} onClick={async () => { for (const job of assignedUnlocked) await lockJob.mutateAsync({ jobId: job.id, date, teamId: job.assignment!.teamId, lockedPosition: job.assignment!.routeOrder ?? 0 }); toast.success(`Locked ${assignedUnlocked.length} job${assignedUnlocked.length === 1 ? "" : "s"}`); }}><Lock />Lock All</button>}</div></section>
       <section className="scr-filter-bar"><span>Filter routes:</span>{(["all", "new", "recurring", "move"] as Filter[]).map(value => <button type="button" key={value} className={filter === value ? "is-active" : ""} onClick={() => setFilter(value)}>{value === "all" ? "All" : value === "move" ? "Move In/Out" : value[0].toUpperCase() + value.slice(1)} <b>{counts[value]}</b></button>)}</section>
@@ -356,6 +360,7 @@ export default function LeadflowScheduleCRMExactLive() {
     </section>
     {showTeams && <TeamModal teams={teams} selectedTeam={selectedTeam} onClose={() => { setShowTeams(false); setSelectedTeam(null); }} onChanged={() => { utils.leadflowSchedule.getTeams.invalidate(); utils.leadflowSchedule.getSchedule.invalidate({ date }); }} />}
     {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}
+    {showEmergency && <EmergencyStartPopup onClose={() => setShowEmergency(false)} />}
     {issueJob && <LeadflowScheduleIssueDialog open={Boolean(issueJob)} onClose={() => setIssueJob(null)} leadflowJobId={issueJob.id} jobDate={date} onCallFired={() => setShowCalls(true)} />}
     <ClientDrawer job={selectedJob} teams={teams} onClose={() => setSelectedJob(null)} onRaiseIssue={setIssueJob} />
   </main>;

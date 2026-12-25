@@ -719,6 +719,14 @@
       "sha256": "66c4985c5f0714da3e8d99ff190fb86067538671f5a08d1994b4db2c256a096b",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0095_add_booking_team_preference_kind.postconditions.json"
+    },
+    {
+      "id": "0096_create_emergency_job_offers",
+      "mode": "create-table",
+      "sqlFile": "0096_create_emergency_job_offers.sql",
+      "sha256": "d1dda91ab35163703e4b910b7ea780e6d23c4890c8721f260cf2f32e0131ee12",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0096_create_emergency_job_offers.postconditions.json"
     }
   ]
 }

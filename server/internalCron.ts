@@ -633,6 +633,21 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
+  // ── Emergencies: every minute (owner-approved 2026-12-25) ───────────────────
+  // A team can't work today (server/emergencyCase.ts): if nobody has taken a job 15 minutes after it was offered, the office
+  // is told; a case from an earlier day closes. Nothing to do (one read) while no case is open.
+  cron.schedule("40 * * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runEmergencyChecks } = await import("./emergencyCase");
+      const result = await runEmergencyChecks(db);
+      if (result.checked > 0) console.log(`[InternalCron] Emergency checks — open cases: ${result.checked}`);
+    } catch (err) {
+      console.error("[InternalCron] Emergency checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── AI teammate timers: every minute (owner-approved 2026-12-20) ────────────
   // A timer an AI teammate set for itself ("if she doesn't text back in 5 minutes, call her", server/maya/timers.ts) is
   // started in the app when it is set; this catches any the app lost on a restart. A timer is claimed before it runs, so

@@ -10,6 +10,8 @@
  * when it can't help). Logged as [CleanerNotice].
  * Lockouts (owner-approved 2026-12-18): a text that says the team is at one of today's jobs but can't get in starts the
  * lockout case (server/lockoutCase.ts): LeadFlow texts the customer, checks back with the team and offers a call.
+ * Emergencies (owner-approved 2026-12-25): a text that says the team can't make it to today's jobs, for any reason, starts emergency
+ * mode (server/emergencyCase.ts): LeadFlow asks the team which jobs, tells those customers and offers the jobs to other teams.
  */
 import { sql } from "drizzle-orm";
 import type { getDb } from "../db";
@@ -38,18 +40,21 @@ export interface CleanerNotice {
   /** The team is at this job and can't get in (lockout). */
   noAccess: { jobKey: string } | null;
   availability: CleanerAvailabilityChange[];
+  /** The team can't work today (emergency mode); left out when the text doesn't say so. */
+  cantWorkToday?: { reason: string } | null;
   /** The cleaner's own words that say it (part of their text). */
   evidenceQuote: string;
 }
 
 export const CLEANER_NOTICE_SCHEMA: Record<string, unknown> = {
-  type: "object", additionalProperties: false, required: ["runningLate", "noAccess", "availability", "evidenceQuote"],
+  type: "object", additionalProperties: false, required: ["runningLate", "noAccess", "availability", "cantWorkToday", "evidenceQuote"],
   properties: {
     runningLate: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["jobKey", "minutes"],
       properties: { jobKey: { type: "string" }, minutes: { type: "integer" } } }] },
     noAccess: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["jobKey"], properties: { jobKey: { type: "string" } } }] },
     availability: { type: "array", items: { type: "object", additionalProperties: false, required: ["kind", "from", "to", "startTime"],
       properties: { kind: { type: "string", enum: ["off", "available", "start_time"] }, from: { type: "string" }, to: { type: "string" }, startTime: { type: "string" } } } },
+    cantWorkToday: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string" } } }] },
     evidenceQuote: { type: "string" },
   },
 };
@@ -58,6 +63,7 @@ export const CLEANER_NOTICE_SYSTEM_PROMPT = `You read one text message that one 
 - runningLate: the team says they will be late for one of today's jobs (jobs, by jobKey). Give it only when it's clear which job (the job they name, or their only job today that hasn't started) and about how late: minutes = how many minutes after that job's time they expect to get there (if they give an arrival time, the difference from the job's time; "a few minutes" is 10). Otherwise null. Not for "on my way", "I'm here", arrived, finished, questions, or being late in the past.
 - noAccess: the team says they are at one of today's jobs now and can't get in: nobody answers the door, they're locked out, or the key, code or lockbox doesn't work. Give { jobKey } only when it's clear which job (the job they name, or their only job today that hasn't started). Otherwise null. Not for parking, running late, asking for the entry code before they get there, or a problem they already solved.
 - availability: each change to the days they can work that the text clearly states, for today (today) or later, using calendar to turn day names into dates. kind "off": they can't work those days. kind "available": they can work those days (for example back from time off, or free on a day they don't usually work). kind "start_time": on those days they can only start at startTime (24-hour HH:MM). from and to are YYYY-MM-DD (the same date for one day); to is "" only for a start time with no end ("from now on"). startTime is "" unless kind is start_time. An empty list when the text doesn't say.
+- cantWorkToday: the team says they can't make it to one or more of today's jobs that haven't started, for any reason at all (for example their car broke down, a flat tire, an accident, they're sick or hurt, a family emergency, a child at home, stuck somewhere, no ride, or just "can't make it", "won't be able to come", "have to cancel today"). Give { reason } with what happened in a few words ("" when they don't say why). Otherwise null. Not for only running late, can't get into a job they're at, or days off they tell us about ahead of time for another day.
 - evidenceQuote: the exact words of the text that say it, copied from the text ("" when you report nothing).
 Never guess: when a day, a job or a time isn't clear, leave it out.`;
 
@@ -99,8 +105,13 @@ export function validateCleanerNotice(raw: unknown, input: { inboundText: string
     if (kind === "start_time" ? !TIME.test(startTime) || startTime < "05:00" || startTime > "20:00" : startTime) continue;
     availability.push({ kind, from, to: toText || null, startTime: kind === "start_time" ? startTime : null });
   }
-  if (!runningLate && !noAccess && !availability.length) return null;
-  return { runningLate, noAccess, availability, evidenceQuote: quote };
+  let cantWorkToday: CleanerNotice["cantWorkToday"] = null;
+  if (isObj(raw.cantWorkToday) && input.jobs.some(job => !INSIDE_ALREADY.has(String(job.status ?? "")))) {
+    const reason = typeof raw.cantWorkToday.reason === "string" ? raw.cantWorkToday.reason.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    cantWorkToday = { reason };
+  }
+  if (!runningLate && !noAccess && !availability.length && !cantWorkToday) return null;
+  return { runningLate, noAccess, availability, ...(cantWorkToday ? { cantWorkToday } : {}), evidenceQuote: quote };
 }
 
 export type CleanerNoticeRunner = (request: { systemPrompt: string; userPrompt: string; outputSchema: Record<string, unknown> }) => Promise<string>;
@@ -128,7 +139,7 @@ export async function readCleanerNotice(input: { inboundText: string; cleanerNam
         jobs: input.jobs.map(job => ({ jobKey: job.jobKey, time: job.time ?? null, customer: job.customerName ?? null, status: job.status ?? null })) }) });
     const start = raw.indexOf("{"), end = raw.lastIndexOf("}");
     const notice = start >= 0 && end > start ? validateCleanerNotice(JSON.parse(raw.slice(start, end + 1)), { inboundText: input.inboundText, jobs: input.jobs, today }) : null;
-    if (notice) log(`read: ${notice.runningLate ? `running late ${notice.runningLate.minutes} min (${notice.runningLate.jobKey})` : "not late"}; ${notice.noAccess ? `can't get in (${notice.noAccess.jobKey})` : "no lockout"}; ${notice.availability.length} availability change(s)`);
+    if (notice) log(`read: ${notice.runningLate ? `running late ${notice.runningLate.minutes} min (${notice.runningLate.jobKey})` : "not late"}; ${notice.noAccess ? `can't get in (${notice.noAccess.jobKey})` : "no lockout"}; ${notice.availability.length} availability change(s)${notice.cantWorkToday ? "; can't work today" : ""}`);
     return notice;
   } catch (error) {
     log(`read failed (${errorText(error)}); Instinct answers as before`);
@@ -156,6 +167,9 @@ export function noticeForInstinct(notice: CleanerNotice, jobs: CleanerNoticeJob[
   if (notice.runningLate) {
     const job = jobs.find(entry => entry.jobKey === notice.runningLate!.jobKey);
     lines.push(`Text the customer of the ${job?.time ? `${job.time} ` : ""}job (${job?.customerName ?? "today's job"}) the usual text that the team is running about ${notice.runningLate.minutes} minutes behind.`);
+  }
+  if (notice.cantWorkToday) {
+    lines.push("The team can't work today: LeadFlow starts emergency mode. It asks the team which of today's jobs they can't make, tells those customers and offers the jobs to the other teams. Don't ask them which jobs yourself.");
   }
   for (const change of notice.availability) {
     lines.push(change.kind === "off" ? `Mark the team off on the schedule: ${rangeLabel(change.from, change.to)}.`

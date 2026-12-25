@@ -14,6 +14,7 @@ const FIXED: Record<string, string> = {
   change_booking: "changing a booking",
   preferred_team: "saving a preferred team",
   dont_send_team: "saving a don't-send team",
+  team_emergency: "starting emergency mode",
   book_cleaning: "booking a cleaning",
   schedule_for_day: "checking the schedule",
   upcoming_visits: "checking the schedule",

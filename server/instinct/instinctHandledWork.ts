@@ -222,6 +222,25 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
       }
     }
   }
+  // Emergencies (owner-approved 2026-12-25): the team can't work today. Emergency mode (its own Command Chat card) asks
+  // them which jobs, tells those customers and offers the jobs to the other teams.
+  const cantWork = work.cleanerNotice?.notice.cantWorkToday;
+  if (work.cleanerNotice && cantWork) {
+    const { cleanerName, notice } = work.cleanerNotice;
+    try {
+      const emergency = await import("../emergencyCase");
+      const teamId = await emergency.teamIdForPhone(db, binding.fromPhone);
+      const started = teamId ? await emergency.startEmergency(db, { teamId, reason: cantWork.reason || null, evidenceQuote: notice.evidenceQuote, startedBy: cleanerName }) : null;
+      if (!started || started.error) {
+        title ||= "Team can't work today";
+        items.push({ done: false, title: `${cleanerName} said they can't work today${cantWork.reason ? ` (${cantWork.reason})` : ""}, but LeadFlow couldn't start emergency mode${started?.error ? `: ${started.error}` : " (their team wasn't found)"}. Use Emergency on the Schedule.` });
+      }
+    } catch (error) {
+      log(`session ${binding.sessionId}: emergency mode couldn't start (${errorText(error)})`);
+      title ||= "Team can't work today";
+      items.push({ done: false, title: `${cleanerName} said they can't work today, but LeadFlow couldn't start emergency mode. Use Emergency on the Schedule.` });
+    }
+  }
   if (work.arrivedJobKey && work.arrivedJobKey !== lockoutTextedJob) {
     title ||= "Cleaner arrived: customer texted";
     items.push(await markArrivedFromText(db, binding.fromPhone, work.arrivedJobKey, deps));
