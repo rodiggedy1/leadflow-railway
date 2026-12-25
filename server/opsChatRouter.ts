@@ -59,6 +59,7 @@ import { getAgentFromRequest } from "./_core/agentAuth";
 import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
+import * as staffCalls from "./staffCalls";
 import { THREADS_MAX_WINDOW_DAYS, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
@@ -279,6 +280,11 @@ async function slackChatContext(ctx: { opsCaller: { id: string; name: string; is
   const identity = await slackChat.resolveChatIdentity(db, ctx.opsCaller, () => getAgentFromRequest(ctx.req));
   return { db, identity };
 }
+/** A staff call's line ("📞 Call · 12 min") was added to a private conversation: the same private live update as a sent
+ * message (never who or what). */
+function staffCallLinePosted() {
+  broadcastOpsUpdate("new_message", { channel: "dm" });
+}
 async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action();
@@ -445,6 +451,36 @@ export const opsChatRouter = router({
     .query(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return { theirLastReadId: await slackChat.directMessageTheirReadId(db, identity, input.withKey) };
+    })),
+  // ── Calls between office staff, like Slack huddles (owner-approved 2026-12-25; ./staffCalls) ──────────────
+  /** Whether calls are on, calls ringing for me, and my own call. Checked every few seconds by the page. */
+  staffCallState: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
+    const { db, identity } = await slackChatContext(ctx);
+    return staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+  })),
+  startStaffCall: opsChatProcedure
+    .input(z.object({ toKey: z.string().min(1).max(320) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.startStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  answerStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.answerStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  declineStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.declineStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  leaveStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.leaveStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
     })),
   /** PDF, Word, Excel, CSV and text files up to 12 MB, stored like photos. */
   uploadChatFile: opsChatProcedure

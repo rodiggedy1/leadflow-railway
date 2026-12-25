@@ -1,0 +1,39 @@
+/* Calls between office staff (StaffCalls.tsx). Every class starts with sc- so nothing else on the page changes. */
+/* The chat's header-button rules are more specific than one class, so these name the header too. */
+.sc-dm-call,.ccc-live-thread-panel>header button.sc-dm-call,.bb-root .bb-board-side .ccc-live-thread-panel:not(.bb-thread-panel)>header button.sc-dm-call{display:grid;place-items:center;margin-left:auto;margin-right:6px;border:1px solid #1f8a52;background:#1f8a52;color:#ffffff;cursor:pointer}
+.sc-dm-call{width:28px;height:28px;border-radius:7px}
+.sc-dm-call:hover:not(:disabled),.ccc-live-thread-panel>header button.sc-dm-call:hover:not(:disabled),.bb-root .bb-board-side .ccc-live-thread-panel:not(.bb-thread-panel)>header button.sc-dm-call:hover:not(:disabled){background:#23a05f}
+.sc-dm-call:disabled{opacity:.55;cursor:default}
+.sc-dm-call svg{width:14px;height:14px}
+
+.sc-avatar{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;object-fit:cover;background:#3a3a40;color:#ffffff;font:600 16px/1 system-ui,sans-serif}
+
+.sc-incoming{position:fixed;top:18px;left:50%;z-index:2147483000;display:flex;align-items:center;gap:12px;width:min(440px,calc(100vw - 24px));padding:14px 16px;border-radius:14px;background:#1d1d21;color:#f2f2f4;box-shadow:0 12px 40px rgba(0,0,0,.35);transform:translateX(-50%);animation:sc-pop .18s ease-out;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.sc-incoming .sc-avatar{animation:sc-pulse 1.4s ease-in-out infinite}
+.sc-incoming-text{display:flex;flex:1;flex-direction:column;min-width:0}
+.sc-incoming-text strong{overflow:hidden;font-size:14px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.sc-incoming-text small{margin-top:2px;color:#a6a6ae;font-size:12px}
+.sc-incoming-actions{display:flex;gap:8px}
+.sc-incoming-actions button{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-radius:8px;color:#ffffff;font:600 13px/1 system-ui,sans-serif;cursor:pointer}
+.sc-incoming-actions button svg{width:14px;height:14px}
+.sc-incoming-actions button:disabled{opacity:.6;cursor:default}
+.sc-decline{background:#c0392b}
+.sc-join{background:#1f8a52}
+
+.sc-window{position:fixed;right:18px;bottom:18px;z-index:2147482999;display:flex;flex-direction:column;width:min(380px,calc(100vw - 24px));height:min(320px,calc(100vh - 36px));border-radius:12px;background:#1d1d21;color:#f2f2f4;box-shadow:0 12px 40px rgba(0,0,0,.35);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.sc-window.is-big{width:min(900px,calc(100vw - 36px));height:min(620px,calc(100vh - 36px))}
+.sc-window header{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid #2e2e34}
+.sc-window header .sc-avatar{width:30px;height:30px;font-size:13px}
+.sc-window-title{display:flex;flex:1;flex-direction:column;min-width:0}
+.sc-window-title strong{overflow:hidden;font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.sc-window-title small{color:#a6a6ae;font-size:11px}
+.sc-window header button{display:grid;place-items:center;width:30px;height:30px;border:1px solid #3a3a40;border-radius:8px;background:#2a2a30;color:#e2e2e6;cursor:pointer}
+.sc-window header button svg{width:14px;height:14px}
+.sc-window header .sc-hangup{border-color:#c0392b;background:#c0392b;color:#ffffff}
+.sc-window-frame{flex:1;min-height:0}
+
+.sc-notice{position:fixed;bottom:18px;left:50%;z-index:2147483001;padding:10px 14px;border-radius:10px;background:#1d1d21;color:#f2f2f4;box-shadow:0 8px 24px rgba(0,0,0,.3);transform:translateX(-50%);font:500 13px/1.3 system-ui,sans-serif}
+
+@keyframes sc-pop{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes sc-pulse{0%,100%{box-shadow:0 0 0 0 rgba(31,138,82,.6)}50%{box-shadow:0 0 0 8px rgba(31,138,82,0)}}
+@media (prefers-reduced-motion:reduce){.sc-incoming,.sc-incoming .sc-avatar{animation:none}}

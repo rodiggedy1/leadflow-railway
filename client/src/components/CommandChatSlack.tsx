@@ -11,6 +11,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { Loader2, Lock, MessageSquare, Paperclip, Pencil, Search, Send, Trash2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
+import { StaffCallButton } from "./StaffCalls";
 import { CHAT_ATTACH_ACCEPT, ChatFileList, FormattedChatBody, PendingAttachment, TypingLine, isChatFileUrl, useChatAttachmentUpload, useTypers, useTypingSender } from "./CommandChatSlackExtras";
 
 type Outputs = inferRouterOutputs<AppRouter>["opsChat"];
@@ -509,6 +510,7 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   return <section className="ccc-live-thread-panel ccc-live-dm-panel" aria-label={`Private messages with ${name}`}>
     <header>
       <div><PresenceAvatar name={name} photoUrl={photoUrl} presence={presence} /><span><strong>{name}</strong><small><Lock />Private · only the two of you can see this</small></span></div>
+      <StaffCallButton withKey={data?.with.key ?? withKey} name={name} canCall={Boolean(data?.with.active)} onNotice={onNotice} />
       <button type="button" aria-label="Close private messages" onClick={onClose}><X /></button>
     </header>
     <div className="ccc-live-thread-messages" ref={listRef}>

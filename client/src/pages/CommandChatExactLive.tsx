@@ -64,6 +64,7 @@ import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
+import { StaffCallLayer } from "@/components/StaffCalls";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
 import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
@@ -2827,6 +2828,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
         </div>
       </section>
       {overlays}
+      {/* Calls between office staff (owner-approved 2026-12-25). The boards get this from the Baseboard shell. */}
+      <StaffCallLayer />
     </main>
     </CommandChatExtrasProvider>
     </CommandChatSlackProvider>

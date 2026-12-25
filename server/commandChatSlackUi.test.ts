@@ -25,6 +25,9 @@ vi.mock("@/lib/trpc", () => {
         directMessageSeen: { useQuery: () => ({ data: undefined }) },
         searchTeamChat: { useQuery: () => ({ data: [], isFetching: false, isError: false }) },
         directMessageConversation: { useQuery: () => ({ data: undefined, isLoading: true, isError: false }) },
+        // Staff calls (2026-12-25): the 📞 button reads whether calls are on.
+        staffCallState: { useQuery: () => ({ data: undefined }) },
+        startStaffCall: mutation(),
       },
     },
   };

@@ -1,0 +1,241 @@
+/**
+ * Calls between office staff, like Slack huddles (owner-approved 2026-12-25; server: server/staffCalls.ts).
+ *
+ * - `StaffCallButton` is the 📞 in a private conversation's header. It only shows when calls are set up.
+ * - `StaffCallLayer` shows "Incoming call from …" (with a ring and, when the tab is in the background, a desktop alert if
+ *   those are on) and the floating call window. The window is Daily's own call screen: mute, camera, share screen and
+ *   leave. It is mounted once per page (the Baseboard shell, and the classic Command Chat page).
+ */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Loader2, Maximize2, Minimize2, Phone, PhoneOff } from "lucide-react";
+import { trpc } from "@/lib/trpc";
+import "./staff-calls.css";
+
+export type StaffCallJoin = { callId: string; url: string; token: string; withName: string; withPhotoUrl: string | null; role: "caller" | "callee" };
+
+// The call on this page. A module store, so the 📞 button and the call window need no shared provider.
+let currentCall: StaffCallJoin | null = null;
+const listeners = new Set<() => void>();
+function setCurrentCall(next: StaffCallJoin | null) {
+  currentCall = next;
+  listeners.forEach((listener) => listener());
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export function useCurrentStaffCall() {
+  return useSyncExternalStore(subscribe, () => currentCall, () => null);
+}
+
+// Only the first call layer on a page shows anything (a page could mount two).
+let layerOwner: symbol | null = null;
+
+const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: true } as const;
+const RING_URL = "/sound_chime_snap.wav";
+const RING_EVERY_MS = 2_500;
+/** The desktop-alerts switch in Command Chat (DESKTOP_ALERTS_STORAGE_KEY in ./CommandChatSlack, not imported so this stays small). */
+const DESKTOP_ALERTS_KEY = "cmd_desktop_alerts";
+
+function useStaffCallState(fast: boolean) {
+  return trpc.opsChat.staffCallState.useQuery(undefined, {
+    ...QUIET,
+    // Ringing has to reach people whose tab is in the background too. Without calls set up, checked once a minute only.
+    refetchInterval: (query) => query.state.data?.enabled === false ? 60_000 : fast ? 2_000 : 4_000,
+    refetchIntervalInBackground: true,
+    trpc: { context: { batch: "background" } },
+  });
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error && error.message ? error.message : "The call couldn't start. Please try again.";
+}
+
+/** 📞 in a private conversation's header. Hidden until calls are set up (DAILY_API_KEY), and for people no longer on staff. */
+export function StaffCallButton({ withKey, name, canCall, onNotice }: { withKey: string; name: string; canCall: boolean; onNotice: (message: string) => void }) {
+  const state = trpc.opsChat.staffCallState.useQuery(undefined, { ...QUIET, staleTime: 60_000, trpc: { context: { batch: "background" } } });
+  const start = trpc.opsChat.startStaffCall.useMutation();
+  const call = useCurrentStaffCall();
+  if (!state.data?.enabled || !canCall) return null;
+  const busy = start.isPending || Boolean(call);
+  return <button type="button" className="sc-dm-call" aria-label={`Call ${name}`} title={call ? "You're on a call" : `Call ${name}`} disabled={busy}
+    onClick={async () => {
+      try {
+        setCurrentCall(await start.mutateAsync({ toKey: withKey }));
+      } catch (error) {
+        onNotice(errorMessage(error));
+      }
+    }}>
+    {start.isPending ? <Loader2 className="animate-spin" /> : <Phone />}
+  </button>;
+}
+
+function desktopAlertsOn() {
+  try {
+    return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(DESKTOP_ALERTS_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+function Avatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
+  return photoUrl ? <img className="sc-avatar" src={photoUrl} alt="" /> : <span className="sc-avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>;
+}
+
+/** The ringing box and the call window. */
+export function StaffCallLayer() {
+  const [owner] = useState(() => Symbol("staff-call-layer"));
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    if (layerOwner) return;
+    layerOwner = owner;
+    setIsOwner(true);
+    return () => { if (layerOwner === owner) layerOwner = null; };
+  }, [owner]);
+  return isOwner ? <StaffCallLayerInner /> : null;
+}
+
+function StaffCallLayerInner() {
+  const call = useCurrentStaffCall();
+  const state = useStaffCallState(Boolean(call));
+  const answer = trpc.opsChat.answerStaffCall.useMutation();
+  const decline = trpc.opsChat.declineStaffCall.useMutation();
+  const [notice, setNotice] = useState("");
+  const incoming = state.data?.incoming.find((ring) => ring.callId !== call?.callId) ?? null;
+
+  // Ring while a call is ringing for me, and tell me once on the desktop when the tab is in the background.
+  const alerted = useRef(new Set<string>());
+  const ringingId = incoming && !call ? incoming.callId : "";
+  const ringingFrom = incoming?.fromName ?? "";
+  useEffect(() => {
+    if (!ringingId) return;
+    const ring = () => {
+      try {
+        const audio = new Audio(RING_URL);
+        audio.volume = 0.8;
+        void audio.play().catch(() => undefined);
+      } catch { /* sound is optional */ }
+    };
+    ring();
+    const timer = window.setInterval(ring, RING_EVERY_MS);
+    if (!alerted.current.has(ringingId) && document.visibilityState !== "visible" && desktopAlertsOn()) {
+      alerted.current.add(ringingId);
+      try {
+        const alert = new Notification(`Incoming call from ${ringingFrom}`, { body: "Open LeadFlow to answer.", tag: `staff-call-${ringingId}` });
+        alert.onclick = () => { window.focus(); alert.close(); };
+      } catch { /* desktop alerts are optional */ }
+    }
+    return () => window.clearInterval(timer);
+  }, [ringingId, ringingFrom]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const join = async () => {
+    if (!incoming) return;
+    try {
+      setCurrentCall(await answer.mutateAsync({ callId: incoming.callId }));
+    } catch (error) {
+      setNotice(errorMessage(error));
+      void state.refetch();
+    }
+  };
+  const refuse = async () => {
+    if (!incoming) return;
+    try { await decline.mutateAsync({ callId: incoming.callId }); } catch { /* the ring ends on its own */ }
+    void state.refetch();
+  };
+
+  const mine = call && state.data?.mine?.callId === call.callId ? state.data.mine : null;
+  return <>
+    {incoming && !call ? <div className="sc-incoming" role="alertdialog" aria-label={`Incoming call from ${incoming.fromName}`}>
+      <Avatar name={incoming.fromName} photoUrl={incoming.fromPhotoUrl} />
+      <div className="sc-incoming-text"><strong>Incoming call from {incoming.fromName}</strong><small>Voice call · you can turn your camera on in the call</small></div>
+      <div className="sc-incoming-actions">
+        <button type="button" className="sc-decline" onClick={refuse} disabled={decline.isPending || answer.isPending}><PhoneOff />Decline</button>
+        <button type="button" className="sc-join" onClick={join} disabled={answer.isPending}>{answer.isPending ? <Loader2 className="animate-spin" /> : <Phone />}Join</button>
+      </div>
+    </div> : null}
+    {call ? <CallWindow call={call} status={mine?.status ?? (call.role === "caller" ? "ringing" : "active")} outcome={mine?.outcome ?? null} onNotice={setNotice} /> : null}
+    {notice ? <div className="sc-notice" role="status">{notice}</div> : null}
+  </>;
+}
+
+type DailyFrame = {
+  join(options: { url: string; token: string }): Promise<unknown>;
+  leave(): Promise<void>;
+  destroy(): Promise<void>;
+  on(event: string, handler: () => void): unknown;
+};
+
+function CallWindow({ call, status, outcome, onNotice }: { call: StaffCallJoin; status: "ringing" | "active" | "ended"; outcome: "answered" | "declined" | "missed" | null; onNotice: (message: string) => void }) {
+  const holder = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<DailyFrame | null>(null);
+  const leftRef = useRef(false);
+  const [big, setBig] = useState(false);
+  const leave = trpc.opsChat.leaveStaffCall.useMutation();
+  const leaveAsync = leave.mutateAsync;
+  const utils = trpc.useUtils();
+
+  const close = useCallback(async () => {
+    if (leftRef.current) return;
+    leftRef.current = true;
+    const frame = frameRef.current;
+    frameRef.current = null;
+    try { await leaveAsync({ callId: call.callId }); } catch { /* the call still ends when the room closes */ }
+    try { await frame?.leave(); } catch { /* already left */ }
+    try { await frame?.destroy(); } catch { /* already gone */ }
+    setCurrentCall(null);
+    void utils.opsChat.staffCallState.invalidate();
+    void utils.opsChat.directMessageConversation.invalidate();
+  }, [call.callId, leaveAsync, utils]);
+
+  // Daily's call screen, inside this window. Loaded only when a call starts.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { default: DailyIframe } = await import("@daily-co/daily-js");
+        if (cancelled || !holder.current) return;
+        const frame = DailyIframe.createFrame(holder.current, {
+          iframeStyle: { width: "100%", height: "100%", border: "0", borderRadius: "0 0 12px 12px" },
+          showLeaveButton: true,
+          showFullscreenButton: true,
+        }) as unknown as DailyFrame;
+        frameRef.current = frame;
+        frame.on("left-meeting", () => { void close(); });
+        await frame.join({ url: call.url, token: call.token });
+      } catch (error) {
+        if (cancelled) return;
+        console.warn("[StaffCalls] the call screen could not open:", error);
+        onNotice("The call couldn't connect. Please try again.");
+        void close();
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [call.callId]);
+
+  // The other person declined, didn't answer, or hung up: close this window too.
+  useEffect(() => {
+    if (status !== "ended") return;
+    if (outcome === "declined") onNotice(`${call.withName} declined the call.`);
+    else if (outcome === "missed" && call.role === "caller") onNotice(`${call.withName} didn't answer.`);
+    const timer = window.setTimeout(() => { void close(); }, 1_200);
+    return () => window.clearTimeout(timer);
+  }, [status, outcome, call.withName, call.role, close, onNotice]);
+
+  const label = status === "ringing" ? `Calling ${call.withName}…` : status === "ended" ? "Call ended" : `On a call with ${call.withName}`;
+  return <section className={`sc-window${big ? " is-big" : ""}`} aria-label={label}>
+    <header>
+      <Avatar name={call.withName} photoUrl={call.withPhotoUrl} />
+      <span className="sc-window-title"><strong>{call.withName}</strong><small>{status === "ringing" ? "Ringing…" : status === "ended" ? "Call ended" : "Connected · not recorded"}</small></span>
+      <button type="button" aria-label={big ? "Make the call window smaller" : "Make the call window bigger"} onClick={() => setBig((value) => !value)}>{big ? <Minimize2 /> : <Maximize2 />}</button>
+      <button type="button" className="sc-hangup" aria-label="Hang up" onClick={() => { void close(); }}><PhoneOff /></button>
+    </header>
+    <div className="sc-window-frame" ref={holder} />
+  </section>;
+}

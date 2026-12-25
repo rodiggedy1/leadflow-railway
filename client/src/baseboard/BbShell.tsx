@@ -26,6 +26,7 @@ import {
 } from "./shellModel";
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
+import { StaffCallLayer } from "@/components/StaffCalls";
 import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -377,6 +378,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
         </Suspense>
       ) : null}
       <BoardReminderPopup />
+      {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
+      {signedIn && queryClient ? <StaffCallLayer /> : null}
     </div>
     </TaskPopupLookContext.Provider>
   );
