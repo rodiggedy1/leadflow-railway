@@ -20,7 +20,7 @@ vi.mock("./commandChatSlack", async (importOriginal) => {
 
 import {
   CALL_ROOM_MS, RING_MS, answerStaffCall, callLine, callPassRequest, callRoomRequest, callStore, declineStaffCall, leaveStaffCall,
-  startStaffCall, staffCallState, type DailyFetch,
+  failureReason, startStaffCall, staffCallState, type DailyFetch,
 } from "./staffCalls";
 import type { ChatIdentity } from "./commandChatSlack";
 
@@ -264,5 +264,26 @@ describe("wiring (source checks)", () => {
     expect(read("client/src/pages/CommandChatExactLive.tsx")).toContain("<StaffCallLayer />");
     expect(calls).toContain('await import("@daily-co/daily-js")');
     expect(calls).not.toMatch(/^import .*@daily-co\/daily-js/m);
+  });
+});
+
+describe("log reason when Daily can't be reached", () => {
+  it("shows the hidden network cause behind \"fetch failed\"", () => {
+    const inner = Object.assign(new Error("getaddrinfo ENOTFOUND api.daily.co"), { code: "ENOTFOUND" });
+    const outer = new TypeError("fetch failed", { cause: inner });
+    expect(failureReason(outer)).toBe("TypeError fetch failed ← ENOTFOUND getaddrinfo ENOTFOUND api.daily.co");
+    expect(failureReason(new Error("Daily answered 401: unauthorized"))).toBe("Daily answered 401: unauthorized");
+    expect(failureReason("odd")).toBe("odd");
+    expect(failureReason(new Error("x".repeat(900))).length).toBe(500);
+  });
+
+  it("the key never reaches the log or the person", async () => {
+    const warn = vi.mocked(console.warn);
+    const failing: DailyFetch = async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }) }); };
+    await expect(startStaffCall({ db: fakeDb(), apiKey: KEY, fetch: failing, now: T0 } as never, identityOf(NOVA), { toKey: LENA.email }))
+      .rejects.toThrow("The call service didn't answer. Please try again.");
+    const logged = warn.mock.calls.map((call) => call.join(" ")).join("\n");
+    expect(logged).toContain("[StaffCalls] Daily POST rooms failed: TypeError fetch failed ← ETIMEDOUT connect ETIMEDOUT");
+    expect(logged).not.toContain(KEY);
   });
 });
