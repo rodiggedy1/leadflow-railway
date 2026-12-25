@@ -83,3 +83,12 @@ After deploy, check:
 ## Rollback
 - Code: redeploy the previous main (`356f921a`) — the tag `pre-production-20261225-admin-sign-in` marks it.
 - Database: nothing to undo (no database change).
+
+## Added: old Command Chat address opens the Command board (owner, 2026-12-25)
+
+- `/admin/command-chat` now forwards to `/admin/boards/mib-command`, keeping the rest of the address (a `?thread=` link opens that thread on the board).
+- Every in-app link that said "Command Chat" therefore lands on the board. No links were edited.
+- The old page's code is still in the app but can no longer be opened. No hidden way back (owner's choice). The desktop-alerts on/off switch was not moved to the board (owner's choice).
+- No server, database or scheduled-job change. The old page had no server jobs of its own; its screen only ran while a tab had it open.
+- Test: `server/adminSignIn.test.ts` ("old Command Chat address").
+- Rollback, code: put back `component={AdminCommandChatExactLiveRoute}` on the `/admin/command-chat` route in client/src/App.tsx, or redeploy the previous main. Database: nothing.

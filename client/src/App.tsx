@@ -291,6 +291,12 @@ function AdminEntryRedirect() {
   useEffect(() => { window.location.replace(ADMIN_LANDING_PATH); }, []);
   return null;
 }
+// The old Command Chat address opens the Command board (owner, 2026-12-25). Its ?thread= link works there too.
+// The old page's code is kept: putting the route line back undoes this.
+function OldCommandChatRedirect() {
+  useEffect(() => { window.location.replace(`${ADMIN_LANDING_PATH}${window.location.search}${window.location.hash}`); }, []);
+  return null;
+}
 
 function Router() {
   return (
@@ -315,7 +321,7 @@ function Router() {
         <Route path={"/admin/cs-inbox-2"} component={CsInbox2} />
         <Route path={"/admin/sms"} component={AdminSmsExactLiveRoute} />
         <Route path={"/admin/emails"} component={AdminEmailsExactLiveRoute} />
-        <Route path={"/admin/command-chat"} component={AdminCommandChatExactLiveRoute} />
+        <Route path={"/admin/command-chat"} component={OldCommandChatRedirect} />
         <Route path={"/admin/daily-action-audit"} component={LiveTextMonitorRoute} />
         <Route path={"/admin/live-text-monitor"} component={LiveTextMonitorRoute} />
         <Route path={"/admin/ai-handling-audit"} component={AiHandlingAuditRoute} />
