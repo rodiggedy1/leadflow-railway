@@ -106,11 +106,10 @@ export async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts
   }
   const optOuts = rowsOf(await db.execute(sql`SELECT phone FROM sms_opt_outs WHERE phone IN (${sql.join(activeVariants, sql`, `)})`));
   for (const row of optOuts) { const entry = facts.get(leadPhoneKey(row.phone) ?? ""); if (entry) entry.optedOut = true; }
-  const bookings = rowsOf(await db.execute(sql`SELECT customerPhone FROM bookings
-    WHERE customerPhone IN (${sql.join(activeVariants, sql`, `)}) AND createdAt >= ${new Date(oldestLead - DAY)} AND status NOT IN ('cancelled', 'canceled')`));
-  for (const row of bookings) { const entry = facts.get(leadPhoneKey(row.customerPhone) ?? ""); if (entry) entry.isBooked = true; }
-  // Also booked in Launch27, on the schedule or in the booking records (owner, 2026-12-25).
-  for (const key of Array.from(await readBookedSince(db, active, oldestLead - DAY))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
+  // Booked since this lead arrived: LeadFlow bookings, the schedule (Launch27 or LeadFlow), the booking records and booked
+  // conversations (owner, 2026-12-25; one check shared with the never-replied texts job and the Follow-ups card).
+  const from = new Map(leads.filter(lead => active.includes(leadPhoneKey(lead.leadPhone)!)).map(lead => [leadPhoneKey(lead.leadPhone)!, lead.createdAtMs] as [string, number]));
+  for (const key of Array.from(await readBookedSince(db, from))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
   return facts;
 }
 

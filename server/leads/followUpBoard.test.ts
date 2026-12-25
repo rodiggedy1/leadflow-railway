@@ -187,7 +187,7 @@ describe("read-only (scope checks)", () => {
   });
   it("the sending jobs only gained exports (their rules are untouched)", () => {
     const job = readFileSync("server/leads/leadFollowUpTextJob.ts", "utf8");
-    expect(job).toContain("export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number)");
+    expect(job).toContain("export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number, starts?: Map<string, number>)");
     expect(job).toContain("export async function readTextRows(db: Executor, phoneKeys: string[])");
   });
 });

@@ -9,12 +9,26 @@ People booked in Launch27 (or only in the booking records the Leads card counts)
 sent never-replied follow-up texts. Staff follow-up dates only looked at one conversation's Booked flag.
 
 ## The change (owner-approved: "Fix card and texts")
-New shared check `server/leads/bookedSince.ts`. A phone counts as booked since the lead came in if any of:
-- a conversation for the phone is marked Booked,
-- a LeadFlow booking (not cancelled),
-- a cleaning on the schedule — Launch27 or LeadFlow job, not cancelled — added since then or dated on/after that day,
-- a booking record at stage booked (the same record the Leads card counts).
-Phone numbers are matched on their last 10 digits, so differently written numbers match.
+New shared check `server/leads/bookedSince.ts`. A phone counts as booked if, at or after THAT person's own conversation /
+follow-up plan started (less 10 minutes), any of:
+- a conversation for the phone was marked Booked,
+- a LeadFlow booking was made (not cancelled),
+- a cleaning was added to the schedule — Launch27 or LeadFlow job, not cancelled,
+- a booking record reached stage booked (the same record the Leads card counts; a cancelled one is stage cancelled).
+Bookings from before the conversation never count, so a returning customer asking for a new cleaning stays in. Visits
+that only continue a schedule they already had do not count either: LeadFlow's automatic repeats, and a recurring
+Launch27 visit whose phone already had that same recurring schedule before the conversation.
+Schedule numbers are matched on their last 10 digits (written many ways there); bookings, booking records and
+conversations store one format and are matched exactly, using their phone indexes.
+
+Pre-release check (owner, 2026-12-25) found and fixed: the first version used one window for everyone (back to the
+oldest lead, up to 30 days) and also counted any visit dated in that window, so an existing customer's earlier or
+already-scheduled visit could wrongly stop their follow-ups. It now uses each person's own start, and only bookings made
+after it. The old LeadFlow-bookings check in both jobs used the same shared window; it is now part of this check.
+
+Known limit: Launch27 visits carry the time they were imported, not the time they were booked. A brand-new booking shows
+up as booked from its import (the daily import). A customer who changes the frequency of an existing Launch27 schedule
+during the conversation counts as booked.
 
 Used by:
 - the never-replied texts job (`leadFollowUpTextJob.ts`) and the went-quiet follow-ups job (`conversationFollowUpJob.ts`):
@@ -24,11 +38,13 @@ Used by:
 Reads only. No database change, no new table or column, no change to wording, timing or switches.
 
 ## Tests
-- `server/leads/bookedSince.test.ts` (new, invented 555 numbers): Launch27/schedule booking found whatever the number's
-  format, cancelled ignored, booking records / LeadFlow bookings / another booked conversation each count, nobody booked
-  stays on, only SELECTs, New York day for the schedule; both text jobs mark a Launch27-booked phone as booked; the card's
-  staff dates use the check.
-- Lead and follow-up tests: 204 pass (40 local-database tests skipped: no local database here).
+- `server/leads/bookedSince.test.ts` (new, 14 tests, invented 555 numbers): schedule booking found whatever the number's
+  format; cancelled ignored; booking records / LeadFlow bookings / another booked conversation each count; 10-minute
+  margin; bookings, records, conversations and one-time visits from before the start do not count; the next visit of a
+  recurring schedule they already had does not count; a new recurring schedule does; each person judged from their own
+  start; 4 queries (5th only for a new recurring visit), indexed phone matching, only SELECTs; both text jobs and all
+  four card groups pass each person's start; only these three files use the check.
+- Lead and follow-up tests: 245 pass (40 local-database tests skipped: no local database here).
 - `server/followUpCron.test.ts` fails 9 tests offline on main too (not touched here).
 - Type check: 580 (baseline). Build: OK.
 

@@ -88,7 +88,8 @@ export function conversationMessages(messageHistory: unknown): ConversationMessa
 export interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; messages: ConversationMessage[] }
 
 /** Also read by the follow-ups card (./followUpBoard), which only reads. */
-export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number): Promise<Map<string, PhoneFacts>> {
+/** `starts`: each phone's plan start; a booking counts only from there (owner, 2026-12-25). Without it, `sinceMs`. */
+export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs: number, starts?: Map<string, number>): Promise<Map<string, PhoneFacts>> {
   const facts = new Map<string, PhoneFacts>(phoneKeys.map(key => [key, { isBooked: false, isLost: false, optedOut: false, messages: [] }]));
   if (!phoneKeys.length) return facts;
   const variants = phoneVariants(phoneKeys).map(p => sql`${p}`);
@@ -105,11 +106,10 @@ export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs:
   }
   const optOuts = rowsOf(await db.execute(sql`SELECT phone FROM sms_opt_outs WHERE phone IN (${sql.join(variants, sql`, `)})`));
   for (const row of optOuts) { const entry = facts.get(leadPhoneKey(row.phone) ?? ""); if (entry) entry.optedOut = true; }
-  const bookings = rowsOf(await db.execute(sql`SELECT customerPhone FROM bookings
-    WHERE customerPhone IN (${sql.join(variants, sql`, `)}) AND createdAt >= ${new Date(sinceMs)} AND status NOT IN ('cancelled', 'canceled')`));
-  for (const row of bookings) { const entry = facts.get(leadPhoneKey(row.customerPhone) ?? ""); if (entry) entry.isBooked = true; }
-  // Also booked in Launch27, on the schedule or in the booking records (owner, 2026-12-25).
-  for (const key of Array.from(await readBookedSince(db, phoneKeys, sinceMs))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
+  // Booked since this phone's plan started: LeadFlow bookings, the schedule (Launch27 or LeadFlow), the booking records
+  // and booked conversations (owner, 2026-12-25; one check shared with the went-quiet job and the Follow-ups card).
+  const from = new Map(phoneKeys.map(key => [key, starts?.get(key) ?? sinceMs] as [string, number]));
+  for (const key of Array.from(await readBookedSince(db, from))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
   return facts;
 }
 
@@ -184,7 +184,8 @@ export async function runLeadFollowUpTexts(db: Executor, deps: SendDeps, now = D
       return stepPlannedAt(step, planStart, offerVariant(key), null)! <= now;
     });
     if (!due.length) return summary;
-    const phoneFacts = await readPhoneFacts(db, due.map(lead => leadPhoneKey(lead.leadPhone)!), sinceMs - DAY);
+    const phoneFacts = await readPhoneFacts(db, due.map(lead => leadPhoneKey(lead.leadPhone)!), sinceMs - DAY,
+      new Map(due.map(lead => [leadPhoneKey(lead.leadPhone)!, planStartOf(lead)] as [string, number])));
 
     for (const lead of due) {
       const key = leadPhoneKey(lead.leadPhone)!;

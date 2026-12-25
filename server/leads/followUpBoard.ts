@@ -246,16 +246,17 @@ async function neverReplied(db: Executor, now: number, settings: { mode: FollowU
     .filter(lead => isTextableLeadPhone(lead.leadPhone));
   if (!leads.length) return [];
   const keys = leads.map(lead => leadPhoneKey(lead.leadPhone)!);
-  const [rows, calls, phoneFacts] = await Promise.all([
-    readTextRows(db, keys), listLeadCalls(db, { phones: keys, sessionIds: [], sinceMs: sinceMs - DAY }, now), readTextPhoneFacts(db, keys, sinceMs - DAY),
-  ]);
+  const [rows, calls] = await Promise.all([readTextRows(db, keys), listLeadCalls(db, { phones: keys, sessionIds: [], sinceMs: sinceMs - DAY }, now)]);
+  // The same plan start as the job: a second conversation from the phone never starts the texts over. Bookings count
+  // from the plan start, exactly as the job reads them (owner, 2026-12-25).
+  const planStartOf = (lead: TextLead, key: string) =>
+    Math.min(lead.createdAtMs, ...rows.filter(row => row.leadPhone === key && row.planStartMs >= now - LOOKBACK_MS && FOLLOW_UP_STEPS.includes(row.step)).map(row => row.planStartMs));
+  const phoneFacts = await readTextPhoneFacts(db, keys, sinceMs - DAY, new Map(leads.map(lead => [leadPhoneKey(lead.leadPhone)!, planStartOf(lead, leadPhoneKey(lead.leadPhone)!)] as [string, number])));
   const people: FollowUpPerson[] = [];
   for (const lead of leads) {
     const key = leadPhoneKey(lead.leadPhone)!;
     const own = rows.filter(row => row.leadPhone === key);
-    // The same plan start as the job: a second conversation from the phone never starts the texts over.
-    const earlier = own.filter(row => row.planStartMs >= now - LOOKBACK_MS && FOLLOW_UP_STEPS.includes(row.step)).map(row => row.planStartMs);
-    const planStartMs = Math.min(lead.createdAtMs, ...earlier);
+    const planStartMs = planStartOf(lead, key);
     const autoTimes = own.filter(row => ["sent", "sending", "preview", "held"].includes(row.status)).map(row => row.at);
     const next = nextTextFor({
       lead, key, planStartMs, rows: own.filter(row => row.planStartMs === planStartMs), attempts: calls.filter(call => call.leadPhone === key),
@@ -299,11 +300,15 @@ async function followUpDates(db: Executor, now: number): Promise<FollowUpPerson[
     sessionIds: open.map(item => item.sessionId).filter((id): id is number => id !== null),
     phones: open.filter(item => item.sessionId === null).map(item => item.leadPhone),
   });
-  // Booked anywhere (another conversation, LeadFlow, Launch27, the booking records) since the lead came in takes them off
-  // (owner, 2026-12-25).
-  const leadsOf = open.map(item => (item.sessionId !== null ? sessions.byId.get(item.sessionId) : undefined) ?? sessions.byPhone.get(leadPhoneKey(item.leadPhone) ?? ""));
-  const starts = leadsOf.map(lead => lead?.createdAtMs).filter((ms): ms is number => typeof ms === "number");
-  const booked = await readBookedSince(db, open.map(item => item.leadPhone), (starts.length ? Math.min(...starts) : now) - DAY);
+  // Booked anywhere (another conversation, LeadFlow, Launch27, the booking records) since that lead came in takes them
+  // off (owner, 2026-12-25).
+  const starts = new Map<string, number>();
+  for (const item of open) {
+    const key = leadPhoneKey(item.leadPhone);
+    const lead = (item.sessionId !== null ? sessions.byId.get(item.sessionId) : undefined) ?? (key ? sessions.byPhone.get(key) : undefined);
+    if (key && typeof lead?.createdAtMs === "number") starts.set(key, Math.min(starts.get(key) ?? Infinity, lead.createdAtMs));
+  }
+  const booked = await readBookedSince(db, starts);
   const people: FollowUpPerson[] = [];
   const seen = new Set<string>();
   for (const item of open) { // newest first: an older open one for the same phone is left out
@@ -328,11 +333,14 @@ async function followUpDates(db: Executor, now: number): Promise<FollowUpPerson[
 async function cameBack(db: Executor, now: number): Promise<FollowUpPerson[]> {
   const sent = rowsOf(await db.execute(sql`SELECT leadPhone, sessionId, step, planStartMs, sentAtMs FROM lead_followup_texts
     WHERE status = 'sent' AND sentAtMs >= ${now - SENT_LOOKBACK_MS} ORDER BY sentAtMs ASC LIMIT 2000`))
-    .map(row => ({ leadPhone: String(row.leadPhone), sessionId: row.sessionId == null ? null : Number(row.sessionId), step: String(row.step), sentAtMs: Number(row.sentAtMs) }));
+    .map(row => ({ leadPhone: String(row.leadPhone), sessionId: row.sessionId == null ? null : Number(row.sessionId), step: String(row.step), sentAtMs: Number(row.sentAtMs), planStartMs: Number(row.planStartMs) }));
   if (!sent.length) return [];
   const keys = Array.from(new Set(sent.map(row => row.leadPhone)));
+  // Bookings count from that phone's plan start, as in the texts job (owner, 2026-12-25).
+  const planStarts = new Map<string, number>();
+  for (const row of sent) if (Number.isFinite(row.planStartMs)) planStarts.set(row.leadPhone, Math.min(planStarts.get(row.leadPhone) ?? Infinity, row.planStartMs));
   const [facts, sessions] = await Promise.all([
-    readTextPhoneFacts(db, keys, now - SENT_LOOKBACK_MS - DAY),
+    readTextPhoneFacts(db, keys, now - SENT_LOOKBACK_MS - DAY, planStarts),
     readLeadSessions(db, { sessionIds: sent.map(row => row.sessionId).filter((id): id is number => id !== null), phones: keys }),
   ]);
   const people: FollowUpPerson[] = [];
