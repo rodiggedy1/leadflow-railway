@@ -1,6 +1,6 @@
 # 2026-12-25 — "Leads right now" counts every booking made today
 
-Base: main `cbdddc2688505e9c8872c7684e7885391e73c680` (salesperson Opus choice).
+Base: main `94d563252ebbf9ea0061301f78e103e662e4145b` (new-text popup fix).
 
 ## The change (owner-approved: "yes you should count every booking")
 Before: the card's "booked today" and Booked column only counted bookings by **today's new leads**. A booking made
@@ -39,14 +39,14 @@ Files: `server/leads/leadPipelineToday.ts`, `client/src/baseboard/LeadPipelineCa
 - Type check: 580 (baseline). Build: OK.
 
 ## Release (owner)
-Note: the popup fix (`claude/text-popup-every-text`) is also waiting and uses the same base. Release one first; then
-ask Claude to put the other on top of the new main before releasing it (the base sha must be the current main).
+Updated 2026-12-25 after the popup fix was released: the current main (`94d56325`, popup fix) is merged into this
+branch, so releasing it keeps both fixes.
 ```
 git fetch origin
 git checkout -B claude/pipeline-every-booking origin/claude/pipeline-every-booking
-scripts/push-main-safe.sh cbdddc2688505e9c8872c7684e7885391e73c680 pre-production-2026-12-25-pipeline-every-booking
+scripts/push-main-safe.sh 94d563252ebbf9ea0061301f78e103e662e4145b pre-production-2026-12-25-pipeline-every-booking
 ```
 
 ## Rollback
-- Code: redeploy `cbdddc26` in Railway, or use the tag above.
+- Code: redeploy `94d56325` (popup fix, the main before this release) in Railway, or use the tag above.
 - Database: nothing (read only, no schema change, nothing written).
