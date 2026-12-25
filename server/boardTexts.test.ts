@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, highlightParts, isWaiting, matchesText, openTextConversation, openTextHref,
+  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, freshSearchName, highlightParts, isWaiting, matchesText, openTextConversation, openTextHref,
   pastTextResults, phoneTen, readOpenText, searchTexts, textName, textStatus, timeLabel, waitLabel, withoutOpenText,
   type BoardTextConversation, type DeepSearchRow,
 } from "../client/src/baseboard/boardTextsModel";
@@ -179,8 +179,25 @@ describe("Chrome's saved-address popup stays off the search box (owner, 2026-12-
     const input = read("client/src/baseboard/BoardTexts.tsx").match(/<input ref=\{inputRef\}[\s\S]*?\/>/)?.[0] ?? "";
     expect(input).toContain('autoComplete="bb-no-autofill"');
     expect(input).not.toContain('autoComplete="off"');
-    expect(input).toContain('name="bb-command-search"');
     for (const mark of ['data-lpignore="true"', 'data-1p-ignore="true"', 'data-form-type="other"']) expect(input).toContain(mark);
     expect(input).toContain('role="combobox"');
+  });
+  it("Chrome's list of words typed before never shows (owner, 2026-12-25): the box gets a new name each time it loses focus", () => {
+    const input = read("client/src/baseboard/BoardTexts.tsx").match(/<input ref=\{inputRef\}[\s\S]*?\/>/)?.[0] ?? "";
+    expect(input).toContain("name={fieldName}");
+    expect(input).not.toContain('name="bb-command-search"'); // the old fixed name Chrome kept words under
+    expect(input).toContain("onBlur={() => setFieldName(freshSearchName())}");
+    const names = new Set(Array.from({ length: 50 }, () => freshSearchName()));
+    expect(names.size).toBe(50);
+    for (const name of names) expect(name).toMatch(/^bb-search-[a-z0-9]+$/);
+  });
+});
+
+describe("no recent texts in the empty search (owner, 2026-12-25: they are under the texts button)", () => {
+  it("nothing typed: boards only; typing still finds texts", () => {
+    const source = read("client/src/baseboard/BoardTexts.tsx");
+    expect(source).not.toContain('"Recent texts"');
+    expect(source).toContain('if (term && recent.length) list.push({ label: "Texts"');
+    expect(source).toContain('if (!term && goRows.length) list.push({ label: "Boards"');
   });
 });
