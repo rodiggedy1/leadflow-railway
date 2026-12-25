@@ -1,6 +1,6 @@
 // The top bar's one search (owner-approved 2026-12-22: first "Approve search bar" for texts on the boards, then "Build
 // option B" / "Approve top bar": one search for texts, customers, boards and pages). Click it (or press ⌘K / Ctrl K) for
-// the recent texts and the boards; type to narrow the texts (past texts too), find customers, boards and pages, and on a
+// the boards (recent texts are under the texts button, owner 2026-12-25); type to find texts (past texts too), find customers, boards and pages, and on a
 // board, search that board's messages. Picking a text opens the existing Command Chat reply drawer (same send, same AI
 // draft, same AI pause); customers, boards and pages are ordinary links; "Search board messages" opens the board's
 // existing message search. Nothing here sends a text, saves anything or changes a conversation.
@@ -9,7 +9,7 @@ import { Hash, LayoutGrid, MessageSquareText, Search, UserRound, X } from "lucid
 import { navigate } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import {
-  highlightParts, openTextHref, pastTextResults, searchTexts, textName, textPreview, textStatus, textTime, timeLabel,
+  freshSearchName, highlightParts, openTextHref, pastTextResults, searchTexts, textName, textPreview, textStatus, textTime, timeLabel,
   type BoardTextConversation, type DeepSearchRow,
 } from "./boardTextsModel";
 import { customerPortraitFor } from "./inboxModel";
@@ -57,6 +57,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
 
 export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = true }: Props) {
   const [query, setQuery] = useState("");
+  const [fieldName, setFieldName] = useState(freshSearchName);
   const [open, setOpen] = useState(false);
   // Not on a board: the same text list as the boards (read only), loaded when the search opens.
   const pageTexts = trpc.commandCenter.listCommandChatInbox.useQuery(undefined, { ...QUIET, enabled: !boardTexts && open, staleTime: 30_000 });
@@ -121,13 +122,14 @@ export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = 
   );
   const goTo = useMemo(() => goToRows(term), [term]);
 
-  // With nothing typed: recent texts, then the boards. With words typed: matching boards and pages first (a few at
-  // most), then texts, past texts, customers, and on a board, the board's own message search.
+  // With nothing typed: the boards (no recent texts: they are under the texts button, owner 2026-12-25). With words
+  // typed: matching boards and pages first (a few at most), then texts, past texts, customers, and on a board, the
+  // board's own message search.
   const groups = useMemo(() => {
     const list: Array<{ label: string; rows: Row[] }> = [];
     const goRows: Row[] = goTo.map((row) => ({ kind: "go", row }));
     if (term && goRows.length) list.push({ label: "Go to", rows: goRows });
-    if (recent.length) list.push({ label: term ? "Texts" : "Recent texts", rows: recent.map((conversation) => ({ kind: "text", conversation })) });
+    if (term && recent.length) list.push({ label: "Texts", rows: recent.map((conversation) => ({ kind: "text", conversation })) });
     if (found.length) list.push({ label: "Found in past texts", rows: found.map((conversation) => ({ kind: "text", conversation })) });
     if (customers.length) list.push({ label: "Customers", rows: customers.map((customer) => ({ kind: "customer", customer })) });
     if (!term && goRows.length) list.push({ label: "Boards", rows: goRows });
@@ -239,8 +241,10 @@ export function CommandSearch({ texts: boardTexts, onSearchMessages, shortcut = 
           role="combobox" aria-expanded={open} aria-controls="bb-textsearch-list" spellCheck={false}
           // Chrome ignores autocomplete="off" for its saved-address popup, which covered the list (owner, 2026-12-22).
           // A value Chrome does not recognise makes it leave the box alone; the other marks keep password managers out.
-          name="bb-command-search" autoComplete="bb-no-autofill" autoCorrect="off" autoCapitalize="off"
+          // Its list of words typed before is kept per name: the name is new each time the box loses focus.
+          name={fieldName} autoComplete="bb-no-autofill" autoCorrect="off" autoCapitalize="off"
           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+          onBlur={() => setFieldName(freshSearchName())}
           onFocus={() => setOpen(true)} onChange={(event) => { setQuery(event.target.value); setOpen(true); }} onKeyDown={onKeyDown} />
         {query ? (
           <button type="button" className="bb-textsearch-clear" aria-label="Clear search"

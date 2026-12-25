@@ -185,3 +185,10 @@ export function openTextConversation(loaded: readonly BoardTextConversation[], r
   if (!request.phone) return null;
   return deepResultConversation({ id: request.id, leadPhone: request.phone, leadName: request.name, lastMessageText: null, lastMessageTs: null, leadSource: null, csQueue: null });
 }
+
+/**
+ * A name the browser has never seen for the top bar search box. Chrome keeps words typed into a box under the box's
+ * name and lists them under it (owner, 2026-12-25: "it still is putting this list there"); a new name each time the
+ * box loses focus leaves it nothing to list.
+ */
+export const freshSearchName = () => `bb-search-${Math.random().toString(36).slice(2, 10)}`;
