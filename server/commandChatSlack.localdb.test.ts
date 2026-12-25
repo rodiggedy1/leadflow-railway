@@ -54,6 +54,7 @@ run("Command Chat Slack-style basics on a real local database", () => {
     before = await snapshotOthers();
   });
   beforeEach(async () => {
+    await pool.query("DELETE FROM ops_chat_reactions WHERE messageId >= ? AND messageId < ?", [MSG, MSG + 1000]);
     await pool.query("DELETE FROM ops_chat_messages WHERE id >= ? AND id < ?", [MSG, MSG + 1000]);
     await pool.query("DELETE FROM ops_chat_reads WHERE callerId LIKE 'dm:%invented.test' OR callerId LIKE 'dm:ann_example' OR callerId LIKE 'dm:bob_sample'");
     await pool.query("DELETE FROM ops_chat_reads WHERE channel = ?", [TEST_CHANNEL]);
@@ -62,6 +63,7 @@ run("Command Chat Slack-style basics on a real local database", () => {
   afterAll(async () => {
     if (!pool) return;
     expect(await snapshotOthers()).toBe(before); // nothing outside the invented rows changed
+    await pool.query("DELETE FROM ops_chat_reactions WHERE messageId >= ? AND messageId < ?", [MSG, MSG + 1000]);
     await pool.query("DELETE FROM ops_chat_messages WHERE id >= ? AND id < ?", [MSG, MSG + 1000]);
     await pool.query("DELETE FROM ops_chat_reads WHERE callerId LIKE 'dm:%invented.test' OR callerId LIKE 'dm:ann_example' OR callerId LIKE 'dm:bob_sample'");
     await pool.query("DELETE FROM ops_chat_reads WHERE channel = ?", [TEST_CHANNEL]);
@@ -232,6 +234,68 @@ run("Command Chat Slack-style basics on a real local database", () => {
     expect(chat.typingKeyAllowed(typingKey, bob)).toBe(true);
     expect(chat.typingKeyAllowed(typingKey, cat)).toBe(false);
     expect(chat.typingKeyAllowed("command", cat)).toBe(true);
+  });
+
+  it("private reactions: only the two people can react, deleted messages and non-emoji are refused, a second tap removes yours", async () => {
+    const annBob = chat.dmThreadKey(people.ann.email, people.bob.email);
+    await insertMessage({ id: MSG + 1, channel: null, dmThread: annBob, authorName: "Bob Sample", body: "Lunch at noon?" });
+    await insertMessage({ id: MSG + 2, channel: null, dmThread: annBob, authorName: "Bob Sample", body: "gone", metadata: JSON.stringify({ chatDeleted: { at: 1, by: "Bob Sample" } }) });
+    await insertMessage({ id: MSG + 3, channel: TEST_CHANNEL, authorName: "Bob Sample", body: "channel message" });
+    const ann = await asAgent(people.ann), bob = await asAgent(people.bob), cat = await asAgent(people.cat);
+    expect(await chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 1, emoji: "👍" })).toEqual({ action: "added" });
+    expect(await chat.toggleDirectMessageReaction(db, bob, { messageId: MSG + 1, emoji: "👍" })).toEqual({ action: "added" });
+    expect(await chat.toggleDirectMessageReaction(db, bob, { messageId: MSG + 1, emoji: "✅" })).toEqual({ action: "added" });
+    const seenByAnn = (await chat.directMessageConversation(db, ann, { withKey: people.bob.email })).messages.find((row) => row.id === MSG + 1)!;
+    expect(seenByAnn.reactions).toEqual([
+      { emoji: "👍", count: 2, names: ["Ann Example", "Bob Sample"], mine: true },
+      { emoji: "✅", count: 1, names: ["Bob Sample"], mine: false },
+    ]);
+    expect(await chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 1, emoji: "👍" })).toEqual({ action: "removed" });
+    expect((await chat.directMessageConversation(db, bob, { withKey: people.ann.email })).messages.find((row) => row.id === MSG + 1)!.reactions[0]).toEqual({ emoji: "👍", count: 1, names: ["Bob Sample"], mine: true });
+    await expect(chat.toggleDirectMessageReaction(db, cat, { messageId: MSG + 1, emoji: "👍" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 3, emoji: "👍" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 999, emoji: "👍" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 2, emoji: "👍" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const emoji of ["", " ", "ok", "<b>", "123456789"]) {
+      await expect(chat.toggleDirectMessageReaction(db, ann, { messageId: MSG + 1, emoji })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    const [rows] = await pool.query("SELECT callerId FROM ops_chat_reactions WHERE messageId >= ? AND messageId < ? ORDER BY id", [MSG, MSG + 1000]);
+    expect((rows as Array<{ callerId: string }>).map((row) => row.callerId)).toEqual([`chat:${bob.key}`, `chat:${bob.key}`]);
+  });
+
+  it("private replies: quote a message from the same conversation only, and the quote follows edits and deletes", async () => {
+    const annBob = chat.dmThreadKey(people.ann.email, people.bob.email);
+    const annCat = chat.dmThreadKey(people.ann.email, people.cat.email);
+    await insertMessage({ id: MSG + 1, channel: null, dmThread: annBob, authorName: "Bob Sample", body: "Can you cover Friday?" });
+    await insertMessage({ id: MSG + 2, channel: null, dmThread: annCat, authorName: "Cat Owner", body: "a different conversation" });
+    await insertMessage({ id: MSG + 3, channel: TEST_CHANNEL, authorName: "Bob Sample", body: "channel message" });
+    const ann = await asAgent(people.ann), bob = await asAgent(people.bob), cat = await asAgent(people.cat);
+    const sent = await chat.sendDirectMessage(db, ann, { toKey: people.bob.email, body: "Yes, I can", replyToId: MSG + 1 });
+    const stored = await message(sent.id);
+    expect([stored.replyToId, stored.replyToAuthor, stored.replyToBody, stored.dmThread]).toEqual([MSG + 1, "Bob Sample", "Can you cover Friday?", annBob]);
+    const reply = (await chat.directMessageConversation(db, bob, { withKey: people.ann.email })).messages.find((row) => row.id === sent.id)!;
+    expect(reply.replyTo).toEqual({ id: MSG + 1, from: "Bob Sample", body: "Can you cover Friday?" });
+    await chat.editChatMessage(db, bob, { messageId: MSG + 1, body: "Can you cover Friday morning?" });
+    expect((await message(sent.id)).replyToBody).toBe("Can you cover Friday morning?");
+    await chat.deleteChatMessage(db, bob, { messageId: MSG + 1 });
+    expect((await message(sent.id)).replyToBody).toBe(chat.DELETED_MESSAGE_TEXT);
+    await expect(chat.sendDirectMessage(db, ann, { toKey: people.bob.email, body: "x", replyToId: MSG + 1 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // deleted
+    await expect(chat.sendDirectMessage(db, ann, { toKey: people.bob.email, body: "x", replyToId: MSG + 2 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // other conversation
+    await expect(chat.sendDirectMessage(db, ann, { toKey: people.bob.email, body: "x", replyToId: MSG + 3 })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // channel
+    await expect(chat.sendDirectMessage(db, cat, { toKey: people.bob.email, body: "x", replyToId: sent.id })).rejects.toMatchObject({ code: "BAD_REQUEST" }); // not Cat's conversation
+    const [count] = await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE id >= ? AND body = 'x'", [MSG]);
+    expect(Number((count as Array<{ n: number }>)[0].n)).toBe(0);
+  });
+
+  it("each person's New line starts after the last message they had read, and only their own place counts", async () => {
+    const ann = await asAgent(people.ann), bob = await asAgent(people.bob);
+    expect((await chat.directMessageConversation(db, ann, { withKey: people.bob.email })).myLastReadId).toBeNull();
+    const first = await chat.sendDirectMessage(db, bob, { toKey: people.ann.email, body: "one" });
+    await chat.sendDirectMessage(db, bob, { toKey: people.ann.email, body: "two" });
+    expect((await chat.directMessageConversation(db, ann, { withKey: people.bob.email })).myLastReadId).toBeNull();
+    await chat.markDirectMessagesRead(db, ann, { withKey: people.bob.email, lastMessageId: first.id });
+    expect((await chat.directMessageConversation(db, ann, { withKey: people.bob.email })).myLastReadId).toBe(first.id);
+    expect((await chat.directMessageConversation(db, bob, { withKey: people.ann.email })).myLastReadId).toBeNull();
   });
 
   it("sends a private file (the message text says File) and keeps the 512-character attachment limit", async () => {

@@ -24,7 +24,9 @@ vi.mock("@/lib/trpc", () => {
         getTyping: { useQuery: () => ({ data: { typers: [] } }) },
         directMessageSeen: { useQuery: () => ({ data: undefined }) },
         searchTeamChat: { useQuery: () => ({ data: [], isFetching: false, isError: false }) },
-        directMessageConversation: { useQuery: () => ({ data: undefined, isLoading: true, isError: false }) },
+        directMessageConversation: { useQuery: () => ((globalThis as any).__dmConversation ? { data: (globalThis as any).__dmConversation, isLoading: false, isError: false } : { data: undefined, isLoading: true, isError: false }) },
+        // Private-message upgrades (2026-12-25): reactions.
+        toggleDirectMessageReaction: mutation(),
         // Staff calls (2026-12-25): the 📞 button reads whether calls are on.
         staffCallState: { useQuery: () => ({ data: undefined }) },
         startStaffCall: mutation(),
@@ -232,6 +234,100 @@ describe("private messages", () => {
   it("browsers never receive the private copy of earlier wording", () => {
     expect(router).toContain("metadata: slackChat.publicChatMetadata(m.metadata)");
     expect(component).not.toContain("chatAudit");
+  });
+});
+
+describe("private messages: reactions, replies, day dividers, New line and status (2026-12-25)", () => {
+  const now = new Date(2026, 4, 15, 15, 0).getTime(); // Friday, May 15 2026, 3 PM
+  const at = (daysAgo: number, h: number, m: number) => new Date(2026, 4, 15 - daysAgo, h, m).getTime();
+  const msg = (id: number, ts: number, from: string, mine: boolean, extra: Record<string, unknown> = {}) =>
+    ({ id, ts, from, body: `message ${id}`, mediaUrl: null, metadata: null, mine, replyTo: null, reactions: [], ...extra });
+  it("status reads like Slack: active, on a call, away, or when they were last seen", () => {
+    expect(slack.presenceLabel("online", null, now)).toBe("Active now");
+    expect(slack.presenceLabel("on-call", null, now)).toBe("On a call");
+    expect(slack.presenceLabel("away", null, now)).toBe("Away");
+    expect(slack.presenceLabel("offline", now - 5 * 60_000, now)).toBe("Last seen 5m ago");
+    expect(slack.presenceLabel("offline", now - 3 * 3_600_000, now)).toBe("Last seen 3h ago");
+    expect(slack.presenceLabel("offline", new Date(2026, 4, 3, 9).getTime(), now)).toBe("Last seen May 3");
+    expect(slack.presenceLabel("offline", null, now)).toBe("Offline");
+  });
+  it("day dividers say Today, Yesterday, then the weekday and date (with the year when it isn't this year)", () => {
+    expect(slack.dmDayLabel(at(0, 9, 0), now)).toBe("Today");
+    expect(slack.dmDayLabel(at(1, 23, 59), now)).toBe("Yesterday");
+    expect(slack.dmDayLabel(at(1, 0, 0), now)).toBe("Yesterday");
+    expect(slack.dmDayLabel(at(2, 12, 0), now)).toBe("Wednesday, May 13");
+    expect(slack.dmDayLabel(new Date(2025, 11, 31, 12).getTime(), now)).toBe("Wednesday, December 31, 2025");
+  });
+  it("groups back-to-back messages from the same person, but never across a day, the New line, a reply or a 5-minute gap", () => {
+    const rows = slack.directMessageLayout([
+      msg(1, at(1, 9, 0), "Bob Sample", false),
+      msg(2, at(1, 9, 2), "Bob Sample", false),
+      msg(3, at(1, 9, 10), "Bob Sample", false),
+      msg(4, at(1, 9, 11), "Ann Example", true),
+      msg(5, at(0, 9, 12), "Ann Example", true),
+      msg(6, at(0, 9, 13), "Ann Example", true, { replyTo: { id: 1, from: "Bob Sample", body: "message 1" } }),
+      msg(7, at(0, 9, 14), "Bob Sample", false),
+      msg(8, at(0, 9, 15), "Bob Sample", false),
+    ], 8, now);
+    expect(rows.map((row) => [row.message.id, row.day, row.unreadBefore, row.grouped])).toEqual([
+      [1, "Yesterday", false, false], [2, null, false, true], [3, null, false, false], [4, null, false, false],
+      [5, "Today", false, false], [6, null, false, false], [7, null, false, false], [8, null, true, false],
+    ]);
+  });
+  it("a reaction tap updates at once: adds you, removes you, and drops a pill nobody is left on", () => {
+    const start = [{ emoji: "👍", count: 1, names: ["Bob Sample"], mine: false }];
+    const added = slack.toggleReactionLocally(start, "👍", "Ann Example");
+    expect(added).toEqual([{ emoji: "👍", count: 2, names: ["Bob Sample", "Ann Example"], mine: true }]);
+    expect(slack.toggleReactionLocally(added, "👍", "Ann Example")).toEqual(start);
+    expect(slack.toggleReactionLocally([], "✅", "Ann Example")).toEqual([{ emoji: "✅", count: 1, names: ["Ann Example"], mine: true }]);
+    expect(slack.toggleReactionLocally([{ emoji: "✅", count: 1, names: ["Ann Example"], mine: true }], "✅", "Ann Example")).toEqual([]);
+  });
+  it("the conversation shows avatars, day dividers, the New line, quoted replies, reactions and the reply and react buttons", () => {
+    const today = Date.now();
+    (globalThis as any).__dmConversation = {
+      with: { agentId: 1, name: "Bob Sample", key: "bob@invented.test", photoUrl: null, active: true },
+      myLastReadId: 2,
+      messages: [
+        msg(1, today - 60 * 60_000, "Ann Example", true),
+        msg(2, today - 59 * 60_000, "Ann Example", true),
+        msg(3, today - 10 * 60_000, "Bob Sample", false, { body: "On my way", replyTo: { id: 2, from: "Ann Example", body: "Where are you?" }, reactions: [{ emoji: "👍", count: 1, names: ["Ann Example"], mine: true }] }),
+      ],
+    };
+    try {
+      const html = withIdentity(ann, React.createElement(slack.DirectMessagePanel, {
+        withKey: "bob@invented.test", person: null, presence: "offline", lastSeenAt: today - 5 * 60_000, focusMessageId: null, mediaDisplayUrl: (url: string) => url, onClose: vi.fn(), onOpenPhoto: vi.fn(), onNotice: vi.fn(),
+      }));
+      expect(html).toContain("Private · only the two of you can see this");
+      expect(html).toContain('class="dmx-status is-offline"');
+      expect(html).toContain("Last seen 5m ago");
+      expect(html).toContain("This is the start of your private conversation with Bob.");
+      expect(html).toContain('<div class="dmx-day" role="separator"');
+      expect(html).toContain(">Today<");
+      expect(html).toContain('id="ccc-dm-message-3"');
+      expect(html).toContain("is-grouped"); // message 2 follows message 1 from you within 5 minutes
+      expect(html).toContain('class="dmx-quote"');
+      expect(html).toContain("Where are you?");
+      expect(html).toContain('class="dmx-reaction is-mine"');
+      expect(html).toContain('aria-pressed="true"');
+      expect(html).toContain('aria-label="Reply"');
+      expect(html).toContain('aria-label="React with 👍"');
+      expect(html).toContain('aria-label="Send private message"');
+      expect(html).toContain('placeholder="Message Bob…"');
+      expect(html).not.toContain("ccc-live-dm-entry"); // the old look's rules never reach the new messages
+    } finally {
+      delete (globalThis as any).__dmConversation;
+    }
+  });
+  it("the new look stays inside the private panel and the server checks every reaction and reply", () => {
+    const css = readFileSync(path.join(root, "client/src/components/dm-panel.css"), "utf8");
+    const selectors = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "").split("}").map((rule) => rule.split("{")[0].trim()).filter(Boolean);
+    expect(selectors.length).toBeGreaterThan(50);
+    for (const group of selectors) for (const one of group.split(",")) expect(one).toMatch(/\.dmx-panel|\.ccc-live-dm-panel/);
+    expect(component).toContain('import "./dm-panel.css";');
+    const toggle = router.slice(router.indexOf("  toggleDirectMessageReaction: opsChatProcedure"), router.indexOf("  markDirectMessagesRead: opsChatProcedure"));
+    expect(toggle).toContain("slackChat.toggleDirectMessageReaction(");
+    expect(toggle).toContain('broadcastOpsUpdate("new_message", { channel: "dm" });');
+    expect(router).toContain("replyToId: z.number().int().positive().optional()");
   });
 });
 

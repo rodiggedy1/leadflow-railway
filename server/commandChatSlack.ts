@@ -10,7 +10,7 @@
  * private part is removed from everything sent to a browser (see publicChatMetadata).
  */
 import { and, desc, eq, inArray, isNotNull, isNull, like, or } from "drizzle-orm";
-import { agents, channelPins, opsChatMessages, opsChatReads, users } from "../drizzle/schema";
+import { agents, channelPins, opsChatMessages, opsChatReactions, opsChatReads, users } from "../drizzle/schema";
 
 export const DELETED_MESSAGE_TEXT = "This message was deleted.";
 export const COMMAND_CHANNEL = "command";
@@ -241,6 +241,10 @@ export async function editChatMessage(db: Db, identity: ChatIdentity, input: { m
     // Quoted replies keep a copy of the words they quote; keep that copy current.
     await db.update(opsChatMessages).set({ replyToBody: body.slice(0, 512) })
       .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), eq(opsChatMessages.replyToId, row.id)));
+  } else if (row.dmThread && !row.channel && !row.cleanerJobId) {
+    // Private replies (2026-12-25) quote too: only replies in the same private conversation.
+    await db.update(opsChatMessages).set({ replyToBody: body.slice(0, MAX_REPLY_QUOTE) })
+      .where(and(eq(opsChatMessages.dmThread, row.dmThread), eq(opsChatMessages.replyToId, row.id)));
   }
   return { ...changed, body, editedAt: now };
 }
@@ -258,6 +262,10 @@ export async function deleteChatMessage(db: Db, identity: ChatIdentity, input: {
   if (row.channel === COMMAND_CHANNEL) {
     await db.update(opsChatMessages).set({ replyToBody: DELETED_MESSAGE_TEXT })
       .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), eq(opsChatMessages.replyToId, row.id)));
+  } else if (row.dmThread && !row.channel && !row.cleanerJobId) {
+    // A deleted private message never stays readable inside a reply that quoted it.
+    await db.update(opsChatMessages).set({ replyToBody: DELETED_MESSAGE_TEXT })
+      .where(and(eq(opsChatMessages.dmThread, row.dmThread), eq(opsChatMessages.replyToId, row.id)));
   }
   return { id: row.id, channel: row.channel, threadParentId: row.threadParentId, isDm: !row.channel };
 }
@@ -402,24 +410,31 @@ export async function directMessageInbox(db: Db, identity: ChatIdentity): Promis
     || (right.lastMessage?.id ?? 0) - (left.lastMessage?.id ?? 0) || left.name.localeCompare(right.name));
 }
 
-export type DirectMessage = { id: number; ts: number; from: string; body: string; mediaUrl: string | null; metadata: string | null; mine: boolean };
+export type DirectMessage = { id: number; ts: number; from: string; body: string; mediaUrl: string | null; metadata: string | null; mine: boolean;
+  /** The message this one answers (a quoted copy, as sent). */
+  replyTo: DirectMessageReply | null;
+  reactions: DirectMessageReaction[] };
 
 export async function directMessageConversation(db: Db, identity: ChatIdentity, input: { withKey: string }) {
   const person = await findStaffByKey(db, input.withKey);
   if (!person || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the staff list.");
   const threads = threadsWith(identity, person);
-  const rows: Array<{ id: number; dmThread: string; authorName: string; body: string; mediaUrl: string | null; metadata: string | null; createdAt: Date }> = await db
+  const rows: Array<{ id: number; dmThread: string; authorName: string; body: string; mediaUrl: string | null; metadata: string | null; createdAt: Date;
+    replyToId: number | null; replyToBody: string | null; replyToAuthor: string | null }> = await db
     .select({ id: opsChatMessages.id, dmThread: opsChatMessages.dmThread, authorName: opsChatMessages.authorName, body: opsChatMessages.body,
-      mediaUrl: opsChatMessages.mediaUrl, metadata: opsChatMessages.metadata, createdAt: opsChatMessages.createdAt })
+      mediaUrl: opsChatMessages.mediaUrl, metadata: opsChatMessages.metadata, createdAt: opsChatMessages.createdAt,
+      replyToId: opsChatMessages.replyToId, replyToBody: opsChatMessages.replyToBody, replyToAuthor: opsChatMessages.replyToAuthor })
     .from(opsChatMessages)
     .where(and(isNull(opsChatMessages.channel), isNull(opsChatMessages.cleanerJobId), inArray(opsChatMessages.dmThread, threads)))
     .orderBy(desc(opsChatMessages.id)).limit(300);
-  const messages: DirectMessage[] = rows
-    .filter((row) => isDmParticipant(row.dmThread, identity))
-    .reverse()
-    .map((row) => ({ id: row.id, ts: row.createdAt.getTime(), from: row.authorName, body: row.body, mediaUrl: row.mediaUrl ?? null,
-      metadata: publicChatMetadata(row.metadata), mine: isMyMessage(row, identity) }));
-  return { with: { agentId: person.id, name: person.name, key: person.email, photoUrl: person.profilePhotoUrl ?? null, active: person.isActive === 1 }, messages };
+  const visible = rows.filter((row) => isDmParticipant(row.dmThread, identity)).reverse();
+  const reactions = await directMessageReactions(db, identity, visible.map((row) => row.id));
+  const messages: DirectMessage[] = visible.map((row) => ({ id: row.id, ts: row.createdAt.getTime(), from: row.authorName, body: row.body, mediaUrl: row.mediaUrl ?? null,
+    metadata: publicChatMetadata(row.metadata), mine: isMyMessage(row, identity),
+    replyTo: row.replyToId ? { id: row.replyToId, from: row.replyToAuthor ?? "", body: row.replyToBody ?? "" } : null,
+    reactions: reactions.get(row.id) ?? [] }));
+  return { with: { agentId: person.id, name: person.name, key: person.email, photoUrl: person.profilePhotoUrl ?? null, active: person.isActive === 1 }, messages,
+    myLastReadId: await myDirectMessageReadId(db, identity, threads) };
 }
 
 /** Photos and files, as a JSON list of web links (the same format the command channel uses). */
@@ -438,9 +453,10 @@ export function cleanDirectMessageMedia(mediaUrl: string | undefined): string | 
   return stored;
 }
 
-export async function sendDirectMessage(db: Db, identity: ChatIdentity, input: { toKey: string; body: string; mediaUrl?: string }) {
+export async function sendDirectMessage(db: Db, identity: ChatIdentity, input: { toKey: string; body: string; mediaUrl?: string; replyToId?: number }) {
   const person = await findStaffByKey(db, input.toKey);
   if (!person || person.isActive !== 1 || isMe(person, identity)) throw new ChatActionError("NOT_FOUND", "That person isn't on the active staff list.");
+  const reply = input.replyToId ? await directMessageReplyTarget(db, identity, person, input.replyToId) : null;
   const mediaUrl = cleanDirectMessageMedia(input.mediaUrl);
   const files = mediaUrl ? (JSON.parse(mediaUrl) as string[]).filter((url) => chatFileExtension(url)) : [];
   const body = input.body.trim() || (mediaUrl ? (files.length ? "File" : "Photo") : "");
@@ -455,6 +471,7 @@ export async function sendDirectMessage(db: Db, identity: ChatIdentity, input: {
     authorRole: "office",
     body,
     mediaUrl,
+    ...(reply ? { replyToId: reply.id, replyToBody: reply.body, replyToAuthor: reply.from } : {}),
   });
   return { id: Number((result as { insertId?: number } | undefined)?.insertId ?? 0) };
 }
@@ -474,6 +491,83 @@ export async function markDirectMessagesRead(db: Db, identity: ChatIdentity, inp
     }
   }
   return { ok: true as const };
+}
+
+// ── Private-message upgrades (owner-approved 2026-12-25): reactions, replies and the "New messages" line ──────
+// Still no change to the database structure: reactions use the existing ops_chat_reactions table, replies the
+// message's existing reply columns (a quoted copy) and the "New messages" line the existing ops_chat_reads rows.
+
+export type DirectMessageReply = { id: number; from: string; body: string };
+export type DirectMessageReaction = { emoji: string; count: number; names: string[]; mine: boolean };
+/** The longest quoted copy kept with a reply (the column holds 512 characters). */
+export const MAX_REPLY_QUOTE = 500;
+
+/** Who reacted in a private conversation: kept apart from the channel's reaction keys. */
+export function directMessageReactorId(identity: ChatIdentity) {
+  return `chat:${identity.key}`;
+}
+
+async function directMessageReactions(db: Db, identity: ChatIdentity, messageIds: number[]): Promise<Map<number, DirectMessageReaction[]>> {
+  const byMessage = new Map<number, DirectMessageReaction[]>();
+  if (!messageIds.length) return byMessage;
+  const rows: Array<{ messageId: number; callerId: string; callerName: string; emoji: string }> = await db
+    .select({ messageId: opsChatReactions.messageId, callerId: opsChatReactions.callerId, callerName: opsChatReactions.callerName, emoji: opsChatReactions.emoji })
+    .from(opsChatReactions).where(inArray(opsChatReactions.messageId, messageIds)).orderBy(opsChatReactions.id);
+  const me = directMessageReactorId(identity);
+  for (const row of rows) {
+    const list = byMessage.get(row.messageId) ?? [];
+    let entry = list.find((item) => item.emoji === row.emoji);
+    if (!entry) { entry = { emoji: row.emoji, count: 0, names: [], mine: false }; list.push(entry); }
+    entry.count += 1;
+    if (!entry.names.includes(row.callerName)) entry.names.push(row.callerName);
+    if (row.callerId === me) entry.mine = true;
+    byMessage.set(row.messageId, list);
+  }
+  return byMessage;
+}
+
+/** Where this person had read up to when the conversation loaded (null the first time). */
+async function myDirectMessageReadId(db: Db, identity: ChatIdentity, threads: string[]): Promise<number | null> {
+  const rows: Array<{ lastReadMessageId: number }> = await db.select({ lastReadMessageId: opsChatReads.lastReadMessageId }).from(opsChatReads)
+    .where(and(inArray(opsChatReads.callerId, Array.from(new Set([`dm:${identity.key}`, `dm:${identity.legacyKey}`]))),
+      inArray(opsChatReads.channel, threads), isNull(opsChatReads.cleanerJobId)));
+  return rows.length ? Math.max(...rows.map((row) => row.lastReadMessageId)) : null;
+}
+
+type DmTargetRow = { id: number; channel: string | null; cleanerJobId: number | null; dmThread: string | null; authorName: string; body: string; metadata: string | null };
+
+async function loadDirectMessage(db: Db, messageId: number): Promise<DmTargetRow | null> {
+  const [row] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread,
+    authorName: opsChatMessages.authorName, body: opsChatMessages.body, metadata: opsChatMessages.metadata })
+    .from(opsChatMessages).where(eq(opsChatMessages.id, messageId)).limit(1);
+  return row && !row.channel && !row.cleanerJobId && row.dmThread ? row : null;
+}
+
+/** A reply may only quote a message from the same private conversation that is still there. */
+async function directMessageReplyTarget(db: Db, identity: ChatIdentity, person: StaffRow, messageId: number): Promise<DirectMessageReply> {
+  const row = await loadDirectMessage(db, messageId);
+  if (!row || !threadsWith(identity, person).includes(row.dmThread!) || !isDmParticipant(row.dmThread, identity) || chatMessageFlags(row.metadata).deleted) {
+    throw new ChatActionError("BAD_REQUEST", "That message can't be replied to. It may have been deleted.");
+  }
+  return { id: row.id, from: row.authorName.slice(0, 128), body: row.body.slice(0, MAX_REPLY_QUOTE) };
+}
+
+/** Adds your reaction, or takes it away if you had already reacted with that emoji. Only for the two people. */
+export async function toggleDirectMessageReaction(db: Db, identity: ChatIdentity, input: { messageId: number; emoji: string }) {
+  const emoji = input.emoji.trim();
+  if (!emoji || emoji.length > 8 || /[A-Za-z0-9<>&"']/.test(emoji)) throw new ChatActionError("BAD_REQUEST", "Pick an emoji to react with.");
+  const row = await loadDirectMessage(db, input.messageId);
+  if (!row || !isDmParticipant(row.dmThread, identity)) throw new ChatActionError("NOT_FOUND", "That message isn't in your private messages.");
+  if (chatMessageFlags(row.metadata).deleted) throw new ChatActionError("BAD_REQUEST", "That message was deleted.");
+  const callerId = directMessageReactorId(identity);
+  const [existing] = await db.select({ id: opsChatReactions.id }).from(opsChatReactions)
+    .where(and(eq(opsChatReactions.messageId, row.id), eq(opsChatReactions.callerId, callerId), eq(opsChatReactions.emoji, emoji))).limit(1);
+  if (existing) {
+    await db.delete(opsChatReactions).where(eq(opsChatReactions.id, existing.id));
+    return { action: "removed" as const };
+  }
+  await db.insert(opsChatReactions).values({ messageId: row.id, callerId, callerName: identity.name.slice(0, 128), emoji });
+  return { action: "added" as const };
 }
 
 /** The older private-message calls: only ever for a conversation the caller is part of. */

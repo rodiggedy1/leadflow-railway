@@ -344,13 +344,21 @@ export const opsChatRouter = router({
       return slackChat.directMessageConversation(db, identity, input);
     })),
   sendDirectMessage: opsChatProcedure
-    .input(z.object({ toKey: z.string().min(1).max(320), body: z.string().max(4000), mediaUrl: z.string().max(8000).optional() }))
+    .input(z.object({ toKey: z.string().min(1).max(320), body: z.string().max(4000), mediaUrl: z.string().max(8000).optional(), replyToId: z.number().int().positive().optional() }))
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       const sent = await slackChat.sendDirectMessage(db, identity, input);
       // Private: the live update only says "a private message changed", never who or what.
       broadcastOpsUpdate("new_message", { channel: "dm" });
       return sent;
+    })),
+  toggleDirectMessageReaction: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), emoji: z.string().min(1).max(8) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const result = await slackChat.toggleDirectMessageReaction(db, identity, input);
+      broadcastOpsUpdate("new_message", { channel: "dm" });
+      return result;
     })),
   markDirectMessagesRead: opsChatProcedure
     .input(z.object({ withKey: z.string().min(1).max(320), lastMessageId: z.number().int().positive() }))
