@@ -1289,13 +1289,14 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   });
   const { playSound, muted: notifMuted } = useNotificationSound();
   const { isLeader: isNotifLeader } = useTabLeader();
-  const { data: openIssues = [] } = trpc.opsChat.listIssues.useQuery({ status: "open", limit: 12 }, { enabled: backgroundReady, refetchInterval: 30_000, ...background });
+  const { data: openIssues = [] } = trpc.opsChat.listIssues.useQuery({ status: "open", limit: 12 }, { enabled: backgroundReady && layout !== "board", refetchInterval: 30_000, ...background });
   const { data: activePin } = trpc.opsChat.getChannelPin.useQuery({ channel }, { enabled: backgroundReady, refetchInterval: 30_000, ...background });
   const { data: agents = { agents: [] } } = trpc.opsChat.getAgentStatusList.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 60_000, ...background });
   const { data: activeThreads = [] } = trpc.opsChat.listActiveThreads.useQuery(undefined, { enabled: backgroundReady, refetchInterval: 30_000, ...background });
+  // Boards hide the numbers row and the left lists, so they skip open issues, today's bookings and the email list (owner, 2026-12-25).
   const { data: todayBookingStats } = trpc.bookings.todayStats.useQuery(undefined, {
     ...background,
-    enabled: backgroundReady,
+    enabled: backgroundReady && layout !== "board",
     staleTime: 30_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
@@ -1309,7 +1310,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   );
   const { data: emailInboxData, isLoading: emailInboxLoading } = trpc.opsChat.listEmailInboxThreads.useQuery(
     undefined,
-    { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
+    { enabled: isAuthenticated && layout !== "board", staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
   );
   const smsInbox = useMemo(() => ((smsInboxData ?? []) as unknown as SmsInboxConversation[])
     .filter((conversation) => Boolean(conversation.leadPhone))

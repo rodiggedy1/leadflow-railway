@@ -61,7 +61,7 @@ Still on Command Chat, unchanged. On the board the numbers row is hidden (Thread
 bookings today with its list, revenue today, Issues with the issue engine, next unread mention; mentions are in the
 bell), as are the desktop-alerts on/off switch (alerts keep their setting from Command Chat), the Alerts (service
 alerts) button and the Tasks tab (owner, 2026-12-18: "remove the brown alerts button", "remove the tasks from the
-boards", "remove issues icon"). New issues can still be opened from the board's "+" menu. AI Calls and team
+boards", "remove issues icon"). Since 2026-12-25 the board also stops loading open issues, today's bookings and the email list, which only that hidden row and the old left-hand list used. New issues can still be opened from the board's "+" menu. AI Calls and team
 availability moved to the top bar, whose search icon opens the board's message search instead of the customer
 search. Team members without a photo are not shown in the faces row (the people count still includes them).
 "Conversation" stays as a subdued label on the left.

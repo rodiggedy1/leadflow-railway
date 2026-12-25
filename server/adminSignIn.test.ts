@@ -92,3 +92,12 @@ describe("old Command Chat address", () => {
     expect(app).not.toContain("component={AdminCommandChatExactLiveRoute}");
   });
 });
+
+describe("Command board skips lists it never shows", () => {
+  const page = readFileSync(resolve(__dirname, "../client/src/pages/CommandChatExactLive.tsx"), "utf8");
+  it("open issues, today's bookings and the email list load only on the old full page, not on boards", () => {
+    expect(page).toContain('trpc.opsChat.listIssues.useQuery({ status: "open", limit: 12 }, { enabled: backgroundReady && layout !== "board",');
+    expect(page).toMatch(/bookings\.todayStats\.useQuery\(undefined, \{\s*\.\.\.background,\s*enabled: backgroundReady && layout !== "board",/);
+    expect(page).toMatch(/listEmailInboxThreads\.useQuery\(\s*undefined,\s*\{ enabled: isAuthenticated && layout !== "board",/);
+  });
+});

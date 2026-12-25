@@ -92,3 +92,12 @@ After deploy, check:
 - No server, database or scheduled-job change. The old page had no server jobs of its own; its screen only ran while a tab had it open.
 - Test: `server/adminSignIn.test.ts` ("old Command Chat address").
 - Rollback, code: put back `component={AdminCommandChatExactLiveRoute}` on the `/admin/command-chat` route in client/src/App.tsx, or redeploy the previous main. Database: nothing.
+
+## Added: the Command board stops loading three lists it never shows (owner, 2026-12-25)
+
+- On the board (and the other boards built the same way), open issues, today's bookings and the email list are no longer loaded. They fed only the numbers row hidden on the board since Dec 18 and the old page's left-hand email list.
+- Measured in a test browser over 90 seconds: 276 requests before, 252 after; only those three dropped (to zero).
+- Still loaded because the board uses them: texts list (team texts, opening a customer's texts, new-text alerts), calls (call cards), leads (Sales board cards and bell notices).
+- Screen-only change in client/src/pages/CommandChatExactLive.tsx. No server or database change.
+- Tests: `server/adminSignIn.test.ts` ("Command board skips lists it never shows"); `server/baseboardEmailsParity.test.ts` updated to the new line.
+- Rollback, code: remove `&& layout !== "board"` from those three lines, or redeploy the previous main. Database: nothing.
