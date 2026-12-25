@@ -79,7 +79,7 @@ describe("saved board feed: wiring", () => {
 
   it("removed on sign-out (boards and agent workspace) and when the page finds you signed out", () => {
     expect(page).toContain("useEffect(() => { if (agentChecked && !agentMe) void forgetBoardFeeds(); }, [agentChecked, agentMe]);");
-    expect(read("client/src/baseboard/BbShell.tsx")).toContain("void forgetBoardFeeds().finally(() => { window.location.href = AGENT_WORKSPACE_HREF; });");
+    expect(read("client/src/baseboard/BbShell.tsx")).toContain("void forgetBoardFeeds().finally(() => { window.location.href = SIGN_IN_PATH; });"); // sign out goes to the one sign-in page (owner, 2026-12-25)
     expect(read("client/src/pages/AgentDashboard.tsx")).toContain("void forgetBoardFeeds(); // also remove the saved board feed");
   });
 });

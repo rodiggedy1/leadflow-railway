@@ -11,6 +11,8 @@ import ReviewWorkspaceNav from "./components/ReviewWorkspaceNav";
 import OriginalDashboardWorkspaceNav from "./components/OriginalDashboardWorkspaceNav";
 import "./pages/review-typography.css";
 import AdminPageGuard from "./components/AdminPageGuard";
+import AdminSignInGate from "./components/AdminSignInGate";
+import { ADMIN_LANDING_PATH } from "./lib/adminSignIn";
 import PublicBookingHeader from "./components/PublicBookingHeader";
 import "./components/public-booking-cohesion.css";
 import { BoardCommandPage, BoardRoomPage } from "./baseboard/boardNav";
@@ -21,6 +23,7 @@ import {
 
 // Route-level code splitting — each page loads only when its route is visited.
 const Home = lazy(() => import("./pages/Home"));
+const AdminSignIn = lazy(() => import("./pages/AdminSignIn"));
 const Book = lazy(() => import("./pages/Book"));
 const BookWidget = lazy(() => import("./pages/BookWidget"));
 const BookNow = lazy(() => import("./pages/BookNow"));
@@ -279,9 +282,20 @@ function RootRoute() {
   return window.location.hostname === BOOKING_HOSTNAME ? <PublicBookingRoute /> : <Home />;
 }
 
+// /admin: the Command board for everyone allowed the AI Center; staff whose page permissions leave it out go to their
+// first allowed page, exactly as /admin did before (the existing AdminPageGuard).
+function AdminEntryRoute() {
+  return <AdminPageGuard pageId="command-center"><AdminEntryRedirect /></AdminPageGuard>;
+}
+function AdminEntryRedirect() {
+  useEffect(() => { window.location.replace(ADMIN_LANDING_PATH); }, []);
+  return null;
+}
+
 function Router() {
   return (
     <Suspense fallback={<PageLoader />}>
+      <AdminSignInGate>
       <Switch>
         <Route path={"/"} component={RootRoute} />
         <Route path={"/book"} component={PublicBookingRoute} />
@@ -293,7 +307,9 @@ function Router() {
         <Route path={"/review/ai-actions"} component={AiActionsControlCenterRoute} />
         <Route path={"/book/:token"} component={CustomerBookingLinkLive} />
         <Route path={"/my-home"} component={CustomerPortal} />
-        <Route path={"/admin"} component={() => { window.location.replace("/admin/command-center"); return null; }} />
+        {/* One sign-in page; /admin lands on the Command board (owner, 2026-12-25). */}
+        <Route path={"/admin/sign-in"} component={AdminSignIn} />
+        <Route path={"/admin"} component={AdminEntryRoute} />
         <Route path={"/admin/dashboard"} component={AdminOperationsDashboardExactLiveRoute} />
         <Route path={"/admin/leads"} component={AdminLeadsCRMExactLiveRoute} />
         <Route path={"/admin/cs-inbox-2"} component={CsInbox2} />
@@ -389,6 +405,7 @@ function Router() {
         <Route path={"/404"} component={NotFound} />
         <Route component={NotFound} />
       </Switch>
+      </AdminSignInGate>
     </Suspense>
   );
 }
