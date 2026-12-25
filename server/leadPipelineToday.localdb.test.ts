@@ -81,6 +81,10 @@ run("Leads right now on a real local TiDB", () => {
     await lead({ phone: "+15555550104", name: "Dev Shah", source: "form", gclid: "g-test", minutesAgo: 90, history: history([["assistant", 89, "A standard cleaning is $189."]]) });
     await lead({ phone: "+15555550105", name: "Gia Romano", source: "widget", minutesAgo: 80, isBooked: 1, stage: "BOOKED" });
     await pool.query(`INSERT INTO bookings (publicBookingNumber, idempotencyKey, commandHash, source, customerName, customerPhone, customerEmail, serviceId, serviceName, bedrooms, bathrooms, extras, specialRequestNotes, address, requestedLocalDate, requestedLocalTime, requestedTimeZone, requestedStartAt, pricingVersion, firstCleaningTotalCents, priceSnapshot, status, createdAt, updatedAt) VALUES (?, ?, 'h', 'web', ?, ?, 'x@example.invalid', 'standard', 'Standard', 2, 1, '[]', '[]', '1 Test St', '2026-12-28', '10:00', 'America/New_York', 0, 'v1', ?, '{}', 'scheduled', ?, ?)`, ["MIB-T1", "00000000-0000-0000-0000-000000000001", "Gia Romano", "+15555550105", 21450, at(70), at(70)]);
+    // A website booking today by someone who isn't one of today's leads (owner 2026-12-25: "count every booking"), and an
+    // unfinished website checkout that doesn't count.
+    await pool.query(`INSERT INTO bookings (publicBookingNumber, idempotencyKey, commandHash, source, customerName, customerPhone, customerEmail, serviceId, serviceName, bedrooms, bathrooms, extras, specialRequestNotes, address, requestedLocalDate, requestedLocalTime, requestedTimeZone, requestedStartAt, pricingVersion, firstCleaningTotalCents, priceSnapshot, status, createdAt, updatedAt) VALUES (?, ?, 'h', 'full_page', ?, ?, 'x@example.invalid', 'standard', 'Standard', 2, 1, '[]', '[]', '1 Test St', '2026-12-29', '10:00', 'America/New_York', 0, 'v1', ?, '{}', ?, ?, ?)`, ["MIB-T2", "00000000-0000-0000-0000-000000000002", "Nova Test", "+15555550150", 18900, "needs_attention", at(15), at(15)]);
+    await pool.query(`INSERT INTO bookings (publicBookingNumber, idempotencyKey, commandHash, source, customerName, customerPhone, customerEmail, serviceId, serviceName, bedrooms, bathrooms, extras, specialRequestNotes, address, requestedLocalDate, requestedLocalTime, requestedTimeZone, requestedStartAt, pricingVersion, firstCleaningTotalCents, priceSnapshot, status, createdAt, updatedAt) VALUES (?, ?, 'h', 'full_page', ?, ?, 'x@example.invalid', 'standard', 'Standard', 2, 1, '[]', '[]', '1 Test St', '2026-12-29', '10:00', 'America/New_York', 0, 'v1', ?, '{}', ?, ?, ?)`, ["MIB-T3", "00000000-0000-0000-0000-000000000003", "Kit Noone", "+15555550151", 30000, "pending_payment", at(12), at(12)]);
     await lead({ phone: "+15555550106", name: "Eli Park", source: "voice", minutesAgo: 30 });
     await lead({ phone: "+15555550107", name: "Fay Lee", source: "yelp", minutesAgo: 20 });
     // Yesterday's lead (not today in New York).
@@ -101,7 +105,9 @@ run("Leads right now on a real local TiDB", () => {
     ]);
     expect(Object.fromEntries(result.sources.map((s) => [s.source, s.count]))).toEqual({ thumbtack: 2, website: 1, phone: 1, google: 1, bark: 0, followups: 0, past: 0 });
     expect(result.leads.find((l) => l.name === "Gia Romano")?.bookedCents).toBe(21450);
-    expect(result.bookedCents).toBe(21450);
+    // Every booking made today: Gia (a lead) plus Nova (not a lead); Kit's unfinished checkout doesn't count.
+    expect(result.otherBookings.map((b) => [b.name, b.bookedCents])).toEqual([["Nova Test", 18900]]);
+    expect(result.bookedCents).toBe(21450 + 18900);
     // Lead cost: Ava's $22 Thumbtack lead; Hana's ($22) and Ben's are not bought, so they don't count.
     expect(result.leads.find((l) => l.name === "Ava Quinn")?.costCents).toBe(2200);
     expect(result.costCents).toBe(2200);

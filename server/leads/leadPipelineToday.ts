@@ -45,14 +45,24 @@ export type PipelineLead = {
   /** What the lead cost us (a bought Thumbtack lead's price, in cents); null when we paid nothing or don't know. */
   costCents?: number | null;
 };
-export type PipelineActivityKind = "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call";
+/** A booking made today by someone who is not one of today's leads (owner, 2026-12-25: "count every booking"). */
+export type PipelineBooking = {
+  key: string; bookingId: number; name: string; phone: string | null; bookedAtMs: number;
+  /** First-cleaning totals of their bookings made today (null when unknown). */
+  bookedCents: number | null;
+  /** How it was booked, in plain words ("Website", "Booking link", "Staff" or the staff member's first name). */
+  via: string;
+};
+export type PipelineActivityKind ="new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call";
 export type PipelineActivity = { leadKey: string; kind: PipelineActivityKind; atMs: number };
 /** How many activity lines the card shows. */
 export const ACTIVITY_LIMIT = 10;
 export type LeadPipeline = {
   date: string; generatedAtMs: number;
-  /** Dollars booked today across the leads shown (first-cleaning totals, in cents). */
+  /** Dollars booked today (first-cleaning totals, in cents): today's leads that booked plus every other booking made today. */
   bookedCents: number;
+  /** Every other booking made today, whoever made it (not counted as leads, sources or lead cost). */
+  otherBookings: PipelineBooking[];
   /** What today's leads cost (Thumbtack lead prices of the leads shown, in cents). Cost per lead = costCents / leads. */
   costCents: number;
   sources: Array<{ source: PipelineSource; label: string; count: number }>;
@@ -133,12 +143,57 @@ export function leadActivity(input: {
   return events;
 }
 
-export function summarize(leads: PipelineLead[], date: string, nowMs: number, activity: PipelineActivity[] = []): LeadPipeline {
+// Bookings that are not a sale made today: never finished on the website, cancelled, or not new (a Launch27 customer moved
+// into LeadFlow, a free re-clean).
+const NOT_COUNTED_STATUSES = new Set(["pending_payment", "expired", "cancelled", "canceled"]);
+const NOT_COUNTED_SOURCES = new Set(["launch27_migration", "reclean"]);
+
+/** How a booking was made, in plain words, from its checkout record and who booked it. */
+export function bookingVia(row: { funnelSource?: unknown; bookedByAgentName?: unknown }): string {
+  const funnel = lower(row.funnelSource), agent = text(row.bookedByAgentName);
+  if (funnel === "book-page" || funnel === "widget-popup") return "Website";
+  if (agent) return agent.split(/\s+/)[0];
+  if (funnel === "customer-booking-link") return "Booking link";
+  if (funnel === "internal") return "Staff";
+  return "Booking";
+}
+
+/**
+ * Every booking made today that is not one of today's leads (owner, 2026-12-25: "you should count every booking"): one
+ * entry per phone (a booking without a phone is its own), oldest first. `leadPhones` are the shown leads' phones (last 10
+ * digits); their bookings are already on their lead.
+ */
+export function otherBookingsToday(rows: any[], leadPhones: Set<string>): PipelineBooking[] {
+  const seen = new Set<number>(), byKey = new Map<string, PipelineBooking>();
+  for (const row of rows) {
+    const id = Number(row.id);
+    if (!Number.isFinite(id) || seen.has(id)) continue;
+    seen.add(id);
+    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
+    const phoneKey = leadPhoneKey(row.customerPhone);
+    if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue;
+    const key = phoneKey ? `booking:${phoneKey}` : `booking:id:${id}`;
+    const cents = Number(row.firstCleaningTotalCents);
+    const add = Number.isFinite(cents) && cents > 0 ? Math.round(cents) : null;
+    const before = byKey.get(key);
+    if (before) {
+      if (add !== null) before.bookedCents = (before.bookedCents ?? 0) + add;
+      continue;
+    }
+    byKey.set(key, { key, bookingId: id, name: text(row.customerName) ?? "Customer", phone: phoneKey ? text(row.customerPhone, 40) : null,
+      bookedAtMs: msOf(row.createdAt) ?? 0, bookedCents: add, via: bookingVia(row) });
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.bookedAtMs - b.bookedAtMs);
+}
+
+export function summarize(leads: PipelineLead[], date: string, nowMs: number, activity: PipelineActivity[] = [], otherBookings: PipelineBooking[] = []): LeadPipeline {
   const shown = leads.filter((lead) => lead.source !== "bark"); // Bark stays 0 until the owner says otherwise
   const shownKeys = new Set(shown.map((lead) => lead.key));
   return {
     date, generatedAtMs: nowMs,
-    bookedCents: shown.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0),
+    bookedCents: shown.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0)
+      + otherBookings.reduce((sum, booking) => sum + (booking.bookedCents ?? 0), 0),
+    otherBookings,
     costCents: shown.reduce((sum, lead) => sum + (lead.costCents ?? 0), 0),
     sources: PIPELINE_SOURCES.map((source) => ({ source, label: PIPELINE_SOURCE_LABEL[source], count: shown.filter((lead) => lead.source === source).length })),
     stages: PIPELINE_STAGES.map((stage) => ({ stage, label: PIPELINE_STAGE_LABEL[stage], count: shown.filter((lead) => lead.stage === stage).length })),
@@ -216,7 +271,20 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     groups.set(key, group);
   }
   const counted = Array.from(groups.values()).filter((group) => group.source !== null);
-  if (!counted.length) return summarize([], date, nowMs);
+  // Every booking made today, whoever made it (owner, 2026-12-25); the ones of today's leads stay on their lead.
+  // If this read fails, the card shows as before (today's leads only) instead of not at all.
+  const readTodaysBookings = async () => {
+    try {
+      return rowsOf(await db.execute(sql`SELECT b.id, b.customerName,
+      b.customerPhone, b.source, b.status, b.firstCleaningTotalCents, b.bookedByAgentName, b.createdAt, f.source AS funnelSource
+    FROM bookings b LEFT JOIN booking_funnel_records f ON f.bookingId = b.id
+    WHERE b.createdAt >= ${new Date(start)} AND b.createdAt < ${new Date(end)} ORDER BY b.createdAt ASC, b.id ASC LIMIT 400`));
+    } catch (error) {
+      console.warn("[leadPipeline] today's bookings could not be read:", error instanceof Error ? error.message : String(error));
+      return [];
+    }
+  };
+  if (!counted.length) return summarize([], date, nowMs, [], otherBookingsToday(await readTodaysBookings(), new Set()));
 
   // Every conversation of these phones touched since yesterday (the inbox copy holds texts too), and today's bookings.
   const phoneKeys = counted.map((group) => group.phoneKey).filter((key): key is string => key !== null);
@@ -243,6 +311,8 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       if (row.stage === "booked") bookedPhones.add(key);
     }
   }
+
+  const todaysBookings = await readTodaysBookings();
 
   // What the bought Thumbtack leads cost (owner, 2026-12-24: lead cost for the day, and blended cost per lead).
   const costs = counted.some((group) => group.source === "thumbtack" && group.phoneKey) ? await thumbtackLeadCosts(db, start - BEFORE_LEAD_MS) : new Map<string, number>();
@@ -277,7 +347,8 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       costCents: group.source === "thumbtack" && group.phoneKey !== null ? costs.get(group.phoneKey) ?? null : null,
     }];
   });
-  return summarize(leads, date, nowMs, activity);
+  const leadPhones = new Set(leads.filter((lead) => lead.source !== "bark").map((lead) => leadPhoneKey(lead.phone)).filter((key): key is string => key !== null));
+  return summarize(leads, date, nowMs, activity, otherBookingsToday(todaysBookings, leadPhones));
 }
 
 /** What Maya reads (first names only, no phone numbers): the card itself shows the details. */
@@ -294,6 +365,9 @@ export function pipelineForMaya(pipeline: LeadPipeline) {
     onACallNow: pipeline.leads.filter((lead) => lead.ring === "call").map((lead) => firstName(lead.name)),
     textingNow: pipeline.leads.filter((lead) => lead.ring === "texting").map((lead) => firstName(lead.name)),
     leads: pipeline.leads.slice(0, 40).map((lead) => ({ name: firstName(lead.name), source: PIPELINE_SOURCE_LABEL[lead.source], stage: PIPELINE_STAGE_LABEL[lead.stage] })),
-    note: "Today's leads (New York time). Thumbtack counts only leads we bought and connected with; Bark, Follow-ups and Past customers show 0 for now. Read-only.",
+    // Every other booking made today (owner, 2026-12-25): in "booked today" and the card's Booked column, not in the leads.
+    otherBookingsToday: (pipeline.otherBookings ?? []).slice(0, 40).map((booking) => ({ name: firstName(booking.name), via: booking.via,
+      amount: booking.bookedCents ? `$${Math.round(booking.bookedCents / 100).toLocaleString("en-US")}` : null })),
+    note: "Today's leads (New York time). Thumbtack counts only leads we bought and connected with; Bark, Follow-ups and Past customers show 0 for now. Booked today counts every booking made today in LeadFlow, also from people who aren't today's leads (otherBookingsToday). Read-only.",
   };
 }

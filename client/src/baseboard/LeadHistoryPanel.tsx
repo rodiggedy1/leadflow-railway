@@ -144,7 +144,7 @@ export function LeadHistoryPanelView({ lead, data, loading = false, failed = fal
         <div>
           <h3>{lead.name}</h3>
           <p><span className="bb-fu-pill" style={{ color: stage.ink, background: stage.fill }}><i style={{ background: stage.dot }} />{stage.label}</span>
-            <span className="bb-fu-src">{SOURCE_NAME[lead.source]}</span>
+            <span className="bb-fu-src">{lead.via ?? SOURCE_NAME[lead.source]}</span>
             {phone && <span className="bb-fu-src">{phone}</span>}</p>
           {details && <p className="bb-lh-details">{details}</p>}
         </div>

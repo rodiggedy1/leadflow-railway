@@ -26,7 +26,20 @@ export type PipelineLeadView = {
   receivedAtMs: number; lastTextAtMs: number | null; serviceType: string | null; bedrooms: string | null; bathrooms: string | null; address: string | null;
   bookedCents?: number | null;
   costCents?: number | null;
+  /** Set on a booking by someone who isn't one of today's leads: how it was booked ("Website", "Staff", a name). */
+  via?: string;
 };
+/** A booking made today by someone who isn't one of today's leads (owner, 2026-12-25: "count every booking"). */
+export type PipelineBookingView = { key: string; bookingId: number; name: string; phone: string | null; bookedAtMs: number; bookedCents: number | null; via: string };
+
+/** Today's other bookings as faces in the Booked column (no source dot; not counted as leads). */
+export function otherBookingFaces(bookings: readonly PipelineBookingView[] | undefined): PipelineLeadView[] {
+  return (bookings ?? []).map((booking) => ({
+    key: booking.key, sessionId: 0, name: booking.name, phone: booking.phone, source: "past", stage: "booked", ring: null,
+    receivedAtMs: booking.bookedAtMs, lastTextAtMs: null, serviceType: null, bedrooms: null, bathrooms: null, address: null,
+    bookedCents: booking.bookedCents, via: booking.via,
+  }));
+}
 export type PipelineActivityView = { leadKey: string; kind: "new" | "texted" | "replied" | "quoted" | "booked" | "lost" | "optout" | "call"; atMs: number };
 
 /** How the page opens a lead's texts (the existing text drawer). Without it, a face links to the lead's page. */
@@ -117,13 +130,15 @@ export function LeadPipelineCard() {
   </article>;
 }
 
-type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; costCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[] };
+type PipelineData = { date: string; generatedAtMs: number; bookedCents?: number; costCents?: number; sources: Array<{ source: PipelineSourceKey; count: number }>; leads: PipelineLeadView[]; activity?: PipelineActivityView[];
+  /** Every other booking made today (owner, 2026-12-25): in the Booked column and "booked today", not in the leads. */
+  otherBookings?: PipelineBookingView[] };
 
 /** A lead's short note under their name ("Texting now", "$214", "Thumbtack · 25 min ago"). */
 export function ledgerNote(lead: PipelineLeadView, nowMs: number): string {
   if (lead.ring === "call") return "On a call with Madison";
   if (lead.ring === "texting") return "Texting now";
-  const source = SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  const source = lead.via ?? SOURCES.find((s) => s.key === lead.source)?.name ?? "";
   if (lead.stage === "booked" && lead.bookedCents) return `${dollars(lead.bookedCents)} · ${source}`;
   return `${source} · ${ago(lead.lastTextAtMs ?? lead.receivedAtMs, nowMs)}`;
 }
@@ -138,7 +153,8 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
   const nowMs = data?.generatedAtMs ?? 0;
   const bookedCents = data?.bookedCents ?? leads.reduce((sum, lead) => sum + (lead.stage === "booked" && lead.bookedCents ? lead.bookedCents : 0), 0);
   const costCents = data?.costCents ?? leads.reduce((sum, lead) => sum + (lead.costCents ?? 0), 0);
-  const sourceName = (lead: PipelineLeadView) => SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  const sourceName = (lead: PipelineLeadView) => lead.via ?? SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  const others = otherBookingFaces(data?.otherBookings);
 
   if (failed) return <p className="bb-ledger-note">Today's leads couldn't be loaded. It tries again in a moment.</p>;
   if (loading && !data) return <p className="bb-ledger-note">Loading today's leads…</p>;
@@ -147,7 +163,7 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
   const person = (lead: PipelineLeadView) => {
     const photo = lead.phone ? getCustomerAvatarUrl(lead.phone, lead.name) : null;
     const ring = lead.ring === "call" ? ORANGE : lead.ring === "texting" ? GREEN : null;
-    const source = SOURCES.find((s) => s.key === lead.source);
+    const source = lead.via ? undefined : SOURCES.find((s) => s.key === lead.source);
     const note = ledgerNote(lead, nowMs);
     const inside = <>
       <span className={`bb-ledger-face${lead.stage === "lost" ? " is-lost" : ""}`}>
@@ -162,7 +178,7 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       data-motion-key={`${lead.key}:${lead.stage}`} data-motion-good={lead.stage === "booked" ? "1" : undefined}>{inside}</button>;
   };
   const newCount = leads.filter((lead) => lead.stage === "new").length;
-  const panelLead = panelKey ? leads.find((lead) => lead.key === panelKey) ?? null : null;
+  const panelLead = panelKey ? [...leads, ...others].find((lead) => lead.key === panelKey) ?? null : null;
   const sourceCount = (key: PipelineSourceKey) => key === "bark" || key === "followups" || key === "past" ? 0 : data.sources.find((item) => item.source === key)?.count ?? 0;
 
   return <>
@@ -175,10 +191,12 @@ export function LeadPipelineView({ data, loading = false, failed = false }: { da
       <div className="bb-ledger-big is-cost"><strong>{leads.length ? <RollingNumber value={costCents / leads.length} format={dollars} /> : "—"}</strong><span>per lead</span></div>
       <span className="bb-ledger-live" title={`Updated ${clock(data.generatedAtMs)}`}><i aria-hidden="true" />Live · updated {clock(data.generatedAtMs)}</span>
     </div>
-    {leads.length === 0 ? <p className="bb-ledger-note">No leads yet today.</p> : <div className="bb-ledger-cols">
+    {leads.length === 0 && others.length === 0 ? <p className="bb-ledger-note">No leads yet today.</p> : <div className="bb-ledger-cols">
       {STAGES.map((stage) => {
-        const { faces, more } = stageFaces(leads, stage.key);
-        const count = leads.filter((lead) => lead.stage === stage.key).length;
+        // Booked also shows every other booking made today (owner, 2026-12-25), after today's leads that booked.
+        const here = stage.key === "booked" ? [...leads, ...others] : leads;
+        const { faces, more } = stageFaces(here, stage.key);
+        const count = here.filter((lead) => lead.stage === stage.key).length;
         return <section key={stage.key} className={`bb-ledger-col${count ? "" : " is-empty"}`} style={{ borderTopColor: stage.line, ["--bb-ledger-rule" as string]: stage.line } as React.CSSProperties} aria-label={`${count} ${stage.label.toLowerCase()}`}>
           <h4 style={{ color: stage.ink }}><b>{count}</b> {stage.label.charAt(0) + stage.label.slice(1).toLowerCase()}
             {stage.key === "booked" && bookedCents > 0 && <span className="bb-ledger-col-money">{dollars(bookedCents)}</span>}</h4>
