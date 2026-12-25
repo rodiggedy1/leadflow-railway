@@ -9,7 +9,7 @@ import { textName, textPreview, textTime, timeLabel, type BoardTextConversation 
 import type { CommandSearchTexts } from "./BoardTexts";
 import "./new-texts.css";
 
-/** How many already-opened texts the list shows under "Earlier". */
+/** How many already-opened texts the list shows besides the new ones. */
 export const EARLIER_LIMIT = 8;
 
 export type NewTextsInfo = {
@@ -19,11 +19,13 @@ export type NewTextsInfo = {
   arrivals: number;
 };
 
-/** New texts first (newest first), then the most recent others. */
+/** One list, newest at the top (owner, 2026-12-25: "most recent at the top please"): every new text, and the most recent
+ * already-opened ones, mixed by time. New ones keep their blue dot. */
 export function newTextsList<T extends BoardTextConversation>(conversations: readonly T[], unreadIds: readonly number[], earlierLimit = EARLIER_LIMIT) {
   const unread = new Set(unreadIds);
   const byTime = [...conversations].sort((a, b) => textTime(b) - textTime(a));
-  return { fresh: byTime.filter((c) => unread.has(c.id)), earlier: byTime.filter((c) => !unread.has(c.id)).slice(0, earlierLimit) };
+  const opened = new Set(byTime.filter((c) => !unread.has(c.id)).slice(0, earlierLimit).map((c) => c.id));
+  return { rows: byTime.filter((c) => unread.has(c.id) || opened.has(c.id)), newCount: byTime.filter((c) => unread.has(c.id)).length, unread };
 }
 
 export const newTextsLabel = (count: number) => count === 0 ? "Texts" : count === 1 ? "1 new text" : `${count > 99 ? "99+" : count} new texts`;
@@ -54,7 +56,7 @@ function NewTexts({ texts, info }: { texts: CommandSearchTexts; info: NewTextsIn
 export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: {
   texts: CommandSearchTexts; unreadIds: readonly number[]; onClose: () => void; nowMs?: number;
 }) {
-  const { fresh, earlier } = newTextsList(texts.conversations, unreadIds);
+  const { rows, newCount, unread } = newTextsList(texts.conversations, unreadIds);
   const row = (conversation: BoardTextConversation, isNew: boolean) => {
     const name = textName(conversation);
     const words = conversation.lastMessageText?.trim() || textPreview(conversation);
@@ -69,12 +71,11 @@ export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: 
   };
   return (
     <section id="bb-nt-list" className="bb-nt-list" aria-label="Texts">
-      <header><strong>Texts</strong>{fresh.length ? <span>{fresh.length} new</span> : null}
+      <header><strong>Texts</strong>{newCount ? <span>{newCount} new</span> : null}
         <button type="button" className="bb-nt-close" aria-label="Close texts list" title="Close" onClick={onClose}><X aria-hidden="true" /></button></header>
       <div className="bb-nt-rows">
-        {fresh.map((conversation) => row(conversation, true))}
-        {!fresh.length ? <p className="bb-nt-empty">No new texts.</p> : null}
-        {earlier.length ? <><p className="bb-nt-sep">Earlier</p>{earlier.map((conversation) => row(conversation, false))}</> : null}
+        {rows.map((conversation) => row(conversation, unread.has(conversation.id)))}
+        {!rows.length ? <p className="bb-nt-empty">No texts yet.</p> : null}
       </div>
     </section>
   );

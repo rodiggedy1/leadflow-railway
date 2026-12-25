@@ -18,16 +18,19 @@ const conversations = [
   text(2, "Nova Test", 0, "Can you come Friday instead of Thursday?"),
   text(3, "Pat Sample", 2, "Is the fridge included?"),
   text(4, "Riley Demo", 6, "Running about 15 min late", { personType: "team", teamName: "Riley Demo" }),
+  text(5, "Sam Example", 1, "Thanks, see you then", { hasUnanswered: false }),
+  text(6, "Lee Example", 240, "Do you clean on Sundays?"),
 ];
 const decode = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("new texts list", () => {
-  it("puts new texts first, newest first, then a few earlier ones", () => {
-    const { fresh, earlier } = newTextsList(conversations, [4, 3, 2]);
-    expect(fresh.map((c) => c.id)).toEqual([2, 3, 4]);
-    expect(earlier.map((c) => c.id)).toEqual([1]);
+  it("is one list with the newest text at the top, new and opened mixed by time (owner, 2026-12-25)", () => {
+    const { rows, newCount } = newTextsList(conversations, [4, 3, 2, 6]);
+    expect(rows.map((c) => c.id)).toEqual([2, 5, 3, 4, 1, 6]);
+    expect(newCount).toBe(4);
     const many = Array.from({ length: 20 }, (_, i) => text(100 + i, `Test ${i}`, i, "hi"));
-    expect(newTextsList(many, []).earlier).toHaveLength(EARLIER_LIMIT);
+    expect(newTextsList(many, []).rows).toHaveLength(EARLIER_LIMIT);
+    expect(newTextsList(many, many.map((c) => c.id)).rows).toHaveLength(20);
   });
 
   it("labels the button", () => {
@@ -40,24 +43,27 @@ describe("new texts list", () => {
   it("shows each person, their words, how long ago, and only open/close buttons", () => {
     const opened: number[] = [];
     const texts: CommandSearchTexts = { conversations, onOpen: (c) => opened.push(c.id), portraitFor: () => "/avatars/test.png" };
-    const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts, unreadIds: [2, 3, 4], onClose: () => undefined, nowMs: NOW }));
+    const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts, unreadIds: [2, 3, 4, 6], onClose: () => undefined, nowMs: NOW }));
     const words = decode(html);
-    expect(words).toContain("3 new");
+    expect(words).toContain("4 new");
     expect(words).toContain("Nova Test Can you come Friday instead of Thursday? now");
     expect(words).toContain("Pat Sample Is the fridge included? 2 min");
     expect(words).toContain("Riley Demo · Team");
-    expect(words).toContain("Earlier");
-    expect(words.indexOf("Riley Demo")).toBeLessThan(words.indexOf("Earlier"));
-    expect(words.indexOf("Jordan Sample")).toBeGreaterThan(words.indexOf("Earlier"));
-    expect((html.match(/class="bb-nt-row is-new"/g) ?? [])).toHaveLength(3);
+    expect(words).not.toContain("Earlier");
+    const order = ["Nova Test", "Sam Example", "Pat Sample", "Riley Demo", "Jordan Sample", "Lee Example"].map((name) => words.indexOf(name));
+    expect(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!))).toBe(true);
+    expect((html.match(/class="bb-nt-row is-new"/g) ?? [])).toHaveLength(4);
     const labels = Array.from(html.matchAll(/<button[^>]*aria-label="([^"]+)"/g), (m) => m[1]);
     expect(labels.every((label) => /open texts$/.test(label) || label === "Close texts list")).toBe(true);
     expect(html).not.toMatch(/Send|Delete|Mark read/);
   });
 
-  it("says when nothing is new", () => {
+  it("shows no count and no dots when nothing is new, and says when there are no texts", () => {
     const texts: CommandSearchTexts = { conversations, onOpen: () => undefined, portraitFor: () => "" };
-    expect(decode(renderToStaticMarkup(React.createElement(NewTextsList, { texts, unreadIds: [], onClose: () => undefined, nowMs: NOW })))).toContain("No new texts.");
+    const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts, unreadIds: [], onClose: () => undefined, nowMs: NOW }));
+    expect(decode(html)).not.toMatch(/\d+ new/);
+    expect(html).not.toContain("is-new");
+    expect(decode(renderToStaticMarkup(React.createElement(NewTextsList, { texts: { ...texts, conversations: [] }, unreadIds: [], onClose: () => undefined, nowMs: NOW })))).toContain("No texts yet.");
   });
 });
 
