@@ -1,6 +1,7 @@
 /* Money Desk board cards (owner-approved 2026-12-25; a board since "money desk should be a board not a page"): the approved
    demo's look, under the board message that posts them. Scoped under .bb-root .md-. */
 .bb-root .md-board-card { margin-top: 8px; max-width: 760px; color: #242522; font-size: 14px; }
+.bb-root .md-board-card > * + * { margin-top: 10px; }
 .bb-root .md-old { margin: 8px 0 0; font-size: 12px; color: #8b8c84; }
 .bb-root .md-sum { background: linear-gradient(135deg, #1f3d31, #315a49); color: #fff; border-radius: 16px; padding: 18px 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .bb-root .md-sum > div { background: rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 12px; }

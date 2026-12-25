@@ -128,27 +128,42 @@ function ListCard({ card, index, isToday, texted }: { card: MoneyCard; index: nu
 const dayLabel = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 /** The card under a Money Desk board message. */
+function Totals({ day, totals }: { day: string; totals: Array<Pick<MoneyCard, "key" | "count" | "totalCents" | "totalLabel">> }) {
+  return (
+    <div className="md-sum">
+      <p>Money Desk · {dayLabel(day)}</p>
+      {totals.map((card) => (
+        <div key={card.key}><small>{SUMMARY_LABEL[card.key as MoneyCardKey]}</small><strong>{summaryAmount(card)}</strong><span>{peopleLabel(card)}</span></div>
+      ))}
+    </div>
+  );
+}
+
 export function MoneyDeskCard({ metadata }: { metadata: string | null | undefined }) {
   const meta = moneyDeskCardFromMetadata(metadata);
-  const marks = trpc.moneyDesk.texted.useQuery(undefined, { enabled: meta?.kind === "list", retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
+  const marks = trpc.moneyDesk.texted.useQuery(undefined, { enabled: meta?.kind === "list" || meta?.kind === "desk", retry: false, refetchOnWindowFocus: false, staleTime: 60_000 });
   if (!meta) return null;
   if (meta.kind === "summary") {
+    return <div className="md-board-card"><Totals day={meta.day} totals={meta.totals} /></div>;
+  }
+  const isToday = Boolean(marks.data && marks.data.today === meta.day);
+  const old = marks.data && !isToday ? <p className="md-old">This was the list on {dayLabel(meta.day)}. Today's lists are the newest ones on the board.</p> : null;
+  if (meta.kind === "desk") {
+    // Asked for on a board (owner, 2026-12-25: "Add post on request"): the totals, then the four lists, as in the morning posts.
     return (
       <div className="md-board-card">
-        <div className="md-sum">
-          <p>Money Desk · {dayLabel(meta.day)}</p>
-          {meta.totals.map((card) => (
-            <div key={card.key}><small>{SUMMARY_LABEL[card.key as MoneyCardKey]}</small><strong>{summaryAmount(card)}</strong><span>{peopleLabel(card)}</span></div>
-          ))}
-        </div>
+        <Totals day={meta.day} totals={meta.cards} />
+        {meta.cards.map((card, index) => (
+          <ListCard key={card.key} card={card} index={index + 1} isToday={isToday} texted={marks.data?.texted ?? {}} />
+        ))}
+        {old}
       </div>
     );
   }
-  const isToday = Boolean(marks.data && marks.data.today === meta.day);
   return (
     <div className="md-board-card">
       <ListCard card={meta.card} index={meta.index} isToday={isToday} texted={marks.data?.texted ?? {}} />
-      {marks.data && !isToday ? <p className="md-old">This was the list on {dayLabel(meta.day)}. Today's lists are the newest ones on the board.</p> : null}
+      {old}
     </div>
   );
 }

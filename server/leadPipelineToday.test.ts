@@ -390,7 +390,8 @@ describe("the card", () => {
     expect(chat).toContain("const id = await postMayaMessage(db, message, intro, deps, metadata, teammate, options);");
     expect(chat).toContain("await postMayaMessage(db, message, rest, deps, null, teammate, { quote: false });");
     // Only card replies split; plans and every other reply post as before.
-    expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps)) {");
+    // Money Desk on request (owner, 2026-12-25: "Add post on request") splits the same way.
+    expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps || options.moneyDesk)) {");
     expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
   });
 });

@@ -57,7 +57,9 @@ describe("reading stays separate from acting", () => {
     // Today's leads with the live "Leads right now" card (owner-approved 2026-12-24), also read-only.
     "show_lead_pipeline",
     // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), also read-only.
-    "show_follow_ups"];
+    "show_follow_ups",
+    // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), also read-only.
+    "show_money_desk"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);

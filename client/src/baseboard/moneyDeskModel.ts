@@ -63,7 +63,9 @@ export function peopleLabel(card: Pick<MoneyCard, "key" | "count">): string {
 /** What a Money Desk board message carries (server/money/moneyDeskBoard.ts). */
 export type MoneyDeskCardMeta =
   | { day: string; kind: "summary"; totals: Array<Pick<MoneyCard, "key" | "count" | "totalCents" | "totalLabel">> }
-  | { day: string; kind: "list"; index: number; card: MoneyCard };
+  | { day: string; kind: "list"; index: number; card: MoneyCard }
+  /** Posted on request under a teammate's reply (owner, 2026-12-25: "Add post on request"): the totals and all four lists. */
+  | { day: string; kind: "desk"; builtAtMs: number; cards: MoneyCard[] };
 
 export function moneyDeskCardFromMetadata(metadata: string | null | undefined): MoneyDeskCardMeta | null {
   if (!metadata || !metadata.includes("moneyDeskCard")) return null;
@@ -72,6 +74,7 @@ export function moneyDeskCardFromMetadata(metadata: string | null | undefined): 
     if (!meta || typeof meta.day !== "string") return null;
     if (meta.kind === "summary" && Array.isArray(meta.totals)) return meta;
     if (meta.kind === "list" && meta.card && Array.isArray(meta.card.rows)) return meta;
+    if (meta.kind === "desk" && Array.isArray(meta.cards) && meta.cards.every((card) => card && Array.isArray(card.rows))) return meta;
     return null;
   } catch {
     return null;

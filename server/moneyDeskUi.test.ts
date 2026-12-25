@@ -8,7 +8,7 @@ import {
   initials, money, moneyDeskCardFromMetadata, peopleLabel, sendKind, summaryAmount, textedKey, whenLabel, type MoneySnapshot,
 } from "../client/src/baseboard/moneyDeskModel";
 import { money as serverMoney } from "./money/moneyDesk";
-import { mayaGreeting, moneyDeskBoardPosts, postMoneyDeskBoard, MONEY_DESK_BOARD } from "./money/moneyDeskBoard";
+import { mayaGreeting, moneyDeskBoardPosts, moneyDeskReplyCard, postMoneyDeskBoard, MONEY_DESK_BOARD } from "./money/moneyDeskBoard";
 import { BOARD_ROOM_KEYS } from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { BB_BOARDS, BB_NAV_ITEMS } from "../client/src/baseboard/shellModel";
@@ -133,5 +133,29 @@ describe("Money Desk board wiring", () => {
   it("the server has no send of its own", () => {
     const server = read("server/money/moneyDesk.ts") + read("server/moneyDeskRouter.ts") + read("server/money/moneyDeskBoard.ts");
     expect(server).not.toMatch(/sendSms|sendWorkspaceMessage\(|sendPaymentLink\(|openphone/);
+  });
+});
+
+// Owner, 2026-12-25: "could i ask the bots to post their money desk reports at any time?", then "Add post on request".
+describe("Money Desk on request", () => {
+  const tools = read("server/maya/tools.ts");
+  it("teammates have a read-only show_money_desk lookup on every board", () => {
+    expect(tools).toContain('{ name: "show_money_desk"');
+    expect(tools).toMatch(/"show_follow_ups", "show_money_desk", "hr_check"/); // in the READ_ONLY list
+    expect(read("server/maya/pageAccess.ts")).toContain('show_money_desk: "leads",');
+    expect(read("server/maya/doingLabels.ts")).toContain('show_money_desk: "getting the Money Desk lists",');
+    const branch = tools.slice(tools.indexOf('case "show_money_desk"'), tools.indexOf('case "attach_photos"'));
+    expect(branch).toContain("refreshMoneyDesk(db, now())");
+    expect(branch).not.toMatch(/send|insert|opsChatMessages/i);
+  });
+  it("the cards go under the teammate's reply, readable by the board card", () => {
+    const card = moneyDeskReplyCard(snapshot([[3, 1000], [2, 2000], [1, 3000], [4, 4000]]));
+    const meta = moneyDeskCardFromMetadata(JSON.stringify({ moneyDeskCard: card }));
+    expect(meta?.kind).toBe("desk");
+    expect(meta && meta.kind === "desk" ? meta.cards.map((one) => one.key) : []).toEqual(["quoted", "regulars", "one_time", "at_risk"]);
+    const chat = read("server/maya/chat.ts");
+    expect(chat).toContain("if (options.moneyDesk) metadata.moneyDeskCard = options.moneyDesk;");
+    expect(chat.match(/moneyDesk: tools\.moneyDesk\?\.\(\) \?\? null/g)?.length).toBe(2);
+    expect(read("client/src/baseboard/MoneyDeskCard.tsx")).toContain('meta.kind === "desk"');
   });
 });

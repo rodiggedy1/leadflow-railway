@@ -1,7 +1,7 @@
 // Money Desk (owner-approved 2026-12-25) on a real local throwaway TiDB (BOOKING_ACTIONS_TEST_DB on 127.0.0.1), invented
 // people and 555 numbers only: the readers, the stored lists, texted marks, drafts, the morning board posts and Maya's 9 AM line once a day.
 // Skipped otherwise. Nothing is sent.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
@@ -10,6 +10,10 @@ import {
 } from "./money/moneyDesk";
 import { postMoneyDeskBoard } from "./money/moneyDeskBoard";
 import { addDays, easternDate } from "./maya/paymentsCheck";
+import { answerAsMaya, type MayaClient, type MayaDeps } from "./maya/chat";
+import { createMayaTools } from "./maya/tools";
+
+vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -38,6 +42,7 @@ async function cleanup() {
   await pool.query(`DELETE FROM leadflow_jobs WHERE RIGHT(customerPhone, 10) IN (${marks})`, ALL);
   await pool.query("DELETE FROM app_settings WHERE `key` IN (?, ?)", [SNAPSHOT_SETTING, TEXTED_SETTING]);
   await pool.query("DELETE FROM ops_chat_messages WHERE activeDedupKey LIKE 'money-desk:%' OR activeDedupKey LIKE 'money-desk-board:%'");
+  await pool.query("DELETE FROM ops_chat_messages WHERE channel = 'money-desk' AND authorName IN ('Jo Park', 'Rafael')");
 }
 
 run("Money Desk on a real local database", () => {
@@ -141,5 +146,31 @@ run("Money Desk on a real local database", () => {
     expect(quoted).toMatchObject({ kind: "list", day: today, card: { key: "quoted" } });
     expect(quoted.card.rows.some((row: any) => row.phone === P.nova)).toBe(true);
     expect(events).toEqual(["new_message"]);
+  });
+
+  // Owner, 2026-12-25: "could i ask the bots to post their money desk reports at any time?", then "Add post on request".
+  it("\"@Rafael post the money desk\": his reply carries today's lists as cards, and nothing is texted", async () => {
+    const toolUse = (name: string) => ({ stop_reason: "tool_use", content: [{ type: "tool_use", id: `t-${name}`, name, input: {} }] });
+    const script: any[] = [toolUse("show_money_desk"), { stop_reason: "end_turn", content: [{ type: "text", text: "Here's the Money Desk right now:" }] }];
+    const client: MayaClient = { create: vi.fn(async () => ({ usage: { input_tokens: 1, output_tokens: 1 }, ...script.shift() }) as any) };
+    const deps: MayaDeps = {
+      switchOn: async () => true, client: () => client, model: "test-model", system: async (teammate) => `You are ${teammate.name}.`,
+      tools: (message, teammate) => createMayaTools(db, message, { teammate, nowMs: () => now, post: { broadcast: deps.broadcast, push: deps.push } }),
+      broadcast: vi.fn(), push: vi.fn(async () => undefined),
+    };
+    const [[before]] = await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages") as any;
+    const [inserted] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('money-desk', 'Jo Park', 'office', '@Rafael post the money desk')") as any;
+    const id = Number(inserted.insertId);
+    expect(await answerAsMaya(db, id, deps)).toBe("answered");
+    const [rows] = await pool.query("SELECT channel, authorName, authorRole, body, metadata FROM ops_chat_messages WHERE id > ? ORDER BY id", [id]) as any;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ channel: "money-desk", authorName: "Rafael", authorRole: "agent", body: "Here's the Money Desk right now:" });
+    const card = JSON.parse(rows[0].metadata).moneyDeskCard;
+    expect(card).toMatchObject({ kind: "desk", day: today });
+    expect(card.cards.map((one: any) => one.key)).toEqual(["quoted", "regulars", "one_time", "at_risk"]);
+    expect(card.cards[0].rows.some((row: any) => row.phone === P.nova)).toBe(true);
+    expect(JSON.parse(rows[0].metadata).mayaActions ?? []).toEqual([]);
+    const [[after]] = await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages") as any;
+    expect(Number(after.n)).toBe(Number(before.n) + 2); // the question and Rafael's reply, nothing else
   });
 });

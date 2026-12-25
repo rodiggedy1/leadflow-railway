@@ -37,7 +37,13 @@ export function mayaGreeting(snapshot: MoneySnapshot): string {
 
 export type MoneyDeskCardMeta =
   | { day: string; kind: "summary"; totals: Array<Pick<MoneyCard, "key" | "count" | "totalCents" | "totalLabel">> }
-  | { day: string; kind: "list"; index: number; card: MoneyCard };
+  | { day: string; kind: "list"; index: number; card: MoneyCard }
+  /** On request (owner, 2026-12-25: "Add post on request"): the summary and all four lists under one teammate reply. */
+  | { day: string; kind: "desk"; builtAtMs: number; cards: MoneyCard[] };
+
+export function moneyDeskReplyCard(snapshot: MoneySnapshot): MoneyDeskCardMeta {
+  return { day: snapshot.day, kind: "desk", builtAtMs: snapshot.builtAtMs, cards: snapshot.cards };
+}
 
 /** The five messages of the morning, in the order they're posted. */
 export function moneyDeskBoardPosts(snapshot: MoneySnapshot): Array<{ authorName: string; body: string; dedupKey: string; meta: MoneyDeskCardMeta }> {
