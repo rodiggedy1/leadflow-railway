@@ -22,14 +22,15 @@ describe("proposal preview card", () => {
   it("shows the card with the expand icon for a proposal, and the normal file card for any other file", () => {
     const html = renderToStaticMarkup(React.createElement(extras.ChatFileList, { urls: [proposal, report] }));
     expect(html).toContain('class="ccc-proposal-card" data-state="loading"');
-    expect(html).toContain('<canvas aria-hidden="true">');
+    expect(html).toContain('data-open="false"');
+    expect(html).toContain('<span class="ccc-proposal-pages" aria-hidden="true"></span>');
     expect(html).toContain('aria-label="Expand proposal"');
     expect(html).toContain("<b>Cleaning proposal</b>");
     expect(html).toContain(`href="/api/media-proxy?url=${encodeURIComponent(proposal)}" target="_blank"`);
     // The other PDF keeps its normal card; the proposal no longer has a second chip.
     expect(html.match(/class="ccc-live-file-chip"/g)).toHaveLength(1);
     expect(html).toContain("Desmond morning report");
-    // Nothing is expanded until someone clicks.
+    // No PDF viewer: expanding grows the same card.
     expect(html).not.toContain("<iframe");
   });
   it("other messages with files look the same as before", () => {
@@ -46,6 +47,12 @@ describe("proposal preview card", () => {
     expect(source).not.toMatch(/^import .*pdfjs-dist/m);
     expect(source).toContain('await import("pdfjs-dist")');
     expect(source).toContain('hidden={state === "failed"}');
-    expect(css).toContain(".ccc-proposal-frame{display:block;width:100%;max-width:980px;height:min(82vh,1100px)");
+    expect(source).toContain('{state !== "failed" && <button type="button" className="ccc-proposal-expand"');
+  });
+  it("closed shows the top of page 1; open shows every page; the expand icon sits at the right", () => {
+    expect(css).toContain(".ccc-proposal-card .ccc-proposal-pages{display:block;width:100%;aspect-ratio:612/420;overflow:hidden}");
+    expect(css).toContain('.ccc-proposal-card[data-open="true"] .ccc-proposal-pages{aspect-ratio:auto;overflow:visible}');
+    expect(css).toContain(".ccc-proposal-card .ccc-proposal-bar>span{flex:1 1 auto;");
+    expect(css).not.toContain("ccc-proposal-frame");
   });
 });

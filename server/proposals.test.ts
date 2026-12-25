@@ -202,10 +202,10 @@ describe("wiring", () => {
     expect(handler).not.toMatch(/sendSms|sendText|text_customer\(/);
     expect(handler).toContain("attached.push(made.document)");
   });
-  it("the chat shows Expand on proposal PDFs only; the expanded view is the same PDF frame", async () => {
+  it("the chat shows Expand on proposal PDFs only; expanding shows the whole proposal in the same card", async () => {
     const source = read("client/src/components/CommandChatSlackExtras.tsx");
     expect(source).toContain("Expand proposal");
-    expect(source).toContain('<iframe className="ccc-proposal-frame" src={href} title="Cleaning proposal" />');
-    expect(source).toContain("const href = chatFileHref(url);");
+    expect(source).toContain("data-open={open");
+    expect(source).not.toContain("<iframe");
   });
 });

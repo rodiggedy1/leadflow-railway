@@ -229,66 +229,77 @@ export function isProposalPdf(url: string) {
   return chatFileExtension(url) === "pdf" && /\/proposals\/[a-f0-9]{20}\//.test(url.split(/[?#]/)[0]);
 }
 
-/** How much of page 1 the preview shows: the top band, the price strip and the house photo. */
-const PROPOSAL_PREVIEW_CROP = 0.53;
-
 /** "Maids in Black proposal for Jordan Ellis" (the PDF's title) → "Jordan Ellis". */
 export function proposalCustomerName(pdfTitle: unknown) {
   const match = typeof pdfTitle === "string" ? pdfTitle.match(/proposal for (.+)$/i) : null;
   return match ? match[1].trim().slice(0, 80) : null;
 }
 
-/** Draws the top of page 1 with the PDF reader (loaded only when a proposal is on screen). */
-async function drawProposalTop(href: string, canvas: HTMLCanvasElement) {
+/** Most pages drawn in chat (a proposal has 2). */
+const PROPOSAL_MAX_PAGES = 6;
+
+/** Draws the proposal's pages as pictures into `holder` with the PDF reader (loaded only when a proposal is on screen).
+ *  Closed, the card shows only the top of page 1; open, it shows every page. */
+async function drawProposalPages(href: string, holder: HTMLElement) {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
   const pdf = await pdfjs.getDocument({ url: href, disableRange: true, disableStream: true }).promise;
   try {
     const title = (await pdf.getMetadata().catch(() => null))?.info as { Title?: unknown } | undefined;
-    const page = await pdf.getPage(1);
-    const cssWidth = Math.min(canvas.parentElement?.clientWidth || 640, 760);
-    const scale = (cssWidth * Math.min(window.devicePixelRatio || 1, 2)) / page.getViewport({ scale: 1 }).width;
-    const viewport = page.getViewport({ scale });
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height * PROPOSAL_PREVIEW_CROP);
-    await page.render({ canvas, viewport }).promise;
+    const cssWidth = Math.min(holder.clientWidth || 640, 760);
+    const pixels = Math.min(window.devicePixelRatio || 1, 2);
+    const canvases: HTMLCanvasElement[] = [];
+    for (let number = 1; number <= Math.min(pdf.numPages, PROPOSAL_MAX_PAGES); number += 1) {
+      const page = await pdf.getPage(number);
+      const viewport = page.getViewport({ scale: (cssWidth * pixels) / page.getViewport({ scale: 1 }).width });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      canvases.push(canvas);
+    }
+    holder.replaceChildren(...canvases);
     return proposalCustomerName(title?.Title);
   } finally {
     void pdf.destroy();
   }
 }
 
-/** Proposals (owner-approved 2026-12-25): a picture of the top of page 1 with the expand icon; expanding shows the PDF
- *  large right in the chat (unchanged), and closes again. If the picture cannot be drawn, the card still opens. */
+/** Proposals (owner asked 2026-12-25): the card shows the top of page 1 with the expand icon; expanding grows the same
+ *  card to the whole proposal, right there in the chat (no PDF viewer). The name opens the PDF in a new tab. */
 function ProposalPreview({ url }: { url: string }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [name, setName] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pagesRef = useRef<HTMLSpanElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const href = chatFileHref(url);
   useEffect(() => {
     let live = true;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    drawProposalTop(href, canvas).then((customer) => { if (live) { setName(customer); setState("ready"); } }, () => { if (live) setState("failed"); });
+    const holder = pagesRef.current;
+    if (!holder) return;
+    drawProposalPages(href, holder).then((customer) => { if (live) { setName(customer); setState("ready"); } }, () => { if (live) setState("failed"); });
     return () => { live = false; };
   }, [href]);
-  const toggle = () => setOpen((value) => !value);
+  const toggle = () => setOpen((value) => {
+    if (value) requestAnimationFrame(() => cardRef.current?.scrollIntoView?.({ block: "nearest" }));
+    return !value;
+  });
+  const label = open ? "Close proposal" : "Expand proposal";
   return <div className="ccc-proposal-preview">
-    <div className="ccc-proposal-card" data-state={state}>
-      <button type="button" className="ccc-proposal-shot" onClick={toggle} aria-label={open ? "Close proposal" : "Expand proposal"} hidden={state === "failed"}>
-        <canvas ref={canvasRef} aria-hidden="true" />
+    <div className="ccc-proposal-card" data-state={state} data-open={open ? "true" : "false"} ref={cardRef}>
+      <button type="button" className="ccc-proposal-shot" onClick={toggle} aria-label={label} hidden={state === "failed"}>
+        <span ref={pagesRef} className="ccc-proposal-pages" aria-hidden="true" />
       </button>
       <div className="ccc-proposal-bar">
         <FileText aria-hidden="true" />
         <a href={href} target="_blank" rel="noreferrer" title="Open the PDF in a new tab"><b>{name ? `${name} · Proposal` : "Cleaning proposal"}</b></a>
         <span>Proposal</span>
-        <button type="button" className="ccc-proposal-expand" aria-expanded={open} aria-label={open ? "Close proposal" : "Expand proposal"} onClick={toggle}>
+        {state !== "failed" && <button type="button" className="ccc-proposal-expand" aria-expanded={open} aria-label={label} onClick={toggle}>
           {open ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-        </button>
+        </button>}
       </div>
     </div>
-    {open && <iframe className="ccc-proposal-frame" src={href} title="Cleaning proposal" />}
   </div>;
 }
 
