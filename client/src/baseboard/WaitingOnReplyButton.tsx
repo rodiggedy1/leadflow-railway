@@ -53,7 +53,7 @@ export function WaitingOnReplyList({ rows, texts, onClose }: { rows: readonly Wa
         <strong>Waiting on reply</strong>{shown.length ? <span>{shown.length}</span> : null}
         <button type="button" className="bb-wr-close" aria-label="Close waiting on reply list" title="Close" onClick={onClose}><X aria-hidden="true" /></button>
       </header>
-      <p className="bb-wr-note">We asked, they haven't answered for 4+ hours (counting 9 AM–8 PM). Most recent first.</p>
+      <p className="bb-wr-note">We asked, they haven't answered for 1+ hour (counting 9 AM–8 PM, last 7 days). Most recent first.</p>
       <div className="bb-wr-rows">
         {shown.map((row) => {
           const wait = waitLabel(row.waitedMs);

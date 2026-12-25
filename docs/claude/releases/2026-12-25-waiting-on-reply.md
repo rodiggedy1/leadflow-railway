@@ -7,10 +7,10 @@ Branch: `claude/waiting-on-reply` (from main 2aecb173).
 - **The list:** customers we asked a question by text who haven't answered. Most recent question at the top (owner, 2026-12-25). Each row shows the name, the
   line (Customer line, Thumbtack, Website…), the question, who asked (Instinct or the staff member), and how long
   (red over a day, amber in hours). Buttons: **Open** (the same text drawer as the Texts list), **Done**, **Not needed**.
-- **Rule:** our text is the last one, it has a "?", and the customer hasn't answered for 4 hours, counting only
+- **Rule:** our text is the last one, it has a "?", and the customer hasn't answered for 1 hour (owner, 2026-12-25; first version 4), counting only
   9 AM–8 PM Eastern. New leads and the customer-service line, booked customers included. Cleaners' line left out.
   Opted-out customers left out. A row goes away by itself when the customer replies. Done / Not needed hides it until
-  we ask a new question. Conversations with no activity in the last 30 days are not read.
+  we ask a new question. Conversations with no activity in the last 7 days are not read (owner, 2026-12-25; first version 30).
 - **9 AM Eastern, daily:** Maya posts one line on the MIB Command board, e.g. "3 customers haven't answered us. Oldest:
   2 days." Nothing is posted when nobody is waiting. Once a day only (restarts or two servers can't post it twice).
 

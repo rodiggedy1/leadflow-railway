@@ -2,7 +2,7 @@
  * "Waiting on reply" (owner-approved 2026-12-25): customers we asked a question by text who haven't answered.
  *
  * A conversation is listed when our text is the last one, that text asks something (it has a "?"), and the customer has
- * not answered for 4 hours, counting only 9 AM–8 PM Eastern. New leads and the customer-service line are both covered,
+ * not answered for 1 hour (owner, 2026-12-25; was 4), counting only 9 AM–8 PM Eastern. New leads and the customer-service line are both covered,
  * booked customers included. Most recent question at the top. A row goes away by itself when the customer replies; staff can also mark it Done / Not
  * needed (saved in app_settings, no new table). It comes back if we ask a new question later.
  *
@@ -20,9 +20,9 @@ const DAY = 24 * HOUR;
 /** Hours of the day (Eastern) that count toward the wait: the same 9 AM–8 PM window as the texting follow-ups. */
 export const WAIT_WINDOW = { startHour: 9, endHour: 20 } as const;
 /** In-window hours without an answer before a conversation is listed. */
-export const WAIT_AFTER_MS = 4 * HOUR;
-/** How far back conversations are read (by last activity). Older questions drop off the list. */
-export const LOOK_BACK_MS = 30 * DAY;
+export const WAIT_AFTER_MS = 1 * HOUR;
+/** How far back conversations are read (by last activity): 7 days (owner, 2026-12-25; was 30). Older questions drop off the list. */
+export const LOOK_BACK_MS = 7 * DAY;
 /** The customer-service line; cleaner calls ("cs-inbound-cleaner") are not customers and are left out. */
 export const CUSTOMER_LINE_SOURCE = "cs-inbound";
 export const WAITING_SOURCES: readonly string[] = [...NEW_LEAD_SOURCES, CUSTOMER_LINE_SOURCE];
@@ -180,7 +180,7 @@ export async function readDismissed(db: Db): Promise<Record<string, number>> {
   return parseDismissed(rows[0]?.value);
 }
 
-/** Every phone with texts in the last 30 days on a lead line or the customer-service line, all of each phone's copies. */
+/** Every phone with texts in the last 7 days on a lead line or the customer-service line, all of each phone's copies. */
 export async function listWaitingOnReply(db: Db, nowMs = Date.now()): Promise<WaitingRow[]> {
   const columns = {
     id: conversationSessions.id, leadPhone: conversationSessions.leadPhone, leadName: conversationSessions.leadName,

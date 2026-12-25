@@ -12,10 +12,10 @@ const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
 const run = local ? describe : describe.skip;
 let pool: mysql.Pool, db: any;
 
-const PHONES = ["+15555550191", "+15555550192", "+15555550193"];
+const PHONES = ["+15555550191", "+15555550192", "+15555550193", "+15555550194"];
 const KEYS = PHONES.map(phone => phone.slice(-10));
 const now = Date.now();
-// A question asked two days ago at 10 AM Eastern: well past 4 in-window hours.
+// A question asked two days ago at 10 AM Eastern: well past 1 in-window hour.
 const d = new Date(now - 2 * 86_400_000);
 const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "numeric", day: "numeric" })
   .formatToParts(d).map(part => [part.type, part.value]));
@@ -43,6 +43,9 @@ run("Waiting on reply on a real local database", () => {
       { role: "user", content: "Two", ts: askedAt + 60_000 },
     ]);
     await addSession(PHONES[2], "Kit Noone", "widget", [{ role: "assistant", content: "Still interested?", ts: askedAt }], 1);
+    // Ann: asked, no answer, but nothing in the conversation for 8 days: outside the 7-day look-back.
+    await addSession(PHONES[3], "Ann Example", "widget", [{ role: "assistant", content: "Which day works?", ts: now - 8 * 86_400_000 }]);
+    await pool.query("UPDATE conversation_sessions SET updatedAt = ? WHERE leadPhone = ?", [new Date(now - 8 * 86_400_000), PHONES[3]]);
   });
   afterAll(async () => {
     await cleanup();
@@ -51,7 +54,7 @@ run("Waiting on reply on a real local database", () => {
 
   const mine = async () => (await listWaitingOnReply(db, now)).filter(row => KEYS.includes(row.phoneKey));
 
-  it("lists only the customer who hasn't answered", async () => {
+  it("lists only the customer who hasn't answered (not one quiet for over 7 days)", async () => {
     const rows = await mine();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ leadName: "Nova Test", line: "Customer line", askedBy: "Instinct", question: "Which time works, 1-3 or 3-5?", askedAtMs: askedAt });

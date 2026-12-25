@@ -1,7 +1,7 @@
 // Waiting on reply (owner-approved 2026-12-25): the list's rules. Invented people and 555 numbers only.
 import { describe, expect, it } from "vitest";
 import {
-  WAIT_AFTER_MS, askedByLabel, inWindowMs, lineLabel, morningLine, parseDismissed, waitingQuestion, waitingRows, type SessionInput,
+  LOOK_BACK_MS, WAIT_AFTER_MS, askedByLabel, inWindowMs, lineLabel, morningLine, parseDismissed, waitingQuestion, waitingRows, type SessionInput,
 } from "./leads/waitingOnReply";
 import { easternToMs } from "./leads/leadFollowUpRules";
 
@@ -62,11 +62,21 @@ describe("which question we're waiting on", () => {
 
 describe("the list", () => {
   const asked = history({ role: "assistant", content: "Which time works?", ts: at(20, 9), senderName: "Instinct" });
-  it("listed after 4 in-window hours, not before", () => {
-    expect(waitingRows([session({ messageHistory: asked })], {}, at(20, 12, 59))).toEqual([]);
-    const rows = waitingRows([session({ messageHistory: asked })], {}, at(20, 13));
+  it("owner's rules (2026-12-25): 1 in-window hour, last 7 days", () => {
+    expect(WAIT_AFTER_MS).toBe(HOUR);
+    expect(LOOK_BACK_MS).toBe(7 * 24 * HOUR);
+  });
+  it("listed after 1 in-window hour, not before", () => {
+    expect(waitingRows([session({ messageHistory: asked })], {}, at(20, 9, 59))).toEqual([]);
+    const rows = waitingRows([session({ messageHistory: asked })], {}, at(20, 10));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ phoneKey: "5555550101", leadName: "Nova Test", line: "Customer line", askedBy: "Instinct", waitedInWindowMs: WAIT_AFTER_MS });
+  });
+  it("the owner's example: a booking-time question with a list of arrival windows", () => {
+    const text = "No need to apologize, Nova! Saturday, January 16 it is. Which afternoon arrival time works best?\n\n12:30–2:30 PM\n2:30–4:30 PM\n4:30–6:30 PM";
+    const h = history({ role: "user", content: "Sorry for the late reply, Saturday works", ts: at(20, 13) }, { role: "assistant", content: text, ts: at(20, 13, 1), senderName: "Instinct" });
+    expect(waitingRows([session({ messageHistory: h })], {}, at(20, 14))).toEqual([]);
+    expect(waitingRows([session({ messageHistory: h })], {}, at(20, 14, 2))).toMatchObject([{ question: text, askedBy: "Instinct" }]);
   });
   it("most recent first (owner, 2026-12-25); opted-out phones and dismissed questions are left out", () => {
     const older = session({ id: 2, leadPhone: "+15555550102", leadName: "Rosa Prueba", leadSource: "thumbtack",
