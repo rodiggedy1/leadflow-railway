@@ -45,7 +45,7 @@ describe("Baseboard Emails — no lost functions (PARITY.md)", () => {
   });
 
   it("reads the emails the same way Command chat does and opens Command chat's own panel", () => {
-    expect(CMD).toContain("trpc.opsChat.listEmailInboxThreads.useQuery(\n    undefined,\n    { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },");
+    expect(CMD).toContain("trpc.opsChat.listEmailInboxThreads.useQuery(\n    undefined,\n    { enabled: isAuthenticated && layout !== \"board\", staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },");
     expect(PAGE).toContain("trpc.opsChat.listEmailInboxThreads.useQuery(undefined, { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest });");
     expect(CMD).toContain("<CommandChatEmailDetail key={threadId} initialThreadId={threadId} onCloseDetail={onClose} detailOnly />");
     expect(PAGE).toContain('import CommandChatEmailDetail from "@/pages/CommandChatEmailDetail";');
