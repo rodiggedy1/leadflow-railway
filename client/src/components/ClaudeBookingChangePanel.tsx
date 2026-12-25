@@ -152,13 +152,13 @@ export function ManualBookingNotice({ task, manual }: { task: CustomerTask; manu
 
 type StatusTone = "pending" | "done" | "warning";
 /** One short line for the collapsed card (null when there is no booking change). */
-export function bookingChangeStatus(view: BookingActionView | null, taskDone = false): { tone: StatusTone; text: string } | null {
+export function bookingChangeStatus(view: BookingActionView | null, taskDone = false, closedByAi = false): { tone: StatusTone; text: string } | null {
   if (!view) return null;
   const { record, assessment } = view;
   const confirmation = record.confirmation;
   // Autonomous booking actions: what Instinct did is the first thing staff see (wording: owner's visual upgrade, 2026-12-01).
-  // Handled by Instinct: green, and kept under Open until staff review it and use Mark done.
-  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: taskDone ? "Handled by Instinct · Reviewed" : "Handled by Instinct · Awaiting review" };
+  // Handled by Instinct: green. Closed by the AI when fully done; kept open (Awaiting review) when a warning needs staff.
+  if (record.autopilot?.outcome === "resolved") return { tone: "done", text: taskDone ? (closedByAi ? "Handled by Instinct · Closed" : "Handled by Instinct · Reviewed") : "Handled by Instinct · Awaiting review" };
   if (record.autopilot?.outcome === "open") return record.execution ? { tone: "warning", text: "Partially handled by Instinct · staff action needed" }
     : { tone: "warning", text: "Instinct couldn't make this change · staff needed" };
   if (record.autopilot?.outcome === "not_run" && record.status === "proposed") return { tone: "warning", text: "Not done automatically · needs staff" };

@@ -25,6 +25,9 @@ vi.mock("@/lib/trpc", () => {
         directMessageSeen: { useQuery: () => ({ data: undefined }) },
         searchTeamChat: { useQuery: () => ({ data: [], isFetching: false, isError: false }) },
         directMessageConversation: { useQuery: () => ({ data: undefined, isLoading: true, isError: false }) },
+        // Staff calls (2026-12-25): the 📞 button reads whether calls are on.
+        staffCallState: { useQuery: () => ({ data: undefined }) },
+        startStaffCall: mutation(),
       },
     },
   };
@@ -148,7 +151,8 @@ describe("desktop alerts", () => {
       expect(text).not.toContain("pushManager");
       expect(text).not.toContain("VAPID");
     }
-    expect(page).toContain("useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount);");
+    // New-text alerts (owner-approved 2026-12-24): unopened texts also count in the tab title.
+    expect(page).toContain("useUnreadTabTitle(directUnreadTotal + unreadMentionIds.length + unreadThreadCount + smsUnreadCount);");
   });
 });
 
@@ -218,7 +222,7 @@ describe("private messages", () => {
   it("live updates never carry who or what; each person reloads only their own messages", () => {
     expect(router).toContain('broadcastOpsUpdate("new_message", { channel: "dm" });');
     expect(page).toContain('if (updatedChannel === "dm") {');
-    expect(page).toContain("void utils.opsChat.directMessageInbox.invalidate();");
+    expect(page).toContain('liveRefresh.request("dm-inbox", () => utils.opsChat.directMessageInbox.invalidate());');
   });
   it("the thread viewer refuses private messages to anyone outside the conversation", () => {
     const threadReplies = router.slice(router.indexOf("  getThreadReplies: opsChatProcedure"), router.indexOf("const mapMsg = (m: typeof parent)"));

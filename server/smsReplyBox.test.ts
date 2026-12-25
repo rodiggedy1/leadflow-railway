@@ -88,12 +88,14 @@ describe("text reply box keeps every function", () => {
     expect(DRAWER).toContain("onClick={useClaudeReply}><Pencil />Use reply</button>");
     expect(DRAWER).toContain('onClick={() => setClaudeDraft(null)}>Discard</button>');
     expect(DRAWER).toContain('if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }');
-    expect(DRAWER).toContain('placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim() || sendReply.isPending || sendWorkspaceMessage.isPending}');
+    // Instant send (owner-approved 2026-12-22): Send no longer locks while an earlier text is still going out.
+    expect(DRAWER).toContain('placeholder="Write a text reply…" /><button type="button" disabled={!draft.trim()}');
     expect(DRAWER).toContain("{draft && <span className=\"ccc-live-sms-count\">{smsCountLabel(draft)}</span>}");
     expect(DRAWER).toContain("<QuoteAssistantModal");
     // Sending is the same two calls as before.
-    expect(DRAWER).toContain("sendWorkspaceMessage.mutate({ phone: leadCardPhone, message, name: conversation.leadName ?? undefined, ...(claudeDraftSource ? { claudeDraftSource } : {}) });");
-    expect(DRAWER).toContain('source: "cs_inbox",');
+    expect(DRAWER).toContain("const variables = { phone: leadCardPhone, message, name: conversation.leadName ?? undefined, ...(claudeDraftSource ? { claudeDraftSource } : {}) };");
+    expect(DRAWER).toContain("sendWorkspaceMessage.mutate(variables);");
+    expect(DRAWER).toContain('source: "cs_inbox" as const,');
   });
 });
 

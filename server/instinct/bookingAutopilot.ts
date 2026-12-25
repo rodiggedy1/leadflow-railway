@@ -3,8 +3,8 @@
  * (Settings → General → AI booking actions; all off by default), LeadFlow AI handles Claude's booking-change proposal
  * by itself with the EXISTING steps, in the existing order, recorded in the existing history as "LeadFlow AI":
  *   checks (the same as for staff approval) → execute → verify → text the team (instructions) → confirm with the
- *   customer. It never closes the task (owner, 2026-11-29): a fully completed one stays under Open as "Completed by AI —
- *   Awaiting review" until staff use the existing Mark done. Reviewing never executes or resends anything.
+ *   customer. A fully completed one is marked done by the AI (owner, 2026-12-23; before that it stayed open for review),
+ *   unless a warning (possible fee, schedule conflict, money on a cancelled booking) keeps it under Open for staff.
  * It stops at the first problem and leaves the task open (unclaimed) on the existing card, listing what it did and what
  * staff still need to do. Possible fees and known schedule conflicts are flagged for staff; nothing is ever charged.
  * Launch27 bookings and team changes always stay with staff. No extra AI call is made.
@@ -28,6 +28,8 @@ export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   textCustomer?: boolean;
   /** The name the customer confirmation shows under in the conversation (default LeadFlow AI; Maya's own: "Maya"). */
   senderName?: string;
+  /** Who marks the task done when the change is fully finished (default LeadFlow AI, i.e. Instinct; Maya's own when she ran it). */
+  closer?: { id: string; name: string };
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 type SmsTask = Extract<CustomerTask, { sessionId: number }>;
@@ -157,7 +159,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   }
 
   // 6. Anything else the customer asked for becomes its own staff task (owner, 2026-12-01: Instinct does its part, the rest is
-  // a separate task), so this card shows as handled. The task is never closed here: staff review it and use Mark done.
+  // a separate task), so this card shows as handled. The task is then closed below unless a warning keeps it open.
   try {
     const moved = await actions.moveLeftoverItemsToNewTask(db, taskId, AI);
     if (moved) done.push(`The customer's other requests are in a separate task (#${moved.id}): ${moved.titles.join("; ")}`.slice(0, 300));
@@ -166,7 +168,28 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     const fresh = await actions.readBookingTask(db, taskId);
     for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
   }
-  return finish(remaining.length ? "open" : "resolved", done, remaining, remaining.length ? null : Date.now());
+  const outcome = await finish(remaining.length ? "open" : "resolved", done, remaining, remaining.length ? null : Date.now());
+  // Fully done (owner, 2026-12-23: "approved and cards with warnings stay open"): the task is marked done by the AI, the same
+  // as Mark done. A possible fee, a possible schedule conflict or money on a cancelled booking keeps it open for staff.
+  if (outcome === "resolved" && !done.some(isStaffWarning)) await closeFinishedTask(db, taskId, deps.closer ?? AI);
+  return outcome;
+}
+
+/** Lines that keep a finished change's task open for staff (the warnings listed above). */
+export function isStaffWarning(line: string): boolean {
+  return /^(Fee check:|Possible schedule conflict:|Money on this booking)/.test(line);
+}
+/** Claim and mark done, as the AI. Someone who claimed it meanwhile keeps it: nothing is closed then. */
+async function closeFinishedTask(db: BookingActionDb, taskId: number, actor: { id: string; name: string }): Promise<void> {
+  try {
+    const store = (await import("./claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never);
+    const task = await store.claimTask(taskId, { id: actor.id, name: actor.name });
+    if (task.status === "done") return;
+    if (task.owner?.id !== actor.id) return;
+    await store.completeTask(taskId, undefined, { id: actor.id, name: actor.name });
+  } catch (error) {
+    console.error("[BookingAutopilot] task left open:", messageOf(error));
+  }
 }
 
 /** What the card shows staff before they approve the same instructions (the server checks it again). */
@@ -241,6 +264,9 @@ export async function teamConflictsOn(db: BookingActionDb, input: { teamId: numb
   return found;
 }
 
+/** The name the confirmation text shows in the conversation (owner, 2026-12-23: it is Instinct's text, not "LeadFlow AI"). */
+const INSTINCT_NAME = "Instinct";
+
 /** The existing confirmation reservation, sent from the line the customer texted and added to the conversation like
  * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. After an AI phone call (owner,
  * 2026-12-03): sent from the main business line to the caller's own number, and added to their text conversation if any. */
@@ -263,7 +289,7 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
   }
   if (begun.sessionId) try {
     const now = Date.now();
-    const entry = { role: "assistant", content: begun.text, ts: now, senderName: deps.senderName ?? AI.name, ...(result.messageId ? { opMsgId: result.messageId } : {}),
+    const entry = { role: "assistant", content: begun.text, ts: now, senderName: deps.senderName ?? INSTINCT_NAME, ...(result.messageId ? { opMsgId: result.messageId } : {}),
       ...(fromNumberId ? { fromNumberId, receivingPhoneNumberId: fromNumberId } : {}), to: [task.customerPhone] };
     await db.execute(sql`UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(${JSON.stringify(entry)} AS JSON)),
       lastMessageText = ${begun.text.slice(0, 255)}, lastMessageTs = ${now}, lastMessageRole = 'assistant', messageCount = messageCount + 1 WHERE id = ${begun.sessionId}`);

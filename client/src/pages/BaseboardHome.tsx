@@ -14,11 +14,10 @@ import {
   allUpdateKeys, updateText,
 } from "@/baseboard/homeBriefing";
 import { MorningMeeting, startMeeting, type MeetingSession } from "@/baseboard/MorningMeeting";
-import type { MeetingCommand } from "@/baseboard/morningMeeting";
 import { useMeetingTalk } from "@/baseboard/useMeetingTalk";
 import { setVoiceQuiet, watchClipLevel } from "@/baseboard/talkingVoice";
 import {
-  attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, meetingOpening, withOpening, type HomeBriefingView, type MorningTodayView,
+  attentionItems, clipLabel, clipSeconds, homeBriefings, meetingFromBriefings, meetingOpening, type HomeBriefingView, type MorningTodayView,
 } from "@/baseboard/morningUpdate";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -244,56 +243,32 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   live: MorningTodayView | null; showSampleNote: boolean; onRefresh: () => void; refreshing: boolean;
 }) {
   const cards = live ? homeBriefings(live) : SAMPLE_CARDS;
-  /** Maya's opening for the meeting (owner-approved 2026-12-20): it plays first when the meeting opens. */
+  /** Maya's opening for the meeting (owner-approved 2026-12-20): she says it live when the meeting opens. */
   const opening = live ? meetingOpening(live) : null;
   const sources: Record<string, VoiceSource> = live
     ? { ...HUMAN_SOURCES, ...Object.fromEntries(cards.filter((card) => card.voiceKey && card.text).map((card) => [card.voiceKey!, { text: card.text!, audio: card.audio, seconds: card.seconds }])),
       ...(opening ? { [opening.key]: { text: opening.text, audio: opening.audio, seconds: opening.seconds } } : {}) }
     : SAMPLE_SOURCES;
   const order = live ? cards.flatMap((card) => (card.voiceKey && card.text ? [card.voiceKey] : [])) : allUpdateKeys();
-  /** An update started: set below, once the meeting's live call exists. */
-  const updateStarted = useRef<(key: string) => void>(() => undefined);
-  const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live),
-    (key) => updateStarted.current(key));
+  const voice = useBriefingVoice(sources, order, cards.map((card) => card.voiceKey ?? card.key), live ? readHeard() : INITIALLY_HEARD, Boolean(live));
   const [meeting, setMeeting] = useState<MeetingSession | null>(null);
   /** The open meeting has today's real updates (talking back works), not the prototype's sample. */
   const [meetingLive, setMeetingLive] = useState(false);
   const liveMeeting = live ? meetingFromBriefings(cards) : null;
-  /** The meeting's updates in page order, and the one that played last. */
-  const meetingSpeakers = liveMeeting ? liveMeeting.team.map((member) => member.key).filter((key) => sources[key]?.text) : [];
-  const meetingAt = useRef<string | null>(null);
-  /** Maya's tile shows her speaking while her opening plays. */
+  /** Maya's tile: she is on the line first and opens the meeting. */
   const mayaTile = liveMeeting?.team.find((member) => member.name === "Maya")?.key ?? null;
   const addMeetingLine = (line: { who: string; text: string }) => setMeeting((open) => (open ? { ...open, lines: [...open.lines, line] } : open));
-  const playInMeeting = (key: string) => { meetingAt.current = key; voice.playList([key]); return key; };
-  /** The AI's hand-off (useMeetingTalk): next → the next update on the page; a name → that person's; carry on → the paused
-   *  update (else the next). Returns the update it started, if any. */
-  const moveMeeting = (command: MeetingCommand): string | null => {
-    if (command.kind === "resume" && voice.carryOn()) return null;
-    if (command.kind === "person") {
-      const member = liveMeeting?.team.find((entry) => entry.key === command.key);
-      if (sources[command.key]?.text) return playInMeeting(command.key);
-      if (member) addMeetingLine({ who: "Meeting", text: `${member.name} has no update today.` });
-      return null;
-    }
-    const at = meetingAt.current ? meetingSpeakers.indexOf(meetingAt.current) : -1;
-    const next = meetingSpeakers[at + 1];
-    if (next) return playInMeeting(next);
-    voice.stopAll();
-    addMeetingLine({ who: "Meeting", text: "That's everyone." });
-    return null;
-  };
+  // All live (owner-approved 2026-12-22, "why cant it all be live?"): the meeting plays no recordings. Opening it starts
+  // the live call; Maya says her opening in it and each teammate gives their update live when it's their turn (the AI
+  // decides when you call on someone or move the meeting along). The transcript fills in as they talk. The update
+  // players on this page are unchanged.
   const openMeeting = () => {
     if (meeting) { setMeeting({ ...meeting, minimized: false }); return; }
     setMeetingLive(Boolean(liveMeeting && liveMeeting.team.length));
     if (liveMeeting && liveMeeting.team.length) {
-      setMeeting(startMeeting(Date.now(), withOpening(liveMeeting.lines, opening)));
-      // Maya opens the meeting (owner-approved 2026-12-20); then nothing plays until the owner calls on someone or says
-      // go. Without her opening (it couldn't be written), the first update plays, as before.
-      if (opening) { meetingAt.current = null; voice.playList([opening.key]); return; }
-      const first = meetingSpeakers[0];
-      meetingAt.current = first ?? null;
-      if (first) voice.playList([first]);
+      voice.stopAll();
+      setMeeting(startMeeting(Date.now(), []));
+      void talk.start();
       return;
     }
     setMeeting(startMeeting());
@@ -301,14 +276,10 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
   // Talking back (owner-approved 2026-12-20): only in a meeting with today's real updates.
   const talk = useMeetingTalk({
     members: liveMeeting ? liveMeeting.team : [],
-    current: voice.activeUpdate,
+    first: mayaTile,
+    opening: mayaTile && opening ? opening.text : null,
     onLine: addMeetingLine,
-    // Turning the mic on doesn't stop the updates (owner, 2026-12-20): they pause while someone talks, and move on only
-    // when the owner moves the meeting along, in any words (the AI decides).
-    hold: () => voice.hold(),
-    onCommand: moveMeeting,
   });
-  updateStarted.current = (key) => talk.started(key);
   const endMeeting = () => { if (live) { voice.stopAll(); talk.end(); } setMeeting(null); };
   const briefing = cards[Math.min(voice.briefingIndex, cards.length - 1)];
   const briefingVoice = briefing.voiceKey && voice.sources[briefing.voiceKey] ? briefing.voiceKey : null;
@@ -399,7 +370,7 @@ function BriefingPage({ live, showSampleNote, onRefresh, refreshing }: {
       </section>
       {meeting ? (
         <MorningMeeting session={meeting} onChange={setMeeting} onEnd={endMeeting}
-          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}
+          team={liveMeeting && liveMeeting.team.length ? liveMeeting.team : undefined} speaking={live && !meetingLive ? voice.activeUpdate : null}
           talk={meetingLive ? talk : null} />
       ) : null}
     </section>

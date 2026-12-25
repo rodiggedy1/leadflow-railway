@@ -47,7 +47,8 @@ import {
 } from "./memory";
 
 export const SALES_AGENT_NAME = "sales-agent-v5-natural";
-export const SALES_AGENT_MODEL = "claude-sonnet-5-5";
+// Sonnet 5.6 (owner-approved 2026-12-24: "put everything on sonnet 5.6"); roll back by setting "claude-sonnet-5-5".
+export const SALES_AGENT_MODEL = "claude-sonnet-5-6";
 export const MAX_TOOL_ROUNDS = 4;
 export const MAX_TOOL_CALLS = 10;
 const MAX_TOKENS = 4000;

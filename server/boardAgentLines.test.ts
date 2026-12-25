@@ -352,12 +352,13 @@ describe("where it is wired (display only)", () => {
 });
 
 describe("migration 0091: the saved lines table (owner-approved 2026-12-19)", () => {
-  it("adds one new table and changes nothing else, registered last in the manifest with its checksum and postconditions", () => {
+  // 2026-12-23: no longer the last one (0092/0093 group texts follow), so it is found by its id, as 0090's test does.
+  it("adds one new table and changes nothing else, registered in the manifest with its checksum and postconditions", () => {
     const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
     const ids = manifest.migrations.map((m: { id: string }) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.at(-1)).toBe("0091_create_board_agent_lines");
-    const entry = manifest.migrations.at(-1);
+    expect(ids.indexOf("0091_create_board_agent_lines")).toBe(ids.indexOf("0090_create_conversation_boards") + 1);
+    const entry = manifest.migrations.find((m: { id: string }) => m.id === "0091_create_board_agent_lines");
     const sqlText = read(`server/versioned-migrations/${entry.sqlFile}`);
     expect(entry).toMatchObject({ mode: "create-table", replayMode: "verified-idempotent", sha256: createHash("sha256").update(sqlText).digest("hex") });
     expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS `board_agent_lines`");

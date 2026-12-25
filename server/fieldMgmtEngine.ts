@@ -31,6 +31,7 @@ import {
   stepLocks,
 } from "../drizzle/schema";
 import { sendSms, sleep } from "./openphone";
+import { sendCustomerTeamText } from "./sms/customerTeamText";
 import { logActivity } from "./activityLogger";
 import { notifyOwner } from "./_core/notification";
 import { ENV } from "./_core/env";
@@ -616,7 +617,7 @@ export async function sendClientOnTheWaySms(cleanerJobId: number): Promise<{ sen
   const claimed = await tryClaimStep({ cleanerJobId, step: "client_on_the_way", smsSent: msg, recipientPhone: clientPhone });
   if (!claimed) return { sent: false, body: null };
 
-  const result = await sendSms({ to: clientPhone, content: msg });
+  const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
 
   if (result.success) {
     console.log(`[FieldMgmt] Client on-the-way SMS sent to ${clientPhone} for job ${cleanerJobId}`);
@@ -691,7 +692,7 @@ export async function sendClientEtaUpdateSms(cleanerJobId: number): Promise<void
     return;
   }
 
-  const result = await sendSms({ to: clientPhone, content: msg });
+  const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
 
   if (result.success) {
     console.log(`[FieldMgmt] ETA update SMS sent to ${clientPhone} for job ${cleanerJobId} (eta: ${etaStr})`);
@@ -1308,7 +1309,7 @@ export async function sendClientPreJobSms(cleanerJobId: number): Promise<void> {
   const claimed = await tryClaimStep({ cleanerJobId, step: "client_pre_job", smsSent: msg, recipientPhone: clientPhone });
   if (!claimed) return;
 
-  const result = await sendSms({ to: clientPhone, content: msg, fromNumberId: ENV.openPhoneCsNumberId });
+  const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
 
   if (result.success) {
     console.log(`[FieldMgmt] Client pre-job SMS sent to ${clientPhone} for job ${cleanerJobId}`);
@@ -1404,7 +1405,7 @@ export async function runClientPreJobNotifications(): Promise<{ checked: number;
     const claimed = await tryClaimStep({ cleanerJobId: job.id, step: "client_pre_job", smsSent: msg, recipientPhone: clientPhone });
     if (!claimed) continue;
 
-    const result = await sendSms({ to: clientPhone, content: msg });
+    const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
 
     if (result.success) {
       sent++;
@@ -1464,7 +1465,7 @@ export async function sendClientEtaApproachingSms(cleanerJobId: number): Promise
   ].join("\n");
   const claimed = await tryClaimStep({ cleanerJobId, step: "client_eta_approaching", smsSent: msg, recipientPhone: clientPhone });
   if (!claimed) return; // already sent for this job
-  const result = await sendSms({ to: clientPhone, content: msg });
+  const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
   if (result.success) {
     console.log(`[FieldMgmt] ETA approaching SMS sent to ${clientPhone} for job ${cleanerJobId}`);
     if (result.messageId) await updateStepMessageId(cleanerJobId, "client_eta_approaching", result.messageId);
@@ -1547,7 +1548,7 @@ export async function sendRunningLateSms(cleanerJobId: number): Promise<void> {
     firedAt: new Date(),
   }).catch(err => console.error(`[FieldMgmt] Running late log insert failed for job ${cleanerJobId}:`, err));
 
-  const result = await sendSms({ to: clientPhone, content: msg });
+  const result = await sendCustomerTeamText({ to: clientPhone, content: msg, customerName: job.customerName });
 
   if (result.success) {
     console.log(`[FieldMgmt] Running late SMS sent to ${clientPhone} for job ${cleanerJobId}`);
@@ -1734,7 +1735,7 @@ export async function callClientRunningLate(cleanerJobId: number, opts?: { testM
       ``,
       `We sincerely apologize for the inconvenience and appreciate your patience!`,
     ].join("\n");
-    const smsResult = await sendSms({ to: clientPhone, content: smsMsg });
+    const smsResult = await sendCustomerTeamText({ to: clientPhone, content: smsMsg, customerName: job.customerName });
     if (!smsResult.success) {
       console.error(`[FieldMgmt] Running late SMS fallback FAILED for job ${cleanerJobId}:`, smsResult.error);
       return { success: false, method: "failed", error: smsResult.error ?? "SMS failed" };
@@ -2730,7 +2731,7 @@ export async function handleEtaCallEnd(params: {
   }
 
   // ── Time → ETA → save → customer text (shared with the cleaner's text answer to Get ETA, owner 2026-12-05) ──
-  const applied = await applyCleanerArrivalTime(db, job, { arrivalTime, etaSource: "eta_call", smsStep: `eta_sms_${vapiCallId}`, fromNumberId: ENV.openPhoneCsNumberId });
+  const applied = await applyCleanerArrivalTime(db, job, { arrivalTime, etaSource: "eta_call", smsStep: `eta_sms_${vapiCallId}` });
   if (applied.outcome === "unparsed" || applied.outcome === "wrong_date") {
     await postEtaResultCard({
       resultType: "unclear",
@@ -2907,7 +2908,7 @@ export async function applyCleanerArrivalTime(
     return { outcome: "already_sent", etaTimeStr, etaMs, status, smsBody };
   }
 
-  const smsResult = await sendSms({ to: customerPhone, content: smsBody, fromNumberId: params.fromNumberId });
+  const smsResult = await sendCustomerTeamText({ to: customerPhone, content: smsBody, customerName: job.customerName, fromNumberId: params.fromNumberId });
   const smsSentOk = smsResult.success;
   if (smsSentOk) {
     console.log(`[EtaEngine] ETA SMS sent to ${customerPhone} for job ${cleanerJobId} (${status}, ETA: ${etaTimeStr})`);

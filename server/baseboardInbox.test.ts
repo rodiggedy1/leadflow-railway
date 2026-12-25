@@ -107,7 +107,6 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
   it("keeps the exact send, note, resolve, sync, payment, quote and AI-draft calls", () => {
     for (const snippet of [
       "const fromNumberId = getCsInboxReplyPhoneNumberIdForSelectedConversation(selected, conversations);",
-      'sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox"',
       "saveNote.mutate({ sessionId: selected.id, note: compose.trim() })",
       "resolveSession.mutate({ sessionId: selected.id })",
       "syncQuoOutbound.mutate({ sessionId: selected.id, leadPhone: selected.phone });",
@@ -124,7 +123,10 @@ describe("Baseboard Inbox — same rules and same server calls as the previous p
     }
     // The only addition to the send: the "Use reply" marking Command chat sends with a Claude draft (owner, 2026-12-17).
     expect(OLD).toContain('sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox" });');
-    expect(NEW).toContain('sendMessage.mutate({ sessionId: selected.id, message: compose.trim(), fromNumberId, source: "cs_inbox", ...(claudeDraftSource ? { claudeDraftSource } : {}) });');
+    // Instant send (owner-approved 2026-12-22): the same send details, now shown on screen before the call goes out.
+    expect(NEW).toContain('const sessionId = selected.id;\n    const message = compose.trim();');
+    expect(NEW).toContain('const variables = { sessionId, message, fromNumberId, source: "cs_inbox" as const, ...(claudeDraftSource ? { claudeDraftSource } : {}) };');
+    expect(NEW).toContain("sendMessage.mutate(variables);");
     // The previous page stays in the repo for rollback; /admin/sms now opens the new page.
     const app = read("client/src/App.tsx");
     // Smooth pages (2026-12-21): the page loads ahead of time; the same page file, through boardNav.ts.

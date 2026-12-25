@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, highlightParts, isWaiting, matchesText, pastTextResults, phoneTen,
-  searchTexts, textName, textStatus, timeLabel, waitLabel, type BoardTextConversation, type DeepSearchRow,
+  LATE_AFTER_MS, RECENT_LIMIT, deepResultConversation, freshSearchName, highlightParts, isWaiting, matchesText, openTextConversation, openTextHref,
+  pastTextResults, phoneTen, readOpenText, searchTexts, textName, textStatus, timeLabel, waitLabel, withoutOpenText,
+  type BoardTextConversation, type DeepSearchRow,
 } from "../client/src/baseboard/boardTextsModel";
 
 const root = resolve(import.meta.dirname, "..");
@@ -47,9 +48,12 @@ describe("status pill", () => {
 });
 
 describe("the list", () => {
-  it("with nothing typed: everyone waiting first (longest wait first), then the newest texts, capped", () => {
+  it("with nothing typed: newest first (owner-approved 2026-12-22), everyone waiting kept, then the newest texts, capped", () => {
     const list = [convo(2, { hasUnanswered: true }), convo(9, { hasUnanswered: true }), convo(4, { personType: "team", teamName: "Team Rosa" }), convo(1)];
-    expect(searchTexts(list, "").map((c) => c.id)).toEqual([9, 2, 1, 4]);
+    expect(searchTexts(list, "").map((c) => c.id)).toEqual([1, 2, 4, 9]);
+    // A months-old text still marked waiting no longer jumps above today's texts; it keeps its place by time.
+    const old = convo(500, { hasUnanswered: true });
+    expect(searchTexts([old, convo(1), convo(3)], "").map((c) => c.id)).toEqual([1, 3, 500]);
     const many = Array.from({ length: 60 }, (_, i) => convo(i + 1));
     expect(searchTexts(many, "")).toHaveLength(RECENT_LIMIT);
     const waitingMany = Array.from({ length: 40 }, (_, i) => convo(i + 1, { hasUnanswered: true }));
@@ -103,7 +107,7 @@ describe("wiring", () => {
     const open = page.slice(page.indexOf("const openSmsFromBoardTexts"), page.indexOf("const openSmsDrawerFromLead"));
     expect(open).toContain("setSelectedSmsConversation(conversation as SmsInboxConversation)");
     expect(open).not.toMatch(/mutate|send/i);
-    expect(page).toContain("texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor }}");
+    expect(page).toContain("texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, newTexts: { unreadIds: smsUnreadIds, arrivals: smsArrivals } }}");
     expect(page).toContain("{selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation}");
   });
 
@@ -129,5 +133,71 @@ describe("wiring", () => {
     expect(selectors.filter((s) => !s.startsWith(".bb-root"))).toEqual([]);
     expect(css).toMatch(/\.bb-root \.bb-textsearch \{[^}]*width: 100%;/);
     expect(read("client/src/baseboard/baseboard-utility.css")).toContain(".bb-root .bb-utility > .bb-textsearch { grid-column: 2; }");
+  });
+});
+
+describe("texts on every page (owner, 2026-12-22: \"put texts on everything\")", () => {
+  const component = read("client/src/baseboard/BoardTexts.tsx");
+  const page = read("client/src/pages/CommandChatExactLive.tsx");
+
+  it("off the boards, the search loads the boards' own text list (read only) when it opens", () => {
+    expect(component).toContain("trpc.commandCenter.listCommandChatInbox.useQuery(undefined, { ...QUIET, enabled: !boardTexts && open");
+    expect(component).toContain("if (boardTexts) return boardTexts;");
+    expect(component).toContain("onOpen: (conversation) => navigate(openTextHref(conversation))");
+    expect(component).not.toMatch(/useMutation|sendSms|\.mutate\(/);
+  });
+
+  it("a picked text links to the Command board, which opens it in the same reply drawer", () => {
+    const href = openTextHref(convo(7, { leadPhone: "(555) 555-0107", leadName: "Ana & Bo" }));
+    expect(href.startsWith("/admin/boards/mib-command?")).toBe(true);
+    const request = readOpenText(href.slice(href.indexOf("?")));
+    expect(request).toEqual({ id: 7, phone: "(555) 555-0107", name: "Ana & Bo" });
+    const loaded = [convo(3), convo(7, { leadPhone: "555-555-0107" })];
+    expect(openTextConversation(loaded, request!)).toBe(loaded[1]);
+    const effect = page.slice(page.indexOf("const locationSearch = useSearch();"), page.indexOf("const openSmsDrawerFromLead"));
+    expect(effect).toContain("openSmsFromBoardTexts(conversation)");
+    expect(effect).toContain("window.history.replaceState");
+    expect(effect).not.toMatch(/mutate|send/i);
+  });
+
+  it("someone not in the loaded list still opens by phone; a link without a phone or match opens nothing", () => {
+    const past = openTextConversation([convo(1)], { id: 0, phone: "(555) 555-0199", name: "Past" });
+    expect(past?.leadPhone).toBe("(555) 555-0199");
+    expect(past?.leadName).toBe("Past");
+    expect(openTextConversation([convo(1)], { id: 99, phone: null, name: null })).toBeNull();
+    expect(readOpenText("?tab=x")).toBeNull();
+  });
+
+  it("the link's words come off the address afterwards; other words stay", () => {
+    expect(withoutOpenText("?openText=7&phone=555&name=A")).toBe("");
+    expect(withoutOpenText("?tab=leads&openText=7&phone=555")).toBe("?tab=leads");
+  });
+});
+
+describe("Chrome's saved-address popup stays off the search box (owner, 2026-12-22)", () => {
+  it("uses an autocomplete value Chrome does not recognise (it ignores \"off\" for addresses) and opts out of password managers", () => {
+    const input = read("client/src/baseboard/BoardTexts.tsx").match(/<input ref=\{inputRef\}[\s\S]*?\/>/)?.[0] ?? "";
+    expect(input).toContain('autoComplete="bb-no-autofill"');
+    expect(input).not.toContain('autoComplete="off"');
+    for (const mark of ['data-lpignore="true"', 'data-1p-ignore="true"', 'data-form-type="other"']) expect(input).toContain(mark);
+    expect(input).toContain('role="combobox"');
+  });
+  it("Chrome's list of words typed before never shows (owner, 2026-12-25): the box gets a new name each time it loses focus", () => {
+    const input = read("client/src/baseboard/BoardTexts.tsx").match(/<input ref=\{inputRef\}[\s\S]*?\/>/)?.[0] ?? "";
+    expect(input).toContain("name={fieldName}");
+    expect(input).not.toContain('name="bb-command-search"'); // the old fixed name Chrome kept words under
+    expect(input).toContain("onBlur={() => setFieldName(freshSearchName())}");
+    const names = new Set(Array.from({ length: 50 }, () => freshSearchName()));
+    expect(names.size).toBe(50);
+    for (const name of names) expect(name).toMatch(/^bb-search-[a-z0-9]+$/);
+  });
+});
+
+describe("no recent texts in the empty search (owner, 2026-12-25: they are under the texts button)", () => {
+  it("nothing typed: boards only; typing still finds texts", () => {
+    const source = read("client/src/baseboard/BoardTexts.tsx");
+    expect(source).not.toContain('"Recent texts"');
+    expect(source).toContain('if (term && recent.length) list.push({ label: "Texts"');
+    expect(source).toContain('if (!term && goRows.length) list.push({ label: "Boards"');
   });
 });

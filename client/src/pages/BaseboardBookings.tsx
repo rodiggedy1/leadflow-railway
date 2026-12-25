@@ -25,7 +25,6 @@ import {
 import "@/baseboard/baseboard-bookings-light.css";
 import "@/baseboard/baseboard-bookings.css";
 
-const shortDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const longDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 
 function BaseboardBookingsView({ model }: { model: any }) {
@@ -73,12 +72,6 @@ function BaseboardBookingsView({ model }: { model: any }) {
       void model.leadflowJobsImportStatus.refetch();
     },
   });
-  const syncDay = () => model.syncLeadflowJobsDate.mutate({ date }, {
-    onSuccess: (result: any) => {
-      model.setImportSummary(`Launch27 ${result.date}: ${result.active} active jobs; ${result.created} added; ${result.updated} updated; ${result.sourceMissing} marked no longer in Launch27; ${result.alreadyPresent} already present.`);
-      void model.leadflowJobsQuery.refetch();
-    },
-  });
 
   return (
     <div className="bb-book">
@@ -109,9 +102,7 @@ function BaseboardBookingsView({ model }: { model: any }) {
         ))}
         {tab === "bookings" && (
           <span className="bb-book-tab-tools">
-            <button type="button" className="bb-book-button" disabled={model.syncLeadflowJobsDate.isPending} onClick={syncDay}>
-              <CalendarDays size={14} />{model.syncLeadflowJobsDate.isPending ? "Syncing…" : `Sync ${shortDate(date)}`}
-            </button>
+            {/* The "Sync <day>" button is hidden (owner, 2026-12-23, after a sync preceded a database outage). */}
             <button type="button" className="bb-book-button" disabled={!model.active || model.cancellationPending} onClick={() => setCancelOpen(true)}>
               <X size={14} />{model.cancellationPending ? "Cancelling…" : "Cancel selected booking"}
             </button>

@@ -217,7 +217,7 @@ describe("tasks panel wiring", () => {
     expect(overdue).toBeGreaterThan(today);
     expect(ai).toBeGreaterThan(overdue);
     // Done today: today's finished tasks, with the Tasks page link for the rest.
-    expect(PANEL).toContain('{ key: "done", label: "Done today" }');
+    expect(PANEL).toContain('{ key: "done", label: "Closed today" }');
     expect(PANEL).toContain("const lists: Record<CustomerTaskView, CustomerTask[]> = { open: queues.open, mine: queues.mine, done: doneToday };");
     expect(PANEL).toContain("<a href={TASKS_HREF}>See all on the Tasks page</a>");
     expect(PANEL).toContain("const photo = photoFor(who.name);");

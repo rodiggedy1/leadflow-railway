@@ -3,10 +3,10 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
+import { answerAsMaya, answerThreadJoin, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
 import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
 import { createMayaTools } from "./tools";
-import { startAgentTyping } from "../chatTyping";
+import { startAgentTyping, startAgentWorking } from "../chatTyping";
 import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
 import { pagesLine } from "./pageAccess";
 import { recentBoardActivity } from "./boardMemory";
@@ -45,6 +45,17 @@ export async function answerCommandMessage(messageId: number): Promise<void> {
   }
 }
 
+/** Add teammate (owner-approved 2026-12-23): the added teammate answers the thread's latest message. */
+export async function answerThreadJoinLive(lineId: number): Promise<void> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return;
+    await answerThreadJoin(live.db, lineId, live.deps);
+  } catch (error) {
+    console.error(`[Maya] thread join ${lineId} stopped:`, error instanceof Error ? error.message : error);
+  }
+}
+
 /** The teammates' chat setup in the live app (shared by their chat answers and their timers). */
 async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<typeof import("../db").getDb>>>; deps: MayaDeps } | null> {
   const [{ getDb }, { createSalesAgentClient, SALES_AGENT_MODEL }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([
@@ -77,6 +88,8 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       }
     },    // "Typing" while they work on an answer (owner-approved 2026-12-20, ../chatTyping).
     typing: startAgentTyping,
+    // Working on a card: their photo at the top of the board (owner-approved 2026-12-23, ../chatTyping).
+    working: startAgentWorking,
     // Board memory (owner-approved 2026-12-21, ./boardMemory): the board's recent main chat and cards, read before answering.
     boardContext: (message, teammate, rows) => recentBoardActivity(db, { channel: teammate.channel, place: teammate.place, beforeId: message.id,
       skipIds: rows.map((row) => row.id), nowMs: Date.now() }),
@@ -115,6 +128,27 @@ export async function fireDueAgentTimersLive(): Promise<number> {
     return await fireDueTimers(live.db, Date.now(), timerWake(live.db, live.deps), timerRefresh(live.deps));
   } catch (error) {
     console.error("[Agent timer] minute check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
+
+/** After the card (owner-approved 2026-12-22, ./followThrough): the every-minute check starts the AI teammate who covers
+ * each new card, with the card-only tools (portal reply, email reply, customer details). Never throws. */
+export async function followThroughLive(): Promise<number> {
+  try {
+    const live = await liveMayaDeps();
+    if (!live) return 0;
+    const [{ followThroughNewCards }, { createCardTools }, { refreshNativeOperations }] = await Promise.all([
+      import("./followThrough"), import("./followThroughTools"), import("../nativeOperationsRefresh")]);
+    const db = live.db;
+    return await followThroughNewCards(db, {
+      ...live.deps,
+      cardTools: (card, teammate) => createCardTools(db, card, teammate, {
+        refreshBooking: async (bookingId) => { await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true }); },
+      }),
+    }, Date.now());
+  } catch (error) {
+    console.error("[After the card] minute check stopped:", error instanceof Error ? error.message : error);
     return 0;
   }
 }

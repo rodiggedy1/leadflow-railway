@@ -41,7 +41,8 @@ export function paymentWords(booking: Pick<BookingRow, "paymentStatus" | "paymen
   if (booking.paymentMethod === "invoice" && !card) return "pays by invoice (no card on file)";
   if (status === "captured" || status === "paid") return card ? `paid (${card})` : "paid";
   if (status === "authorized") return card ? `${card}, pre-authorized for the cleaning (charged after it's done)` : "pre-authorized";
-  if (status === "failed") return card ? `${card} failed: a new card is needed` : "the card failed: a new card is needed";
+  // Owner, 2026-12-23: a customer said their bank cleared the card and Instinct sent the card link a third time.
+  if (status === "failed") return `${card ?? "The card"} was declined. If the customer says their bank has cleared it, don't send the card link again: thank them, say we'll try the card again, and make a task for staff to retry it`;
   if (status === "card_on_file") return card ? `${card} on file (charged after the cleaning)` : "card on file";
   return "no card on file yet";
 }

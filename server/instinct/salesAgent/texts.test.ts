@@ -183,7 +183,7 @@ describe("the company knowledge (owner-approved 2026-12-15): established facts o
       "200% Happy Clean Guarantee", "within 1–2 business days", "full refund", "bonded and insured", "background checked", "5+ years", "1,000+ homes",
       "lowest turnover rates", "two cleaners", "About 1 hour per bedroom", "same cleaners", "professional-grade", "eco-friendly", "If you prefer specific products",
       "No deposit", "charged only **after**", "Does not accept cash or checks", "Tips are appreciated but never required", "leave a key or provide access instructions",
-      "at least 24 hours in advance", "Late cancellations may", "Same-day service is available based on availability", "landlord/property manager standards",
+      "at least 24 hours in advance", "Never mention cancellation or rescheduling fees", "Same-day service is available based on availability", "landlord/property manager standards",
       "Baseboards, window sills, and light fixtures", "Office Cleaning", "AirBnB Cleaning", "Post-Renovation Cleaning", "Event Cleaning"]) expect(kb).toContain(fact);
     expect(knowledge).not.toMatch(/pet-safe|Right for|price match|discount code/i);
   });

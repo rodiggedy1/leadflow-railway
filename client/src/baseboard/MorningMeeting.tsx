@@ -121,12 +121,11 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
           <div className="bb-calltiles" ref={stage}>
             {members.map((member) => (
               <div key={member.key} className={`bb-calltile${tileState(member.key) === "listening" || tileState(member.key) === "checking" ? " bb-calltile-turn" : ""}`} data-meet-tile={meetingAgentKey(member.key)} style={side ? { width: side } : undefined}>
-                {/* Talking photo (owner-approved 2026-12-20): the photo talks while this teammate speaks. */}
-                {member.portrait ? <TalkingPortrait src={member.portrait} name={member.name} alt={member.name} talking={speakingNow === member.key} /> : null}
-                <div className="bb-calltilefoot">
-                  <div><strong>{member.name}</strong><small>{member.role}</small></div>
-                  <div className="bb-calltileside">
-                    {/* Speaking: a moving voice wave (owner, 2026-12-20), beside the name so it never covers the picture. */}
+                <div className={`bb-calltilephoto${member.portrait ? " bb-calltilephoto-on" : ""}`}>
+                  {/* Talking photo (owner-approved 2026-12-20): the photo talks while this teammate speaks. */}
+                  {member.portrait ? <TalkingPortrait src={member.portrait} name={member.name} alt={member.name} talking={speakingNow === member.key} /> : null}
+                  <div className="bb-calltiletag">
+                    {/* On the bottom edge of the photo (owner-approved 2026-12-22), so the name below is always fully visible. Speaking is a moving voice wave (owner, 2026-12-20). */}
                     {speakingNow === member.key
                       ? <span className="bb-callstatus bb-callspeaking" role="status" aria-label="Speaking" title="Speaking">
                           <span className="bb-vwave">{SPEAKING_WAVE.map((height, index) => <i key={index} style={{ ["--h" as string]: `${height}px`, ["--d" as string]: `${index * 0.09}s` }} />)}</span>
@@ -137,6 +136,11 @@ export function MorningMeeting({ session, onChange, onEnd, team, speaking, talk 
                         : tileState(member.key) === "checking"
                           ? <span className="bb-callstatus bb-callchecking" role="status" aria-label={`${member.name} is checking`}>Checking…</span>
                           : <span className="bb-callstatus">Standing by</span>}
+                  </div>
+                </div>
+                <div className="bb-calltilefoot">
+                  <div><strong>{member.name}</strong><small>{member.role}</small></div>
+                  <div className="bb-calltileside">
                     <span className="bb-callwave">·······</span>
                   </div>
                 </div>

@@ -106,7 +106,7 @@ describe("Routes, links and styles", () => {
   it("workspace dropdown (owner, 2026-12-18): Customers, Invoices and Payroll move from the sidebar list into the dropdown", async () => {
     const { BB_MENU_ITEMS, BB_SIDEBAR_ITEMS, BB_NAV_ITEMS } = await import("../client/src/baseboard/shellModel");
     expect(BB_MENU_ITEMS.map((item) => item.key)).toEqual(["customers", "invoices", "payroll"]);
-    expect(BB_SIDEBAR_ITEMS.map((item) => item.key)).toEqual(["home", "metrics", "inbox", "tasks", "leads", "calls", "emails", "schedule", "bookings"]);
+    expect(BB_SIDEBAR_ITEMS.map((item) => item.key)).toEqual(["home", "metrics", "inbox", "tasks", "leads", "calls", "emails", "schedule", "bookings", "threads"]); // Threads link added 2026-12-24 (owner-approved Threads page)
     // Nothing lost: every page is in exactly one of the two places, with the same link.
     expect([...BB_SIDEBAR_ITEMS, ...BB_MENU_ITEMS].map((item) => item.href).sort()).toEqual(BB_NAV_ITEMS.map((item) => item.href).sort());
     expect(shell).toContain("{BB_SIDEBAR_ITEMS.map((item) => (");

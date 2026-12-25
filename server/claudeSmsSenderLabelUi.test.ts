@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import * as ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import * as sendingTexts from "../client/src/baseboard/sendingTexts";
 import * as provenance from "../shared/smsSenderProvenance";
 import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema } from "../shared/claudeSmsAlternative";
 import { claudeInitialLeadInputSchema, claudeInitialLeadResultSchema } from "../shared/claudeInitialLead";
@@ -86,6 +87,8 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
     InstinctPauseBar: () => null,
     // Text reply box look (owner-approved 2026-12-22): the real display helpers (grouping, text count, long-text fold).
     smsGroupFlags, smsCountLabel,
+    // Instant send (owner-approved 2026-12-22): the real sending-text helpers.
+    ...sendingTexts,
     // English line under Spanish texts (owner-approved 2026-12-21): its own query, rendered as nothing in this drawer test.
     SmsEnglishLine: () => null,
     // Photos in texts (owner-approved 2026-12-12): the actual photo helpers and components.
@@ -111,7 +114,8 @@ function workspace(options: { initial?: boolean; history?: unknown[] } = {}) {
     live: (overrides: Record<string, unknown>) => { live = [{ ...selected, ...overrides }]; },
     phone: (value: string | undefined) => { phone = value; },
     success: (result: any = options.initial ? { success: true, sessionId: 42 } : { duplicate: false }) => (options.initial ? workspaceCallbacks : replyCallbacks).onSuccess(result, (options.initial ? sendWorkspace : send).mock.calls.at(-1)![0]),
-    failure: () => workspaceCallbacks.onError(new Error("Synthetic failure")),
+    // Like the real library, an error is reported with the details of the send that failed.
+    failure: () => workspaceCallbacks.onError(new Error("Synthetic failure"), sendWorkspace.mock.calls.at(-1)![0]),
     quote: () => quoteCallbacks.onSuccess({ urlPath: "/synthetic-quote", firstCleaningTotalCents: 12000 }),
     dispose: () => slots.forEach(slot => slot.cleanup?.()),
   };
@@ -201,10 +205,15 @@ describe("internal sender-label actual composer provenance", () => {
     w.edit("Next ordinary manual reply"); w.submit(); expect((initial ? w.sendWorkspace : w.send).mock.calls.at(-1)![0]).not.toHaveProperty("claudeDraftSource"); w.dispose();
   });
 
-  it("failed manual sends create no outgoing label; an error preserves the still-used selected composer for deliberate retry", async () => {
-    const w = workspace({ initial: true }); await w.select(); w.submit(); w.failure(); expect(w.html()).not.toContain(`${staff} · Claude draft`);
+  // Instant send (owner-approved 2026-12-22): a text shows the moment Send is pressed, so a failed one stays in the
+  // conversation marked "Not sent", and its words go back in the box still marked as the Claude draft for a retry.
+  it("failed manual sends say Not sent; the words go back in the box still marked as the Claude draft for deliberate retry", async () => {
+    const w = workspace({ initial: true }); await w.select(); w.submit();
+    expect(w.html()).toContain("Sending…"); expect(composer(w.render()).props.value).toBe("");
+    w.failure(); expect(w.html()).toContain("Not sent"); expect(w.html()).not.toContain("Sending…");
     expect(composer(w.render()).props.value).toBe("Selected Claude draft."); w.submit(); expect(w.sendWorkspace.mock.calls.at(-1)![0].claudeDraftSource).toEqual(draftSource("initial_lead"));
-    w.success({ success: false, sessionId: 42 }); expect(w.html()).not.toContain(`${staff} · Claude draft`); w.dispose();
+    w.success({ success: false, sessionId: 42 }); expect(w.html()).toContain("Not sent"); expect(w.html()).not.toContain("Sending…");
+    expect(composer(w.render()).props.value).toBe("Selected Claude draft."); w.dispose();
   });
 
   it("no author inference from old matching text, staff identity, lead source, or incoming metadata", async () => {

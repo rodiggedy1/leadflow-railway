@@ -59,6 +59,7 @@ export const SidebarSchedulePage = preloadableLazy(() => import("@/pages/Baseboa
 export const SidebarBookingsPage = preloadableLazy(() => import("@/pages/BaseboardBookings"));
 export const SidebarInvoicesPage = preloadableLazy(() => import("@/pages/BaseboardInvoices"));
 export const SidebarPayrollPage = preloadableLazy(() => import("@/pages/BaseboardPayroll"));
+export const SidebarThreadsPage = preloadableLazy(() => import("@/pages/BaseboardThreads"));
 export const SidebarPages: Record<BbNavKey, ReturnType<typeof preloadableLazy>> = {
   home: SidebarHomePage,
   metrics: SidebarMetricsPage,
@@ -70,6 +71,7 @@ export const SidebarPages: Record<BbNavKey, ReturnType<typeof preloadableLazy>> 
   emails: SidebarEmailsPage,
   schedule: SidebarSchedulePage,
   bookings: SidebarBookingsPage,
+  threads: SidebarThreadsPage,
   invoices: SidebarInvoicesPage,
   payroll: SidebarPayrollPage,
 };

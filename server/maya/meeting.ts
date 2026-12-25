@@ -12,6 +12,10 @@
  * Nothing is saved in the Vapi account: the meeting's voices are sent with the call. Only signed-in office staff can
  * start one (a one-time meeting pass, kept in memory, 30 minutes after its last use). A call ends after 20 minutes.
  * No database change: the requests and answers are ordinary chat messages.
+ *
+ * All live (owner-approved 2026-12-22, "why cant it all be live?"): the meeting has no recordings any more. Opening the
+ * meeting starts the live call; Maya says her opening in it, and each teammate gives their update live, in their own
+ * voice, when it's their turn. The server keeps whose turn it is (pass.turn) and hands the call to them (./meetingFloor).
  */
 import { randomBytes } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -23,7 +27,7 @@ import { MORNING_VOICE_SPEED, voiceFor, type MorningReport } from "./morning";
 import { sayDatesAndTimes } from "../../shared/morningVoice";
 import { buildCards, cleanCardPicks, type CardPick, type MeetingCard } from "./meetingCards";
 import { activePlanFor } from "./plans";
-import { checkRequest, MEETING_ASK_LINE, MEETING_PASS_TOOL_NAME, newCallState, observeCall, passToTeammate, sayInCall, type FloorDeps, type MeetingCallState } from "./meetingFloor";
+import { checkRequest, giveFloor, MEETING_ASK_LINE, MEETING_PASS_TOOL_NAME, newCallState, observeCall, passToTeammate, sayInCall, type FloorDeps, type MeetingCallState } from "./meetingFloor";
 
 type Db = any;
 
@@ -59,16 +63,20 @@ export type MeetingPass = { token: string; person: string; members: MeetingMembe
   /** The live cards looked up lately (the screen asks every few seconds; records are looked up again after CARD_CACHE_MS). */
   cardCache?: Map<string, { at: number; cards: MeetingCard[] }>;
   /** The live call and who has the floor (owner-approved 2026-12-21, ./meetingFloor): on the server only, in memory. */
-  call?: MeetingCallState };
+  call?: MeetingCallState;
+  /** Whose morning update is under way, or was given last (all live, owner-approved 2026-12-22): "next" goes on from them. */
+  turn?: string | null };
 
 // ── The meeting pass ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const passes = new Map<string, MeetingPass>();
 
-export function createMeetingPass(person: string, members: MeetingMember[], nowMs: number): MeetingPass {
+/** firstKey: the teammate on the line when the call starts (Maya, who opens the meeting); the members stay in page order. */
+export function createMeetingPass(person: string, members: MeetingMember[], nowMs: number, firstKey?: string | null): MeetingPass {
   for (const [token, pass] of Array.from(passes.entries())) if (!passLive(pass, nowMs)) passes.delete(token);
+  const first = members.find((member) => member.key === firstKey) ?? members[0];
   const pass: MeetingPass = { token: randomBytes(24).toString("base64url"), person, members, lastKey: null, usedAt: nowMs, requests: [],
-    call: newCallState(members[0]?.key ?? "", nowMs) };
+    call: newCallState(first?.key ?? "", nowMs), turn: null };
   passes.set(pass.token, pass);
   return pass;
 }
@@ -102,7 +110,7 @@ export function meetingTeammate(name: string, channel: string, role: string): Te
 
 /** What they said this morning, as their voice keeps it in mind. */
 export function updateText(report: MorningReport | null): string {
-  if (!report) return "No update today.";
+  if (!report) return NO_UPDATE;
   const checks = report.checks.map((check) => `- ${check.ok ? "OK" : "Needs attention"}: ${check.text}${check.note ? ` (${check.note})` : ""}`);
   const offer = report.offer?.steps.length
     ? [`You offered to fix it (waiting for their OK on your board): ${report.offer.question}`, ...report.offer.steps.map((step) => `- ${step}`)] : [];
@@ -154,14 +162,14 @@ export function meetingKeywords(pass: Pick<MeetingPass, "members">): string[] {
 
 /** What move_meeting is for: the AI decides from what the person says, in any words. */
 export function moveDescription(pass: Pick<MeetingPass, "person">): string {
-  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was playing to carry on. Calling on a teammate by name is always this, never a transfer. Not for questions or requests about work.`;
+  return `Use when ${pass.person} hands the floor to someone or moves the meeting along, in any words: calling on a teammate to give their update, asking for the next person, or asking for the update that was interrupted to carry on. Calling on a teammate by name is always this, never a transfer. Not for questions or requests about work.`;
 }
 
 export function moveParameters(pass: Pick<MeetingPass, "members">): Record<string, unknown> {
   const names = pass.members.map((member) => `${member.name} (${member.role})`).join(", ");
   return {
     type: "object",
-    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named), or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
+    properties: { to: { type: "string", description: `"next" for the next person, "carry_on" to carry on with the update that was interrupted (only when asked to continue it, never when a teammate is named), or the first name of the teammate to hear from: ${names}. For a team or a job, give that teammate's name.` } },
     required: ["to"],
   };
 }
@@ -181,17 +189,19 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `This morning you gave this update:\n${sayDatesAndTimes(member.update)}`,
     `How to answer:`,
     `- For any question about work (your update, customers, bookings, the team, anything to check or find out), call ${MEETING_TOOL_NAME} with ${pass.person}'s words, then say what it returns, in your own words, short and natural for speech. Do not answer work questions from memory, and do not say you did something unless the result says so.`,
-    `- Your morning update plays from your recording when ${pass.person} calls on you; live, you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
+    // All live (owner-approved 2026-12-22): no recordings; each teammate gives their update themselves when it's their turn.
+    `- When it's your turn (${pass.person} calls on you, or the meeting tells you it's your turn), give your morning update yourself, live: in your own words, short and natural for speech (about a minute at most), from your update above. Keep every name, number, amount, date and time exactly as in your update. No greeting: start with the update. End with the fix you offered, if any, as a short question; otherwise just stop. Don't call on the next person yourself.`,
+    `- Outside your turn you are here for follow-ups. Never ask in general what ${pass.person} needs or how you can help.`,
     // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
     `- When you talk about a problem you could fix with your tools on your board, offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?". Answers from your board often end with such an offer: say it. When ${pass.person} says yes, call ${MEETING_DO_TOOL_NAME} with their yes and what it's for. Never do it without their yes, and don't offer again what they turned down.`,
     // Owner-approved 2026-12-21: "respond first, go quiet and then do the thing" (not "do the thing and then say ok done").
     `- When ${pass.person} gives an instruction or says yes to something to do (not a question), call ${MEETING_DO_TOOL_NAME} with their words and what it's for. It says "${MEETING_DO_LINE}" for you and it's done on your board while the meeting goes on: say nothing more until ${pass.person} speaks to you again.`,
-    `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing at all: the recording plays by itself.`,
+    `- When ${pass.person} hands the floor to someone or moves the meeting along, in whatever words, call ${MEETING_MOVE_TOOL_NAME} and say nothing else: the meeting gives the turn, and tells you if it's yours.`,
     // Owner-approved 2026-12-20 ("when i call people they start with morning rohan instead of knowing it is their turn"):
     // calling on someone is always move_meeting, never a transfer; no greetings; carry_on never when a name is called.
-    `- Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let's hear from Diego"), means playing their update: call ${MEETING_MOVE_TOOL_NAME} with their first name yourself, whoever you are, and don't transfer. If it's you being called on, call ${MEETING_MOVE_TOOL_NAME} with your own name. This rule comes before every other rule here: when ${pass.person} calls on someone, it is their turn.`,
-    `- If you were just handed this call and ${pass.person}'s last words called on you to speak or give your update, call ${MEETING_MOVE_TOOL_NAME} with your own name at once and say nothing: no greeting, no "good morning".`,
-    `- Use "carry_on" only when ${pass.person} asks for the update that was paused to continue, never when ${pass.person} names a teammate.`,
+    `- Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let's hear from Diego"), means it's their turn to give their update: call ${MEETING_MOVE_TOOL_NAME} with their first name yourself, whoever you are, and don't transfer. If it's you being called on, call ${MEETING_MOVE_TOOL_NAME} with your own name. This rule comes before every other rule here: when ${pass.person} calls on someone, it is their turn.`,
+    `- If you were just handed this call and the last words give you your turn, give your morning update right away: no greeting, no "good morning".`,
+    `- Use "carry_on" only when ${pass.person} asks for the update that was interrupted to continue, never when ${pass.person} names a teammate. When you're told to carry on, continue from where you stopped without repeating what you already said.`,
     `- The meeting is already under way: never greet ${pass.person} or say good morning; go straight to the point.`,
     // Owner-approved 2026-12-21: the meeting (the server) hands the call over, never the voices themselves.
     `- If ${pass.person} asks or tells another teammate in the meeting something by name (not calling on them to speak), call ${MEETING_PASS_TOOL_NAME} with their first name and ${pass.person}'s words, and say nothing: the meeting hands it to them.`,
@@ -201,16 +211,22 @@ function voicePrompt(member: MeetingMember, pass: MeetingPass): string {
     `- If ${pass.person} cuts in, stop and listen; don't go back to what you were saying unless they ask. If an answer comes back after the conversation has moved on, give it in one short sentence, or leave it out if it no longer matters.`,
     `- Never read out links, IDs or long lists; give the gist and say the full detail is on ${boardName(member)} (in a PDF when the answer says one is attached).`,
     `- If ${pass.person} asks you to post or share something on a board (yours or another), call ${MEETING_DO_TOOL_NAME} with their words: you can post on any board from there.`,
-    `- The team's recorded morning updates may be playing in the room. If what you hear is one of those updates (someone giving their morning update) and not ${pass.person} talking to you, don't answer it.`,
   ].join("\n");
 }
 
-/** The squad for the call: everyone in the meeting, the first one listening first. The meeting hands the call from one
- *  to another itself (./meetingFloor), so the voices have no transfers of their own (owner-approved 2026-12-21). */
+/** The squad for the call: everyone in the meeting, the one on the line first (Maya, who opens it). The meeting hands the
+ *  call from one to another itself (./meetingFloor), so the voices have no transfers of their own (owner-approved 2026-12-21). */
 export function buildMeetingSquad(pass: MeetingPass, origin: string): Record<string, unknown> {
-  (pass.call ??= newCallState(pass.members[0]?.key ?? "", pass.usedAt)).origin = origin;
-  return { name: "Morning meeting", members: pass.members.map((member) => ({ assistant: meetingAssistant(pass, member, origin) })) };
+  const state = (pass.call ??= newCallState(pass.members[0]?.key ?? "", pass.usedAt));
+  state.origin = origin;
+  const first = pass.members.find((member) => member.key === state.onLine);
+  const ordered = first ? [first, ...pass.members.filter((member) => member !== first)] : pass.members;
+  return { name: "Morning meeting", members: ordered.map((member) => ({ assistant: meetingAssistant(pass, member, origin) })) };
 }
+
+/** For the tools that hand the call over (owner-approved 2026-12-22): if the hand-over ends the request, nothing is said
+ *  (Vapi's own fallback is "Sorry, an unexpected error occurred"). */
+export const SILENT_IF_CUT_OFF = { type: "request-failed", content: "" } as const;
 
 /** One teammate's voice in the call. */
 export function meetingAssistant(pass: MeetingPass, member: MeetingMember, origin: string): Record<string, unknown> {
@@ -248,12 +264,15 @@ export function meetingAssistant(pass: MeetingPass, member: MeetingMember, origi
       }, {
         type: "function",
         function: { name: MEETING_MOVE_TOOL_NAME, description: moveDescription(pass), parameters: moveParameters(pass) },
-        messages: [],
+        // Nothing said if it's cut off: the meeting hands the call over as the update starts, which ends this request, and
+        // without this Vapi says "Sorry, an unexpected error occurred" (owner-approved 2026-12-22).
+        messages: [SILENT_IF_CUT_OFF],
         server: { url, timeoutSeconds: 10 },
       }, {
         type: "function",
         function: { name: MEETING_PASS_TOOL_NAME, description: passDescription(pass), parameters: passParameters(pass) },
-        messages: [{ type: "request-start", content: "" }],
+        // Also hands the call over, so nothing said if it's cut off (as above).
+        messages: [{ type: "request-start", content: "" }, SILENT_IF_CUT_OFF],
         server: { url, timeoutSeconds: 10 },
       }],
     },
@@ -493,8 +512,8 @@ export async function answerMeetingCall(input: { pass: unknown; agent: unknown; 
   for (const call of calls) {
     if (!pass || !member) { results.push(spokenAs(call.id, MEETING_ENDED, MEETING_ENDED)); continue; }
     if (!sameCall) { results.push(spokenAs(call.id, NOT_THIS_CALL)); continue; }
-    // The meeting screen plays the recording (it gets the same call); nothing to do here.
-    if (call.name === MEETING_MOVE_TOOL_NAME) { results.push(spokenAs(call.id, MOVE_DONE)); continue; }
+    // Whose turn it is (all live, owner-approved 2026-12-22): the server gives it and hands them the call.
+    if (call.name === MEETING_MOVE_TOOL_NAME) { results.push(moveResult(pass, member.key, call, floor)); continue; }
     // A question for another teammate: the meeting hands them the call and their question (owner-approved 2026-12-21).
     if (call.name === MEETING_PASS_TOOL_NAME) { results.push(passResult(call.id, passToTeammate(pass, member.key, call.id, call.to, call.request, input.message, floor))); continue; }
     if (call.name !== MEETING_TOOL_NAME && call.name !== MEETING_DO_TOOL_NAME) { results.push({ toolCallId: call.id, result: "That isn't available here." }); continue; }
@@ -532,11 +551,74 @@ export function sayItYourselfText(member: Pick<MeetingMember, "place">): string 
   return `Passed on: it's being done on ${boardName(member)} now, and the result will be posted there. Say exactly "${MEETING_DO_LINE}" and nothing more.`;
 }
 
-export const MOVE_DONE = "Done: the meeting screen is playing it now. Say nothing.";
+export const MOVE_DONE = "Done: the meeting has given the turn. Say nothing.";
 export const MEETING_ENDED = "This meeting has ended. Please start it again.";
 export const NOT_THIS_CALL = "This isn't the meeting's call. Say nothing.";
 /** No live call control (tests, or the typed box): nothing can be said or handed over by the meeting. */
 const NO_CONTROL: FloorDeps = { send: async () => ({ ok: false, status: 0, error: "No live call control." }), controlWaitMs: 0 };
+
+// ── Whose turn it is (all live, owner-approved 2026-12-22) ─────────────────────────────────────────────────────────
+
+/** Said to a voice whose turn it is (its own move_meeting): it gives its update, live. */
+export const YOUR_TURN = "It's your turn: give your morning update now, following your rules for giving it.";
+/** Said to a voice asked to carry on with its update after being cut off. */
+export const CARRY_ON = "Carry on with your morning update from where you stopped, without repeating what you already said.";
+export const EVERYONE_LINE = "That's everyone for today.";
+export const NO_UPDATE = "No update today.";
+const firstNameOf = (name: string) => name.trim().split(/\s+/)[0] ?? name;
+/** What the meeting says to a teammate it hands the call to, as the person's own words (./meetingFloor carryMessage). */
+export const turnWords = (member: Pick<MeetingMember, "name">) => `${firstNameOf(member.name)}, your turn: please give your morning update.`;
+export const carryOnWords = (member: Pick<MeetingMember, "name">) => `${firstNameOf(member.name)}, please carry on with your update from where you stopped.`;
+
+export type MeetingTurn = { kind: "give"; member: MeetingMember; carryOn: boolean } | { kind: "say"; line: string };
+
+/** Whose turn it is now ("next", "carry_on" or a first name), and keeps it (pass.turn). Teammates with no update are
+ *  skipped by "next"; called by name, the meeting says they have none. */
+export function nextTurn(pass: MeetingPass, to: string): MeetingTurn {
+  const said = to.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const hasUpdate = (member: MeetingMember) => member.update !== NO_UPDATE;
+  if (said === "carry_on") {
+    const member = pass.members.find((one) => one.key === pass.turn);
+    if (member) return { kind: "give", member, carryOn: true };
+    return nextTurn(pass, "next");
+  }
+  if (said === "next") {
+    const at = pass.members.findIndex((one) => one.key === pass.turn);
+    const member = pass.members.slice(at + 1).find(hasUpdate);
+    if (!member) return { kind: "say", line: EVERYONE_LINE };
+    pass.turn = member.key;
+    return { kind: "give", member, carryOn: false };
+  }
+  const wanted = to.trim().toLowerCase();
+  const member = pass.members.find((one) => one.name.toLowerCase() === wanted) ?? pass.members.find((one) => firstNameOf(one.name).toLowerCase() === firstNameOf(wanted));
+  if (!member) return { kind: "say", line: `${to.trim() || "That teammate"} isn't in this meeting.` };
+  if (!hasUpdate(member)) return { kind: "say", line: `${member.name} has no update today.` };
+  pass.turn = member.key;
+  return { kind: "give", member, carryOn: false };
+}
+
+/** move_meeting from a voice: if the turn is theirs they give their update now; otherwise the meeting hands the call over
+ *  and gives the new holder their turn, and this voice says nothing. */
+export function moveResult(pass: MeetingPass, agentKey: string, call: ToolCall, floor: FloorDeps): MeetingToolResult {
+  const seen = pass.call?.seen;
+  if (seen?.has(call.id)) return spokenAs(call.id, MOVE_DONE);
+  seen?.add(call.id);
+  const turn = nextTurn(pass, call.to);
+  if (turn.kind === "say") return spokenAs(call.id, "Said for you. Say nothing.", turn.line);
+  if (turn.member.key === agentKey) return { toolCallId: call.id, result: turn.carryOn ? CARRY_ON : YOUR_TURN };
+  void giveFloor(pass, turn.member.key, turn.carryOn ? carryOnWords(turn.member) : turnWords(turn.member), floor).catch(() => undefined);
+  return spokenAs(call.id, `Passed to ${turn.member.name}. Say nothing.`);
+}
+
+/** A typed move (meetingAsk): the same turn, given in the live call. Returns the line for the meeting's transcript. */
+export async function typedTurn(pass: MeetingPass, to: string, floor: FloorDeps): Promise<string> {
+  const state = pass.call;
+  if (!state?.controlUrl || state.ended) return "The live call is off. Press Mic to start it.";
+  const turn = nextTurn(pass, to);
+  if (turn.kind === "say") { await sayInCall(pass, turn.line, floor); return turn.line; }
+  void giveFloor(pass, turn.member.key, turn.carryOn ? carryOnWords(turn.member) : turnWords(turn.member), floor).catch(() => undefined);
+  return `${turn.member.name}'s turn.`;
+}
 
 // ── A typed message: moving the meeting along, or a question? (the same decision the live voices make) ───────────────
 
@@ -551,7 +633,7 @@ export async function typedMove(decider: MoveDecider | null, pass: Pick<MeetingP
   try {
     const response = await decider.client.create({
       model: decider.model, max_tokens: 300, tools: [tool],
-      system: `You are in the office's morning meeting with the AI team (${team}); their recorded morning updates play when ${pass.person} calls on them. ${pass.person} typed the message below. If it hands the floor to someone or moves the meeting along, call ${MEETING_MOVE_TOOL_NAME}. Otherwise (a question or a request) reply with just: question.`,
+      system: `You are in the office's morning meeting with the AI team (${team}); they give their morning updates live when ${pass.person} calls on them. ${pass.person} typed the message below. If it hands the floor to someone or moves the meeting along, call ${MEETING_MOVE_TOOL_NAME}. Otherwise (a question or a request) reply with just: question.`,
       messages: [{ role: "user", content: text.slice(0, 1000) }],
       output_config: { effort: "low" },
     } as Anthropic.MessageCreateParamsNonStreaming);

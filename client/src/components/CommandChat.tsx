@@ -4725,7 +4725,7 @@ const MessageList = memo(function MessageList({
                   const titleLine = lines[0]?.replace(/^[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}]\s*/u, "").replace(/\*\*/g, "") ?? "";
                   const quotedLine = lines.find(l => l.startsWith(">"))?.replace(/^>\s*"?/, "").replace(/"$/, "") ?? "";
                   const intentColor = isCancellation ? "text-red-500" : "text-amber-500";
-                  const intentLabel = isCancellation ? "🚨 Cancellation" : "❓ Unclear Reply";
+                  const intentLabel = isCancellation ? "🚨 Cancellation" : intent === "reschedule" ? "🚨 Wants to reschedule" : "❓ Unclear Reply";
                   return (
                     <div key={msg.id} className="flex justify-start my-1 px-1">
                       <div className="rounded-xl overflow-hidden bg-[#0f172a] border border-slate-700" style={{ maxWidth: "480px" }}>

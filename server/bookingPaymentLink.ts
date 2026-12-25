@@ -4,8 +4,10 @@
  * card on file. Nothing is charged. No schema change: links are rows in card_auth_tokens with their own "bp1_" prefix.
  *
  * Safeguards:
- *  - The link carries the booking and payment-record ids plus 24 random bytes; it works only while its stored row exists,
- *    is unused and unexpired, and the booking's phone still matches.
+ *  - The link carries the booking and payment-record ids plus 24 random bytes; it works while its stored row and its booking
+ *    exist. It never expires and is never used up (owner, 2026-12-24): the customer can add a first card, or a new card
+ *    later, through the same link, and edits to the booking (phone, payment record) don't stop it. The card always goes on
+ *    the booking's current payment record.
  *  - Every booking can get a link, whatever its status, payment method or card (owner, 2026-12-08: "a payment link should
  *    not be dependent on anything"). The new card replaces the booking's card for future pre-authorizations; nothing is
  *    charged. A hold or charge already in progress is left exactly as it is: it stays on the card it was placed on, and
@@ -163,10 +165,7 @@ export async function sendPaymentLink(db: Db, input: { bookingId: number; token:
   if (!decoded || decoded.bookingId !== input.bookingId) return refuse("BAD_REQUEST", "This link doesn't belong to this booking.");
   const [row] = await db.select().from(cardAuthTokens).where(eq(cardAuthTokens.token, input.token)).limit(1);
   if (!row || row.token !== input.token) return refuse("NOT_FOUND", "Link not found. Create it again.");
-  if (row.used) return refuse("CONFLICT", "The customer already used this link.");
-  if (row.expiresAt <= now) return refuse("CONFLICT", "This link has expired. Create it again.");
   const target = await loadTarget(db, input.bookingId);
-  if (target.profile?.id !== decoded.profileId || target.booking.customerPhone !== row.customerPhone) return refuse("CONFLICT", "The booking's customer or payment record changed. Create the link again.");
   const { assertReviewedHandoffMessage, submitReviewedHandoffSms } = await import("./internalBookingHandoffRouter");
   try { assertReviewedHandoffMessage(input.message, paymentLinkUrl(input.token)); }
   catch (error) { return refuse("BAD_REQUEST", (error as Error).message); }
@@ -191,19 +190,17 @@ async function openLink(q: Db | Tx, token: string, lock = false) {
   const [row] = await (lock ? tokenQuery.for("update") : tokenQuery);
   if (!row || row.token !== token) return refuse("NOT_FOUND", "This link isn't valid.");
   const target = await loadTarget(q, decoded.bookingId, lock);
-  if (!target.profile || target.profile.id !== decoded.profileId || target.booking.customerPhone !== row.customerPhone) return refuse("CONFLICT", "This link no longer matches the booking. Please ask us for a new link.");
+  if (!target.profile) return refuse("CONFLICT", "This booking is missing its payment record. Please ask us for help.");
   return { row, ...target, profile: target.profile };
 }
 function assertUsable(link: Awaited<ReturnType<typeof openLink>>, now: number) {
-  if (link.row.used) return refuse("CONFLICT", "This link has already been used. Your card is saved.");
-  if (link.row.expiresAt <= now) return refuse("FORBIDDEN", "This link has expired. Please ask us for a new link.");
+  // No expiry and no "already used" (owner, 2026-12-24): a saved card can be replaced through the same link.
   return linkEligibility(link.booking, link.profile, new Date(now));
 }
 const todayEastern = (now: number) => new Date(now).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
 export async function getPaymentLink(db: Db, token: string, now = Date.now()) {
   const link = await openLink(db, token);
-  if (link.row.used) return { status: "done" as const, customerFirstName: link.booking.customerName.split(" ")[0] ?? "", card: link.profile.cardLast4 ? { brand: link.profile.cardBrand, last4: link.profile.cardLast4 } : null };
   const eligibility = assertUsable(link, now);
   const [next] = await db.select({ jobDate: leadflowJobs.jobDate }).from(leadflowJobs)
     .where(and(eq(leadflowJobs.bookingId, link.booking.id), sql`${leadflowJobs.jobDate} >= ${todayEastern(now)}`, sql`LOWER(${leadflowJobs.bookingStatus}) NOT IN ('cancelled','canceled','skipped','rescheduled','missing_from_launch27')`))
@@ -234,17 +231,16 @@ export async function startPaymentLinkSetup(db: Db, stripe: LinkStripe, token: s
   }
   const intent = await stripe.setupIntents.create({ customer: customerId, usage: "off_session", payment_method_types: ["card"],
     metadata: { source: PAYMENT_LINK_SOURCE, bookingPaymentLink: token, linkBookingId: String(booking.id), linkProfileId: String(profile.id) } },
-    { idempotencyKey: `${stripeKey(token)}:setup:${customerId}` });
+    // The payment record's version changes when a card is saved, so adding a new card later gets a fresh secure entry.
+    { idempotencyKey: `${stripeKey(token)}:setup:${customerId}:${profile.version}` });
   if (!intent.client_secret || intent.status === "canceled" || intent.metadata?.bookingPaymentLink !== token) return refuse("CONFLICT", "Secure card entry couldn't start. Please try again.");
   return { clientSecret: intent.client_secret };
 }
 
 export async function confirmPaymentLink(db: Db, stripe: LinkStripe, input: { token: string; paymentMethodId: string }, now = Date.now()) {
   const before = await openLink(db, input.token);
-  if (before.row.used) {
-    if (before.profile.stripePaymentMethodId === input.paymentMethodId) return { cardBrand: before.profile.cardBrand ?? "card", cardLast4: before.profile.cardLast4 ?? "" };
-    return refuse("CONFLICT", "This link has already been used.");
-  }
+  // The same card pressed Save twice: already saved, nothing to do.
+  if (before.row.used && before.profile.stripePaymentMethodId === input.paymentMethodId) return { cardBrand: before.profile.cardBrand ?? "card", cardLast4: before.profile.cardLast4 ?? "" };
   assertUsable(before, now);
   // Stripe must prove: this card belongs to a customer whose SetupIntent for THIS link and THIS booking succeeded with it.
   const pm = await stripe.paymentMethods.retrieve(input.paymentMethodId);

@@ -1,0 +1,14 @@
+/* What an AI teammate did, under their message (owner-approved 2026-12-23 demo): soft grey lines with a green check,
+   and the exact words sent in a quote. */
+.bb-act-lines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-width: 640px; }
+.bb-act-line { display: flex; gap: 8px; align-items: flex-start; background: #f6f6f5; border: 1px solid #ecece9; border-radius: 12px;
+  padding: 7px 11px; font-size: 13.5px; line-height: 1.45; color: #55554f; overflow-wrap: anywhere; }
+.bb-act-line svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: #3f7a57; }
+.bb-act-line small { color: #858582; font-size: 13px; }
+.bb-act.is-failed .bb-act-line { background: #f8efe6; border-color: #ecd9c2; color: #7a5220; }
+.bb-act.is-failed .bb-act-line svg { color: #946126; }
+/* A sent text: the exact words, quoted, with a small caption of who it went to. */
+/* As in the demo (owner, 2026-12-23): a touch smaller and softer than the message, with tighter lines, so it reads as a quote. */
+.bb-act-quote { margin: 8px 0 2px; border-left: 3px solid #e1e1dd; padding: 2px 0 2px 11px; color: #55554f; font-size: 14.5px;
+  line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-act-quote small { display: block; margin-top: 2px; font-size: 12px; color: #858582; white-space: normal; }

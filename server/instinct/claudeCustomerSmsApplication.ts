@@ -23,7 +23,7 @@ export async function dispatchClaudeCustomerSms(input: CustomerSmsInput) {
     await notifyCustomerSmsFailure({ taskId: null, code: "CUSTOMER_REPLY_DATABASE_UNAVAILABLE", sessionId: input.sessionId });
     return { outcome: "failed" as const };
   }
-  // Owner, 2026-12-02: staff are handling this customer (a staff text in the last 3 hours, or "Pause AI"). Instinct does not
+  // Owner, 2026-12-02: staff are handling this customer (a staff text in the last 15 minutes, or "Pause AI"). Instinct does not
   // answer and makes no booking change; the text stays unread in Command chat for staff. It still counts as handled here, so
   // no other automatic responder starts.
   const pauseModule = await import("./conversationPause");

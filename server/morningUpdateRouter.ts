@@ -7,7 +7,7 @@ import { getDb } from "./db";
 import { ENV } from "./_core/env";
 import { opsChatProcedure, router } from "./_core/trpc";
 import { elevenLabsSpeech, morningToday, voiceFor } from "./maya/morning";
-import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveFloorDeps, liveMoveDecider, liveRelayDeps, meetingFeed, meetingMembers, meetingOrigin, relayToAgent, typedMove, usePass } from "./maya/meeting";
+import { addressedMember, buildMeetingSquad, createMeetingPass, endMeetingPass, liveFloorDeps, liveMoveDecider, liveRelayDeps, meetingFeed, meetingMembers, meetingOrigin, relayToAgent, typedMove, typedTurn, usePass } from "./maya/meeting";
 import { giveFloor } from "./maya/meetingFloor";
 
 export const morningUpdateRouter = router({
@@ -25,14 +25,16 @@ export const morningUpdateRouter = router({
   }),
   // The morning meeting, talking back (owner-approved 2026-12-20, ./maya/meeting): a meeting pass for the teammates in
   // it, and the live call's voices when Vapi is set up (no Vapi key, as on staging: the typed box only).
-  meetingStart: opsChatProcedure.input(z.object({ keys: z.array(z.string().max(200)).min(1).max(12), previous: z.string().max(200).optional() })).mutation(async ({ input, ctx }) => {
+  meetingStart: opsChatProcedure.input(z.object({ keys: z.array(z.string().max(200)).min(1).max(12), previous: z.string().max(200).optional(),
+    // All live (owner-approved 2026-12-22): the keys in page order, and who is on the line first (Maya, who opens it).
+    first: z.string().max(200).optional() })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const today = await morningToday(db, Date.now());
     const members = meetingMembers(today.agents, input.keys);
     if (!members.length) throw new Error("No one with an update today is in this meeting.");
     const person = (ctx as { opsCaller?: { name?: string } }).opsCaller?.name || "the office";
-    const pass = createMeetingPass(person, members, Date.now());
+    const pass = createMeetingPass(person, members, Date.now(), input.first ?? null);
     // The same meeting again (the mic turned on): its answers and work stay on the screen's cards.
     const previous = input.previous ? usePass(input.previous, Date.now()) : null;
     if (previous && previous.person === person) pass.requests = [...(previous.requests ?? [])];
@@ -43,14 +45,14 @@ export const morningUpdateRouter = router({
     };
   }),
   // A typed message in the meeting. The AI first decides if it moves the meeting along (owner, 2026-12-20: no fixed
-  // phrases): then the screen plays that update (move). Otherwise it's a question: to the teammate named first (or
+  // phrases): then the meeting gives that teammate their turn in the live call (all live, owner-approved 2026-12-22). Otherwise it's a question: to the teammate named first (or
   // @named), else whoever answered last.
   meetingAsk: opsChatProcedure.input(z.object({ pass: z.string().max(200), text: z.string().min(1).max(3500), to: z.string().max(200).optional() }))
     .mutation(async ({ input }) => {
       const pass = usePass(input.pass, Date.now());
       if (!pass) throw new Error("This meeting has ended. Start it again to keep talking.");
       const move = await typedMove(await liveMoveDecider().catch(() => null), pass, input.text);
-      if (move) return { move, key: null, name: null, text: "", audio: null };
+      if (move) return { move, key: null, name: null, text: await typedTurn(pass, move, liveFloorDeps(pass)), audio: null };
       if (input.to && pass.members.some((member) => member.key === input.to)) pass.lastKey = input.to;
       const target = addressedMember(pass.members, input.text, pass.lastKey);
       if (!target) throw new Error("No one is in this meeting.");

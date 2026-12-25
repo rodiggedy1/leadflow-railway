@@ -105,3 +105,7 @@
   .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer { padding: 8px 10px 10px; }
   .bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer > footer::after { display: none; }
 }
+
+/* ---------- Instant send (owner-approved 2026-12-22): "Sending…" / "Not sent" under a text just sent ---------- */
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-send-state { display: block; margin: 3px 6px 0; color: #888888; font-size: 11.5px; text-align: right; }
+.bb-root.bb-leads-text.ccc-live aside.ccc-live-sms-drawer .ccc-live-sms-send-state.is-failed { color: #c62828; font-weight: 600; }

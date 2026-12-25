@@ -57,8 +57,8 @@ describe("red waiting time", () => {
 });
 
 describe("row markup", () => {
-  it("name alone on line 1, the job on line 2, status dot + source + town on line 3", () => {
-    expect(RUNTIME).toContain('<span className="bb-tp-title">\n            <span className="bb-tp-titletext">{lead.name}</span>\n          </span>');
+  it("name on line 1 (plus the Thumbtack Bought / Not bought mark, owner 2026-12-24), the job on line 2, status dot + source + town on line 3", () => {
+    expect(RUNTIME).toContain('<span className="bb-tp-title">\n            <span className="bb-tp-titletext">{lead.name}</span>\n            {bought ? <span className={`bb-lp-tt is-${bought.tone}`}>{bought.label}</span> : null}\n          </span>');
     expect(RUNTIME).toContain('{what ? <span className="bb-tp-line">{what}</span> : null}');
     expect(RUNTIME).toContain('<span className={`bb-lp-st is-${rowStatus.tone}`}>{rowStatus.label}</span>');
     expect(RUNTIME).toContain('<img className="bb-lp-aiface" src={mayaPhoto} alt="" aria-hidden="true" />');

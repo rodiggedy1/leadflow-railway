@@ -9,9 +9,11 @@ import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
 import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
 import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
+import { NewTextsButton } from "./NewTextsButton";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
+import { LeadsColumnOpener } from "./leadsColumn";
 import { taskConversationHref } from "./utilityModel";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
@@ -24,10 +26,12 @@ import {
 } from "./shellModel";
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
+import { StaffCallLayer } from "@/components/StaffCalls";
 import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useOpsStream } from "@/hooks/useOpsStream";
+import { liveRefresh } from "./liveRefresh";
 import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } from "./boardNumbersRefresh";
 import "./baseboard.css";
 
@@ -248,12 +252,14 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
   const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
+  // Threads page (owner-approved 2026-12-24): followed threads with new replies.
+  const threadsUnread = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
   // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
   // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
   const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
-  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => { void utils.opsChat.boardUnreadCounts.invalidate(); });
+  if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
   useOpsStream({
     onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },
@@ -271,6 +277,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     leads: badge((overview.data as { metrics?: { unrespondedLeads?: number } } | undefined)?.metrics?.unrespondedLeads),
     calls: badge((missed.data as { count?: number } | undefined)?.count),
     emails: badge((emails.data as { count?: number } | undefined)?.count),
+    threads: badge((threadsUnread.data as { count?: number } | undefined)?.count),
   };
   const unreadByBoard = (boardUnread.data ?? {}) as Record<string, number>;
   const now = Date.now();
@@ -294,7 +301,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
               onMouseEnter={() => warmPage(item.href)} onFocus={() => warmPage(item.href)}>
               {item.icon ? <BbIcon name={item.icon} /> : <span className="bb-nav-glyph" aria-hidden="true">{item.glyph}</span>}
               <span className="bb-nav-label">{item.label}</span>
-              {counts[item.key] ? <span className="bb-nav-count">{counts[item.key]}</span> : null}
+              {counts[item.key] ? <span className={`bb-nav-count${item.key === "threads" ? " bb-nav-count-threads" : ""}`}>{counts[item.key]}</span> : null}
             </a>
           ))}
         </nav>
@@ -351,6 +358,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
               notifications and your account menu. Every button opens what it opened before. */}
           <CommandSearch texts={searchTexts} onSearchMessages={onSearchMessages} shortcut={shortcutOnPage(active)} />
           <div className="bb-utility-end">
+            {/* Owner-approved 2026-12-24: "N new texts", whose list opens by itself when a text comes in (boards only). */}
+            {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
             {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
             <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
@@ -360,7 +369,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             <OwnerMenu name={myName} compact />
           </div>
         </header>
-        <div className="bb-feed">{children}</div>
+        <div className="bb-feed"><LeadsColumnOpener.Provider value={openLeads}>{children}</LeadsColumnOpener.Provider></div>
       </div>
       {shownAside}
       {signedIn ? (
@@ -369,6 +378,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
         </Suspense>
       ) : null}
       <BoardReminderPopup />
+      {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
+      {signedIn && queryClient ? <StaffCallLayer /> : null}
     </div>
     </TaskPopupLookContext.Provider>
   );

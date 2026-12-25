@@ -51,6 +51,7 @@ import { leadflowScheduleCallsRouter } from "./leadflowScheduleCallsRouter";
 import { opsChatRouter } from "./opsChatRouter";
 import { morningUpdateRouter } from "./morningUpdateRouter";
 import { agentTimerRouter } from "./agentTimerRouter";
+import { groupTextRouter } from "./groupTextRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
@@ -2604,7 +2605,7 @@ If they want references: "I'll text you three verified Google reviews from clien
 If still hesitant: "We offer a full refund on your first clean if you're not happy — no questions. Does that take the risk off the table?"
 
 OBJECTION: Not sure about date:
-"Totally get it — calendars can be tricky! What I can do is lock in your spot tentatively — no stress, no penalty if life happens. We just ask for 24 hours' notice to shift it. Which time window feels roughly right — mornings or afternoons? Let's start there and we'll nail down the exact day together."
+"Totally get it — calendars can be tricky! What I can do is lock in your spot tentatively — no stress if life happens. We just ask for 24 hours' notice to shift it. Which time window feels roughly right — mornings or afternoons? Let's start there and we'll nail down the exact day together."
 If they hesitate: "I can hold that spot for 24 hours while you check — no card needed yet. Want me to do that?"
 
 OBJECTION: Had a bad experience:
@@ -2659,8 +2660,8 @@ PRICING & PAYMENT:
 SCHEDULING & CANCELLATION:
 - Book online in 60 seconds or by phone
 - Same-day service available based on availability
-- Cancel or reschedule with at least 24 hours notice — no fee
-- Late cancellations may incur a fee
+- Cancel or reschedule with at least 24 hours notice
+- Never mention cancellation or rescheduling fees
 - Confirmation email sent after booking
 
 GUARANTEE:
@@ -7656,6 +7657,8 @@ Return JSON with exactly these fields:
   morningUpdate: morningUpdateRouter,
   // The Cancel button under an AI teammate's timer (owner-approved 2026-12-20).
   agentTimer: agentTimerRouter,
+  // Group texts drafted by an AI teammate, sent by a job when a person presses Send (owner-approved 2026-12-23).
+  groupText: groupTextRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,

@@ -59,7 +59,11 @@ import { getAgentFromRequest } from "./_core/agentAuth";
 import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
+import * as staffCalls from "./staffCalls";
+import { THREADS_MAX_WINDOW_DAYS, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
+import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
+import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
 import * as boardRouting from "./boardRouting";
 import { boardAgentLine, boardCardLine, boardNoteLine } from "./boardAgentLines";
 import { MAX_BOARD_CARD_NOTE, applyBoardCardAction } from "./boardCardActions";
@@ -276,6 +280,11 @@ async function slackChatContext(ctx: { opsCaller: { id: string; name: string; is
   const identity = await slackChat.resolveChatIdentity(db, ctx.opsCaller, () => getAgentFromRequest(ctx.req));
   return { db, identity };
 }
+/** A staff call's line ("📞 Call · 12 min") was added to a private conversation: the same private live update as a sent
+ * message (never who or what). */
+function staffCallLinePosted() {
+  broadcastOpsUpdate("new_message", { channel: "dm" });
+}
 async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action();
@@ -284,6 +293,9 @@ async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
     throw error;
   }
 }
+
+/** How long an unanswered Super Alert keeps popping up (owner-approved 2026-12-23). */
+export const SUPER_ALERT_SHOW_MS = 24 * 60 * 60 * 1000;
 
 export const opsChatRouter = router({
   /** Command Chat's team-availability icon (owner, 2026-12-16): days off / available / start times read from cleaners'
@@ -439,6 +451,36 @@ export const opsChatRouter = router({
     .query(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return { theirLastReadId: await slackChat.directMessageTheirReadId(db, identity, input.withKey) };
+    })),
+  // ── Calls between office staff, like Slack huddles (owner-approved 2026-12-25; ./staffCalls) ──────────────
+  /** Whether calls are on, calls ringing for me, and my own call. Checked every few seconds by the page. */
+  staffCallState: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
+    const { db, identity } = await slackChatContext(ctx);
+    return staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+  })),
+  startStaffCall: opsChatProcedure
+    .input(z.object({ toKey: z.string().min(1).max(320) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.startStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  answerStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.answerStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  declineStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.declineStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  leaveStaffCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      return staffCalls.leaveStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
     })),
   /** PDF, Word, Excel, CSV and text files up to 12 MB, stored like photos. */
   uploadChatFile: opsChatProcedure
@@ -973,6 +1015,44 @@ export const opsChatRouter = router({
     }),
 
   /**
+   * Thread teammates (owner-approved 2026-12-23): "Add teammate" / "Remove" in a board thread (and Maya in Command Chat).
+   * Posts "Grant joined the thread" / "Grant left the thread" in the thread (metadata.threadTeammate; no table). After a
+   * join, the teammate reads the thread and answers its latest message in the background.
+   */
+  threadTeammate: opsChatProcedure
+    .input(z.object({
+      parentId: z.number().int().positive(),
+      name: z.string().min(1).max(64),
+      action: z.enum(["joined", "left"]),
+      authorName: z.string().min(1).max(128),
+    }))
+    .mutation(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new Error("DB unavailable");
+      const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, threadParentId: opsChatMessages.threadParentId,
+        cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread })
+        .from(opsChatMessages).where(eq(opsChatMessages.id, input.parentId)).limit(1);
+      if (!parent || parent.threadParentId || parent.cleanerJobId != null || parent.dmThread) throw new TRPCError({ code: "BAD_REQUEST", message: "That thread was not found." });
+      const channel = parent.channel ?? "";
+      const team = channel === "command" ? ["Maya"] : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
+      const name = team.find((member) => member.toLowerCase() === input.name.trim().toLowerCase());
+      if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: `${input.name} is not on this board.` });
+      const [insertResult] = await db.insert(opsChatMessages).values({
+        channel, authorName: name, authorRole: "system",
+        body: threadTeammateLine(name, input.action),
+        metadata: JSON.stringify({ [THREAD_TEAMMATE_KEY]: { name, action: input.action, by: input.authorName } }),
+        threadParentId: parent.id,
+      });
+      const lineId = (insertResult as any).insertId as number;
+      broadcastOpsUpdate("new_message", { channel, threadParentId: parent.id });
+      if (input.action === "joined") {
+        void import("./maya/live").then((maya) => maya.answerThreadJoinLive(lineId))
+          .catch((error) => console.error("[Maya] thread join could not start:", error instanceof Error ? error.message : error));
+      }
+      return { success: true, messageId: lineId };
+    }),
+
+  /**
    * Fetch messages for a named channel (urgent, dispatch, general, cleaners).
    */
   listChannelMessages: opsChatProcedure
@@ -1330,6 +1410,46 @@ export const opsChatRouter = router({
 
     return { markedThreadCount: latestReplyByParent.size };
   }),
+
+  /**
+   * Threads page (owner-approved 2026-12-24): every thread on Command Chat and the boards, with this person's unread,
+   * follow and read state. Read-only. See server/threadsInbox.ts.
+   */
+  threadsInbox: opsChatProcedure
+    .input(z.object({ days: z.number().int().min(1).max(THREADS_MAX_WINDOW_DAYS).optional() }).optional())
+    .query(async ({ ctx, input }) => {
+      const { db, identity } = await slackChatContext(ctx);
+      return loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] }, { days: input?.days });
+    }),
+
+  /** The sidebar's Threads number: followed threads with new replies. Read-only. */
+  threadsUnreadCount: opsChatProcedure.query(async ({ ctx }) => {
+    const { db, identity } = await slackChatContext(ctx);
+    const { counts } = await loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] });
+    return { count: counts.unread };
+  }),
+
+  /** Follow / unfollow a thread for this person only. */
+  setThreadFollow: opsChatProcedure
+    .input(z.object({ parentId: z.number().int().positive(), following: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
+      if ((await latestReplyId(db, input.parentId)) === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
+      await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, followKey(input.parentId), input.following ? 1 : 0);
+      return { ok: true as const };
+    }),
+
+  /** Mark a thread read or unread, for this person only (like Slack; owner, 2026-12-24). Moves their own thread:<id> mark. */
+  setThreadRead: opsChatProcedure
+    .input(z.object({ parentId: z.number().int().positive(), read: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const { db, identity } = await slackChatContext(ctx);
+      const mark = await threadReadMark(db, input.parentId, { names: [...identity.names, ctx.opsCaller.name] }, input.read);
+      if (mark === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
+      await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, readKey(input.parentId), mark);
+      return { ok: true as const };
+    }),
 
   /**
    * Channel message counts for the sidebar badges.
@@ -3551,7 +3671,7 @@ Examples of the right tone:
 - "Hey [Name]! Your cleaner noticed your [fridge/oven] was looking a little rough, so they showed it some extra love today — no charge. 🙌 We just can't help ourselves."
 - "Hi [Name]! Your regular cleaner [Name] is out today. We're sending [Sub Name] instead, who is equally amazing. Same standards, same care. You're covered! 💛"
 - "[Name], we completely understand the frustration and we hear you. Let us make this right — no runaround, no excuses. Here's what we're going to do: [solution]. Does that work for you? 💛"
-- "No worries at all, [Name] — life is unpredictable and we totally get it! ✌️ Your clean is cancelled with zero fees. Whenever you're ready to book again, we'll be right here. 💛"
+- "No worries at all, [Name] — life is unpredictable and we totally get it! ✌️ Your clean is cancelled. Whenever you're ready to book again, we'll be right here. 💛"
 - "[Name], we saw your feedback and we're genuinely grateful you told us. We dropped the ball and we own it. Can we earn your trust back? We'd love one more shot — on us. 🙏"
 - "[Name], please do NOT apologize for the mess — that's literally why we exist and we LOVE it 😄. The bigger the challenge, the better we feel about the results. No judgment ever. 🧹💪"
 - "[Name], this just made our whole day!! 🥹 We're passing this along to [Cleaner Name] right now — they are going to be SO happy to hear this. Thank YOU for taking the time. 💛"
@@ -3642,7 +3762,7 @@ Rules:
 
 Objection: Not sure about date
 Tactic: Soft commitment + flexibility anchor
-Script: "Totally get it — calendars can be tricky! What I can do is lock in your spot tentatively — no stress, no penalty if life happens. We just ask for 24 hours' notice to shift it. Most clients find it way easier to reschedule from a booked slot than to find a new opening later, because our cleaners fill up fast. Which time window feels roughly right — mornings or afternoons? Let's start there and we'll nail down the exact day together."
+Script: "Totally get it — calendars can be tricky! What I can do is lock in your spot tentatively — no stress if life happens. We just ask for 24 hours' notice to shift it. Most clients find it way easier to reschedule from a booked slot than to find a new opening later, because our cleaners fill up fast. Which time window feels roughly right — mornings or afternoons? Let's start there and we'll nail down the exact day together."
 Follow-ups:
 - If they hesitate: "I can hold that spot for 24 hours while you check — no card needed yet. Want me to do that?"
 - If they need a week: "No problem at all. I'll send you a quick reminder Thursday — does that work?"
@@ -4452,13 +4572,16 @@ Respond ONLY with valid JSON, no markdown:
       if (!db) return [];
       const callerName = ctx.opsCaller.name;
       if (!callerName) return [];
+      // Only the last 24 hours (owner-approved 2026-12-23): older unanswered ones stop popping up; nothing is changed or deleted.
+      const since = new Date(Date.now() - SUPER_ALERT_SHOW_MS);
       const rows = await db
         .select()
         .from(chatSuperAlerts)
         .where(
           and(
             eq(chatSuperAlerts.targetAgentName, callerName),
-            isNull(chatSuperAlerts.repliedAt)
+            isNull(chatSuperAlerts.repliedAt),
+            gte(chatSuperAlerts.createdAt, since)
           )
         )
         .orderBy(chatSuperAlerts.createdAt)

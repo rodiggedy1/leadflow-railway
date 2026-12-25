@@ -15,7 +15,7 @@ import { instinctHandledAt } from "@/components/InstinctCompletion";
 import { BOARD_PERSONAS } from "./BoardDelivered";
 import { BoardPeople } from "./BoardCard";
 import { TASKS_HREF } from "./utilityModel";
-import { splitNeedPersonByDay, splitOpenTasks, taskDetailLine, taskKindIcon, taskOverdue, taskTabFaces, taskTeamName, taskUrgency, taskWho, tasksDoneToday, type TaskFace, type TaskKindIcon } from "./boardTasksModel";
+import { closedByAgent, filterClosed, splitNeedPersonByDay, splitOpenTasks, taskDetailLine, taskKindIcon, taskOverdue, taskTabFaces, taskTeamName, taskUrgency, taskWho, tasksDoneToday, type ClosedFilter, type TaskFace, type TaskKindIcon, type TaskWho } from "./boardTasksModel";
 import "./baseboard-tasks-panel.css";
 
 /** Done shows today's finished tasks (newest first, at most this many) and links to the Tasks page for the rest. */
@@ -78,7 +78,10 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
   const [error, setError] = useState("");
   const team = taskTeamName(task, teams);
   const handled = aiHandled(task);
-  const who = taskWho(task, context.callerId, handled, team);
+  // Closed by an AI teammate (owner-approved 2026-12-23): their photo and an AI tag, like the demo's Closed list.
+  const agentCloser = closedByAgent(task) ? task.completedBy!.name.trim().split(/\s+/)[0]!.toLowerCase() : null;
+  const closerFace = agentCloser && agentCloser in BOARD_PERSONAS ? agentCloser as keyof typeof BOARD_PERSONAS : null;
+  const who: TaskWho = closerFace ? { kind: "ai", face: closerFace } : taskWho(task, context.callerId, handled, team);
   const { urgent, title } = taskUrgency(task.title);
   const contact = displayContact(task);
   // Contact as an icon plus the name; the number or address shows on hover and in the task popup.
@@ -124,7 +127,7 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
         </span>
         <span className="bb-tp-who">
           {who.kind === "none" ? (rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" />)
-            : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span></span>}
+            : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span>{agentCloser ? <span className="bb-tp-aitag">AI</span> : null}</span>}
           <small className={overdue ? "is-late" : undefined}>{task.status === "done" ? "Done · " : overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</small>
         </span>
       </button>
@@ -168,6 +171,7 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
   const [view, setView] = useState<CustomerTaskView>("open");
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [popupId, setPopupId] = useState<number | null>(null);
+  const [closedFilter, setClosedFilter] = useState<ClosedFilter>("all");
   const queues = useMemo(() => customerTaskQueues(context.tasks, context.callerId), [context.tasks, context.callerId]);
   const now = Date.now();
   const popupTask = popupId === null ? null : context.tasks.find((task) => task.id === popupId) ?? null;
@@ -187,8 +191,9 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
   const byDay = splitNeedPersonByDay(split.needPerson, now);
   const doneToday = tasksDoneToday(queues.done, now);
   const lists: Record<CustomerTaskView, CustomerTask[]> = { open: queues.open, mine: queues.mine, done: doneToday };
+  const closedShown = filterClosed(doneToday, closedFilter);
   const aiFaces = taskTabFaces(split.handledByAi.map((task) => taskWho(task, context.callerId, true, taskTeamName(task, teams))));
-  const tabs: Array<{ key: CustomerTaskView; label: string }> = [{ key: "open", label: "Open" }, { key: "mine", label: "Mine" }, { key: "done", label: "Done today" }];
+  const tabs: Array<{ key: CustomerTaskView; label: string }> = [{ key: "open", label: "Open" }, { key: "mine", label: "Mine" }, { key: "done", label: "Closed today" }];
   const list = lists[view];
   return (
     <aside id="bb-tasks-panel" className="bb-tasks-side" aria-label="Tasks">
@@ -207,7 +212,7 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
       <div className="bb-tp-list">
         {context.loading ? <p className="bb-tp-empty">Loading tasks…</p>
           : context.failed && !context.tasks.length ? <p className="bb-tp-empty">Tasks could not be loaded. <button type="button" className="bb-tp-link" onClick={context.refresh}>Try again</button></p>
-          : !list.length ? <p className="bb-tp-empty">{view === "open" ? "No open tasks." : view === "mine" ? "You have no claimed tasks." : <>Nothing finished today yet. <a href={TASKS_HREF}>See all on the Tasks page</a></>}</p>
+          : !list.length ? <p className="bb-tp-empty">{view === "open" ? "No open tasks." : view === "mine" ? "You have no claimed tasks." : <>Nothing closed today yet. <a href={TASKS_HREF}>See all on the Tasks page</a></>}</p>
           : view === "open" ? (
             <>
               {byDay.today.length ? <>
@@ -228,8 +233,13 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
             </>
           ) : (
             <>
-              <ul>{(view === "done" ? list.slice(0, DONE_SHOWN) : list).map(row)}</ul>
-              {view === "done" ? <p className="bb-tp-more">{list.length > DONE_SHOWN ? `Showing the newest ${DONE_SHOWN} from today. ` : "Showing today’s. "}<a href={TASKS_HREF}>See all on the Tasks page</a></p> : null}
+              {view === "done" ? <div className="bb-tp-chips" role="group" aria-label="Closed by">
+                {([["all", "Everyone"], ["ai", "AI team"], ["people", "People"]] as const).map(([key, label]) =>
+                  <button type="button" key={key} aria-pressed={closedFilter === key} onClick={() => { setClosedFilter(key); setExpandedId(null); }}>{label}</button>)}
+              </div> : null}
+              {view === "done" && !closedShown.length ? <p className="bb-tp-empty">{closedFilter === "ai" ? "The AI team hasn't closed anything today." : "Nobody has closed anything today."}</p> : null}
+              <ul>{(view === "done" ? closedShown.slice(0, DONE_SHOWN) : list).map(row)}</ul>
+              {view === "done" ? <p className="bb-tp-more">{closedShown.length > DONE_SHOWN ? `Showing the newest ${DONE_SHOWN} from today. ` : "Showing today’s. "}<a href={TASKS_HREF}>See all on the Tasks page</a></p> : null}
             </>
           )}
       </div>

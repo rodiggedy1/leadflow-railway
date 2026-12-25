@@ -1,0 +1,121 @@
+/* Done cards (owner-approved demo "Done cards", 2026-12-23). Every rule is scoped to a .bdr-* class (and the board's own
+   sender photo when it carries .has-done), so nothing else on the page changes. */
+.bdr-wrap { width: 100%; max-width: 620px; }
+.bdr-card { position: relative; --bdr-green: #3f7a57; --bdr-green-soft: #edf3ee; --bdr-green-line: #cfe2d4; transition: border-color .5s, box-shadow .5s; }
+.bdr-card.is-closed { border-color: var(--bdr-green-line); box-shadow: 0 1px 0 rgba(63,122,87,.06), 0 10px 30px -18px rgba(63,122,87,.45); }
+.bdr-card.is-closed .bcd-head { padding-right: 84px; }
+.bdr-card.is-closed .bcd-head h3 { font-weight: 550; }
+
+.bdr-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; row-gap: 4px; margin: -4px 0 -2px; }
+.bdr-status small { color: var(--bcd-label); font-size: 13.5px; }
+.bdr-card.is-closed .bdr-status { padding-right: 84px; }
+.bdr-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; border-radius: 999px; padding: 4px 11px 4px 8px; }
+.bdr-pill svg { width: 15px; height: 15px; }
+.bdr-pill.is-closed { background: var(--bdr-green-soft); color: var(--bdr-green); }
+.bdr-pill.is-handled { background: #f1f4f1; color: #4b6b57; }
+.bdr-pill.is-wait { background: #eef1f6; color: #3d5a8a; }
+.bdr-pill.is-you { background: #f8efe6; color: #946126; }
+
+.bdr-did { background: var(--bcd-inset); border-radius: 14px; padding: 14px 18px 6px; }
+.bdr-did-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--bcd-label); margin-bottom: 4px; }
+.bdr-did-label .bcd-face { width: 20px; height: 20px; border-radius: 6px; font-size: 9px; }
+/* Several teammates on one card (agents asking each other, owner-approved 2026-12-23). */
+.bdr-faces { display: inline-flex; }
+.bdr-faces .bcd-face { box-shadow: 0 0 0 2px var(--bcd-card, #fff); }
+.bdr-faces .bcd-face + .bcd-face { margin-left: -6px; }
+.bdr-who { font-weight: 650; margin-right: 6px; }
+.bdr-steps { list-style: none; margin: 0; padding: 0; }
+.bdr-steps li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 0; border-top: 1px dashed #e2e2de; }
+.bdr-steps li:first-child { border-top: 0; }
+.bdr-what { color: var(--bcd-title); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.bdr-what small { display: block; color: var(--bcd-label); font-size: 13.5px; white-space: pre-line; }
+.bdr-steps time { color: var(--bcd-label); font-size: 13px; white-space: nowrap; padding-top: 1px; }
+.bdr-tick { width: 22px; height: 22px; margin-top: 1px; }
+.bdr-tick circle { fill: none; stroke: var(--bdr-green); stroke-width: 2; stroke-dasharray: 63; stroke-dashoffset: 0; }
+.bdr-tick path { fill: none; stroke: var(--bdr-green); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 14; stroke-dashoffset: 0; }
+.bdr-steps li.is-closing .bdr-what { font-weight: 600; color: var(--bdr-green); }
+.bdr-steps li.is-wait .bdr-tick circle { stroke: #9aa7bd; stroke-dasharray: 3 3.2; }
+.bdr-steps li.is-wait .bdr-what { color: #3d5a8a; }
+.bdr-steps li.is-you .bdr-tick circle, .bdr-steps li.is-you .bdr-tick path { stroke: #c08a4a; }
+.bdr-steps li.is-you .bdr-what { color: #946126; font-weight: 500; }
+.bdr-chip { display: block; width: fit-content; max-width: 100%; background: #fff; border: 1px solid var(--bcd-border); border-radius: 8px; padding: 1px 8px; font-size: 13.5px; margin-top: 4px; }
+.bdr-chip s { color: var(--bcd-label); }
+.bdr-chip b { color: var(--bdr-green); font-weight: 600; }
+
+.bdr-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid #efefec; padding-top: 14px; }
+.bdr-foot .bcd-foot { margin-left: auto; }
+.bdr-by { display: inline-flex; align-items: center; gap: 10px; color: var(--bcd-title); font-size: 15px; }
+.bdr-by small { color: var(--bcd-label); font-size: 14px; }
+.bdr-links { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+.bdr-links .bcd-link svg { display: none; }
+.bdr-links .bcd-link { font-size: 14.5px; }
+
+/* The stamp */
+.bdr-stamp { position: absolute; top: 16px; right: 18px; width: 84px; height: 84px; pointer-events: none; opacity: .95; transform: rotate(-12deg); }
+.bdr-stamp svg { width: 100%; height: 100%; overflow: visible; }
+.bdr-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--bdr-green); opacity: 0; }
+.bdr-burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; z-index: 5; }
+.bdr-burst i { position: absolute; width: 7px; height: 7px; border-radius: 2px; opacity: 0; animation: bdr-burst 1s cubic-bezier(.15,.7,.3,1) .23s forwards; }
+
+/* Attached under someone else's card: the two read as one. */
+.bdr-wrap.is-attached { margin-top: -1px; }
+.bdr-wrap.is-attached .bdr-card { border-top-left-radius: 0; border-top-right-radius: 0; }
+.bb-delivered-body > .bcd-card:has(+ .bdr-wrap.is-attached), .bb-delivered-body > *:has(+ .bdr-wrap.is-attached) .bcd-card:last-of-type { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+/* Before it plays: steps hidden, so they can tick in one by one. */
+.bdr-card.is-ready .bdr-steps li { opacity: 0; transform: translateY(4px); }
+.bdr-card.is-ready .bdr-status, .bdr-card.is-ready .bdr-foot, .bdr-card.is-ready .bdr-stamp { opacity: 0; }
+
+@keyframes bdr-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes bdr-draw { from { stroke-dashoffset: 63; } to { stroke-dashoffset: 0; } }
+@keyframes bdr-drawc { from { stroke-dashoffset: 14; } to { stroke-dashoffset: 0; } }
+@keyframes bdr-slam { 0% { opacity: 0; transform: rotate(-28deg) scale(2.4); } 60% { opacity: 1; transform: rotate(-10deg) scale(.92); } 80% { transform: rotate(-13deg) scale(1.04); } 100% { opacity: .95; transform: rotate(-12deg) scale(1); } }
+@keyframes bdr-bump { 0%, 100% { transform: none; } 30% { transform: translateY(2px) scale(.997); } 60% { transform: translateY(-1px); } }
+@keyframes bdr-ring { from { opacity: .55; transform: scale(.6); } to { opacity: 0; transform: scale(1.9); } }
+@keyframes bdr-burst { 0% { opacity: 1; transform: translate(-50%, -50%) rotate(0); } 70% { opacity: 1; transform: translate(calc(var(--x) * .95), var(--y)) rotate(var(--r)); }
+  100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 30px)) rotate(var(--r)) scale(.6); } }
+@keyframes bdr-pop { 0% { opacity: 0; transform: translateY(6px) scale(.8); } 15% { opacity: 1; transform: translateY(0) scale(1.05); } 22% { transform: scale(1); } 85% { opacity: 1; } 100% { opacity: 0; transform: translateY(-4px) scale(.95); } }
+@keyframes bdr-badge { 0% { transform: scale(0); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes bdr-hop { 0%, 100% { transform: none; } 35% { transform: translateY(-6px) rotate(-4deg); } 60% { transform: translateY(0) rotate(2deg); } }
+
+.bdr-card.is-playing .bdr-steps li { animation: bdr-rise .35s ease-out both; }
+.bdr-card.is-playing .bdr-steps li .bdr-tick circle { animation: bdr-draw .45s ease-out both; animation-delay: calc(var(--d, 0ms) + 40ms); }
+.bdr-card.is-playing .bdr-steps li .bdr-tick path { animation: bdr-drawc .25s ease-out both; animation-delay: calc(var(--d, 0ms) + 300ms); }
+.bdr-card.is-playing .bdr-status, .bdr-card.is-playing .bdr-foot { animation: bdr-rise .4s ease-out both; }
+.bdr-card.is-playing:not(.is-slam) .bdr-stamp { opacity: 0; }
+.bdr-card.is-slam .bdr-stamp { animation: bdr-slam .5s cubic-bezier(.2,.9,.3,1.2) both; }
+.bdr-card.is-slam { animation: bdr-bump .35s ease-out .22s; }
+.bdr-card.is-slam .bdr-ring { animation: bdr-ring .7s ease-out .25s backwards; }
+
+/* The sender's photo on the board (only when they are the teammate who did it): a green check once the card is closed,
+   and their word over the photo when the stamp lands. Positioned from the feed message itself. */
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender) { position: relative; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender) .bb-delivered-avatar { overflow: visible; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender) .bb-delivered-avatar img { border-radius: inherit; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender) .bb-delivered-avatar::after { content: ""; position: absolute; right: -5px; bottom: -5px;
+  width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid #fff; box-sizing: border-box; z-index: 2; transform: scale(0);
+  background: #3f7a57 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 10px no-repeat; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender[data-done-phase="settled"]) .bb-delivered-avatar::after { transform: scale(1); }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender[data-done-phase="slam"]) .bb-delivered-avatar::after { animation: bdr-badge .4s cubic-bezier(.2,.9,.3,1.3) .45s both; }
+.bb-root .bb-board.ccc-live.ccc-widget-app .bb-delivered:has(> .bb-delivered-body > .bdr-wrap.is-sender[data-done-phase="slam"]) .bb-delivered-avatar img { animation: bdr-hop .5s ease-out .3s; }
+.bdr-bubble { position: absolute; left: -2px; top: -32px; white-space: nowrap; background: #2e2e2c; color: #fff; font-size: 12.5px; font-weight: 600; line-height: 1.4; border-radius: 10px;
+  padding: 4px 9px; opacity: 0; transform: translateY(6px) scale(.8); transform-origin: left bottom; pointer-events: none; z-index: 3; }
+.bdr-bubble::after { content: ""; position: absolute; left: 16px; bottom: -5px; border: 5px solid transparent; border-top-color: #2e2e2c; border-bottom: 0; }
+.bdr-wrap[data-done-phase="slam"] > .bdr-bubble { animation: bdr-pop 1.9s ease-out .35s both; }
+/* Outside the board feed (no positioned message), the word is not shown. */
+.bdr-wrap:not(.is-sender) > .bdr-bubble { display: none; }
+
+@media (max-width: 560px) {
+  .bdr-stamp { width: 58px; height: 58px; top: 12px; right: 12px; }
+  .bdr-card.is-closed .bcd-head { padding-right: 0; }
+  .bdr-card.is-closed .bdr-status { padding-right: 58px; }
+  .bdr-did { padding: 12px 12px 4px; }
+  .bdr-steps li { grid-template-columns: 22px minmax(0, 1fr); }
+  .bdr-steps time { grid-column: 2; padding: 0; margin-top: -4px; }
+  .bdr-links { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bdr-card.is-playing .bdr-steps li, .bdr-card.is-playing .bdr-status, .bdr-card.is-playing .bdr-foot { animation: none; opacity: 1; transform: none; }
+  .bdr-card.is-playing .bdr-tick circle, .bdr-card.is-playing .bdr-tick path, .bdr-card.is-slam, .bdr-card.is-slam .bdr-stamp { animation: none; }
+  .bdr-ring, .bdr-burst, .bdr-bubble { display: none; }
+}

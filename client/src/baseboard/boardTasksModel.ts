@@ -135,3 +135,14 @@ export function taskTabFaces(whos: readonly TaskWho[], limit = 3): TaskFace[] {
   }
   return out;
 }
+
+// Closed today (owner-approved demo "Done cards", 2026-12-23): everything closed today, by people and by AI teammates,
+// with an AI tag on the teammates' ones and a filter. Display only.
+export type ClosedFilter = "all" | "ai" | "people";
+/** Closed by an AI teammate (Maya "maya-ai", a board teammate "<name>-ai", Instinct "leadflow-ai"). */
+export function closedByAgent(task: Pick<CustomerTask, "status" | "completedBy">): boolean {
+  return task.status === "done" && typeof task.completedBy?.id === "string" && /^[a-z]+-ai$/.test(task.completedBy.id);
+}
+export function filterClosed<T extends Pick<CustomerTask, "status" | "completedBy">>(list: readonly T[], filter: ClosedFilter): T[] {
+  return filter === "all" ? [...list] : list.filter((task) => closedByAgent(task) === (filter === "ai"));
+}

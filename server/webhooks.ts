@@ -59,6 +59,7 @@ import { claudeCustomerSmsConfig, customerSmsInstant, isClaudeCustomerSmsPilotPh
 import { dispatchClaudeStaffCallEvent, dispatchClaudeStaffCallTranscriptReady } from "./instinct/claudeStaffCallsApplication";
 import { recordQuoCallEventSafely } from "./leads/leadCallStore";
 import { recordInboundOptOutSafely } from "./leads/leadFollowUpTextJob";
+import { readConfirmationReply } from "./confirmationReplyReader";
 
 // Own only a fresh, real pilot message. Missing metadata, STOP and other phones
 // retain their original handling; this predicate never selects a session.
@@ -1734,8 +1735,11 @@ Respond ONLY with JSON: { "intent": "yes" | "no" | "other" }`,
       //   confirmed    — customer said yes in any form
       //   cancellation — customer is cancelling or skipping
       //   unclear      — genuinely ambiguous, LLM decides
+      //   reschedule   — wants to move it (owner-approved 2026-12-22)
       //
-      type SmsIntent = 'confirmed' | 'cancellation' | 'unclear';
+      // Owner-approved 2026-12-22 ("Switch it to Claude"): Claude reads the reply and decides (server/confirmationReplyReader.ts).
+      // The fixed phrases below are used only when the Claude call fails.
+      type SmsIntent = 'confirmed' | 'cancellation' | 'reschedule' | 'unclear';
       let intent: SmsIntent = 'unclear';
       let smsFlexibility: string | null = null;
       let smsNotes: string | null = null;
@@ -1760,57 +1764,17 @@ Respond ONLY with JSON: { "intent": "yes" | "no" | "other" }`,
       else if (/\bflexible\b/i.test(lowerText)) smsFlexibility = "flexible";
       else if (/\banytime\b|\bany time\b|\bwhenever\b/i.test(lowerText)) smsFlexibility = "anytime";
 
-      // ── STEP 2: LLM extraction — always run for notes + flexibility, intent only if unclear ──
-      console.log(`[ConfirmSMS] Running LLM extraction, regex intent=${intent}`);
-      try {
-        const { invokeLLM } = await import("./_core/llm");
-        const llmResult = await invokeLLM({
-          messages: [
-            {
-              role: "system",
-              content: `You are extracting structured data from a customer SMS reply to a cleaning appointment confirmation text. Return JSON only.`,
-            },
-            {
-              role: "user",
-              content: `Customer SMS reply: "${inboundText}"
-
-Extract:
-1. intent: "confirmed" if confirming, "cancellation" if cancelling/skipping/rescheduling, "unclear" if genuinely ambiguous
-2. flexibility: "exact" | "two_hour" | "anytime" | "unknown"
-3. notes: any additional info (special instructions, access notes, etc.), or null`,
-            },
-          ],
-          response_format: {
-            type: "json_schema",
-            json_schema: {
-              name: "sms_reply_extraction",
-              strict: true,
-              schema: {
-                type: "object",
-                properties: {
-                  intent: { type: "string", enum: ["confirmed", "cancellation", "unclear"] },
-                  flexibility: { type: "string", enum: ["exact", "two_hour", "anytime", "unknown"] },
-                  notes: { type: ["string", "null"] },
-                },
-                required: ["intent", "flexibility", "notes"],
-                additionalProperties: false,
-              },
-            },
-          },
-        });
-        const parsed = JSON.parse(llmResult.choices[0].message.content as string);
-        console.log(`[ConfirmSMS] LLM result: intent=${parsed.intent}, flexibility=${parsed.flexibility}, confidence=${parsed.confidence ?? 'n/a'}, notes=${parsed.notes}`);
-        // Only let LLM set intent if regex didn't already make a determination
-        if (intent === 'unclear' && (parsed.intent === 'confirmed' || parsed.intent === 'cancellation')) {
-          intent = parsed.intent as SmsIntent;
-        }
-        // LLM fills in flexibility + notes
-        if (!smsFlexibility) {
-          smsFlexibility = (parsed.flexibility && parsed.flexibility !== "unknown") ? parsed.flexibility : null;
-        }
-        smsNotes = parsed.notes ?? null;
-      } catch (llmErr) {
-        console.error('[ConfirmSMS] LLM extraction failed, regex result stands:', llmErr);
+      // ── STEP 2: Claude reads the reply (intent, flexibility, notes); fixed phrases above only if it fails ──
+      const earlierReplies = (Array.isArray(row.smsReplies) ? row.smsReplies : [])
+        .map((reply) => (reply && typeof reply.text === "string" ? reply.text : "")).filter(Boolean);
+      const reading = await readConfirmationReply({ reply: inboundText, earlierReplies, cleaningDate: row.jobDate ?? null });
+      if (reading) {
+        console.log(`[ConfirmSMS] Claude read: intent=${reading.intent}, flexibility=${reading.flexibility ?? 'unknown'} (fixed phrases said ${intent})`);
+        intent = reading.intent;
+        if (!smsFlexibility) smsFlexibility = reading.flexibility;
+        smsNotes = reading.notes;
+      } else {
+        console.log(`[ConfirmSMS] Claude not available — fixed phrases decide: intent=${intent}`);
       }
 
       // ── STEP 3: Persist the result ────────────────────────────────────────────
@@ -1820,6 +1784,7 @@ Extract:
       const outcomeMap: Record<SmsIntent, { aiOutcome: string; aiOutcomeLabel: string }> = {
         confirmed:    { aiOutcome: 'confirmed',    aiOutcomeLabel: 'Confirmed via SMS ✓' },
         cancellation: { aiOutcome: 'reschedule',   aiOutcomeLabel: 'Cancellation Request ⚠️' },
+        reschedule:   { aiOutcome: 'reschedule',   aiOutcomeLabel: 'Reschedule Request ⚠️' },
         unclear:      { aiOutcome: 'unknown',      aiOutcomeLabel: 'Reply Unclear — Review' },
       };
       const outcomeFields = outcomeMap[intent];
@@ -1850,9 +1815,9 @@ Extract:
 
       // ── STEP 4: Post CommandChat alert for cancellations and unclear replies ──
       // Don't fire unclear alert if the row was already confirmed — supplementary messages are fine
-      if (intent === 'cancellation' || (intent === 'unclear' && !alreadyConfirmed)) {
-        const alertEmoji = intent === 'cancellation' ? '🚨' : '❓';
-        const alertTitle = intent === 'cancellation' ? 'Cancellation Request' : 'Unclear SMS Reply';
+      if (intent === 'cancellation' || intent === 'reschedule' || (intent === 'unclear' && !alreadyConfirmed)) {
+        const alertEmoji = intent === 'unclear' ? '❓' : '🚨';
+        const alertTitle = intent === 'cancellation' ? 'Cancellation Request' : intent === 'reschedule' ? 'Reschedule Request' : 'Unclear SMS Reply';
         const alertBody = `${alertEmoji} **${alertTitle}** — ${row.clientName ?? fromPhone} (${row.jobDate})
 
 Customer replied to confirmation SMS:
@@ -3008,7 +2973,7 @@ async function handleCsOutboundMessage(msg: any) {
     } catch { /* ignore */ }
   }
   history.push({ role: "assistant", content: outboundText, ts: now, senderName: outboundSenderName, opMsgId: messageId });
-  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  // A staff text typed in the Quo app pauses Instinct for this customer for 15 minutes; LeadFlow's own texts never do.
   await (await import("./instinct/quoStaffTexts")).pauseForQuoStaffText(leadPhone, msg, outboundSenderName);
 
   // ── Step 1: Persist session with full summary fields + lastReadAt ─────────
@@ -3361,7 +3326,7 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
   if (added === 0) return { added: 0, newestOutboundTs: null };
 
   console.log(`[Sync] Synced ${added} message(s) from OpenPhone for session ${sessionId} (${leadPhone})`);
-  // A staff text typed in the Quo app pauses Instinct for this customer for 3 hours; LeadFlow's own texts never do.
+  // A staff text typed in the Quo app pauses Instinct for this customer for 15 minutes; LeadFlow's own texts never do.
   const { pauseForQuoStaffText } = await import("./instinct/quoStaffTexts");
   for (const { message, senderName } of newOutgoing) await pauseForQuoStaffText(leadPhone, message, senderName);
 

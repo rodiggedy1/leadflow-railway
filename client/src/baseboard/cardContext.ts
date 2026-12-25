@@ -83,11 +83,17 @@ function dayPhrase(date: string, now: number): string {
 const MOVE_WORDS = /\b(next|another|different|instead|reschedul\w*|move|change|later|earlier|tomorrow|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thur?s?|fri|sat|sun)\b|\d{1,2}\/\d{1,2}/i;
 
 /** What the AI says about a customer's reply to a confirmation text (owner, 2026-12-18: not just "Next Thursday?"). */
-export function confirmationIntro(input: { name: string; intent: "cancellation" | "unclear"; replyText: string; serviceDate: string | null; isLink: boolean; now: number }): string {
+export function confirmationIntro(input: { name: string; intent: "cancellation" | "reschedule" | "unclear"; replyText: string; serviceDate: string | null; isLink: boolean; now: number }): string {
   const first = firstNameOf(input.name) && input.name !== "Customer" ? firstNameOf(input.name)! : "The customer";
   const when = input.serviceDate ? dayPhrase(input.serviceDate, input.now) : "that's coming up";
   const who = first === "The customer" ? "them" : first;
   if (input.intent === "cancellation") return `${first} wants to cancel the cleaning ${when}. Can someone take care of it?`;
+  // Owner-approved 2026-12-22: Claude reads confirmation replies; "Can I postpone" is a reschedule request.
+  if (input.intent === "reschedule") {
+    const text = input.replyText.trim();
+    const reply = text.length > 90 ? `${text.slice(0, 87)}…` : text;
+    return `${first} wants to move the cleaning ${when} (“${reply}”). Can someone text ${who} to pick a new day?`;
+  }
   if (input.isLink) return `${first} sent a link in reply to the confirmation for the cleaning ${when}. Can someone check with ${who}?`;
   const text = input.replyText.trim();
   const reply = text.length > 90 ? `${text.slice(0, 87)}…` : text;

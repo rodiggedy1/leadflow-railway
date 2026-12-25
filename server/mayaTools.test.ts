@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
   attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
-  createLink: vi.fn(), sendLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
+  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
 vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED" } }));
@@ -23,6 +23,7 @@ vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeo
 vi.mock("./instinct/salesAgent/booking", () => ({ createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
+vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
 
 import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
@@ -39,16 +40,23 @@ beforeEach(() => {
   fakes.sendSms.mockResolvedValue({ success: true, messageId: "MSG_INVENTED" });
   fakes.append.mockResolvedValue(undefined);
   fakes.callerSession.mockResolvedValue({ id: 501, name: "Dana Reyes" });
+  fakes.recentLink.mockResolvedValue(null);
 });
 
 describe("Maya's tools: what she can do", () => {
-  it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls, reminders, team texts, plans; no charges or refunds", async () => {
+  it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls, reminders, team texts, group texts, plans; no charges or refunds", async () => {
     const { definitions } = await tools();
     expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
       "text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item", "complete_task", "add_note",
-      "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "plan_steps", "tick_step", "my_duties",
-      "attach_document", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
-      "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "day_texts"]);
+      "find_team_member", "call_person", "set_reminder", "team_availability", "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "text_team", "group_text", "plan_steps", "tick_step", "my_duties",
+      "attach_document", "attach_photos", "post_on_board", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
+      "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "day_texts",
+      // A cleaning's before/after photos (owner-approved 2026-12-23); attach_photos (above) puts them under the reply.
+      "cleaning_photos",
+      // Today's leads with the live "Leads right now" card (owner-approved 2026-12-24), read-only.
+      "show_lead_pipeline",
+      // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), read-only.
+      "show_follow_ups"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {
@@ -169,6 +177,21 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     await send({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
     expect(fakes.sendSms).toHaveBeenCalledWith({ to: "+12025550101", content: "Hi Dana, link", fromNumberId: "PN_CS_INVENTED" });
     expect(fakes.append).toHaveBeenCalledWith(expect.objectContaining({ recipientPhone: "+12025550101", message: "Hi Dana, link", senderName: "Maya", openPhoneMessageId: "MSG_INVENTED" }));
+  });
+  it("never sends a second card link in a day, whoever sent the first (owner, 2026-12-23)", async () => {
+    fakes.createLink.mockResolvedValue({ token: "tok", url: "https://x/add-payment/bp1_y", message: "default", customerName: "Dana", customerPhone: "+12025550101" });
+    fakes.recentLink.mockResolvedValue({ at: Date.parse("2026-12-19T14:47:00Z"), by: "Jo Staff" });
+    const { run } = await tools();
+    const result = await run("send_payment_link", { bookingId: 44 });
+    expect(fakes.recentLink).toHaveBeenCalledWith(db, "+12025550101", Date.parse("2026-12-19T15:00:00Z"));
+    expect(fakes.sendLink).not.toHaveBeenCalled();
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    expect(result.action).toMatchObject({ ok: false });
+    expect(JSON.stringify(result.output)).toMatch(/already got a card link Sat 9:47 AM \(from Jo Staff\)/);
+    // No earlier link: it goes out as before.
+    fakes.recentLink.mockResolvedValue(null);
+    await run("send_payment_link", { bookingId: 44 });
+    expect(fakes.sendLink).toHaveBeenCalledTimes(1);
   });
   it("starts the existing Get ETA (staff asked, so a pause doesn't stop it)", async () => {
     fakes.eta.mockResolvedValue("asked");

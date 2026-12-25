@@ -43,8 +43,10 @@ describe("switches: one master and one per action, all ON from the start (owner,
     const panel = readFileSync("client/src/components/ClaudeBookingChangePanel.tsx", "utf8"), router = readFileSync("server/claudeCustomerTasksRouter.ts", "utf8");
     expect(panel).not.toMatch(/Let AI handle it|runBookingAutopilot|runAutopilotStagingTest/);
     expect(router).not.toMatch(/runBookingAutopilot|bookingAutopilot/);
-    // Never closes a task: no task write in the autonomous run.
-    expect(run).not.toMatch(/closeTask|completeTask|saveTask|status = "done"/);
+    // Closes a task only through the existing Claim + Mark done, and only when fully done with no warning (owner, 2026-12-23).
+    expect(run).not.toMatch(/saveTask|status = "done"/);
+    expect(run.match(/completeTask\(/g)).toHaveLength(1);
+    expect(run).toContain("if (outcome === \"resolved\" && !done.some(isStaffWarning)) await closeFinishedTask(");
     expect(settings).not.toMatch(/autoBookingTeam|autoBookingReassign/);
     const autopilot = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");
     expect(autopilot).toContain("if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return \"off\";");
@@ -77,6 +79,7 @@ describe("the existing task card shows everything AI did", () => {
     const data = { enabled: true, visits: [], assessment: null, record: record({ autopilot: { outcome: "resolved", at: 4, done, remaining: [], completedAt: Date.UTC(2026, 11, 1, 15, 5) } }) };
     expect(bookingChangeStatus(data as any)).toEqual({ tone: "done", text: "Handled by Instinct · Awaiting review" });
     expect(bookingChangeStatus(data as any, true)).toEqual({ tone: "done", text: "Handled by Instinct · Reviewed" });
+    expect(bookingChangeStatus(data as any, true, true)).toEqual({ tone: "done", text: "Handled by Instinct · Closed" }); // closed by the AI itself
     const html = await render(data, { ...task, status: "unclaimed", completedBy: null, completedAt: null });
     expect(html).toContain('<p class="tp-kicker">Skip</p><h3 class="tp-title">Skip a cleaning</h3>');
     expect(html).toContain("Friday, December 4 · 9:00 AM</p></header>");

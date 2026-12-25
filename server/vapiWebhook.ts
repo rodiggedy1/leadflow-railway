@@ -32,6 +32,7 @@ import { fieldMgmtCalls, callLog } from "../drizzle/schema";
 import { eq, or } from "drizzle-orm";
 import { ENV } from "./_core/env";
 import { parseCallBookingQuoteToolArguments, verifyCallBookingQuoteServerToken } from "./instinct/callBookingQuote";
+import { markCallEnded, markCallLive } from "./leads/liveCalls";
 
 const OWNER_ALERT_NUMBER = "+13029816191";
 
@@ -305,6 +306,7 @@ export function registerVapiWebhookRoute(app: Express): void {
 
       // ── End-of-call report ─────────────────────────────────────────────────
       if (msgType === "end-of-call-report") {
+        markCallEnded((message?.call as Record<string, unknown> | undefined)?.id); // "Leads right now" live list (memory only)
         // Log for debugging
         console.log("[Vapi] end-of-call-report received:", JSON.stringify(body).slice(0, 1000));
         // Process asynchronously — don't block the 200 response
@@ -504,6 +506,9 @@ export function registerVapiWebhookRoute(app: Express): void {
             return res.json({ received: true });
           }
 
+          // "Leads right now" card (owner-approved 2026-12-24): remember the call is live, in memory only.
+          markCallLive(callObj?.id, callerPhone);
+
           // Deduplicate: only fire once per vapiCallId
           const vapiCallIdForNotify = callObj?.id as string | undefined;
           if (vapiCallIdForNotify) {
@@ -523,6 +528,8 @@ export function registerVapiWebhookRoute(app: Express): void {
           }).catch(() => {});
           // Owner SMS notification removed — was firing on every inbound call
         }
+        // The call ended: off the "Leads right now" card's live list (memory only).
+        if (status === "ended") markCallEnded((message?.call as Record<string, unknown> | undefined)?.id);
         return res.json({ received: true });
       }
 

@@ -182,9 +182,11 @@ export function SalesAgentSwitchLive() {
   const state = trpc.settings.salesAgentSwitch.useQuery(undefined, { retry: false });
   const save = trpc.settings.setSalesAgentSwitch.useMutation({ onSettled: () => void utils.settings.salesAgentSwitch.invalidate() });
   const savePhones = trpc.settings.setSalesAgentTestPhones.useMutation({ onSettled: () => void utils.settings.salesAgentSwitch.invalidate() });
+  const saveModel = trpc.settings.setSalesAgentModel.useMutation({ onSettled: () => void utils.settings.salesAgentSwitch.invalidate() });
   const [testPhones, setTestPhones] = useState<string | null>(null);
   const enabled = state.data?.enabled ?? false;
   const phones = testPhones ?? state.data?.testPhones ?? "";
+  const opus = state.data?.model === "opus";
   return <section className="settings-card" aria-label="AI salesperson"><header><div><span>Automation</span><h2>AI salesperson</h2>
     <p>On: texts from new customers (no LeadFlow or Launch27 booking, no customer account, not a team member) are answered by the new AI salesperson: prices, questions, booking and the payment link. Everyone else, and anyone the AI is paused for, stays with the existing AI. Off: the existing AI answers everyone, as before.</p></div></header>
     <div className="settings-live-fields">{state.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
@@ -196,7 +198,11 @@ export function SalesAgentSwitchLive() {
         <p>{state.data?.testPhones ? `Only these numbers get the AI salesperson: ${state.data.testPhones}. Everyone else stays with the existing AI.` : "Empty: every new customer gets the AI salesperson while it's on. List numbers to try it on your own phone first."}</p>
         <input aria-label="AI salesperson test phone numbers" placeholder="(215) 555-0101, (215) 555-0102" value={phones} onChange={event => setTestPhones(event.target.value)} /></div>
         <button type="button" className="settings-quiet" disabled={savePhones.isPending || testPhones === null} onClick={() => { savePhones.mutate({ testPhones: phones }); setTestPhones(null); }}>Save numbers</button></article>}
-      {(save.error || savePhones.error) && <small role="alert">{(save.error ?? savePhones.error)?.message}</small>}</div>
+      {!state.isLoading && !state.isError && <article className="settings-live-field"><div><b>Use Opus 5.6</b>
+        <p>{opus ? "On: the AI salesperson's replies are written by Opus 5.6 (costs about 2x Sonnet). Everything else stays on Sonnet 5.6." : "Off: the AI salesperson uses Sonnet 5.6, as usual. Turn on to try Opus 5.6 for its replies (costs about 2x). Takes effect from the next text."}</p></div>
+        <button type="button" className={`settings-toggle ${opus ? "is-on" : ""}`} disabled={saveModel.isPending} aria-pressed={opus}
+          onClick={() => saveModel.mutate({ model: opus ? "sonnet" : "opus" })}>{opus ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{opus ? "Opus 5.6" : "Sonnet 5.6"}</span></button></article>}
+      {(save.error || savePhones.error || saveModel.error) && <small role="alert">{(save.error ?? savePhones.error ?? saveModel.error)?.message}</small>}</div>
   </section>;
 }
 

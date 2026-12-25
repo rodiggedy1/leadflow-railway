@@ -18,6 +18,7 @@
  */
 import { sql } from "drizzle-orm";
 import { findUnlistedLeads, leadPhoneKey, type LeadSessionFacts } from "./leadCallStore";
+import { readBookedSince } from "./bookedSince";
 import { isTextableLeadPhone, leadFirstName, parseMode, parseTestPhones, type FollowUpTextMode } from "./leadFollowUpTexts";
 import { INSTINCT_FOLLOW_UP_BY, listOpenLeadFollowUps, setLeadFollowUp } from "./leadFollowUpStore";
 import { threadMessages, type ThreadMessage } from "./conversationThread";
@@ -34,9 +35,9 @@ const affected = (result: any): number => Number((Array.isArray(result) ? result
 const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap(key => [`+1${key}`, key, `1${key}`])));
 const DAY = 86_400_000;
 /** Leads that arrived in the last 30 days (the silence rules then decide). */
-const LEAD_LOOKBACK_MS = 30 * DAY;
+export const LEAD_LOOKBACK_MS = 30 * DAY;
 /** Messages from just before the lead arrived still belong to it (clock differences). */
-const BEFORE_LEAD_MS = 10 * 60_000;
+export const BEFORE_LEAD_MS = 10 * 60_000;
 /** At most this many AI follow-ups are written per run (spreads the work; the rest are picked up 5 minutes later). */
 export const MAX_WRITES_PER_RUN = 10;
 
@@ -76,9 +77,10 @@ export async function saveNudgeSettings(db: Executor, input: { mode: FollowUpTex
 
 // ─── Reading what the rules need ────────────────────────────────────────────────
 
-interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; histories: unknown[] }
+export interface PhoneFacts { isBooked: boolean; isLost: boolean; optedOut: boolean; histories: unknown[] }
 
-async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { createdAtMs: number }>, activeSinceMs: number): Promise<Map<string, PhoneFacts>> {
+/** Also read by the follow-ups card (./followUpBoard), which only reads. */
+export async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { createdAtMs: number }>, activeSinceMs: number): Promise<Map<string, PhoneFacts>> {
   const keys = leads.map(lead => leadPhoneKey(lead.leadPhone)!);
   const facts = new Map<string, PhoneFacts>(keys.map(key => [key, { isBooked: false, isLost: false, optedOut: false, histories: [] }]));
   if (!keys.length) return facts;
@@ -104,15 +106,16 @@ async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts & { cr
   }
   const optOuts = rowsOf(await db.execute(sql`SELECT phone FROM sms_opt_outs WHERE phone IN (${sql.join(activeVariants, sql`, `)})`));
   for (const row of optOuts) { const entry = facts.get(leadPhoneKey(row.phone) ?? ""); if (entry) entry.optedOut = true; }
-  const bookings = rowsOf(await db.execute(sql`SELECT customerPhone FROM bookings
-    WHERE customerPhone IN (${sql.join(activeVariants, sql`, `)}) AND createdAt >= ${new Date(oldestLead - DAY)} AND status NOT IN ('cancelled', 'canceled')`));
-  for (const row of bookings) { const entry = facts.get(leadPhoneKey(row.customerPhone) ?? ""); if (entry) entry.isBooked = true; }
+  // Booked since this lead arrived: LeadFlow bookings, the schedule (Launch27 or LeadFlow), the booking records and booked
+  // conversations (owner, 2026-12-25; one check shared with the never-replied texts job and the Follow-ups card).
+  const from = new Map(leads.filter(lead => active.includes(leadPhoneKey(lead.leadPhone)!)).map(lead => [leadPhoneKey(lead.leadPhone)!, lead.createdAtMs] as [string, number]));
+  for (const key of Array.from(await readBookedSince(db, from))) { const entry = facts.get(key); if (entry) entry.isBooked = true; }
   return facts;
 }
 
-interface StoredRow extends NudgeRow { leadPhone: string; body: string | null }
+export interface StoredRow extends NudgeRow { leadPhone: string; body: string | null }
 
-async function readRows(db: Executor, keys: string[]): Promise<StoredRow[]> {
+export async function readRows(db: Executor, keys: string[]): Promise<StoredRow[]> {
   if (!keys.length) return [];
   return rowsOf(await db.execute(sql`SELECT leadPhone, planStartMs, step, status, reason, body, COALESCE(sentAtMs, createdAtMs) AS at
     FROM lead_followup_texts WHERE leadPhone IN (${sql.join(keys.map(p => sql`${p}`), sql`, `)})`))
@@ -127,7 +130,7 @@ export interface NudgeDeps {
   writer: NudgeRunner;
   sendSms(input: { to: string; content: string }): Promise<{ success: boolean; messageId?: string; error?: string }>;
   appendToConversation(input: { phone: string; name: string | null; message: string; sentAtMs: number; messageId?: string }): Promise<void>;
-  /** Instinct is paused for the phone (a staff text in the last 3 hours, or Pause AI). */
+  /** Instinct is paused for the phone (a staff text in the last 15 minutes, or Pause AI). */
   isPaused(phone: string): Promise<boolean>;
 }
 

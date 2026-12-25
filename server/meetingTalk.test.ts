@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachedPdfNames, doingItText,
   addressedMember, answerMeetingCall, buildMeetingSquad, createMeetingPass, endMeetingPass, MEETING_DO_LINE, MEETING_DO_TOOL_NAME, MEETING_MAX_SECONDS, MEETING_MOVE_TOOL_NAME, MEETING_TOOL_NAME,
-  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, MEETING_ENDED, readToolCalls, spokenAs, spokenText, typedMove, updateText, usePass, type MeetingMember,
+  meetingKeywords, meetingMembers, meetingOrigin, meetingToolUrl, MOVE_DONE, MEETING_ENDED, readToolCalls, spokenAs, spokenText, typedMove, updateText, usePass, YOUR_TURN, type MeetingMember,
 } from "./maya/meeting";
 import { MEETING_PASS_TOOL_NAME } from "./maya/meetingFloor";
 import { AGENT_VOICES } from "./maya/morning";
@@ -123,7 +123,8 @@ describe("the call's voices", () => {
       expect(JSON.stringify(member)).not.toContain("transferMode");
       const pass = member.assistant.model.tools.find((tool: any) => tool.function.name === MEETING_PASS_TOOL_NAME);
       expect(pass.function.parameters.required).toEqual(["to", "request"]);
-      expect(pass.messages).toEqual([{ type: "request-start", content: "" }]);
+      // Nothing said at the start, nor if the hand-over cuts it off (owner-approved 2026-12-22, ./meetingNoEcho.test.ts).
+      expect(pass.messages).toEqual([{ type: "request-start", content: "" }, { type: "request-failed", content: "" }]);
       expect(pass.server.url).toBe(member.assistant.server.url);
     }
   });
@@ -237,45 +238,49 @@ describe("updates keep playing with the mic on", () => {
     expect(meetingScreen).not.toMatch(/meetingCommand|who\(\?:'s|carry on\|continue/);
   });
 
-  it("every voice can move the meeting (move_meeting, silent) and knows its update plays from the recording", () => {
+  it("every voice can move the meeting (move_meeting, silent) and gives its own update live when it's its turn", () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara", "outbound-sales:Diego"]), NOW);
     for (const member of (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members) {
       const tool = member.assistant.model.tools.find((one: any) => one.function.name === MEETING_MOVE_TOOL_NAME);
       expect(tool.function.name).toBe(MEETING_MOVE_TOOL_NAME);
-      expect(tool.messages).toEqual([]);
+      // Silent, also if the hand-over cuts it off (owner-approved 2026-12-22, ./meetingNoEcho.test.ts).
+      expect(tool.messages).toEqual([{ type: "request-failed", content: "" }]);
       expect(tool.server.url).toBe(member.assistant.model.tools[0].server.url);
       expect(tool.function.parameters.required).toEqual(["to"]);
       expect(tool.function.parameters.properties.to.description).toContain("Amara (Hiring), Diego (Payroll)");
       expect(tool.function.description).toContain("in any words");
       const prompt = member.assistant.model.messages[0].content as string;
-      expect(prompt).toContain("Your morning update plays from your recording when Jo Park calls on you; live, you are here for follow-ups. Never ask in general what Jo Park needs or how you can help.");
+      // All live (owner-approved 2026-12-22): no recordings; they give their update themselves on their turn.
+      expect(prompt).toContain("When it's your turn (Jo Park calls on you, or the meeting tells you it's your turn), give your morning update yourself, live");
+      expect(prompt).toContain("Outside your turn you are here for follow-ups. Never ask in general what Jo Park needs or how you can help.");
+      expect(prompt).not.toMatch(/recording/i);
       expect(prompt).toContain('offer that one thing in a short question with the specifics, for example "Want me to move Sadie from 8:30 to 10:30?"');
       expect(prompt).toContain("When Jo Park says yes, call do_on_my_board with their yes and what it's for. Never do it without their yes");
-      expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing at all");
+      expect(prompt).toContain("When Jo Park hands the floor to someone or moves the meeting along, in whatever words, call move_meeting and say nothing else");
       expect(prompt).not.toContain("Meeting note");
       expect(prompt).not.toContain("only moving the meeting along");
       // Owner, 2026-12-20: "when i call people they start with morning rohan instead of knowing it is their turn".
-      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means playing their update: call move_meeting with their first name yourself, whoever you are, and don\'t transfer.');
-      expect(prompt).toContain("If you were just handed this call and Jo Park's last words called on you to speak or give your update, call move_meeting with your own name at once and say nothing: no greeting");
-      expect(prompt).toContain('Use "carry_on" only when Jo Park asks for the update that was paused to continue, never when Jo Park names a teammate.');
+      expect(prompt).toContain('Calling on a teammate to speak, in any words ("Diego, your turn", "go ahead Diego", "let\'s hear from Diego"), means it\'s their turn to give their update: call move_meeting with their first name yourself, whoever you are, and don\'t transfer.');
+      expect(prompt).toContain("If you were just handed this call and the last words give you your turn, give your morning update right away: no greeting");
+      expect(prompt).toContain('Use "carry_on" only when Jo Park asks for the update that was interrupted to continue, never when Jo Park names a teammate.');
       expect(prompt).toContain("This rule comes before every other rule here: when Jo Park calls on someone, it is their turn.");
       expect(prompt).toContain("never greet Jo Park or say good morning");
       expect(prompt).not.toContain("transfer to them");
       expect(prompt).toContain("If Jo Park asks or tells another teammate in the meeting something by name (not calling on them to speak), call pass_to_teammate with their first name and Jo Park's words, and say nothing: the meeting hands it to them.");
       expect(tool.function.description).toContain("Calling on a teammate by name is always this, never a transfer.");
-      expect(tool.function.parameters.properties.to.description).toContain('"carry_on" to carry on with the update that was playing (only when asked to continue it, never when a teammate is named)');
+      expect(tool.function.parameters.properties.to.description).toContain('"carry_on" to carry on with the update that was interrupted (only when asked to continue it, never when a teammate is named)');
     }
     expect(meetingKeywords({ members: [{ name: "Zuri" }, { name: "Kai O'Neil" }, { name: "Zuri" }] as any })).toEqual(["Zuri", "Kai"]);
   });
 
-  it("the call's move_meeting is answered at once with 'say nothing'; nothing is posted", async () => {
+  it("the call's move_meeting is answered at once: the turn is given (all live); nothing is posted", async () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const answer = vi.fn(async () => undefined);
     const getDb = vi.fn(async () => ({}));
     const message = { type: "tool-calls", toolCallList: [{ id: "m1", function: { name: MEETING_MOVE_TOOL_NAME, arguments: { to: "next" } } }] };
     const result = await answerMeetingCall({ pass: pass.token, agent: "outbound-sales:Amara", message }, getDb, { answer, broadcast: vi.fn() }, NOW);
-    // Nothing is said (owner-approved 2026-12-22): the note stays a note.
-    expect(result).toEqual({ results: [spokenAs("m1", MOVE_DONE)] });
+    // Amara is next and on the line: she's told to give her update now (all live, owner-approved 2026-12-22).
+    expect(result).toEqual({ results: [{ toolCallId: "m1", result: YOUR_TURN }] });
     expect(MOVE_DONE).toContain("Say nothing");
     expect(answer).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();
@@ -297,14 +302,15 @@ describe("updates keep playing with the mic on", () => {
     expect(await typedMove(null, pass, "who's next")).toBeNull();
     const router = readFileSync("server/morningUpdateRouter.ts", "utf8");
     expect(router).toContain("const move = await typedMove(await liveMoveDecider().catch(() => null), pass, input.text);");
-    expect(router).toContain('if (move) return { move, key: null, name: null, text: "", audio: null };');
+    // All live (owner-approved 2026-12-22): the server gives that teammate their turn in the live call.
+    expect(router).toContain("if (move) return { move, key: null, name: null, text: await typedTurn(pass, move, liveFloorDeps(pass)), audio: null };");
   });
 
-  it("the call tells the screen when anyone talks or an answer is looked up, and the voices ignore the recorded updates", () => {
+  it("the call tells the screen when anyone talks or an answer is looked up (no recordings to ignore any more)", () => {
     const pass = createMeetingPass("Jo Park", meetingMembers(agents, ["outbound-sales:Amara"]), NOW);
     const assistant = (buildMeetingSquad(pass, "https://quote.example.invalid") as any).members[0].assistant;
     expect(assistant.clientMessages).toEqual(expect.arrayContaining(["speech-update", "tool-calls", "tool-calls-result", "transcript", "transfer-update", "assistant.started"]));
-    expect(assistant.model.messages[0].content).toContain("recorded morning updates may be playing");
+    expect(assistant.model.messages[0].content).not.toContain("recorded morning updates may be playing");
     expect(assistant.voice.speed).toBe(1.1);
   });
 
@@ -326,32 +332,21 @@ describe("updates keep playing with the mic on", () => {
   const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
   const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
   const screen = readFileSync("client/src/baseboard/MorningMeeting.tsx", "utf8");
-  it("turning the mic on doesn't stop the updates; talking pauses them; nothing carries on or moves on by itself", () => {
+  it("all live: the meeting plays no recordings; nothing carries on or moves on by itself (the AI gives the turn)", () => {
     expect(talk).not.toContain("beforeTalk");
     expect(talk).not.toMatch(/setTimeout|resume\(/);
-    expect(home).toContain("hold: () => voice.hold(),");
-    expect(home).toContain("onCommand: moveMeeting,");
-    expect(home).not.toContain("voice.resume");
-    expect(home).not.toMatch(/beforeTalk:\s*\(\)\s*=>\s*voice\.stopAll\(\)/);
-    // Opening the meeting plays Maya's opening (else only the first update); the AI's hand-off moves it on.
-    expect(home).toContain("if (opening) { meetingAt.current = null; voice.playList([opening.key]); return; }");
-    expect(home).toContain("if (first) voice.playList([first]);");
-    expect(home).not.toContain("voice.playList(liveMeeting.team.map");
-    expect(home).toContain(`addMeetingLine({ who: "Meeting", text: "That's everyone." })`);
-    expect(home).toContain("has no update today.");
-    // The AI's hand-off (live: move_meeting; typed: the server's answer) plays the update; the live voice is muted while
-    // it plays, until the owner speaks again, and is told whose update it is.
+    expect(home).not.toMatch(/voice\.hold\(|voice\.carryOn\(|voice\.resume|onCommand|moveMeeting|playInMeeting/);
+    // Opening the meeting plays nothing: it starts the live call (Maya says her opening in it).
+    expect(home).not.toMatch(/voice\.playList\(\[opening\.key\]\)|voice\.playList\(\[first\]\)/);
+    expect(home).toContain("void talk.start();");
+    // "That's everyone" and "has no update today" are now said in the call by the server (./maya/meeting nextTurn).
     expect(talk).not.toContain("command(text)");
-    expect(talk).toContain("const moves = meetingMovesIn(message, latest.current.members);");
-    expect(talk).toContain("setMuted(true);");
-    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    expect(talk).toContain('control: value ? "mute-assistant" : "unmute-assistant"');
-    expect(talk).toContain("if (vapi.current !== call || muted.current) return;");
+    expect(talk).not.toMatch(/setMuted|mute-assistant|muted\.current/);
     expect(talk).not.toContain("add-message");
     expect(talk).toContain("if (answer.move) {");
   });
 
-  it("Maya's opening plays first in the meeting, in the transcript after the greeting, on her tile", () => {
+  it("Maya's opening is said first in the live call, by Maya (she's on the line first)", () => {
     const today = { date: "2026-12-20", time: "7:00 AM", running: false, ranAt: NOW, agents: [],
       opening: { text: "Morning, Jo. Invented opening.", audioUrl: "https://files.example.invalid/o.mp3", seconds: 12, at: 7 } };
     const opening = meetingOpening(today as any)!;
@@ -361,8 +356,13 @@ describe("updates keep playing with the mic on", () => {
     const lines = [{ who: "You", text: "Hey team" }, { who: "Amara", text: "Amara's update" }];
     expect(withOpening(lines, opening)).toEqual([{ who: "You", text: "Hey team" }, { who: "Maya", text: "Morning, Jo. Invented opening." }, { who: "Amara", text: "Amara's update" }]);
     expect(withOpening(lines, null)).toEqual(lines);
-    expect(home).toContain("setMeeting(startMeeting(Date.now(), withOpening(liveMeeting.lines, opening)));");
-    expect(home).toContain("speaking={live ? (opening && voice.activeUpdate === opening.key ? mayaTile : voice.activeUpdate) : null}");
+    // All live (owner-approved 2026-12-22): Maya is on the line first and says it; the transcript fills in from the call.
+    expect(home).toContain("setMeeting(startMeeting(Date.now(), []));");
+    expect(home).toContain("first: mayaTile,");
+    expect(home).toContain("opening: mayaTile && opening ? opening.text : null,");
+    expect(home).toContain("speaking={live && !meetingLive ? voice.activeUpdate : null}");
+    expect(talk).toContain("call.say(sayDatesAndTimes(opening), false, true);");
+    expect(talk).toContain("if (opening && !opened.current && call.say) {");
   });
 
   it("speaking is a moving voice wave beside the name; Standing by stays; nothing covers the picture", () => {
@@ -406,19 +406,15 @@ describe("the meeting hears the answer, replies first, then goes quiet", () => {
     expect(doingItText({ place: "the Payroll board" })).toBe(`Passed on: it's being done on the Payroll board now, and the result will be posted there. "${MEETING_DO_LINE}" has been said already: say nothing.`);
   });
 
-  it("the screen only tells the server which update started; it sends the call no notes (owner-approved 2026-12-21)", () => {
+  it("the screen sends the call no notes; the server alone gives the turn (all live, owner-approved 2026-12-22)", () => {
     const talk = readFileSync("client/src/baseboard/useMeetingTalk.ts", "utf8");
-    expect(talk).not.toMatch(/floorNote|finishedNote|HANDED_OVER|add-message/);
-    expect(talk).toContain("void floorMutation.mutateAsync({ pass: token, key: meetingAgentKey(key) })");
-    expect(talk).toContain("if (!call || !token || !latest.current.members.some((member) => member.key === key)) return;");
+    expect(talk).not.toMatch(/floorNote|finishedNote|HANDED_OVER|add-message|floorMutation|meetingFloor/);
     const screen = readFileSync("client/src/baseboard/morningMeeting.ts", "utf8");
     expect(screen).not.toMatch(/floorNote|finishedNote|HANDED_OVER|closingQuestion/);
     const home = readFileSync("client/src/pages/BaseboardHome.tsx", "utf8");
+    // Home's update players are unchanged; they no longer hand the live call over.
     expect(home).toContain("latest.current.onStarted?.(key);");
-    expect(home).toContain("updateStarted.current = (key) => talk.started(key);");
+    expect(home).not.toMatch(/updateStarted|talk\.started/);
     expect(home).not.toContain("onFinished");
-    // Not changed: the live voice is unmuted when the owner talks, as before.
-    expect(talk).toContain('if (message.status === "started") { setMuted(false); latest.current.hold(); }');
-    expect(talk.match(/setMuted\(false\)/g)?.length).toBe(1);
   });
 });

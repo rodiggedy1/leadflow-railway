@@ -1,0 +1,473 @@
+/**
+ * "Leads right now" card (owner-approved 2026-12-24). Invented names and numbers only. Nothing here touches a database,
+ * sends a text or places a call.
+ */
+import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/trpc", () => ({ trpc: {} }));
+
+import {
+  bookingVia, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
+  type PipelineLead,
+} from "./leads/leadPipelineToday";
+import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
+import { clearLiveCallsForTests, liveCallPhones, markCallEnded, markCallLive } from "./leads/liveCalls";
+import { LeadsColumnOpener } from "../client/src/baseboard/leadsColumn";
+import { splitLeadPipelineReply } from "./maya/chat";
+import { LeadPipelineOpener, LeadPipelineView, MAX_FACES, activityWords, ago, leadPipelineFromMetadata, ledgerNote, otherBookingFaces, stageFaces, type PipelineLeadView } from "../client/src/baseboard/LeadPipelineCard";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const NOTICE = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
+const NOW = Date.parse("2026-12-24T17:00:00Z"); // 12:00 PM New York
+const msg = (from: "customer" | "us", minutesAgo: number, text: string) => ({ from, atMs: NOW - minutesAgo * 60_000, text });
+
+afterEach(() => clearLiveCallsForTests());
+
+describe("sources (owner rules)", () => {
+  it("every Thumbtack conversation is a Thumbtack lead; whether it counts is the bought rule", () => {
+    expect(pipelineSource({ leadSource: "thumbtack" })).toBe("thumbtack");
+    expect(pipelineSource({ leadSource: "thumbtack-sms" })).toBe("thumbtack");
+    expect(isThumbtackSource("Thumbtack-SMS")).toBe(true);
+    expect(isThumbtackSource("form")).toBe(false);
+  });
+  it("Website, Phone call, Google and Bark; Yelp, email and texted-in leads are left out", () => {
+    expect(pipelineSource({ leadSource: "form" })).toBe("website");
+    expect(pipelineSource({ leadSource: "widget-popup" })).toBe("website");
+    expect(pipelineSource({ leadSource: "voice" })).toBe("phone");
+    expect(pipelineSource({ leadSource: "ai_call" })).toBe("phone");
+    expect(pipelineSource({ leadSource: "form", gclid: "abc123" })).toBe("google");
+    expect(pipelineSource({ leadSource: "quoteform", utmSource: "Google" })).toBe("google");
+    expect(pipelineSource({ leadSource: "bark-sms" })).toBe("bark");
+    for (const leadSource of ["yelp", "email", "inbound-sms", null]) expect(pipelineSource({ leadSource })).toBeNull();
+  });
+});
+
+describe("bought Thumbtack leads (owner 2026-12-24: the line is connected)", () => {
+  it("bought: we texted, 1 minute passed, and no notice came back", () => {
+    expect(THUMBTACK_NOTICE_WAIT_MS).toBe(60_000);
+    expect(thumbtackBoughtStatus([msg("us", 2, "Hi Ava!")], NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("us", 1, "Hi Ava!")], NOW)).toBe("bought");
+  });
+  it("checking (no mark, not counted): not texted yet, or our text is under 1 minute old", () => {
+    expect(thumbtackBoughtStatus([], NOW)).toBe("checking");
+    expect(thumbtackBoughtStatus([msg("us", 0.5, "Hi Ava!")], NOW)).toBe("checking");
+  });
+  it("not bought: the notice answered our latest text and the customer has not written", () => {
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9.9, NOTICE)], NOW)).toBe("not_bought");
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9.9, NOTICE), msg("us", 9.9, "Hi again")], NOW)).toBe("not_bought"); // same moment
+  });
+  it("bought later: the customer's own text came through after the notice (the quoted lead that went missing)", () => {
+    const maria = [msg("us", 90, "Hi Maria!"), msg("customer", 89, NOTICE), msg("customer", 30, "Hi, 3 bed 2 bath please"), msg("us", 29, "Your price is $189")];
+    expect(thumbtackBoughtStatus(maria, NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("customer", 5, "Hello?")], NOW)).toBe("bought");
+  });
+  it("bought later: we texted again after the notice, 1 minute passed, and no new notice came back", () => {
+    expect(thumbtackBoughtStatus([msg("us", 60, "Hi!"), msg("customer", 59, NOTICE), msg("us", 3, "Following up")], NOW)).toBe("bought");
+    expect(thumbtackBoughtStatus([msg("us", 60, "Hi!"), msg("customer", 59, NOTICE), msg("us", 0.5, "Following up")], NOW)).toBe("checking");
+  });
+  it("a Thumbtack opportunity alert we never texted is not bought", () => {
+    expect(thumbtackBoughtStatus([], NOW, "thumbtack-sms")).toBe("not_bought");
+    expect(thumbtackBoughtStatus([msg("us", 5, "Hi!")], NOW, "thumbtack-sms")).toBe("bought");
+  });
+  it("Thumbtack's notice and empty records are never the customer writing", () => {
+    expect(thumbtackBoughtStatus([msg("us", 10, "Hi!"), msg("customer", 9, "  "), msg("customer", 8, "we couldn’t connect you yet.  To contact this customer, accept the lead on Thumbtack.")], NOW)).toBe("not_bought");
+  });
+});
+
+describe("stages and Talking (owner: the customer answered at least once, not Thumbtack's automatic notice)", () => {
+  const base = { booked: false, lost: false, quoteStage: false, linkSent: false, messages: [] as ReturnType<typeof msg>[], phonedIn: false };
+  it("New until the customer answers; Thumbtack's notice is not an answer", () => {
+    expect(pipelineStage(base)).toBe("new");
+    expect(pipelineStage({ ...base, messages: [msg("us", 30, "Hi Dana! This is Maids in Black."), msg("customer", 29, NOTICE)] })).toBe("new");
+    expect(pipelineStage({ ...base, messages: [msg("customer", 29, "we couldn’t connect you yet.  To contact this customer, accept the lead on Thumbtack.")] })).toBe("new");
+    expect(customerTexts([msg("customer", 2, NOTICE), msg("customer", 1, "  ")])).toEqual([]);
+  });
+  it("Talking once the customer writes back, or when they phoned in", () => {
+    expect(pipelineStage({ ...base, messages: [msg("us", 30, "Hi!"), msg("customer", 20, "Yes, 2 bed 1 bath")] })).toBe("talking");
+    expect(pipelineStage({ ...base, phonedIn: true })).toBe("talking");
+  });
+  it("Quoted when we sent a price or a booking link; Booked and Lost win over everything", () => {
+    expect(pipelineStage({ ...base, messages: [msg("us", 10, "A standard cleaning is $189.")] })).toBe("quoted");
+    expect(pipelineStage({ ...base, messages: [msg("us", 10, "Book here: https://quote.example/book/AbC123xy")] })).toBe("quoted");
+    expect(pipelineStage({ ...base, linkSent: true })).toBe("quoted");
+    expect(pipelineStage({ ...base, quoteStage: true })).toBe("quoted");
+    expect(pipelineStage({ ...base, quoteStage: true, lost: true })).toBe("lost");
+    expect(pipelineStage({ ...base, lost: true, booked: true })).toBe("booked");
+  });
+});
+
+describe("rings", () => {
+  it("green: the customer answered and a text went either way in the last 15 minutes, and the lead is still open", () => {
+    const answered = [msg("customer", 40, "Hi, how much?"), msg("us", 5, "It's $189.")];
+    expect(pipelineRing({ stage: "quoted", onCall: false, messages: answered, nowMs: NOW }).ring).toBe("texting");
+    expect(pipelineRing({ stage: "quoted", onCall: false, messages: [msg("customer", 40, "Hi"), msg("us", 16, "Sure")], nowMs: NOW }).ring).toBeNull();
+    expect(pipelineRing({ stage: "booked", onCall: false, messages: answered, nowMs: NOW }).ring).toBeNull();
+    expect(pipelineRing({ stage: "lost", onCall: false, messages: answered, nowMs: NOW }).ring).toBeNull();
+  });
+  it("no green ring when only we (or Thumbtack's notice) texted", () => {
+    expect(pipelineRing({ stage: "new", onCall: false, messages: [msg("us", 2, "Hi Dana!"), msg("customer", 1, NOTICE)], nowMs: NOW }).ring).toBeNull();
+  });
+  it("orange when Madison is on a call with them", () => {
+    expect(pipelineRing({ stage: "new", onCall: true, messages: [], nowMs: NOW }).ring).toBe("call");
+    expect(TEXTING_NOW_MS).toBe(15 * 60_000);
+  });
+});
+
+describe("live calls (memory only)", () => {
+  it("added when a call goes live, removed when it ends, forgotten after an hour", () => {
+    markCallLive("call-1", "+1 (202) 555-0147", NOW);
+    markCallLive("call-2", "2025550188", NOW);
+    markCallLive("", "2025550199", NOW);
+    markCallLive("call-3", "12", NOW);
+    expect(Array.from(liveCallPhones(NOW)).sort()).toEqual(["2025550147", "2025550188"]);
+    markCallEnded("call-1");
+    expect(Array.from(liveCallPhones(NOW))).toEqual(["2025550188"]);
+    expect(liveCallPhones(NOW + 61 * 60_000).size).toBe(0);
+  });
+  it("the webhook only records the call: the same replies, no new sends", () => {
+    const hook = read("server/vapiWebhook.ts");
+    expect(hook).toMatch(/markCallLive\(callObj\?\.id, callerPhone\);/);
+    expect(hook).toMatch(/if \(status === "ended"\) markCallEnded/);
+    expect(hook).toMatch(/if \(msgType === "end-of-call-report"\) \{\n\s+markCallEnded/);
+    // Recorded after the outbound/internal-call guard, so system alert calls never show.
+    expect(hook.indexOf("markCallLive(callObj?.id")).toBeGreaterThan(hook.indexOf("if (isOutboundAlertCall || isBusinessNumberCaller)"));
+  });
+});
+
+const lead = (over: Partial<PipelineLead>): PipelineLead => ({
+  key: over.key ?? "2025550100", sessionId: 1, name: "Dana Reyes", phone: "+12025550100", source: "website", stage: "new", ring: null,
+  receivedAtMs: NOW - 3_600_000, lastTextAtMs: null, serviceType: "Standard", bedrooms: "2", bathrooms: "1", address: null, bookedCents: null, ...over,
+});
+
+describe("latest activity", () => {
+  const base = { key: "k", ring: null as null | "call" | "texting", optedOut: false, receivedAtMs: NOW - 60 * 60_000, bookedAtMs: null as number | null, nowMs: NOW };
+  it("new lead, price sent, latest text either way, booked, opted out, on a call", () => {
+    const quoted = leadActivity({ ...base, stage: "quoted", messages: [msg("us", 50, "Hi!"), msg("customer", 40, "How much?"), msg("us", 30, "A standard cleaning is $189."), msg("customer", 2, "ok thinking")] });
+    expect(quoted.map((a) => [a.kind, (NOW - a.atMs) / 60_000])).toEqual([["new", 60], ["quoted", 30], ["replied", 2]]);
+    const booked = leadActivity({ ...base, stage: "booked", bookedAtMs: NOW - 5 * 60_000, messages: [msg("us", 8, "You're booked!")] });
+    expect(booked.map((a) => a.kind)).toEqual(["new", "texted", "booked"]);
+    expect(leadActivity({ ...base, stage: "lost", optedOut: true, messages: [msg("customer", 3, "STOP")] }).map((a) => a.kind)).toEqual(["new", "replied", "optout"]);
+    expect(leadActivity({ ...base, stage: "talking", ring: "call", messages: [] }).map((a) => a.kind)).toEqual(["new", "call"]);
+    // Thumbtack's notice is not the customer.
+    expect(leadActivity({ ...base, stage: "new", messages: [msg("us", 10, "Hi!"), msg("customer", 9, NOTICE)] }).map((a) => a.kind)).toEqual(["new", "texted"]);
+  });
+  it("the card keeps the 10 newest, newest first, and leaves out leads it does not show", () => {
+    const leads = Array.from({ length: 12 }, (_, i) => lead({ key: `k${i}`, source: i === 11 ? "bark" : "website", receivedAtMs: NOW - i * 60_000 }));
+    const sum = summarize(leads, "2026-12-24", NOW, leads.map((l) => ({ leadKey: l.key, kind: "new" as const, atMs: l.receivedAtMs })));
+    expect(sum.activity).toHaveLength(10);
+    expect(sum.activity[0].leadKey).toBe("k0");
+    expect(sum.activity.some((a) => a.leadKey === "k11")).toBe(false);
+  });
+});
+
+describe("summary", () => {
+  it("counts by source and stage; Bark is always 0 and has no faces", () => {
+    const sum = summarize([lead({ key: "a", source: "thumbtack", stage: "talking" }), lead({ key: "b", source: "bark" }), lead({ key: "c", stage: "booked" })], "2026-12-24", NOW);
+    expect(sum.sources.map((s) => [s.label, s.count])).toEqual([["Thumbtack", 1], ["Website", 1], ["Phone call", 0], ["Google", 0], ["Bark", 0], ["Follow-ups", 0], ["Past customers", 0]]);
+    expect(sum.stages.map((s) => [s.label, s.count])).toEqual([["New", 0], ["Talking", 1], ["Quoted", 0], ["Booked", 1], ["Lost", 0]]);
+    expect(sum.leads.map((l) => l.key)).toEqual(["a", "c"]);
+  });
+  it("adds up the dollars booked today (booked leads only)", () => {
+    const sum = summarize([lead({ key: "a", stage: "booked", bookedCents: 18900 }), lead({ key: "b", stage: "booked", bookedCents: 25450 }),
+      lead({ key: "c", stage: "booked", bookedCents: null }), lead({ key: "d", stage: "quoted", bookedCents: 9900 })], "2026-12-24", NOW);
+    expect(sum.bookedCents).toBe(44350);
+    expect(pipelineForMaya(sum).bookedToday).toBe("$444");
+  });
+  it("lead cost for the day and blended cost per lead = total lead cost / all leads (owner 2026-12-24)", () => {
+    const sum = summarize([lead({ key: "a", source: "thumbtack", costCents: 2200 }), lead({ key: "b", source: "thumbtack", costCents: 4400 }),
+      lead({ key: "c", source: "website", costCents: null }), lead({ key: "d", source: "phone" }), lead({ key: "e", source: "bark", costCents: 9900 })], "2026-12-24", NOW);
+    expect(sum.costCents).toBe(6600); // Bark is left out, like its count
+    expect(pipelineForMaya(sum)).toMatchObject({ leadCostToday: "$66", costPerLead: "$17" }); // $66 / 4 leads = $16.50
+    expect(pipelineForMaya(summarize([], "2026-12-24", NOW))).toMatchObject({ leadCostToday: "$0", costPerLead: null });
+    expect([priceCents("$22.00"), priceCents("$1,250.50"), priceCents("$0.00"), priceCents("free"), priceCents(null)]).toEqual([2200, 125050, 0, null, null]);
+  });
+  it("Thumbtack lead prices come from Thumbtack's new-lead events: by phone, each lead once, today only, one read-only query", async () => {
+    const queries: string[] = [];
+    const event = (id: string, phone: string, price: string, at: number) => ({ raw_payload: JSON.stringify({ data: { negotiationID: id, leadPrice: price, customer: { phone } } }), created_at: new Date(at) });
+    const db = { execute: async (query: any) => { queries.push(JSON.stringify(query)); return [[
+      event("n1", "+12025550101", "$22.00", NOW - 60_000), event("n1", "+12025550101", "$22.00", NOW - 50_000), // the same lead twice
+      event("n2", "(202) 555-0102", "$31.50", NOW - 120_000), event("n3", "+12025550103", "$40.00", NOW - 3 * 86_400_000), // older: left out
+      { raw_payload: "{bad", created_at: new Date(NOW) }, event("n4", "", "$10.00", NOW)]]; } };
+    const costs = await thumbtackLeadCosts(db as any, NOW - 86_400_000);
+    expect(Object.fromEntries(costs)).toEqual({ "2025550101": 2200, "2025550102": 3150 });
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/SELECT raw_payload, created_at FROM webhook_events/);
+    expect(queries[0]).not.toMatch(/INSERT|UPDATE|DELETE/i);
+  });
+  it("what Maya reads has first names only, no phone numbers", () => {
+    const view = JSON.stringify(pipelineForMaya(summarize([lead({ ring: "texting", stage: "talking" })], "2026-12-24", NOW)));
+    expect(view).toContain("Dana");
+    expect(view).not.toContain("Reyes");
+    expect(view).not.toContain("555");
+  });
+  it("today is New York's day", () => {
+    const range = todayRange(Date.parse("2026-12-25T03:30:00Z")); // 10:30 PM Dec 24 in New York
+    expect(range.date).toBe("2026-12-24");
+    expect(range.start).toBe(Date.parse("2026-12-24T05:00:00Z"));
+    expect(range.end).toBe(Date.parse("2026-12-25T05:00:00Z"));
+  });
+});
+
+/** A database that answers each query in order and records the SQL (reads only). */
+function fakeDb(answers: unknown[][]) {
+  const seen: string[] = [];
+  return {
+    seen,
+    async execute(query: any) {
+      const chunks = query?.queryChunks ?? [];
+      seen.push(chunks.map((c: any) => Array.isArray(c?.value) ? c.value.join("") : typeof c === "string" ? c : "?").join(""));
+      return [answers.shift() ?? []];
+    },
+  };
+}
+
+describe("reading today's leads (invented rows)", () => {
+  it("one lead per phone; Thumbtack only when bought (line connected); the inbox copy's texts count; reads only", async () => {
+    const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
+    const history = (items: Array<[string, number, string]>) => JSON.stringify(items.map(([role, minutesAgo, content]) => ({ role, content, ts: NOW - minutesAgo * 60_000 })));
+    const db = fakeDb([
+      [ // today's lead conversations
+        { id: 11, leadPhone: "+12025550101", leadName: "Ava Quinn", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(120), messageHistory: history([["assistant", 119, "Hi Ava!"]]) },
+        { id: 18, leadPhone: "+12025550108", leadName: "Hana Kim", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(95), messageHistory: history([["assistant", 94, "Hi Hana!"], ["user", 93, NOTICE]]) },
+        { id: 19, leadPhone: "+12025550109", leadName: "Maria Lopez", leadSource: "thumbtack", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(92), messageHistory: history([["assistant", 91, "Hi Maria!"], ["user", 90, NOTICE], ["user", 30, "Hi, 3 bed 2 bath please"], ["assistant", 29, "Your price is $189"]]) },
+        { id: 12, leadPhone: "+12025550102", leadName: "Ben Ortiz", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(100), messageHistory: "[]" },
+        { id: 13, leadPhone: "thumbtack-sms-1766600000", leadName: "Cara", leadSource: "thumbtack-sms", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(90), messageHistory: "[]" },
+        { id: 20, leadPhone: "+12025550110", leadName: "Ian Cole", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(85), messageHistory: history([["assistant", 84, "Hi Ian!"]]) },
+        { id: 21, leadPhone: "+12025550111", leadName: "Jo Wu", leadSource: "thumbtack", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(1), messageHistory: history([["assistant", 0.5, "Hi Jo!"]]) },
+        { id: 14, leadPhone: "+12025550104", leadName: "Dev Shah", leadSource: "form", gclid: "g-1", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" },
+        { id: 15, leadPhone: "+12025550105", leadName: "Eli Park", leadSource: "voice", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(60), messageHistory: "[]" },
+        { id: 16, leadPhone: "+12025550105", leadName: "Eli Park", leadSource: "inbound-sms", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(50), messageHistory: "[]" },
+        { id: 17, leadPhone: "+12025550107", leadName: "Fay Lee", leadSource: "yelp", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(40), messageHistory: "[]" },
+      ],
+      [ // every conversation of these phones: Ava answered in the inbox copy 5 minutes ago
+        { leadPhone: "+12025550101", smsOptOut: 0, messageHistory: history([["user", 5, "Yes please, Friday works"]]) },
+      ],
+      [{ customerPhone: "+12025550104", firstCleaningTotalCents: 18900 }], // bookings today: Dev booked $189
+      [], // booking links today
+    ]);
+    markCallLive("call-9", "+12025550105", NOW);
+    const result = await readLeadPipelineToday(db, NOW, liveCallPhones(NOW));
+    // Bought: Ava (no notice, she answered), Maria (notice first, then her own texts: quoted), Ian (texted, no notice).
+    // Not counted: Hana (notice, no reply), Ben (not texted yet), Cara (opportunity alert), Jo (texted 30 seconds ago).
+    expect(result.leads.map((l) => [l.name, l.source, l.stage, l.ring])).toEqual([
+      ["Ava Quinn", "thumbtack", "talking", "texting"],
+      ["Maria Lopez", "thumbtack", "quoted", null],
+      ["Ian Cole", "thumbtack", "new", null],
+      ["Dev Shah", "google", "booked", null],
+      ["Eli Park", "phone", "talking", "call"],
+    ]);
+    expect(result.bookedCents).toBe(18900);
+    expect(result.sources.find((s) => s.source === "thumbtack")?.count).toBe(3);
+    // Bought never depends on the lead price; Thumbtack's lead events are read last, only for the day's lead cost (owner 2026-12-24).
+    const events = db.seen.filter((q) => /webhook_events/.test(q));
+    expect(events).toHaveLength(1);
+    expect(db.seen[db.seen.length - 1]).toBe(events[0]);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+  });
+});
+
+const view = (over: Partial<PipelineLeadView>): PipelineLeadView => ({
+  key: over.key ?? "k", sessionId: 7, name: "Dana Reyes", phone: "+12025550100", source: "website", stage: "new", ring: null,
+  receivedAtMs: NOW, lastTextAtMs: null, serviceType: null, bedrooms: null, bathrooms: null, address: null, ...over,
+});
+
+describe("the card", () => {
+  it("shows when Maya's reply carries it", () => {
+    expect(leadPipelineFromMetadata(JSON.stringify({ leadPipeline: { date: "2026-12-24" } }))).toBe(true);
+    expect(leadPipelineFromMetadata(JSON.stringify({ cleaningPhotos: {} }))).toBe(false);
+    expect(leadPipelineFromMetadata("{bad")).toBe(false);
+    expect(leadPipelineFromMetadata(null)).toBe(false);
+  });
+  it("lists up to 10 people per stage (owner 2026-12-24), then +N more, live conversations first", () => {
+    const leads = Array.from({ length: 13 }, (_, i) => view({ key: `k${i}`, stage: "talking", ring: i === 12 ? "texting" : null, receivedAtMs: NOW - i }));
+    const packed = stageFaces(leads, "talking");
+    expect(MAX_FACES).toBe(10);
+    expect(packed.faces).toHaveLength(10);
+    expect(packed.more).toBe(3);
+    expect(packed.faces[0].key).toBe("k12");
+    expect(stageFaces(leads, "booked")).toEqual({ faces: [], more: 0 });
+  });
+  it("activity in plain words (owner: \"just texted Maria 2 mins ago\")", () => {
+    const maria = view({ key: "m", name: "Maria Lopez", source: "thumbtack", bookedCents: 21400 });
+    const say = (kind: Parameters<typeof activityWords>[0]["kind"], minutesAgo = 2) => { const w = activityWords({ leadKey: "m", kind, atMs: NOW - minutesAgo * 60_000 }, maria, NOW); return w.before + w.name + w.after; };
+    expect(say("texted")).toBe("Just texted Maria");
+    expect(say("texted", 40)).toBe("Texted Maria");
+    expect(say("replied")).toBe("Maria replied");
+    expect(say("new")).toBe("New Thumbtack lead: Maria");
+    expect(say("quoted")).toBe("Sent a price to Maria");
+    expect(say("booked")).toBe("Maria booked · $214");
+    expect(say("optout")).toBe("Maria opted out");
+    expect(say("call")).toBe("On a call with Maria");
+    expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
+  });
+  it("lead cost and cost per lead next to the big numbers (owner 2026-12-24: blended = total lead cost / total leads)", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 0, costCents: 6600, sources: [],
+      leads: ["a", "b", "c", "d", "e", "f"].map((key) => view({ key, stage: "quoted", source: "thumbtack" })) };
+    const text = renderToStaticMarkup(React.createElement(LeadPipelineView, { data })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("6 leads today");
+    expect(text).toContain("$66 lead cost");
+    expect(text).toContain("$11 per lead");
+    const none = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, costCents: 0, leads: [] } })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(none).toContain("— per lead");
+  });
+  it("Ledger (design A): big numbers, one column per stage with people and notes, sources with zeros, Open Leads; no box, ticker or minimize", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 6 }, { source: "phone" as const, count: 1 }, { source: "bark" as const, count: 5 }],
+      leads: [view({ key: "a", stage: "talking", ring: "texting", name: "Dana Reyes", source: "phone" }), view({ key: "b", stage: "new", ring: "call", name: "Eli Park", phone: "+12025550105", source: "thumbtack" }),
+        view({ key: "c", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 21400 }), view({ key: "d", stage: "lost", name: "Gus Hill", source: "thumbtack" }),
+        ...Array.from({ length: 11 }, (_, i) => `q${i + 1}`).map((key, i) => view({ key, stage: "quoted", name: `Quinn ${key}`, source: "thumbtack", receivedAtMs: NOW - i }))] };
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("15 leads today");
+    expect(text).toContain("$214 booked today");
+    expect(text).toContain("$0 lead cost"); // nothing paid in this data
+    expect(text).toContain("$0 per lead");
+    expect(text).toContain("1 new");
+    for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
+    expect(text).toContain("+1 more"); // 10 people per column, then +N more
+    expect(html).toContain('href="/admin/leads-board">+1 more</a>'); // outside the board shell: the Leads page, as before
+    const inShell = renderToStaticMarkup(React.createElement(LeadsColumnOpener.Provider, { value: () => undefined }, React.createElement(LeadPipelineView, { data })));
+    expect(inShell).toContain('<button type="button" class="bb-ledger-more">+1 more</button>'); // on the board: opens the right lead column
+    expect(inShell).not.toContain('href="/admin/leads-board">+1 more</a>');
+    expect(html).toMatch(/\/avatars\/\d{2}\.png/);
+    expect(html).toContain("bb-ledger-ring");
+    expect(html).toContain('class="bb-ledger-face is-lost"');
+    expect(text).toContain("Texting now");
+    expect(text).toContain("On a call with Madison");
+    expect(text).toContain("$214 · Thumbtack");
+    expect(text).toMatch(/6 Thumbtack .*1 Phone call .*0 Google .*0 Bark/); // Bark always 0
+    expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
+    expect(html).toContain("Open calls and texts"); // a tap opens the lead side panel (2026-12-24); it has Open texts
+    for (const gone of ["bb-pipeline-ticker", "Minimize the leads card", "Last 2", ">LIVE<", "Nudge"]) expect(html).not.toContain(gone);
+    // Narrow chat: the columns become rows instead of squeezing.
+    expect(read("client/src/baseboard/lead-pipeline.css")).toMatch(/@container \(max-width:620px\)\{\s*(?:[^{}]*\{[^}]*\}\s*)*?\.bb-ledger-cols\{grid-template-columns:1fr/);
+  });
+  it("a lead's note under the name", () => {
+    expect(ledgerNote(view({ ring: "call" }), NOW)).toBe("On a call with Madison");
+    expect(ledgerNote(view({ ring: "texting" }), NOW)).toBe("Texting now");
+    expect(ledgerNote(view({ stage: "booked", bookedCents: 18900, source: "thumbtack" }), NOW)).toBe("$189 · Thumbtack");
+    expect(ledgerNote(view({ stage: "quoted", source: "website", lastTextAtMs: NOW - 25 * 60_000 }), NOW)).toBe("Website · 25 min ago");
+  });
+  it("no leads yet, loading and failure", () => {
+    const empty = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [] } }));
+    expect(empty).toContain("No leads yet today.");
+    expect(empty).not.toContain("bb-ledger-cols");
+    expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, loading: true }))).toContain("Loading today&#x27;s leads");
+    expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: null, failed: true }))).toContain("couldn&#x27;t be loaded");
+  });
+  it("without the page's opener a face still opens the side panel (its button then links to the lead)", () => {
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [view({ sessionId: 42 })] } }));
+    expect(html).toContain('<button type="button" class="bb-ledger-person"');
+    expect(read("client/src/baseboard/LeadHistoryPanel.tsx")).toContain('href={`/admin/leads?leadId=${lead.sessionId}`}');
+  });
+  it("Command Chat shows the card under agent replies and opens the existing text drawer", () => {
+    const page = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(page.match(/leadPipelineFromMetadata\((message|entry)\.metadata\) && <LeadPipelineCard \/>/g)).toHaveLength(2);
+    expect(page).toMatch(/openSmsDrawerFromLead\(pipelineLeadToCommandLead\(lead\)\)/);
+    // Both layouts can open a lead: the full page wraps itself, the board passes it to the board layout.
+    expect(page).toContain("<LeadPipelineOpener.Provider value={openPipelineLead}>");
+    expect(page).toContain("openPipelineLead={openPipelineLead}");
+    expect(read("client/src/baseboard/CommandBoardLayout.tsx")).toContain("<LeadPipelineOpener.Provider value={props.openPipelineLead ?? null}>");
+    const card = read("client/src/baseboard/LeadPipelineCard.tsx");
+    expect(card).toMatch(/refetchInterval: onScreen \? REFRESH_MS : false/);
+  });
+  it("Maya's tool is read-only and puts the card on her reply", () => {
+    const tools = read("server/maya/tools.ts");
+    expect(tools).toMatch(/const READ_ONLY = \[[^\]]*"show_lead_pipeline"/);
+    expect(read("server/maya/chat.ts")).toMatch(/if \(options\.leadPipeline\) metadata\.leadPipeline = options\.leadPipeline;/);
+  });
+  it("a reply with the card: first paragraph with the card, the rest as a second message (owner 2026-12-24)", () => {
+    const reply = "@Jo Park, here's today so far:\n\n🔥 3 leads are waiting on a reply: Ava Quinn and Eli Park.\n\nWant me to draft replies?";
+    expect(splitLeadPipelineReply(reply)).toEqual({ intro: "@Jo Park, here's today so far:", rest: "🔥 3 leads are waiting on a reply: Ava Quinn and Eli Park.\n\nWant me to draft replies?" });
+    // One paragraph: nothing to split (one message, as before).
+    expect(splitLeadPipelineReply("4 leads so far today.")).toEqual({ intro: "4 leads so far today.", rest: "" });
+    expect(splitLeadPipelineReply("  Here you go:\n  \n  Ava is texting.  ")).toEqual({ intro: "Here you go:", rest: "Ava is texting." });
+    expect(splitLeadPipelineReply("Line one\nline two")).toEqual({ intro: "Line one\nline two", rest: "" });
+    const chat = read("server/maya/chat.ts");
+    // The card stays on the first message; the second is a plain message (no card, no quote) from the same teammate.
+    expect(chat).toContain("const id = await postMayaMessage(db, message, intro, deps, metadata, teammate, options);");
+    expect(chat).toContain("await postMayaMessage(db, message, rest, deps, null, teammate, { quote: false });");
+    // Only card replies split; plans and every other reply post as before.
+    expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps)) {");
+    expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
+  });
+});
+
+describe("every booking made today counts (owner 2026-12-25: \"you should count every booking\")", () => {
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
+  const booking = (over: Record<string, unknown>) => ({ id: 1, customerName: "Nova Test", customerPhone: "+12025550150", source: "full_page", status: "needs_attention",
+    firstCleaningTotalCents: 21400, bookedByAgentName: null, createdAt: at(30), funnelSource: "book-page", ...over });
+
+  it("how it was booked, in plain words", () => {
+    expect(bookingVia({ funnelSource: "book-page" })).toBe("Website");
+    expect(bookingVia({ funnelSource: "widget-popup", bookedByAgentName: "Rosa Prueba" })).toBe("Website");
+    expect(bookingVia({ funnelSource: "internal", bookedByAgentName: "Rosa Prueba" })).toBe("Rosa");
+    expect(bookingVia({ funnelSource: "internal" })).toBe("Staff");
+    expect(bookingVia({ funnelSource: "customer-booking-link" })).toBe("Booking link");
+    expect(bookingVia({})).toBe("Booking");
+  });
+
+  it("counts website, staff and link bookings; leaves out unfinished checkouts, cancelled, moved-from-Launch27, re-cleans and today's leads", () => {
+    const rows = [
+      booking({ id: 1 }), // website checkout, finished
+      booking({ id: 1, funnelSource: "book-page" }), // the same booking twice (two checkout records): once
+      booking({ id: 2, customerName: "Rosa Prueba", customerPhone: "2025550151", funnelSource: "internal", bookedByAgentName: "Lena Staff", firstCleaningTotalCents: 18900, createdAt: at(20) }),
+      booking({ id: 3, customerPhone: "+12025550152", status: "pending_payment" }),
+      booking({ id: 4, customerPhone: "+12025550153", status: "cancelled" }),
+      booking({ id: 5, customerPhone: "+12025550154", source: "launch27_migration" }),
+      booking({ id: 6, customerPhone: "+12025550155", source: "reclean" }),
+      booking({ id: 7, customerPhone: "+12025550104" }), // one of today's leads: already on their lead
+      booking({ id: 8, customerPhone: "+12025550151", firstCleaningTotalCents: 5000, createdAt: at(10) }), // Rosa's second booking: one face
+      booking({ id: 9, customerName: "Kit Noone", customerPhone: null, firstCleaningTotalCents: null, funnelSource: "customer-booking-link", createdAt: at(5) }),
+    ];
+    const others = otherBookingsToday(rows, new Set(["2025550104"]));
+    expect(others.map((b) => [b.name, b.via, b.bookedCents])).toEqual([
+      ["Nova Test", "Website", 21400], ["Rosa Prueba", "Lena", 23900], ["Kit Noone", "Booking link", null],
+    ]);
+    const sum = summarize([], "2026-12-24", NOW, [], others);
+    expect(sum.bookedCents).toBe(45300);
+    expect(sum.leads).toEqual([]); // not leads: no lead count, source count or lead cost
+    expect(sum.sources.every((s) => s.count === 0)).toBe(true);
+    expect(pipelineForMaya(sum).otherBookingsToday).toEqual([{ name: "Nova", via: "Website", amount: "$214" }, { name: "Rosa", via: "Lena", amount: "$239" }, { name: "Kit", via: "Booking link", amount: null }]);
+  });
+
+  it("a booking by someone who isn't one of today's leads shows on the card (reads only)", async () => {
+    const db = fakeDb([
+      [{ id: 14, leadPhone: "+12025550104", leadName: "Dev Shah", leadSource: "form", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" }],
+      [], // their other conversations
+      [{ customerPhone: "+12025550104", firstCleaningTotalCents: 18900, createdAt: at(40) }], // Dev booked
+      [], // booking links
+      [booking({ id: 2, createdAt: at(40) }), booking({ id: 3, customerPhone: "+12025550104", firstCleaningTotalCents: 18900 })], // every booking today
+    ]);
+    const result = await readLeadPipelineToday(db, NOW, new Set());
+    expect(result.leads.map((l) => [l.name, l.stage])).toEqual([["Dev Shah", "booked"]]);
+    expect(result.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]); // Dev isn't counted twice
+    expect(result.bookedCents).toBe(18900 + 21400);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+    // With no leads today at all, the bookings still show.
+    const empty = await readLeadPipelineToday(fakeDb([[], [booking({ id: 2 })]]), NOW, new Set());
+    expect(empty.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]);
+    expect(empty.bookedCents).toBe(21400);
+  });
+
+  it("the card puts them in the Booked column with how they booked; leads today, sources and cost per lead don't change", () => {
+    const otherBookings = [{ key: "booking:2025550150", bookingId: 2, name: "Nova Test", phone: "+12025550150", bookedAtMs: NOW - 60_000, bookedCents: 21400, via: "Website" }];
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400 + 18900, costCents: 2200, sources: [{ source: "thumbtack" as const, count: 1 }],
+      leads: [view({ key: "a", stage: "booked", name: "Ava Ford", source: "thumbtack", bookedCents: 18900 })], otherBookings };
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data }));
+    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("1 lead today");
+    expect(text).toContain("$403 booked today");
+    expect(text).toContain("$22 per lead");
+    expect(html).toContain('aria-label="2 booked"');
+    expect(text).toContain("Nova Test");
+    expect(text).toContain("$214 · Website");
+    expect(ledgerNote(otherBookingFaces(otherBookings)[0], NOW)).toBe("$214 · Website");
+    // No leads today, one booking: the columns still show.
+    const onlyBooking = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, leads: [], costCents: 0, bookedCents: 21400 } }));
+    expect(onlyBooking).not.toContain("No leads yet today.");
+    expect(onlyBooking).toContain('aria-label="1 booked"');
+  });
+});

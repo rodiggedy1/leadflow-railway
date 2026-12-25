@@ -12,7 +12,7 @@ export const EXISTING_AGENT_ID = "agent_01Naiw8VvfB75yd2VWUtVP6v";
 export const EXISTING_AGENT_VERSION = 1;
 /** Model every session runs on, set per session. The saved agent is not changed; its other model settings
  * (effort etc.) are copied unchanged. Roll back by setting this to "claude-opus-5-5". */
-export const SESSION_MODEL_ID = "claude-sonnet-5-5";
+export const SESSION_MODEL_ID = "claude-sonnet-5-6";
 export const EXISTING_ENVIRONMENT_ID = "env_01U7m4FNwLv7iecyqyKfFFsW";
 export const ANTHROPIC_VERSION = "2026-10-21";
 export const ANTHROPIC_BETA = "managed-agents-2026-04-01";

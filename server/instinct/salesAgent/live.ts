@@ -31,7 +31,7 @@ import { bookingPaymentProfiles, bookings, cleanerProfiles, customerPortalAccoun
 import type { CustomerReplyPlan } from "../../../shared/claudeCustomerTasks";
 import { extractUSDigits, normalizePhone } from "../../utils/phone";
 import type { ClaudeCustomerReplyInput, ClaudeCustomerSmsGenerationBinding } from "../claudeCustomerSmsGeneration";
-import { createSalesAgentClient, runSalesAgentTurn, type SalesAgentClient, type SalesAgentMessage, type SalesAgentReply } from "./agent";
+import { createSalesAgentClient, runSalesAgentTurn, SALES_AGENT_MODEL, type SalesAgentClient, type SalesAgentMessage, type SalesAgentReply } from "./agent";
 import { createSalesAgentBooker, type SalesAgentBooker, type SalesAgentBooking } from "./booking";
 import { bookingKey, emptyMemory, type SalesAgentMemory } from "./memory";
 import { databaseSalesAgentReaders } from "./readers";
@@ -57,6 +57,17 @@ export function parseSalesAgentTestPhones(value: unknown): string[] {
 export async function salesAgentTestPhones(read?: (key: string, fallback: string) => Promise<string>): Promise<string[] | null> {
   try { return parseSalesAgentTestPhones(await (read ?? (await import("../../settingsRouter")).getSetting)(SALES_AGENT_TEST_PHONES_SETTING, "")); }
   catch { return null; }
+}
+
+/** Which model writes the salesperson's replies (owner-approved 2026-12-25, to try Opus for bookings): "opus" = Opus 5.6;
+ * anything else, or a failed read, = the usual model (SALES_AGENT_MODEL, Sonnet 5.6). Only the salesperson reads it. */
+export const SALES_AGENT_MODEL_SETTING = "instinctSalesAgentModel";
+export const SALES_AGENT_OPUS_MODEL = "claude-opus-5-6";
+export async function salesAgentModel(read?: (key: string, fallback: string) => Promise<string>): Promise<string> {
+  try {
+    const value = await (read ?? (await import("../../settingsRouter")).getSetting)(SALES_AGENT_MODEL_SETTING, "sonnet");
+    return value.trim() === "opus" ? SALES_AGENT_OPUS_MODEL : SALES_AGENT_MODEL;
+  } catch { return SALES_AGENT_MODEL; }
 }
 
 /** How long a text waits for the same conversation's previous text to finish (the reply itself has 120 s in all). */
@@ -247,6 +258,8 @@ export interface LiveSalesAgentDeps {
   lockWaitMs?: number;
   /** Test numbers ([] = everyone; null = unreadable). Default: the Settings list. */
   testPhones?: () => Promise<string[] | null>;
+  /** The model for this reply. Default: the Settings choice (salesAgentModel). */
+  model?: () => Promise<string>;
   /** Sending and saving the 2nd and 3rd texts. Default: LeadFlow's database and sendSms. */
   moreTexts?: MoreTextsDeps;
 }
@@ -418,8 +431,9 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
       current.timing.memorySaveMs = clock() - saveStart;
     };
     let reply: SalesAgentReply;
+    const model = await (deps.model ?? (() => salesAgentModel()))();
     try {
-      reply = await (deps.runTurn ?? runSalesAgentTurn)({ client, history, memory, customerName: binding.customerName, effort: "medium",
+      reply = await (deps.runTurn ?? runSalesAgentTurn)({ client, history, memory, customerName: binding.customerName, effort: "medium", model,
         context: { nowMs: (deps.nowMs ?? Date.now)(), readers: (deps.readers ?? ((phone, sessionId) => databaseSalesAgentReaders(db, phone, sessionId)))(binding.fromPhone, binding.sessionId), book } });
     } catch (error) {
       // The text stays in its memory (unanswered) with any booking made, so nothing is booked twice. The existing holding

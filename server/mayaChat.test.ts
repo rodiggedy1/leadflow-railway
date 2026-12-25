@@ -137,7 +137,9 @@ describe("Maya in Command Chat: wiring", () => {
   });
   it("her replies are ordinary chat messages from Maya; the failure note is a system note", () => {
     expect(chat).toContain('channel, authorName: teammate.name, authorRole: "agent", body');
-    expect(chat).toContain('channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failedText(teammate, reason), quickAction: MAYA_FAILED_ACTION');
+    // Owner-approved 2026-12-23: the note also lists work already done before the failure (failureNoteBody keeps failedText).
+    expect(chat).toContain('channel: teammate.channel, authorName: teammate.name, authorRole: "system", body: failureNoteBody(teammate, reason, done), quickAction: MAYA_FAILED_ACTION');
+    expect(chat).toContain("const base = failedText(teammate, reason);\n  if (!done.length) return base;");
     expect(team).toContain('export const MAYA_FAILED_ACTION = "maya_failed";');
   });
   it("the board shows her photo on her messages and the failure note as a small grey note", () => {

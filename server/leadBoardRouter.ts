@@ -25,6 +25,7 @@ import {
   type StoredFollowUp,
 } from "./leads/leadFollowUpStore";
 import { runLeadReview } from "./leads/leadReview";
+import { readThumbtackBought, type ThumbtackBought } from "./leads/thumbtackBought";
 import { listRecentNudges, productionNudgeDeps, readNudgeSettings, runConversationFollowUps, saveNudgeSettings } from "./leads/conversationFollowUpJob";
 
 const DAY = 86_400_000;
@@ -114,6 +115,24 @@ export async function followUpOnlyLeads(db: Parameters<typeof listAllOpenLeadFol
 }
 
 export const leadBoardRouter = router({
+  // "Leads right now" card (owner-approved 2026-12-24): today's leads by source and stage, with live call/text rings. Read only.
+  pipelineToday: agentProcedure.query(async () => {
+    const [{ readLeadPipelineToday }, { liveCallPhones }] = await Promise.all([import("./leads/leadPipelineToday"), import("./leads/liveCalls")]);
+    const now = Date.now();
+    return readLeadPipelineToday(await database(), now, liveCallPhones(now));
+  }),
+  // "Follow-ups right now" card (owner-approved 2026-12-24, step 1): who gets followed up next and when. Read only.
+  followUps: agentProcedure.query(async () => {
+    const { readFollowUpBoard } = await import("./leads/followUpBoard");
+    return readFollowUpBoard(await database(), Date.now());
+  }),
+  // Lead side panel (owner-approved 2026-12-24): one lead's calls and texts, newest first. Read only.
+  history: agentProcedure.input(z.object({
+    sessionId: z.number().int().positive().nullable(), phone: z.string().max(40).nullable(),
+  })).query(async ({ input }) => {
+    const { readLeadHistory } = await import("./leads/leadHistory");
+    return readLeadHistory(await database(), input, Date.now());
+  }),
   board: agentProcedure.input(boardInput).query(async ({ input }) => {
     const db = await database();
     const now = Date.now();
@@ -148,12 +167,20 @@ export const leadBoardRouter = router({
       return new Map<string, number>();
     });
     const staffTextFor = (phoneKey: string | null) => ({ lastStaffTextAtMs: phoneKey ? staffTexts.get(phoneKey) ?? null : null });
+    // Bought / Not bought marks on Thumbtack cards (owner-approved 2026-12-24, same rule as the "Leads right now" card).
+    // Best-effort: without it the cards show no mark.
+    const leadSessions = leads.map(lead => lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : sessions.byPhone.get(leadPhoneKey(lead.phone) ?? "") ?? null);
+    const bought = await readThumbtackBought(db, [...leadSessions.filter((s): s is LeadSessionFacts => s !== null), ...unlisted], now).catch(error => {
+      console.error("[LeadBoard] Could not read Thumbtack bought status:", error instanceof Error ? error.message.slice(0, 200) : "unknown");
+      return new Map<number, ThumbtackBought>();
+    });
+    const thumbtackFor = (session: LeadSessionFacts | null) => ({ thumbtack: session ? bought.get(session.id) ?? null : null });
 
     const states = leads.map(lead => {
       const phoneKey = leadPhoneKey(lead.phone);
       const session = lead.sessionId !== null ? sessions.byId.get(lead.sessionId) ?? null : phoneKey ? sessions.byPhone.get(phoneKey) ?? null : null;
       const sessionId = session?.id ?? lead.sessionId;
-      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey), ...staffTextFor(phoneKey) };
+      return { key: lead.key, sessionId: lead.sessionId ?? session?.id ?? null, ...boardEntry({ receivedAtMs: lead.receivedAtMs, isBooked: lead.isBooked, session, calls: callsFor(calls, sessionId, phoneKey), followUp: followUpFor(followUps, sessionId, phoneKey) }, now), ...textsFor(textRows, phoneKey), ...staffTextFor(phoneKey), ...thumbtackFor(session) };
     });
     const unlistedEntries = unlisted.map(session => {
       const receivedAtMs = session.createdAtMs ?? now;
@@ -163,6 +190,7 @@ export const leadBoardRouter = router({
         ...boardEntry({ receivedAtMs, isBooked: false, session, calls: callsFor(calls, session.id, leadPhoneKey(session.leadPhone)), followUp: followUpFor(followUps, session.id, leadPhoneKey(session.leadPhone)) }, now),
         ...textsFor(textRows, leadPhoneKey(session.leadPhone)),
         ...staffTextFor(leadPhoneKey(session.leadPhone)),
+        ...thumbtackFor(session),
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
     return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };

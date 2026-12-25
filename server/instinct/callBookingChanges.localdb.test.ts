@@ -130,12 +130,12 @@ run("AI phone calls make booking changes on a real local TiDB (scripted Claude a
     expect((await view(taskId))!.record).toMatchObject({ confirmation: { status: "sent" }, autopilot: { outcome: "resolved", remaining: [] } });
     // Added to the caller's text conversation.
     const history = JSON.parse(((await pool.query("SELECT messageHistory FROM conversation_sessions WHERE id = ?", [session.insertId])) as any)[0][0].messageHistory);
-    expect(history.at(-1)).toMatchObject({ role: "assistant", senderName: "LeadFlow AI", content: f.texts[0].content, to: [c.phone] });
+    expect(history.at(-1)).toMatchObject({ role: "assistant", senderName: "Instinct", content: f.texts[0].content, to: [c.phone] });
     expect(history.at(-1).fromNumberId).toBeUndefined();
     // Nothing is closed automatically (owner, 2026-12-03): both callbacks and the call's task stay open for staff.
     expect(await callback(callbackIds[0])).toMatchObject({ completed: 0, completedByAgentName: null });
     expect(await callback(callbackIds[1])).toMatchObject({ completed: 0, completedByAgentName: null });
-    expect(await taskOf(taskId)).toMatchObject({ status: "unclaimed", call: { provider: "vapi", providerCallId: source.providerCallId } });
+    expect(await taskOf(taskId)).toMatchObject({ status: "done", completedBy: { id: "leadflow-ai" }, call: { provider: "vapi", providerCallId: source.providerCallId } }); // fully done: closed by Instinct (owner, 2026-12-23)
 
     // Duplicates: the same call report again is ignored; LeadFlow AI never runs twice.
     expect((await afterCall(source, { task: null })).outcome).toEqual({ outcome: "duplicate" });

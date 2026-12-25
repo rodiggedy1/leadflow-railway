@@ -1,0 +1,68 @@
+/* A group text card under an AI teammate's message (owner-approved 2026-12-23, the approved demo's look). Every rule is
+   scoped to .bb-group-text, so nothing else on the page changes. */
+.bb-group-text { --gt-green: #315a49; --gt-green-soft: #e8f1ec; --gt-muted: #6b7570; --gt-line: #e6e9e7; --gt-blue: #3d6fb5; --gt-red: #b4443a;
+  --gt-red-soft: #fbeceb; --gt-amber: #a8741a; --gt-amber-soft: #fbf3e3;
+  margin-top: 10px; max-width: 760px; background: #ffffff; border: 1px solid var(--gt-line); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03); font-size: 14px; line-height: 1.45; color: inherit; }
+.bb-group-text .bb-gt-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--gt-line); flex-wrap: wrap; }
+.bb-group-text .bb-gt-pill { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; border-radius: 999px; padding: 3px 9px; }
+.bb-group-text .bb-gt-pill.is-draft { background: #eef0ef; color: var(--gt-muted); }
+.bb-group-text .bb-gt-pill.is-live { background: var(--gt-green-soft); color: var(--gt-green); }
+.bb-group-text .bb-gt-pill.is-done { background: var(--gt-green); color: #ffffff; }
+.bb-group-text .bb-gt-pill.is-stopped { background: var(--gt-red-soft); color: var(--gt-red); }
+.bb-group-text .bb-gt-title { font-weight: 700; }
+.bb-group-text .bb-gt-sub { color: var(--gt-muted); font-size: 12.5px; margin-left: auto; }
+.bb-group-text .bb-gt-sec { padding: 12px 16px; border-bottom: 1px solid var(--gt-line); }
+.bb-group-text .bb-gt-label { font-size: 11.5px; color: var(--gt-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px; }
+.bb-group-text .bb-gt-bubbles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bb-group-text .bb-gt-bubble { background: #f3f5f4; border-radius: 12px; padding: 10px 12px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bb-group-text .bb-gt-lang { display: block; font-size: 11px; color: var(--gt-muted); font-weight: 600; margin-bottom: 4px; }
+.bb-group-text .bb-gt-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bb-group-text .bb-gt-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--gt-muted); font-weight: 600; }
+.bb-group-text .bb-gt-edit textarea { min-height: 84px; border: 1px solid var(--gt-line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13.5px; color: inherit; resize: vertical; }
+.bb-group-text .bb-gt-edit-buttons { grid-column: 1 / -1; display: flex; gap: 8px; }
+.bb-group-text .bb-gt-counts { display: flex; gap: 6px; flex-wrap: wrap; }
+.bb-group-text .bb-gt-count { border: 1px solid var(--gt-line); background: #ffffff; border-radius: 10px; padding: 6px 12px; font-size: 12.5px; color: var(--gt-muted); cursor: pointer; text-align: left; }
+.bb-group-text .bb-gt-count b { display: block; font-size: 18px; color: #1d2321; }
+.bb-group-text .bb-gt-count.is-on { border-color: var(--gt-green); background: var(--gt-green-soft); }
+.bb-group-text .bb-gt-count.is-yes b { color: var(--gt-green); }
+.bb-group-text .bb-gt-count.is-no b, .bb-group-text .bb-gt-count.is-notSent b { color: var(--gt-red); }
+.bb-group-text .bb-gt-count.is-other b { color: var(--gt-amber); }
+.bb-group-text .bb-gt-bar { height: 6px; border-radius: 999px; background: #eef0ef; overflow: hidden; margin-top: 10px; display: flex; }
+.bb-group-text .bb-gt-bar i { display: block; height: 100%; transition: width 0.4s; }
+.bb-group-text .bb-gt-bar i.is-yes { background: var(--gt-green); }
+.bb-group-text .bb-gt-bar i.is-no { background: var(--gt-red); }
+.bb-group-text .bb-gt-bar i.is-other { background: var(--gt-amber); }
+.bb-group-text .bb-gt-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; }
+.bb-group-text .bb-gt-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 64px 110px auto; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px dashed #eef0ef; font-size: 13.5px; margin: 0; }
+.bb-group-text .bb-gt-row:first-child { border-top: 0; }
+.bb-group-text .bb-gt-row.is-off { opacity: 0.55; }
+.bb-group-text .bb-gt-check { width: 16px; height: 16px; accent-color: var(--gt-green); margin: 0; }
+.bb-group-text .bb-gt-name { min-width: 0; overflow-wrap: anywhere; }
+.bb-group-text .bb-gt-reply, .bb-group-text .bb-gt-error { display: block; font-size: 12.5px; color: var(--gt-muted); font-style: italic; }
+.bb-group-text .bb-gt-error { color: var(--gt-red); font-style: normal; }
+.bb-group-text .bb-gt-tag { font-size: 11px; border: 1px solid var(--gt-line); border-radius: 6px; padding: 1px 6px; color: var(--gt-muted); justify-self: start; }
+.bb-group-text .bb-gt-note { color: var(--gt-muted); font-size: 12.5px; }
+.bb-group-text .bb-gt-right { justify-self: end; display: flex; align-items: center; gap: 6px; }
+.bb-group-text .bb-gt-status { font-size: 12.5px; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.bb-group-text .bb-gt-status.is-wait, .bb-group-text .bb-gt-status.is-off { background: #eef0ef; color: var(--gt-muted); }
+.bb-group-text .bb-gt-status.is-sending, .bb-group-text .bb-gt-status.is-sent { background: #eef3fb; color: var(--gt-blue); }
+.bb-group-text .bb-gt-status.is-yes { background: var(--gt-green-soft); color: var(--gt-green); font-weight: 600; }
+.bb-group-text .bb-gt-status.is-no, .bb-group-text .bb-gt-status.is-fail { background: var(--gt-red-soft); color: var(--gt-red); font-weight: 600; }
+.bb-group-text .bb-gt-status.is-other { background: var(--gt-amber-soft); color: var(--gt-amber); font-weight: 600; }
+.bb-group-text .bb-gt-link { border: 0; background: none; color: var(--gt-blue); font-size: 12.5px; cursor: pointer; padding: 0; }
+.bb-group-text .bb-gt-empty { color: var(--gt-muted); font-size: 13px; padding: 6px 0; }
+.bb-group-text .bb-gt-unreachable { margin: 8px 0 0; color: var(--gt-muted); font-size: 12.5px; }
+.bb-group-text .bb-gt-foot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; background: #fbfbfa; flex-wrap: wrap; }
+.bb-group-text .bb-gt-btn { border: 1px solid var(--gt-line); background: #ffffff; border-radius: 10px; padding: 8px 14px; font-size: 13.5px; cursor: pointer; color: inherit; }
+.bb-group-text .bb-gt-btn.is-primary { background: var(--gt-green); border-color: var(--gt-green); color: #ffffff; font-weight: 600; }
+.bb-group-text .bb-gt-btn:disabled { opacity: 0.5; cursor: default; }
+.bb-group-text .bb-gt-safe { margin-left: auto; color: var(--gt-muted); font-size: 12.5px; }
+.bb-group-text .bb-gt-alert { margin: 0; padding: 8px 16px; font-size: 12.5px; color: var(--gt-red); background: var(--gt-red-soft); }
+@media (max-width: 700px) {
+  .bb-group-text .bb-gt-bubbles, .bb-group-text .bb-gt-edit { grid-template-columns: 1fr; }
+  .bb-group-text .bb-gt-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .bb-group-text .bb-gt-row .bb-gt-tag, .bb-group-text .bb-gt-row .bb-gt-note { display: none; }
+}
+.bb-group-text .bb-gt-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--gt-red-soft); color: var(--gt-red); font-size: 12.5px; }
+.bb-group-text .bb-gt-confirm span { flex: 1 1 220px; }

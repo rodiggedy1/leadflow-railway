@@ -3,7 +3,7 @@
 // reachable through the workspace menu (see allPagesMenu).
 import type { BbIconName } from "./BbIcon";
 
-export type BbNavKey = "home" | "metrics" | "inbox" | "tasks" | "leads" | "customers" | "calls" | "emails" | "schedule" | "bookings" | "invoices" | "payroll";
+export type BbNavKey = "home" | "metrics" | "inbox" | "tasks" | "leads" | "customers" | "calls" | "emails" | "schedule" | "bookings" | "threads" | "invoices" | "payroll";
 
 /** The new Baseboard Home page (BaseboardHome.tsx). The sidebar Home item and the Baseboard logo both open it. */
 export const HOME_HREF = "/admin/home";
@@ -22,6 +22,8 @@ export const BB_NAV_ITEMS: readonly BbNavItem[] = [
   { key: "emails", label: "Emails", href: "/admin/emails-board", icon: "emails" },
   { key: "schedule", label: "Schedule", href: "/admin/schedule-board", icon: "schedule" },
   { key: "bookings", label: "Bookings", href: "/admin/bookings-board", icon: "bookings" },
+  // Threads page (owner-approved 2026-12-24): every thread on Command Chat and the boards in one list, like Slack.
+  { key: "threads", label: "Threads", href: "/admin/threads", icon: "threads" },
   { key: "invoices", label: "Invoices", href: "/admin/invoices-board", icon: "invoices" },
   { key: "payroll", label: "Payroll", href: "/admin/payroll-board", icon: "payroll" },
 ] as const;

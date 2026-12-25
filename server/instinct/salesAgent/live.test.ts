@@ -9,7 +9,7 @@ import type { ClaudeCustomerSmsGenerationBinding } from "../claudeCustomerSmsGen
 import type { SalesAgentReply, SalesAgentTurnInput } from "./agent";
 import type { SalesAgentBooking } from "./booking";
 import {
-  SALES_AGENT_SWITCH_SETTING, SALES_AGENT_TEST_PHONES_SETTING, acquireSalesAgentLock, parseSalesAgentTestPhones, salesAgentTestPhones, createLiveSalesAgent, resetSalesAgentLocksForTests, salesAgentMemoryKey, salesAgentSwitchOn,
+  SALES_AGENT_MODEL_SETTING, SALES_AGENT_OPUS_MODEL, SALES_AGENT_SWITCH_SETTING, SALES_AGENT_TEST_PHONES_SETTING, acquireSalesAgentLock, salesAgentModel, parseSalesAgentTestPhones, salesAgentTestPhones, createLiveSalesAgent, resetSalesAgentLocksForTests, salesAgentMemoryKey, salesAgentSwitchOn,
   salesHistory, untouchedOwnBooking, withUnseenTexts, type LiveSalesAgentDeps, type StoredSalesAgentMemory,
 } from "./live";
 import { emptyMemory, type SalesAgentMemory } from "./memory";
@@ -112,7 +112,7 @@ describe("the switch: OFF unless staff turn it on", () => {
   it("the Settings default row is OFF and the switch is read and saved by admin staff only (like the other AI switches)", () => {
     const router = read("server/settingsRouter.ts");
     expect(router).toMatch(/key: "instinctSalesAgentNewCustomers",\n\s+value: "false",\n\s+label: "AI: new salesperson for new customers",[\s\S]{0,700}?fieldType: "toggle",/);
-    expect(router).toMatch(/salesAgentSwitch: adminAgentProcedure\.query\([\s\S]{0,300}?inArray\(appSettings\.key, \["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones"\]\)[\s\S]{0,300}?return \{ enabled: rows\.find\(row => row\.key === "instinctSalesAgentNewCustomers"\)\?\.value === "true", testPhones \};/);
+    expect(router).toMatch(/salesAgentSwitch: adminAgentProcedure\.query\([\s\S]{0,300}?inArray\(appSettings\.key, \["instinctSalesAgentNewCustomers", "instinctSalesAgentTestPhones", "instinctSalesAgentModel"\]\)[\s\S]{0,500}?return \{ enabled: rows\.find\(row => row\.key === "instinctSalesAgentNewCustomers"\)\?\.value === "true", testPhones, model \};/);
     expect(router).toMatch(/setSalesAgentSwitch: adminAgentProcedure\.input\(z\.object\(\{ enabled: z\.boolean\(\) \}\)\)\.mutation\([\s\S]{0,300}?set\(\{ value: input\.enabled \? "true" : "false" \}\)\.where\(eq\(appSettings\.key, "instinctSalesAgentNewCustomers"\)\)/);
     expect(router.match(/instinctSalesAgentNewCustomers/g)).toHaveLength(4);
     // Test numbers (owner-approved 2026-12-15): admin staff only; saved as the cleaned-up list.
@@ -548,5 +548,44 @@ describe("timing line (owner-approved 2026-12-15)", () => {
       aiCalls: [2_500, 1_200], tools: [{ tool: "get_price", ms: 300 }], rewrite: false, replyToFirstTextAcceptedMs: 1_000, firstTextAcceptedAfterMs: 6_000,
       texts: 2, written: 2, firstTextId: "AC-out-1", stopped: null });
     expect(data.moreTexts).toEqual([{ messageId: "AC-out-2", sendMs: 0 }]);
+  });
+});
+
+describe("model choice (owner-approved 2026-12-25: try Opus 5.6 for the salesperson)", () => {
+  it("Sonnet 5.6 unless the setting says opus; a failed read is Sonnet", async () => {
+    const keys: string[] = [];
+    const reader = (value: string) => async (key: string, fallback: string) => { keys.push(key); expect(fallback).toBe("sonnet"); return value; };
+    expect(await salesAgentModel(reader("opus"))).toBe("claude-opus-5-6");
+    expect(await salesAgentModel(reader(" opus\n"))).toBe(SALES_AGENT_OPUS_MODEL);
+    for (const value of ["sonnet", "", "Opus 5.6", "claude-opus-5-6"]) expect(await salesAgentModel(reader(value))).toBe("claude-sonnet-5-6");
+    expect(await salesAgentModel(async () => { throw new Error("db down"); })).toBe("claude-sonnet-5-6");
+    expect(new Set(keys)).toEqual(new Set([SALES_AGENT_MODEL_SETTING]));
+    expect(SALES_AGENT_MODEL_SETTING).toBe("instinctSalesAgentModel");
+  });
+  it("each reply is written by the chosen model", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    for (const model of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+      const runTurn = fakeTurn({ text: "It's $239." });
+      const { agent } = live({ runTurn, model: async () => model });
+      const b = binding();
+      const generate = await agent.choose(b);
+      await generate!(replyInput(b, conversation(["user", b.inboundText])));
+      expect(runTurn.mock.calls[0][0]).toMatchObject({ model, effort: "medium" });
+      await agent.finish("accepted");
+    }
+  });
+  it("only the salesperson reads it: Maya, the existing AI and the default stay on Sonnet 5.6", () => {
+    expect(read("server/instinct/salesAgent/agent.ts")).toContain('export const SALES_AGENT_MODEL = "claude-sonnet-5-6";');
+    expect(read("server/instinct/claudeAgentClient.ts")).toContain('export const SESSION_MODEL_ID = "claude-sonnet-5-6";');
+    const users = ["server/maya/live.ts", "server/maya/meeting.ts", "server/instinct/claudeAgentClient.ts", "server/instinct/salesAgent/agent.ts"];
+    for (const file of users) expect(read(file)).not.toMatch(/claude-opus-5-6|instinctSalesAgentModel|salesAgentModel/);
+  });
+  it("Settings: admin staff only, saved as sonnet or opus, shown in the AI salesperson box", () => {
+    const router = read("server/settingsRouter.ts");
+    expect(router).toContain('setSalesAgentModel: adminAgentProcedure.input(z.object({ model: z.enum(["sonnet", "opus"]) }))');
+    expect(router).toContain('"instinctSalesAgentModel"');
+    const page = read("client/src/pages/SettingsExactLive.tsx");
+    expect(page).toContain("trpc.settings.setSalesAgentModel.useMutation");
+    expect(page).toContain("<b>Use Opus 5.6</b>");
   });
 });

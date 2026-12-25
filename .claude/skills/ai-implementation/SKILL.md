@@ -27,8 +27,8 @@ and earlier the same day: "yes reuse what we already fucking have man", "stop ma
 ## Which model, where (checked in the code 2026-12-21; re-check with the grep in rule 3 before relying on it)
 | What | How it calls the AI | Model | Use for new work? |
 |---|---|---|---|
-| Instinct texts, board agent lines, Spanish translation line | `runInitialLeadDraftOn("messages_api", …)` in `server/instinct/claudeAgentClient.ts` | `SESSION_MODEL_ID` (`claude-sonnet-5-5`) | **Yes: the default for every new AI call** |
-| Sales agent, Maya (live, meeting) | own tool loop: `createSalesAgentClient` + `SALES_AGENT_MODEL` in `server/instinct/salesAgent/agent.ts` | `claude-sonnet-5-5` | Only for an agent that uses tools, and only with the owner's OK |
+| Instinct texts, board agent lines, Spanish translation line | `runInitialLeadDraftOn("messages_api", …)` in `server/instinct/claudeAgentClient.ts` | `SESSION_MODEL_ID` (`claude-sonnet-5-6`) | **Yes: the default for every new AI call** |
+| Sales agent, Maya (live, meeting) | own tool loop: `createSalesAgentClient` + `SALES_AGENT_MODEL` in `server/instinct/salesAgent/agent.ts` | `claude-sonnet-5-6` | Only for an agent that uses tools, and only with the owner's OK |
 | Board sorting | its own call in `server/boardRouting.ts` | `BOARD_SORT_MODEL` (`claude-haiku-5-5`) | **Never copy it.** Not proven on production (open item below) |
 | ~47 older features (lead webhooks, follow-ups, Live Text Monitor, call transcripts, language detection…) | `invokeLLM` in `server/_core/llm.ts` (OpenAI) | `gpt-4o` | **No.** The OpenAI account ran out of credits on 2026-12-21; the owner chose Claude for new work |
 | Manus leftovers (csReplyStream, csElevateStream, csDraftEnrichment) | Forge LLM | Manus | No. Don't touch without a ticket (CLAUDE.md) |

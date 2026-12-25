@@ -95,9 +95,9 @@ describe("wiring (screen only)", () => {
     expect(portrait).toContain("prefers-reduced-motion");
   });
 
-  it("the live call only reads Vapi's loudness, and not while muted", () => {
+  it("the live call only reads Vapi's loudness (all live: never muted, so always)", () => {
     const talk = read("client/src/baseboard/useMeetingTalk.ts");
-    expect(talk).toMatch(/call\.on\("volume-level", \(level: number\) => \{ if \(vapi\.current === call && !muted\.current\) setVoiceLevel\(level\); \}\);/);
+    expect(talk).toMatch(/call\.on\("volume-level", \(level: number\) => \{ if \(vapi\.current === call\) setVoiceLevel\(level\); \}\);/);
   });
 
   it("recorded updates are measured from a copy of the sound (never Firefox's muting version)", () => {

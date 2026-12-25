@@ -346,6 +346,8 @@ export const commandCenterRouter = router({
           lastMessageText: conversationSessions.lastMessageText,
           lastMessageTs: conversationSessions.lastMessageTs,
           lastMessageRole: conversationSessions.lastMessageRole,
+          // For the new-text popup: when the customer last texted, even if the AI already answered (owner, 2026-12-25).
+          lastCustomerMessageTs: conversationSessions.lastCustomerMessageTs,
           lastCalledAt: conversationSessions.lastCalledAt,
           createdAt: conversationSessions.createdAt,
           updatedAt: conversationSessions.updatedAt,

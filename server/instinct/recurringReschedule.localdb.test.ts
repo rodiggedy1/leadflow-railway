@@ -152,7 +152,7 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       expect(record.history.map(h => h.action), c.kind).toEqual(expect.arrayContaining(["executed", "verified", "confirmation_sent"]));
       expect(f.texts.map(t => t.to), c.kind).toEqual([c.phone]);                    // the customer only, once (after verification)
       expect(f.texts[0].content, c.kind).toMatch(/you're all set! Your cleaning has been moved to .+ at 2:00 PM\. – Maids in Black$/);
-      expect((await taskOf(id)).status, c.kind).toBe("unclaimed");                  // open for staff review
+      expect((await taskOf(id)).status, c.kind).toBe("done");                       // fully done: closed by Instinct
       summaries.push({ outcome, verification: record.verification?.outcome, remaining: record.autopilot?.remaining });
     }
     expect(summaries[0]).toEqual({ outcome: "resolved", verification: "verified", remaining: [] });
@@ -192,7 +192,7 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       const first = c.name.split(" ")[0];
       expect(f.texts, c.kind).toHaveLength(1);
       expect(f.texts[0].content, c.kind).toMatch(new RegExp(`^You're all set, ${first}! Starting [A-Z][a-z]+day, [A-Z][a-z]+ \\d+, your cleanings will be every week on [A-Z][a-z]+days at 2:00 PM\\. – Maids in Black$`));
-      expect((await taskOf(id)).status, c.kind).toBe("unclaimed");
+      expect((await taskOf(id)).status, c.kind).toBe("done");
       summaries.push({ outcome, remaining: record.autopilot?.remaining });
     }
     expect(summaries[0]).toEqual({ outcome: "resolved", remaining: [] });
@@ -291,7 +291,7 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       expect(await runBookingAutopilot(db, confirmed, g.deps), c.kind).toBe("resolved");
       expect((await visitsOf(c.b)).find((row: any) => row.id === second.id)!.jobDate, c.kind).toBe(newDate);
       expect(g.texts.map(t => t.to), c.kind).toEqual([c.phone]);
-      expect((await taskOf(confirmed)).status, c.kind).toBe("unclaimed");
+      expect((await taskOf(confirmed)).status, c.kind).toBe("done"); // a short gap is a note, not a warning
     }
   });
 

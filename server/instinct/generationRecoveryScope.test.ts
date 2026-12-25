@@ -173,6 +173,11 @@ describe("one-extra-generation recovery exact local scope", () => {
     "shared/bookingFunnel.ts": "aecf7245631ee13e4bc899710a6875c97c3133918cee2761c673570de8b7b448",
     // Up to 7 bathrooms (owner, 2026-12-01): the pricing engine accepts 1-7 bathrooms at the same $30 each; nothing else changed.
     "shared/publicBookingPricing.ts": "e7a033aa163dfcff369ad10080db49f069c6af5a1568246b4d20e0a8aef4a9c4",
+    // No cancellation fees (owner-approved 2026-12-24): the AI stops mentioning cancellation fees. knowledgeBase.ts drops the
+    // late-fee lines and adds "Never mention cancellation or rescheduling fees"; csReplyStream.ts drops "with zero fees" from
+    // one example reply. Nothing else changed (server/noCancellationFees.test.ts checks the wording).
+    "server/knowledgeBase.ts": "7187ab3b85a5891f0a6c11d8425c6dc7fe58b3f8b5322bcf3491bfab2ff550a8",
+    "server/csReplyStream.ts": "03acd2f58e1e6775b113682eb24b40136ecacaff82485bc3b216ec7473d52e2d",
   };
   it.each(protectedSources)("preserves delivery, authority, state, transport and prompts byte-for-byte: %s", path => {
     const source = readFileSync(path, "utf8");

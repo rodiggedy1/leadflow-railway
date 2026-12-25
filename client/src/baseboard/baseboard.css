@@ -732,9 +732,15 @@
 .bb-root .bb-talkface { display: block; position: relative; overflow: hidden; }
 .bb-root .bb-talkface canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; opacity: 0; transition: opacity 0.12s ease; will-change: transform; }
 .bb-root .bb-talkface canvas.bb-talkface-drawn { opacity: 1; }
-/* Speaking / Standing by sits beside the name, never over the picture; speaking is a moving voice wave (2026-12-20). */
+/* Speaking / Listening / Checking / Standing by: a tag on the bottom edge of the photo (2026-12-22); speaking is a moving voice wave (2026-12-20). */
 .bb-root .bb-callstatus { display: inline-flex; align-items: center; background: var(--bb-page); border: 1px solid rgb(233, 233, 230); border-radius: 22px; padding: 5px 9px; font-size: 12px; color: var(--bb-text-2); white-space: nowrap; }
 .bb-root .bb-callspeaking { color: rgb(57, 132, 94); border-color: rgba(57, 132, 94, 0.35); }
+/* The tag sits on the bottom edge of the photo (owner-approved 2026-12-22), centred, so the name below is never covered. */
+.bb-root .bb-calltilephoto { position: relative; }
+.bb-root .bb-calltiletag { display: flex; justify-content: center; padding: 10px 10px 0; }
+.bb-root .bb-calltilephoto-on .bb-calltiletag { position: absolute; left: 0; right: 0; bottom: 10px; padding: 0 8px; pointer-events: none; }
+.bb-root .bb-calltilephoto-on .bb-calltiletag > span { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); max-width: 100%; }
+.bb-root .bb-calllistening .bb-callgoahead { margin-left: -6px; }
 /* Their turn in the live meeting (owner-approved 2026-12-22): a soft green ring on the tile, and "Listening, go ahead"
    with a gently pulsing dot, or "Checking…", so they never look like they've gone back to standby. */
 .bb-root .bb-calltile.bb-calltile-turn { box-shadow: 0 0 0 3px rgba(57, 132, 94, 0.55); }
@@ -879,6 +885,7 @@
   .bb-root .bb-calltilefoot { padding: 8px; }
   .bb-root .bb-callstatus { font-size: 10px; }
   .bb-root .bb-calllistening .bb-callgoahead { display: none; }
+  .bb-root .bb-calltilefoot .bb-callwave { display: none; }
   .bb-root .bb-transcriptline { grid-template-columns: 65px 1fr; gap: 10px; }
   .bb-root .bb-callbottom { padding: 8px 0; }
 }
@@ -902,3 +909,5 @@
 .bb-root .bb-loadrow:nth-child(even) i:nth-child(3) { width: 56%; }
 @keyframes bb-loadshine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .bb-root .bb-loadrow i { animation: none; } }
+/* Threads page (2026-12-24): its sidebar number is blue, like the approved demo. */
+.bb-root .bb-nav-count.bb-nav-count-threads { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: #2f6fd6; color: #fff; font-size: 11px; font-weight: 700; }

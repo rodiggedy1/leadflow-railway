@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "table": "group_text_recipients",
+  "columns": [
+    { "name": "id", "columnType": "bigint", "nullable": false, "autoIncrement": true },
+    { "name": "groupTextId", "columnType": "bigint", "nullable": false },
+    { "name": "phone", "columnType": "varchar(20)", "nullable": false },
+    { "name": "name", "columnType": "varchar(255)", "nullable": false },
+    { "name": "language", "columnType": "varchar(8)", "nullable": false },
+    { "name": "included", "columnType": "tinyint", "nullable": false },
+    { "name": "note", "columnType": "varchar(255)", "nullable": true },
+    { "name": "status", "columnType": "varchar(16)", "nullable": false },
+    { "name": "body", "columnType": "text", "nullable": true },
+    { "name": "claimedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "sentAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "quoMessageId", "columnType": "varchar(64)", "nullable": true },
+    { "name": "error", "columnType": "varchar(500)", "nullable": true },
+    { "name": "reminderStatus", "columnType": "varchar(16)", "nullable": true },
+    { "name": "reminderClaimedAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "reminderSentAtMs", "columnType": "bigint unsigned", "nullable": true },
+    { "name": "reminderError", "columnType": "varchar(500)", "nullable": true }
+  ],
+  "indexes": [
+    { "name": "PRIMARY", "columns": ["id"], "unique": true },
+    { "name": "uq_gtr_group_phone", "columns": ["groupTextId", "phone"], "unique": true },
+    { "name": "ix_gtr_group_status", "columns": ["groupTextId", "status"], "unique": false }
+  ]
+}

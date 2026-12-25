@@ -51,7 +51,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 describe("direct connection: same request content as the saved-agent session", () => {
   it("is the active connection; rollback to the saved-agent session is one constant", () => {
     expect(CLAUDE_TRANSPORT).toBe("messages_api");
-    expect(SESSION_MODEL_ID).toBe("claude-sonnet-5-5");
+    expect(SESSION_MODEL_ID).toBe("claude-sonnet-5-6");
     expect(MESSAGES_API_EFFORT).toBe("low");
   });
 
@@ -69,7 +69,7 @@ describe("direct connection: same request content as the saved-agent session", (
     expect(JSON.stringify([...call.headers])).toContain(FAKE_KEY);
     expect(JSON.stringify([...call.headers])).not.toContain("other-credential-not-used");
     expect(call.body).toEqual({
-      model: "claude-sonnet-5-5", max_tokens: MESSAGES_API_MAX_TOKENS, output_config: { effort: "low" },
+      model: "claude-sonnet-5-6", max_tokens: MESSAGES_API_MAX_TOKENS, output_config: { effort: "low" },
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral", ttl: "1h" } }],
       messages: [{ role: "user", content: USER }],
     });

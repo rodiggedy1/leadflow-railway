@@ -74,8 +74,9 @@ describe("thread reply line", async () => {
     expect(router).toContain("lastReplyAt: m.threadParentId ? null : (replySummaries.get(m.id)?.lastReplyAt ?? null),");
     expect(router).toContain("replyAuthors: m.threadParentId ? [] : (replySummaries.get(m.id)?.authors ?? []),");
   });
-  it("the page shows the line under the message and on deleted messages that still have a thread", () => {
-    expect(page.match(/<ThreadSummaryButton count=\{message\.replyCount\}/g)?.length).toBe(2);
+  it("the page shows the line under the message, on deleted messages that still have a thread, and under agent cards on a board", () => {
+    // Third place: agent cards, alerts and task cards on a board (owner-approved 2026-12-23).
+    expect(page.match(/<ThreadSummaryButton count=\{message\.replyCount\}/g)?.length).toBe(3);
   });
 });
 

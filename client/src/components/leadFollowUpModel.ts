@@ -28,7 +28,20 @@ export type LeadBoardEntry = {
   offerSent?: boolean;
   /** When staff last texted the lead (LeadFlow or the Quo app; never an AI text), or null. Stops a tab blink. */
   lastStaffTextAtMs?: number | null;
+  /**
+   * Thumbtack leads only (owner-approved 2026-12-24): bought when the line is connected (no "accept the lead on Thumbtack"
+   * notice came back within 1 minute of our latest text, or the customer wrote after it); still checking right after a
+   * text. Null for other leads (and older server answers).
+   */
+  thumbtack?: "bought" | "not_bought" | "checking" | null;
 };
+
+/** The mark on a Thumbtack lead card: "Bought" (green) or "Not bought" (grey); nothing while checking or for other leads. */
+export function thumbtackMark(entry: Pick<LeadBoardEntry, "thumbtack"> | null | undefined): { label: string; tone: "bought" | "not-bought" } | null {
+  if (entry?.thumbtack === "bought") return { label: "Bought", tone: "bought" };
+  if (entry?.thumbtack === "not_bought") return { label: "Not bought", tone: "not-bought" };
+  return null;
+}
 
 export type LeadFollowUpInfo = { dueAtMs: number; setAtMs: number; reason: string | null; byName: string | null };
 

@@ -3,15 +3,19 @@
 // cards, quick actions, the typing box, threads, private messages and every pop-up) is the SAME element Command Chat
 // renders, passed in from CommandChatExactLive.tsx, so it saves and behaves exactly the same. Only the arrangement
 // and the look change. The checklist is in docs/claude/baseboard/PARITY.md (server/baseboardBoardParity.test.ts).
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BbShell } from "./BbShell";
+import { BoardSideResizer } from "./BoardThread";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
 import { CommandChatSlackProvider } from "@/components/CommandChatSlack";
 import { CommandChatExtrasProvider } from "@/components/CommandChatSlackExtras";
+import { LeadPipelineOpener, type PipelineLeadView } from "./LeadPipelineCard";
+import type { NewTextsInfo } from "./NewTextsButton";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
 import { BoardTasksPanel } from "./BoardTasksPanel";
+import { agentColor, workingLabel } from "./workingFaces";
 import type { BoardTextConversation } from "./boardTextsModel";
 import "./baseboard-leads-text.css";
 import "./baseboard-board.css";
@@ -23,6 +27,8 @@ type Props = {
   chatIdentity: ComponentProps<typeof CommandChatSlackProvider>["identity"];
   showNotice: (message: string) => void;
   chatExtras: ComponentProps<typeof CommandChatExtrasProvider>["value"];
+  /** Tapping a face on the "Leads right now" card opens that lead's texts. */
+  openPipelineLead?: (lead: PipelineLeadView) => void;
   people: readonly BoardPerson[];
   headerMetrics: ReactNode;
   /** The top bar search's "Search board messages" row opens this board's message search with the typed words. */
@@ -40,6 +46,8 @@ type Props = {
   boardKey?: string;
   /** Clicking one of a board's AI teammates starts a message to them ("@Name "), as Maya's face does on Command Chat. */
   onAskTeammate?: (name: string) => void;
+  /** Who on this board is working right now (same signal as the typing line), for the header photos. */
+  working?: { agents: readonly string[]; doing?: Readonly<Record<string, string>> };
   /** Team text numbers (last ten digits → team name), so the tasks panel marks a cleaning team's task with its portrait and Team tag. */
   teamPhones?: ReadonlyMap<string, string>;
   /** Texts in the top bar's one search (owner-approved 2026-12-22): Command Chat's text list, and opening one in its
@@ -48,6 +56,8 @@ type Props = {
     conversations: readonly BoardTextConversation[];
     onOpen: (conversation: BoardTextConversation) => void;
     portraitFor: (name: string) => string;
+    /** "N new texts" in the top bar (owner-approved 2026-12-24). */
+    newTexts?: NewTextsInfo;
   };
 };
 
@@ -58,7 +68,9 @@ export function CommandBoardLayout(props: Props) {
     <ClaudeCustomerTasksProvider callerId={props.callerId} onOpenConversation={props.openTask}>
       <CommandChatSlackProvider identity={props.chatIdentity} onNotice={props.showNotice}>
         <CommandChatExtrasProvider value={props.chatExtras}>
-          <BoardBody {...props} />
+          <LeadPipelineOpener.Provider value={props.openPipelineLead ?? null}>
+            <BoardBody {...props} />
+          </LeadPipelineOpener.Provider>
         </CommandChatExtrasProvider>
       </CommandChatSlackProvider>
     </ClaudeCustomerTasksProvider>
@@ -121,6 +133,7 @@ function BoardBody(props: Props) {
         <BoardTasksPanel onClose={closeTasks} teams={teams} />
       ) : props.sidePanel ? (
         <aside className="bb-board-side ccc-app ccc-widget-app ccc-live" aria-label="Thread or private message">
+          <BoardSideResizer />
           <div className="ccc-command-panel ccc-right-panel ccc-right-panel-thread-open">{props.sidePanel}</div>
         </aside>
       ) : undefined}>
@@ -128,11 +141,18 @@ function BoardBody(props: Props) {
           {room ? (
             <header className="bb-board-head">
               <div className="bb-roomfaces" aria-label="AI on this board">
-                {team.map((member) => (
-                  <span key={member.name} className="bb-roomface" title={`${member.name} · ${member.role}`}>
-                    <button type="button" aria-label={`Ask ${member.name}`} onClick={() => props.onAskTeammate?.(member.name)}><img src={member.photo} alt={member.name} /></button>
-                  </span>
-                ))}
+                {team.map((member) => {
+                  // Owner, 2026-12-23: "still doesn't work". The other boards draw their own photos here, so they get the
+                  // same working look as the MIB Command board: hop, outline in the agent's colour, label above.
+                  const doing = workingLabel(member.name, props.working?.agents ?? [], props.working?.doing);
+                  return (
+                    <span key={member.name} className={`bb-roomface${doing ? " is-working" : ""}`} title={doing ? `${member.name} · ${doing}` : `${member.name} · ${member.role}`}
+                      style={{ "--bb-agent-c": agentColor(member.name) } as CSSProperties}>
+                      {doing && <span className="bb-face-doing" role="status">{doing}</span>}
+                      <button type="button" aria-label={`Ask ${member.name}`} onClick={() => props.onAskTeammate?.(member.name)}><img src={member.photo} alt={member.name} /></button>
+                    </span>
+                  );
+                })}
               </div>
               <div className="bb-board-pill">
                 <strong>{room.label}</strong>

@@ -17,6 +17,7 @@ import {
   unlistedLeadToCommandLead,
   type ChannelMessage, type CommandLead, type NativeThumbtackLead, type SmsInboxConversation,
 } from "@/pages/CommandChatExactLive";
+import { liveRefresh } from "./liveRefresh";
 import { THUMBTACK_FIRST_RESPONSE_PROMPT, buildThumbtackLeadDraftContext } from "@shared/claudeInitialLead";
 
 export type { CommandLead, SmsInboxConversation };
@@ -163,16 +164,18 @@ export function useBaseboardLeads() {
   // ── Live updates (same events Command Chat listens to for the lead column) ───────────────────────────────
   const [selectedSmsConversation, setSelectedSmsConversation] = useState<SmsInboxConversation | null>(null);
   useOpsStream({
+    // Spread over 0–3 seconds and gathered into one refresh, shared with Command Chat (owner-approved 2026-12-23, ./liveRefresh).
     onNewMessage: (updatedChannel) => {
       if (!updatedChannel || updatedChannel === CHANNEL) {
-        void utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL });
+        liveRefresh.request(`feed:${CHANNEL}`, () => utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL }));
         // New Thumbtack leads live in their own list; refresh it on the same signal (owner-approved 2026-12-21).
-        void utils.thumbtackLead.listNative.invalidate();
+        liveRefresh.request("thumbtack-leads", () => utils.thumbtackLead.listNative.invalidate());
       }
     },
     onLeadUpdate: () => {
-      void utils.commandCenter.listCommandChatInbox.invalidate();
-      if (selectedSmsConversation) void utils.leads.getCsConversation.invalidate({ sessionId: selectedSmsConversation.id });
+      liveRefresh.request("sms-inbox", () => utils.commandCenter.listCommandChatInbox.invalidate());
+      const openConversationId = selectedSmsConversation?.id;
+      if (openConversationId) liveRefresh.request(`sms-conversation:${openConversationId}`, () => utils.leads.getCsConversation.invalidate({ sessionId: openConversationId }));
     },
   }, { enabled: isAuthenticated, label: "BaseboardLeads" });
 
