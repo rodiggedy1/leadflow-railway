@@ -1,12 +1,13 @@
 import { and, asc, eq, ne } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { leadflowBookingMessages, leadflowJobs } from "../drizzle/schema";
+import { cleanerPortalJobProgress, leadflowBookingMessages, leadflowJobs } from "../drizzle/schema";
 import { cleanerProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { getOrCreateCustomerPortalMagicLink } from "./customerPortalService";
 import { sendSms } from "./openphone";
 import { cleanerPortalJobOwnership, findCleanerPortalTeam } from "./cleanerPortalOwnership";
+import { lockJobFields } from "./portalJobLock";
 
 const portalKeySchema = z.string().regex(/^leadflow:\d+$/, "Invalid portal job reference.");
 const messageInput = z.object({ portalJobKey: portalKeySchema, body: z.string().trim().min(1).max(1_000) });
@@ -67,8 +68,11 @@ export const cleanerPortalMessagesRouter = router({
   getForJob: cleanerProcedure.input(z.object({ portalJobKey: portalKeySchema })).query(async ({ ctx, input }) => {
     const { db, job } = await ownedActiveLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey);
     const messages = await db.select({ id: leadflowBookingMessages.id, senderRole: leadflowBookingMessages.senderRole, body: leadflowBookingMessages.body, notificationStatus: leadflowBookingMessages.notificationStatus, createdAt: leadflowBookingMessages.createdAt }).from(leadflowBookingMessages).where(eq(leadflowBookingMessages.leadflowJobId, job.id)).orderBy(asc(leadflowBookingMessages.createdAt), asc(leadflowBookingMessages.id));
+    // Street address only once the team has started driving (owner, 2026-12-26), as in the job list.
+    const progress = await db.select({ jobStatus: cleanerPortalJobProgress.jobStatus }).from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
+    const { address } = lockJobFields(progress[0]?.jobStatus, { address: job.jobAddress, customerNotes: null, staffNotes: null });
     return {
-      job: { portalJobKey: input.portalJobKey, customerName: job.customerName, address: job.jobAddress ?? "", time: portalTime(job.serviceDateTime), extras: portalExtras(job.extras) },
+      job: { portalJobKey: input.portalJobKey, customerName: job.customerName, address, time: portalTime(job.serviceDateTime), extras: portalExtras(job.extras) },
       messages,
     };
   }),

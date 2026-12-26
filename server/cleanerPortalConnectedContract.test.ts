@@ -99,7 +99,7 @@ describe("isolated ETA Cleaner Portal contract", () => {
     expect(page).toContain("trpc.cleanerPortalProgress.setEta.useMutation");
     expect(page).toContain("trpc.cleanerPortalProgress.markArrived.useMutation");
     expect(page).toContain("trpc.cleanerPortalProgress.startJob.useMutation");
-    expect(page).toContain("The client will receive the selected arrival time.");
+    expect(page).toContain("gets a text with your arrival time. The street address unlocks right after.");
     expect(page).toContain("This will record your arrival and message the client.");
     expect(page).toContain("Select visit-condition and finished-result images from your photo library.");
     expect(page).toContain("trpc.cleanerPortalPhotos.getForJob.useQuery");

@@ -28,6 +28,7 @@ import { getOrCreateProxySession, closeProxySession } from "./twilioProxy";
 import { invokeLLM } from "./_core/llm";
 import { parseChecklistEnvelope } from "./qualityRouter";
 import { calculateCleanerJobPayroll, isNewPayrollPeriod } from "./payrollCalculator";
+import { lockJobFields, notesOpenForStatus } from "./portalJobLock";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,15 @@ function getEtDateStr(offsetDays = 0): string {
 }
 
 // ── Router ────────────────────────────────────────────
+
+/**
+ * Older team job lists (no longer used by the live portal, still reachable by a signed-in cleaner): the same lock as the
+ * portal (owner, 2026-12-26) — street address only once the team is on the way, notes and checklist only once arrived.
+ */
+function lockLegacyJob<T extends { jobStatus: string | null; jobAddress: string | null; customerNotes: string | null; staffNotes: string | null; checklistItems: unknown }>(job: T): T {
+  const locked = lockJobFields(job.jobStatus, { address: job.jobAddress, customerNotes: job.customerNotes, staffNotes: job.staffNotes });
+  return { ...job, jobAddress: locked.address || null, customerNotes: locked.customerNotes, staffNotes: locked.staffNotes, checklistItems: locked.notesLocked ? null : job.checklistItems };
+}
 
 export const cleanerRouter = router({
   /**
@@ -181,7 +191,7 @@ export const cleanerRouter = router({
           .where(inArray(cleanerJobCustomRules.cleanerJobId, jobIds));
       }
 
-      return jobs.map(job => ({
+      return jobs.map(lockLegacyJob).map(job => ({
         ...job,
         checklistItems: parseChecklistEnvelope(job.checklistItems)?.items ?? null,
         photos: photos.filter(p => p.cleanerJobId === job.id),
@@ -290,7 +300,7 @@ export const cleanerRouter = router({
         photos = allPhotos;
       }
 
-      return jobs.map(job => ({
+      return jobs.map(lockLegacyJob).map(job => ({
         ...job,
         checklistItems: parseChecklistEnvelope(job.checklistItems)?.items ?? null,
         photos: photos.filter(p => p.cleanerJobId === job.id),
@@ -1669,7 +1679,7 @@ export const cleanerRouter = router({
 
     const totalJobsToday = jobs.length;
 
-    return jobs.map((job, idx) => {
+    return jobs.map(lockLegacyJob).map((job, idx) => {
       // Parse serviceDateTime to "10:00 AM".
       // Handles two formats:
       //   "YYYY-MM-DD HH:MM:SS" — stored as ET local time (space separator)
@@ -1775,7 +1785,7 @@ export const cleanerRouter = router({
     }).format(tomorrow);
     const [tm, td, ty] = tomRaw.split("/");
     const tomorrowStr = `${ty}-${tm}-${td}`;
-    return jobs.map((job) => {
+    return jobs.map(lockLegacyJob).map((job) => {
       let displayTime = "";
       if (job.serviceDateTime) {
         try {
@@ -1836,7 +1846,7 @@ export const cleanerRouter = router({
 
       // Verify ownership
       const [job] = await db
-        .select({ checklistItems: cleanerJobs.checklistItems })
+        .select({ checklistItems: cleanerJobs.checklistItems, jobStatus: cleanerJobs.jobStatus })
         .from(cleanerJobs)
         .where(and(
           eq(cleanerJobs.id, input.cleanerJobId),
@@ -1845,7 +1855,7 @@ export const cleanerRouter = router({
         .limit(1);
 
       if (!job) throw new TRPCError({ code: "FORBIDDEN", message: "Job not found" });
-      if (!job.checklistItems) return { items: [], sourceLang: 'en', translated: false };
+      if (!job.checklistItems || !notesOpenForStatus(job.jobStatus)) return { items: [], sourceLang: 'en', translated: false };
       const envelope = parseChecklistEnvelope(job.checklistItems);
       if (!envelope || envelope.items.length === 0) return { items: [], sourceLang: 'en', translated: false };
       const { items, sourceLang } = envelope;
@@ -1914,7 +1924,7 @@ export const cleanerRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DB unavailable" });
       const [job] = await db
-        .select({ customerNotes: cleanerJobs.customerNotes, staffNotes: cleanerJobs.staffNotes })
+        .select({ customerNotes: cleanerJobs.customerNotes, staffNotes: cleanerJobs.staffNotes, jobStatus: cleanerJobs.jobStatus })
         .from(cleanerJobs)
         .where(and(
           eq(cleanerJobs.id, input.cleanerJobId),
@@ -1923,8 +1933,9 @@ export const cleanerRouter = router({
         .limit(1);
       if (!job) throw new TRPCError({ code: "FORBIDDEN", message: "Job not found" });
 
-      const customerNotes = job.customerNotes ?? null;
-      const staffNotes = job.staffNotes ?? null;
+      // Locked until the team has arrived (owner, 2026-12-26), as in the portal.
+      const customerNotes = notesOpenForStatus(job.jobStatus) ? job.customerNotes ?? null : null;
+      const staffNotes = notesOpenForStatus(job.jobStatus) ? job.staffNotes ?? null : null;
 
       // No translation needed
       if (input.lang === 'en' || (!customerNotes && !staffNotes)) {

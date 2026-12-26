@@ -11,7 +11,10 @@ import { getOrCreateCustomerPortalMagicLink } from "./customerPortalService";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { mirrorTeamAppStatus } from "./teamAppFieldJobStatus";
 
-const ETA_CHOICES = [10, 20, 30, 45, 60, 75, 90, 120] as const;
+// Start driving: 10, 15, 20, 30, 45 or 60 minutes, or a longer one under "Other" (owner, 2026-12-26).
+const ETA_CHOICES: readonly number[] = [10, 15, 20, 30, 45, 60, 75, 90, 120];
+// Running late: how many minutes to add to the ETA the customer was given (owner, 2026-12-26).
+const LATE_CHOICES: readonly number[] = [10, 15, 20, 30];
 
 
 function firstName(value: string) {
@@ -35,6 +38,22 @@ export function currentEasternDate(now = new Date()) {
 
 export function canUpdatePortalProgress(jobDate: string, now = new Date()) {
   return jobDate === currentEasternDate(now);
+}
+
+/** Start driving, Running late, I've arrived and Start job are for today's jobs only (owner, 2026-12-26). */
+function requireToday(job: { jobDate: string }) {
+  if (!canUpdatePortalProgress(job.jobDate)) throw new TRPCError({ code: "BAD_REQUEST", message: "Job progress can only be updated on the scheduled service date." });
+}
+
+/** The new arrival time after Running late: the time the customer was given (or now, if that has passed) plus the minutes. */
+export function lateEtaTimestamp(currentEta: number | null | undefined, addMinutes: number, nowMs = Date.now()) {
+  return Math.max(currentEta ?? 0, nowMs) + addMinutes * 60_000;
+}
+
+/** The running-late text Instinct already sends customers (server/fieldMgmtEngine.ts), word for word. */
+export function runningLateText(customerName: string, etaTimeStr: string) {
+  return `Hi ${firstName(customerName)}! Your cleaning team is running a little behind and now expects to arrive around ${etaTimeStr}. ` +
+    `Thank you for your patience — we'll keep you updated.`;
 }
 
 async function saveProgress(input: {
@@ -166,8 +185,9 @@ async function recordEtaSmsResult(input: {
  * The cleaner app's "Arrived" step: marks the job arrived and sends the customer the usual "your team has arrived" text once.
  * Also used when a cleaner texts that they've arrived and Instinct answers (owner, 2026-12-05); same checks, same text.
  */
-export async function markCleanerArrived(cleanerId: number, portalJobKey: string) {
+export async function markCleanerArrived(cleanerId: number, portalJobKey: string, options: { todayOnly?: boolean } = {}) {
   const { db, cleaner, job } = await resolveOwnedLeadflowJob(cleanerId, portalJobKey, "Portal progress is temporarily unavailable.");
+  if (options.todayOnly) requireToday(job);
   const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "arrived", arrivedAt: new Date(), visit: job });
   if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null, notificationAlreadySent: false, notificationMessageId: null as string | null };
   const claimed = await claimArrivalSms({ db, leadflowJobId: job.id });
@@ -189,8 +209,9 @@ export const cleanerPortalProgressRouter = router({
     const rows = await db.select({ jobStatus: cleanerPortalJobProgress.jobStatus, etaTimestamp: cleanerPortalJobProgress.etaTimestamp, etaTimeStr: cleanerPortalJobProgress.etaTimeStr, arrivedAt: cleanerPortalJobProgress.arrivedAt, startedAt: cleanerPortalJobProgress.startedAt }).from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
     return rows[0] ?? null;
   }),
-  setEta: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema, minutes: z.union(ETA_CHOICES.map(value => z.literal(value)) as [z.ZodLiteral<10>, z.ZodLiteral<20>, z.ZodLiteral<30>, z.ZodLiteral<45>, z.ZodLiteral<60>, z.ZodLiteral<75>, z.ZodLiteral<90>, z.ZodLiteral<120>]) })).mutation(async ({ ctx, input }) => {
+  setEta: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema, minutes: z.number().int().refine(value => ETA_CHOICES.includes(value), "Choose one of the listed arrival times.") })).mutation(async ({ ctx, input }) => {
     const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
+    requireToday(job);
     const etaTimestamp = Date.now() + input.minutes * 60_000;
     const etaTimeStr = formatEtaTime(etaTimestamp);
     const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr, visit: job });
@@ -209,12 +230,29 @@ export const cleanerPortalProgressRouter = router({
     return { ...progress, customerNotified: notification.customerNotified, notificationError: notification.notificationError, notificationAlreadySent: false };
   }),
   markArrived: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
-    const { notificationMessageId: _messageId, ...result } = await markCleanerArrived(ctx.cleaner.cleanerId, input.portalJobKey);
+    const { notificationMessageId: _messageId, ...result } = await markCleanerArrived(ctx.cleaner.cleanerId, input.portalJobKey, { todayOnly: true });
     return result;
   }),
   startJob: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema })).mutation(async ({ ctx, input }) => {
     const { cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
+    requireToday(job);
     const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "in_progress", startedAt: new Date(), visit: job });
     return { ...progress, customerNotified: false, notificationError: null as string | null };
+  }),
+  /**
+   * Running late (owner, 2026-12-26): adds minutes to the ETA the customer was given and texts them the late text Instinct
+   * already uses. Only while the team is on the way. One text per tap.
+   */
+  runningLate: cleanerProcedure.input(z.object({ portalJobKey: portalJobKeySchema, addMinutes: z.number().int().refine(value => LATE_CHOICES.includes(value), "Choose one of the listed delays.") })).mutation(async ({ ctx, input }) => {
+    const { db, cleaner, job } = await resolveOwnedLeadflowJob(ctx.cleaner.cleanerId, input.portalJobKey, "Portal progress is temporarily unavailable.");
+    requireToday(job);
+    const rows = await db.select({ jobStatus: cleanerPortalJobProgress.jobStatus, etaTimestamp: cleanerPortalJobProgress.etaTimestamp }).from(cleanerPortalJobProgress).where(eq(cleanerPortalJobProgress.leadflowJobId, job.id)).limit(1);
+    if (rows[0]?.jobStatus !== "on_the_way") throw new TRPCError({ code: "BAD_REQUEST", message: "Tap Start driving first, then you can update your ETA." });
+    const etaTimestamp = lateEtaTimestamp(rows[0].etaTimestamp, input.addMinutes);
+    const etaTimeStr = formatEtaTime(etaTimestamp);
+    const progress = await saveProgress({ cleanerId: cleaner.id, teamId: cleaner.teamId!, leadflowJobId: job.id, jobStatus: "on_the_way", etaTimestamp, etaTimeStr, visit: job });
+    if (!job.customerPhone) return { ...progress, customerNotified: false, notificationError: null as string | null };
+    const notification = await notifyClient({ db, customerName: job.customerName, customerPhone: job.customerPhone, customerEmail: job.customerEmail, content: runningLateText(job.customerName, etaTimeStr) });
+    return { ...progress, customerNotified: notification.customerNotified, notificationError: notification.notificationError };
   }),
 });

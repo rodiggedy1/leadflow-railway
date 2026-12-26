@@ -11,6 +11,7 @@ import { listOwnedLeadflowJobs } from "./cleanerPortalJobResolver";
 import { findCleanerPortalTeam } from "./cleanerPortalOwnership";
 import { nativeBookingCustomerNotes, nativeBookingExtras } from "./bookingLifecycleService";
 import { withLaunch27StaffNotes } from "./leadflowLaunch27VisitNotes";
+import { lockJobFields } from "./portalJobLock";
 
 function etDate(offsetDays = 0) {
   const raw = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + offsetDays * 86_400_000));
@@ -171,6 +172,12 @@ async function listOwnedImportedJobs(cleanerId: number, startDate: string, endDa
   return { cleaner: team, jobs: jobsWithSavedNotes.map((row, index) => ({ ...row, job: enriched?.[index] ?? { ...row.job, staffNotes: null } })), adjustmentCents };
 }
 
+/** A job as the team's portal shows it: street address only once they start driving, entry details and instructions only
+ * once they arrive (owner, 2026-12-26). See portalJobLock.ts. */
+export function forTeam<T extends { jobStatus: string; address: string; customerNotes: string | null; staffNotes: string | null }>(job: T) {
+  return { ...job, ...lockJobFields(job.jobStatus, job) };
+}
+
 /** The cleaner's jobs today, exactly as the portal's Today list builds them (Instinct answers cleaners' texts from these,
  * owner 2026-12-05). Read-only. */
 export async function readCleanerJobsToday(cleanerId: number) {
@@ -183,18 +190,18 @@ export const cleanerPortalReadOnlyRouter = router({
   getMyJobsToday: cleanerProcedure.query(async ({ ctx }) => {
     const today = etDate();
     const { cleaner, jobs, adjustmentCents } = await listOwnedImportedJobs(ctx.cleaner.cleanerId, today, today, true);
-    return jobs.map(({ job, progress, payPercent }, index) => portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0));
+    return jobs.map(({ job, progress, payPercent }, index) => forTeam(portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0)));
   }),
   getMyJobsTomorrow: cleanerProcedure.query(async ({ ctx }) => {
     const tomorrow = etDate(1);
     const { cleaner, jobs, adjustmentCents } = await listOwnedImportedJobs(ctx.cleaner.cleanerId, tomorrow, tomorrow, true);
-    return jobs.map(({ job, progress, payPercent }, index) => portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0));
+    return jobs.map(({ job, progress, payPercent }, index) => forTeam(portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0)));
   }),
   getMyJobsWeek: cleanerProcedure.query(async ({ ctx }) => {
     const today = etDate();
     const tomorrow = etDate(1);
     const { cleaner, jobs, adjustmentCents } = await listOwnedImportedJobs(ctx.cleaner.cleanerId, today, etDate(7), true);
-    return jobs.map(({ job, progress, payPercent }, index) => ({ ...portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0), dateLabel: job.jobDate === today ? "today" : job.jobDate === tomorrow ? "tomorrow" : "week" }));
+    return jobs.map(({ job, progress, payPercent }, index) => ({ ...forTeam(portalJob(job, payPercent, progress, index + 1, jobs.length, adjustmentCents.get(job.id) ?? 0)), dateLabel: job.jobDate === today ? "today" : job.jobDate === tomorrow ? "tomorrow" : "week" }));
   }),
   myJobsRange: cleanerProcedure.input(z.object({ from: z.string(), to: z.string() })).query(async ({ ctx, input }) => {
     const { cleaner, jobs, adjustmentCents } = await listOwnedImportedJobs(ctx.cleaner.cleanerId, input.from, input.to);
