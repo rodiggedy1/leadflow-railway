@@ -1,4 +1,4 @@
-import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
+import { LEAD_SOUND_ON } from "@/lib/alertSounds";
 import { Fragment, FormEvent, createContext, memo, type CSSProperties, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
@@ -66,6 +66,8 @@ import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
 import AllThreadsPanel from "@/components/AllThreadsPanel";
 import { StaffCallLayer } from "@/components/StaffCalls";
+import { MentionAlertLayer } from "@/components/MentionAlerts";
+import { OPEN_MENTION_EVENT, type OpenMentionDetail } from "@/lib/mentionAlertsModel";
 import { ChatDeletedBody, ChatEditedMark, ChatMessageChangeTools, ChatMessageEditor, CommandChatSlackProvider, DirectMessageList, DirectMessagePanel, TeamChatSearchPanel, channelDesktopAlerts, chatMessageFlags, directMessageDesktopAlerts, firstLine, isMyChatName, useDesktopAlerts, useUnreadTabTitle, type ChatPresence, type TeamChatSearchResult } from "@/components/CommandChatSlack";
 import { BOARD_DRAW_MORE, BOARD_DRAW_MORE_AT_PX, BOARD_FIRST_DRAW, boardDrawStart, savedBoardSpot, useBoardOpenPosition } from "@/baseboard/boardScroll";
 import { rememberBoardRoutes, rememberedBoardRoutes } from "@/baseboard/boardRouteMemory";
@@ -1848,6 +1850,19 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     }
     openThreadAt(messageId, null); // older messages open with their context in the side panel
   }, [openThreadAt]);
+  // Open on a mention card (owner-approved 2026-12-26): Command Chat on this page shows the message or its thread here.
+  useEffect(() => {
+    if (boardKey !== null && boardKey !== COMMAND_BOARD_KEY) return;
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<OpenMentionDetail>).detail;
+      if (!detail?.messageId) return;
+      event.preventDefault();
+      if (detail.parentId) openThreadAt(detail.parentId, detail.messageId);
+      else focusCommandMessage(detail.messageId);
+    };
+    window.addEventListener(OPEN_MENTION_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_MENTION_EVENT, onOpen);
+  }, [boardKey, openThreadAt, focusCommandMessage]);
   const openSearchResult = useCallback((result: TeamChatSearchResult) => {
     setTeamSearchOpen(false);
     if (result.kind === "dm") {
@@ -2520,7 +2535,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
         && message.quickAction === null
         && !effectiveMentionNames.has(message.from)
       ));
-      if (newLeads.length > 0 && isNotifLeader && !notifMuted && !ALERT_SOUNDS_OFF) {
+      if (newLeads.length > 0 && isNotifLeader && !notifMuted && LEAD_SOUND_ON) {
         try {
           const audio = new Audio(LEAD_ALERT_URL);
           audio.volume = 0.75;
@@ -2848,6 +2863,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {overlays}
       {/* Calls between office staff (owner-approved 2026-12-25). The boards get this from the Baseboard shell. */}
       <StaffCallLayer />
+      {/* Mention cards and the mention / super-alert sounds (owner-approved 2026-12-26). The boards get these from the Baseboard shell. */}
+      <MentionAlertLayer />
     </main>
     </CommandChatExtrasProvider>
     </CommandChatSlackProvider>

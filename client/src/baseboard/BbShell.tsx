@@ -28,6 +28,7 @@ import {
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
 import { StaffCallLayer } from "@/components/StaffCalls";
+import { MentionAlertLayer } from "@/components/MentionAlerts";
 import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -263,7 +264,12 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
   useOpsStream({
-    onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },
+    onNewMessage: (channel, _jobId, threadParentId) => {
+      if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request();
+      // Mention cards (owner-approved 2026-12-26) show within seconds on every page (same refresh as Command Chat's own).
+      if (channel === "command") liveRefresh.request("feed:command", () => utils.opsChat.listChannelMessages.invalidate({ channel: "command" }));
+    },
+    onSuperAlert: () => { void utils.opsChat.getPendingSuperAlerts.invalidate(); },
     onConnected: () => refreshBoardNumbers.current?.request(),
   }, { enabled: signedIn, label: "BoardNumbers" });
   // Opening a board clears its number at once (it is saved as seen on the board itself).
@@ -385,6 +391,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
       <BoardReminderPopup />
       {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
       {signedIn && queryClient ? <StaffCallLayer /> : null}
+      {/* Mention cards, the mention sound and the super-alert alarm (owner-approved 2026-12-26), on every Baseboard page. */}
+      {signedIn && queryClient ? <MentionAlertLayer /> : null}
     </div>
     </TaskPopupLookContext.Provider>
   );

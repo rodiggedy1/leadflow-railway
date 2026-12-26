@@ -171,6 +171,45 @@ type DailyFrame = {
   on(event: string, handler: () => void): unknown;
 };
 
+// Ringing for the caller (owner-approved 2026-12-26: "outbound calling does not play any ringing sound"): the usual
+// "ring… ring" you hear on a phone (440 + 480 Hz, two seconds on, four off), made in the browser, no sound file. It plays
+// only on the caller's page while the other person's phone is ringing, and stops when they answer, decline or miss it.
+export const RINGBACK = { tones: [440, 480], onSeconds: 2, everySeconds: 6, volume: 0.06 } as const;
+function startRingback(): () => void {
+  let context: AudioContext | null = null;
+  let timer: number | undefined;
+  try {
+    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Context) return () => undefined;
+    const audio = new Context();
+    context = audio;
+    if (audio.state === "suspended") void audio.resume().catch(() => undefined);
+    const ringOnce = () => {
+      const start = audio.currentTime + 0.05;
+      const gain = audio.createGain();
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(RINGBACK.volume, start + 0.03);
+      gain.gain.setValueAtTime(RINGBACK.volume, start + RINGBACK.onSeconds - 0.03);
+      gain.gain.linearRampToValueAtTime(0, start + RINGBACK.onSeconds);
+      gain.connect(audio.destination);
+      for (const frequency of RINGBACK.tones) {
+        const tone = audio.createOscillator();
+        tone.type = "sine";
+        tone.frequency.value = frequency;
+        tone.connect(gain);
+        tone.start(start);
+        tone.stop(start + RINGBACK.onSeconds + 0.05);
+      }
+    };
+    ringOnce();
+    timer = window.setInterval(ringOnce, RINGBACK.everySeconds * 1000);
+  } catch { /* sound is optional: the window still says "Ringing…" */ }
+  return () => {
+    if (timer !== undefined) window.clearInterval(timer);
+    void context?.close().catch(() => undefined);
+  };
+}
+
 function CallWindow({ call, status, outcome, onNotice }: { call: StaffCallJoin; status: "ringing" | "active" | "ended"; outcome: "answered" | "declined" | "missed" | null; onNotice: (message: string) => void }) {
   const holder = useRef<HTMLDivElement>(null);
   const frameRef = useRef<DailyFrame | null>(null);
@@ -218,6 +257,10 @@ function CallWindow({ call, status, outcome, onNotice }: { call: StaffCallJoin; 
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call.callId]);
+
+  // The caller hears ringing until the other person answers, declines or misses the call, or the caller hangs up.
+  const ringback = call.role === "caller" && status === "ringing";
+  useEffect(() => ringback ? startRingback() : undefined, [ringback]);
 
   // The other person declined, didn't answer, or hung up: close this window too.
   useEffect(() => {

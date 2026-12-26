@@ -6,17 +6,15 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const IMPORT = 'import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";';
 
-describe("alert sounds are off", () => {
+describe("alert sounds", () => {
   it("one switch, set to off", () => {
     expect(read("client/src/lib/alertSounds.ts")).toContain("export const ALERT_SOUNDS_OFF = true;");
   });
 
   const guarded: Array<[string, string]> = [
     ["client/src/hooks/useNotificationSound.ts", "if (muted || ALERT_SOUNDS_OFF) return;"],
-    ["client/src/pages/CommandChatExactLive.tsx", "if (newLeads.length > 0 && isNotifLeader && !notifMuted && !ALERT_SOUNDS_OFF) {"],
     ["client/src/components/CommandChat.tsx", "const playCelebrationSound = useCallback(() => {\n    if (ALERT_SOUNDS_OFF) return;"],
     ["client/src/pages/OpsChat.tsx", "return; }\n    if (ALERT_SOUNDS_OFF) return;"],
-    ["client/src/baseboard/BoardLeadsRuntime.tsx", "function playChime() {\n  if (ALERT_SOUNDS_OFF) return;"],
     ["client/src/baseboard/BoardReminderPopup.tsx", "function playBell() {\n  if (ALERT_SOUNDS_OFF) return;"],
     ["client/src/components/ReminderPopup.tsx", "if (!ALERT_SOUNDS_OFF) try {\n      const ctx = new (window.AudioContext"],
     ["client/src/hooks/useNewReplyNotifier.ts", "function playChime() {\n  if (ALERT_SOUNDS_OFF) return;"],
@@ -26,6 +24,32 @@ describe("alert sounds are off", () => {
     const source = read(path);
     expect(source).toContain(IMPORT);
     expect(source).toContain(line);
+  });
+
+  // Owner-approved 2026-12-26: "we need to turn back on audio for leads and mentions and super alerts".
+  it("lead, mention and super-alert sounds are back on, one tab only, and the mute button still silences them", () => {
+    const switches = read("client/src/lib/alertSounds.ts");
+    for (const name of ["LEAD_SOUND_ON", "MENTION_SOUND_ON", "SUPER_ALERT_SOUND_ON"]) expect(switches).toContain(`export const ${name} = true;`);
+    const chat = read("client/src/pages/CommandChatExactLive.tsx");
+    expect(chat).toContain('import { LEAD_SOUND_ON } from "@/lib/alertSounds";');
+    expect(chat).toContain("if (newLeads.length > 0 && isNotifLeader && !notifMuted && LEAD_SOUND_ON) {");
+    expect(chat).not.toContain("ALERT_SOUNDS_OFF");
+    const boardLeads = read("client/src/baseboard/BoardLeadsRuntime.tsx");
+    expect(boardLeads).toContain("function playChime() {\n  if (!LEAD_SOUND_ON) return;");
+    expect(boardLeads).not.toContain("ALERT_SOUNDS_OFF");
+    const mentions = read("client/src/components/MentionAlerts.tsx");
+    expect(mentions).toContain("if (!MENTION_SOUND_ON || muted()) return;");
+    expect(mentions).toContain("if (!SUPER_ALERT_SOUND_ON || muted()) return;");
+    expect(mentions).toContain('const MUTE_KEY = "ops_notification_muted";');
+    expect(mentions).toContain("if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...fresh))) playMentionSound();");
+    expect(mentions).toContain("if (fresh.length && claimSound(storage(), SUPER_ALERT_SOUND_KEY, Math.max(...fresh))) playSuperAlertSound();");
+  });
+
+  it("the caller hears ringing on an outgoing staff call until it is answered, declined, missed or hung up", () => {
+    const calls = read("client/src/components/StaffCalls.tsx");
+    expect(calls).toContain('const ringback = call.role === "caller" && status === "ringing";');
+    expect(calls).toContain("useEffect(() => ringback ? startRingback() : undefined, [ringback]);");
+    expect(calls).toMatch(/function startRingback\(\): \(\) => void \{[\s\S]*?clearInterval[\s\S]*?close\(\)/);
   });
 
   it("a call from a teammate still rings (owner, 2026-12-26: \"a call from a teammate should ring\")", () => {
