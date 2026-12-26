@@ -6,9 +6,9 @@
  *    "your team has arrived" text; it counts as done only when the text service accepted it (a message ID).
  * #2 A reply to our "Reply YES to confirm" text: Instinct sees the pending confirmation. On YES, LeadFlow records it (if not
  *    already recorded) and reads it back; Instinct replies "Thanks, you're confirmed ...".
- * When Instinct handled it without a staff task, a "Handled by Instinct" card (its items ticked by LeadFlow AI) stays under
- * Open until staff mark it done. Anything that couldn't be done or checked is a normal staff task instead. Logged as
- * [InstinctHandled].
+ * When Instinct handled it without a staff task, a "Handled by Instinct" card (its items ticked by LeadFlow AI) is closed
+ * by LeadFlow AI right away (owner, 2026-12-26: "the things the agent does they just close them"; it keeps its green line
+ * and still opens). Anything that couldn't be done or checked is a normal staff task instead. Logged as [InstinctHandled].
  */
 import { sql } from "drizzle-orm";
 import type { getDb } from "../db";
@@ -274,7 +274,7 @@ export async function runInstinctHandledWork(db: Db, work: InstinctHandledWork, 
   if (allDone && work.staffTask) { log(`session ${binding.sessionId}: done (${items.map(item => item.title).join("; ")}); Instinct's staff task for this text is already open`); return "none"; }
   const { createInstinctTask, sourceFromBinding } = await import("./etaRequest");
   const id = await createInstinctTask(db, sourceFromBinding(binding), { title: allDone ? title : `${title} — needs staff`, items },
-    `instinct-handled:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { mergeIntoOpenTask: { itemPrefix: "handled" } });
+    `instinct-handled:v1:msg:${binding.providerMessageId}`.slice(0, 128), now, { closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: "handled" } });
   log(`session ${binding.sessionId}: ${allDone ? "handled" : "needs staff"}${id === null ? " (card already exists)" : ` — task #${id}`}`);
   return id === null ? "none" : allDone ? "card" : "task";
 }

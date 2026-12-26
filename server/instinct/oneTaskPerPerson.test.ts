@@ -152,7 +152,7 @@ describe("which cards stay separate, and where the code is wired", () => {
   });
   it("only Instinct's handled work and team availability ask to merge; ETA, Maya and staff-created tasks do not", () => {
     const handled = read("server/instinct/instinctHandledWork.ts");
-    expect(handled).toContain(`{ mergeIntoOpenTask: { itemPrefix: "handled" } }`);
+    expect(handled).toContain(`{ closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: "handled" } }`);
     expect(handled).toContain("{ closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: AVAILABILITY_ITEM_PREFIX } }");
     expect((read("server/instinct/etaRequest.ts").match(/mergeIntoOpenTask/g) ?? []).length).toBe(4);
     for (const file of ["server/maya/tools.ts", "server/instinct/textBookingCardCheck.ts", "server/lockoutCase.ts"]) expect(read(file)).not.toContain("mergeIntoOpenTask");

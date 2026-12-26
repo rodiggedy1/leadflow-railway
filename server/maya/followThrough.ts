@@ -134,6 +134,31 @@ export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
   return true;
 }
 
+/** Bookkeeping actions the done card doesn't show (client/src/baseboard/doneReceiptModel.ts HIDDEN_TOOLS). */
+const UNSHOWN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
+
+/**
+ * Whether a teammate's finished card still shows something for a person, the orange or waiting lines of the done card
+ * (client/src/baseboard/doneReceiptModel.ts actionWords): an action that didn't work, a task made for staff, a booking
+ * change left for staff, a booking whose text wasn't sent, or a reminder to check back. The task then stays open (owner,
+ * 2026-12-26: "legitimate ones like this can stay open"); otherwise a finished task is closed.
+ */
+export function leftForPerson(actions: readonly unknown[] | null | undefined): boolean {
+  return (Array.isArray(actions) ? actions : []).some((raw) => {
+    const action = raw as { tool?: unknown; ok?: unknown; summary?: unknown } | null;
+    if (!action || typeof action.tool !== "string" || typeof action.summary !== "string" || UNSHOWN_TOOLS.has(action.tool)) return false;
+    if (action.tool === "ask_teammate") return false;
+    if (!action.ok) return true;
+    const summary = action.summary.trim();
+    switch (action.tool) {
+      case "create_task": case "set_timer": return true;
+      case "change_booking": { const change = /^Task #\d+ "[\s\S]*": (.*)$/.exec(summary); return Boolean(change && change[1] !== "resolved"); }
+      case "book_cleaning": return summary.includes("NOT sent");
+      default: return false;
+    }
+  });
+}
+
 /** What the card holds, for the teammate to read (the big or private parts left out). */
 export function cardDetails(metadata: string | null | undefined): string {
   const meta = parse(metadata);
@@ -403,6 +428,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
     await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
+    // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
+    // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
+    if (state === "handled" && !handoff && !leftForPerson(result.actions)) await closeHandledTask(db, root, [teammate.name]);
     refresh();
     await after();
     console.info(`[After the card] ${teammate.name} ${state} card ${root.id} (${root.quickAction ?? "ask"}) with ${result.actions.length} actions${asks.length ? `, asked ${asks.length}` : ""}`);
@@ -494,9 +522,12 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
     if (outcome !== "handled") return outcome;
     const card = await readCard(db, cardId);
     if (!card) return outcome;
-    const names = await db.select({ authorName: opsChatMessages.authorName }).from(opsChatMessages)
-      .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ authorName: string }>;
-    const closed = await closeHandledTask(db, card, Array.from(new Set((Array.isArray(names) ? names : []).map((row) => row.authorName))));
+    const found = await db.select({ authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ authorName: string; metadata: string | null }>;
+    const names = Array.isArray(found) ? found : [];
+    // Something still for a person on any teammate's part keeps the task open (owner, 2026-12-26).
+    if (leftForPerson(names.flatMap((row) => { const actions = parse(row.metadata).mayaActions; return Array.isArray(actions) ? actions : []; }))) return outcome;
+    const closed = await closeHandledTask(db, card, Array.from(new Set(names.map((row) => row.authorName))));
     if (closed === "closed") { try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ } }
     return outcome;
   } catch (error) {
