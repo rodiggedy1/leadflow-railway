@@ -167,6 +167,9 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 .bb-lp-strip .bb-lp-none{margin:0;height:42px;display:flex;align-items:center;font-size:13px;color:#5f5f5a}
 .tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}
 .bb-lp-strip .bb-lp-more{align-self:flex-start;margin:6px 0 4px;color:#5f5f5a}
+/* On the board the new-lead popup's "more" style (white on its dark card) hid this link: keep it readable (owner, 2026-12-26). */
+.bb-root :is(.bb-lp-card,.bb-lp-full) .bb-lp-more{background:none;color:#55554f;padding:2px 2px;border-radius:0;font-size:12px}
+.bb-root .bb-lp-strip .bb-lp-more{color:#5f5f5a}
 .bb-lp-bottom{display:flex;align-items:center;gap:8px;margin-top:2px;padding:14px 22px;border-top:1px solid #e8e8e4}
 .bb-lp-bottom>span{flex:1;font-size:12px;color:#5f5f5a}
 .tj-card.bb-lp-strip .tj-btn{border-radius:6px;border-color:#d6d6d2;font-size:13px;font-weight:500;min-height:34px;color:#111;background:#fff}

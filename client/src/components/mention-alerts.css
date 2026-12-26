@@ -18,7 +18,7 @@
 .ma-where{margin-top:2px;font-size:12px;color:#777;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ma-body{margin:0;font-size:13px;line-height:1.45;color:#292a28;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .ma-actions{display:flex;gap:8px}
-.ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500}
+.ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0 14px}
 .ma-stack .ma-open:hover{background:#3b6a56}
 .ma-stack .ma-ghost{height:36px;padding:0 12px;border:1px solid #deded9;border-radius:8px;background:#fff;color:#242522}
 .ma-stack .ma-ghost:hover,.ma-stack .ma-more:hover,.ma-stack .ma-x:hover,.ma-stack .ma-row-open:hover,.ma-stack .ma-away-row:hover{background:#f6f6f3}

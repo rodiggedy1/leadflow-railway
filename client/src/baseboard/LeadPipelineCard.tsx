@@ -57,6 +57,8 @@ export function leadPipelineFromMetadata(metadata: string | null | undefined): b
 export const REFRESH_MS = 30_000;
 /** People listed under one stage; the rest are "+N more". */
 export const MAX_FACES = 10;
+/** Rows on the small card before "+N more" (owner, 2026-12-26). */
+export const CARD_ROWS = 10;
 
 const SOURCES: Array<{ key: PipelineSourceKey; name: string; color: string }> = [
   { key: "thumbtack", name: "Thumbtack", color: "#3d74a8" }, { key: "website", name: "Website", color: "#7d5bb0" },
@@ -197,6 +199,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [full, setFull] = useState(startOpen);
   const [stagePick, setStagePick] = useState<PipelineStageKey | null>(null);
+  const [allRows, setAllRows] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const expand = useCallback(() => { setHost(cardRef.current?.closest<HTMLElement>(".bb-main") ?? (typeof document === "undefined" ? null : document.body)); setFull(true); }, []);
   const shrink = useCallback(() => { setHost(null); setFull(false); }, []);
@@ -255,10 +258,13 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
   const picked = stagePick ?? firstStage;
   const pickedHere = picked === "booked" ? [...leads, ...others] : leads;
   const pickedCount = pickedHere.filter((lead) => lead.stage === picked).length;
-  const pickedRows = stageFaces(pickedHere, picked).faces.slice(0, 4);
+  // Up to 10 rows, then "+N more" opens them all (owner, 2026-12-26: "it should be 10 rows then a way to click to see all").
+  const pickedAll = pickedHere.filter((lead) => lead.stage === picked)
+    .sort((a, b) => Number(Boolean(b.ring)) - Number(Boolean(a.ring)) || b.receivedAtMs - a.receivedAtMs);
+  const pickedRows = allRows ? pickedAll : pickedAll.slice(0, CARD_ROWS);
   // Same height for every stage (owner, 2026-12-26: tapping a stage moved the board): blank rows fill up to the busiest stage.
   const most = Math.max(...STAGES.map((stage) => stage.key === "booked" ? bookings : count(stage.key)));
-  const blankRows = Math.max(0, Math.min(4, most) - Math.max(1, pickedRows.length));
+  const blankRows = Math.max(0, Math.min(CARD_ROWS, most) - Math.max(1, pickedRows.length));
   const sourceName = (lead: PipelineLeadView) => lead.via ?? SOURCES.find((s) => s.key === lead.source)?.name ?? "";
   const card = <section ref={cardRef} className="tj-card bb-lp-card bb-lp-strip" aria-label="Leads right now">
     <header className="bb-lp-top">
@@ -279,7 +285,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
       <div className="bb-lp-stages" role="group" aria-label="Stages">
         {STAGES.map((stage) => {
           const n = stage.key === "booked" ? bookings : count(stage.key);
-          return <button key={stage.key} type="button" className={`bb-lp-stage${n ? "" : " is-zero"}${stage.key === picked ? " is-on" : ""}`} aria-pressed={stage.key === picked} aria-label={`${n} ${stage.label.toLowerCase()}`} onClick={() => setStagePick(stage.key)}>
+          return <button key={stage.key} type="button" className={`bb-lp-stage${n ? "" : " is-zero"}${stage.key === picked ? " is-on" : ""}`} aria-pressed={stage.key === picked} aria-label={`${n} ${stage.label.toLowerCase()}`} onClick={() => { setStagePick(stage.key); setAllRows(false); }}>
             <b>{n}</b><span>{stage.label[0]}{stage.label.slice(1).toLowerCase()}</span>
           </button>;
         })}
@@ -296,8 +302,8 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
           <span className="bb-lp-row-end">{lead.stage === "booked" && lead.bookedCents ? dollars(lead.bookedCents) : lead.ring === "call" ? "On a call" : lead.ring === "texting" ? "Texting now" : ""}</span>
         </button>)}
         {Array.from({ length: blankRows }, (_, i) => <span key={`blank${i}`} className="bb-lp-row bb-lp-blank" aria-hidden="true" />)}
-        {pickedCount > 4 ? <button type="button" className="bb-lp-more" onClick={expand}>+{pickedCount - 4} more</button>
-          : most > 4 && <button type="button" className="bb-lp-more bb-lp-blank" tabIndex={-1} aria-hidden="true">+0 more</button>}
+        {pickedCount > pickedRows.length ? <button type="button" className="bb-lp-more" onClick={() => setAllRows(true)}>+{pickedCount - pickedRows.length} more</button>
+          : most > CARD_ROWS && !allRows && <button type="button" className="bb-lp-more bb-lp-blank" tabIndex={-1} aria-hidden="true">+0 more</button>}
       </div>
     </>}
     <footer className="bb-lp-bottom">

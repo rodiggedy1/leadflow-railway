@@ -130,7 +130,7 @@ describe("where the cards show and what they open", () => {
   it("looks like the approved demo: LeadFlow font, green Open button, soft square photos", () => {
     const css = read("client/src/components/mention-alerts.css");
     expect(css).toContain('font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
-    expect(css).toContain(".ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500}");
+    expect(css).toContain(".ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0 14px}"); // "Open" centred (owner, 2026-12-26)
     expect(css).toContain("border-radius:10px;object-fit:cover;display:grid;place-items:center;background:#e9efe9;color:#315a49");
     expect(css).toContain("box-shadow:0 12px 45px rgba(0,0,0,.13)");
   });

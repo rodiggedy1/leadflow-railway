@@ -460,10 +460,24 @@ describe("the card", () => {
     expect(html).not.toMatch(/<p[ >]/);
     const css = read("client/src/baseboard/lead-pipeline.css");
     expect(css).toContain(".bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12.5px;color:#5f5f5a;");
-    // 2. Booked has 1 lead, Quoted 6: Booked shows 1 row + 3 blank rows + a hidden "more" line, the same height as Quoted (4 rows + "+2 more").
+    // 2. Booked has 1 lead, Quoted 6: Booked shows 1 row + 5 blank rows, the same height as Quoted (6 rows).
     expect(html.match(/class="bb-lp-row"/g)).toHaveLength(1);
-    expect(html.match(/class="bb-lp-row bb-lp-blank" aria-hidden="true"/g)).toHaveLength(3);
-    expect(html).toContain('class="bb-lp-more bb-lp-blank" tabindex="-1" aria-hidden="true"');
+    expect(html.match(/class="bb-lp-row bb-lp-blank" aria-hidden="true"/g)).toHaveLength(5);
+    expect(html).not.toContain("bb-lp-more");
+    // Up to 10 rows, then "+N more" (owner, 2026-12-26: "it should be 10 rows then a way to click to see all").
+    const booked = (n: number) => renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data,
+      leads: Array.from({ length: n }, (_, i) => view({ key: `b${i}`, stage: "booked", name: `Bea ${i}`, bookedCents: 10000 })) } }));
+    expect(booked(5).match(/class="bb-lp-row"/g)).toHaveLength(5);
+    expect(booked(5)).not.toContain("more</button>");
+    expect(booked(10).match(/class="bb-lp-row"/g)).toHaveLength(10);
+    expect(booked(10)).not.toContain("more</button>");
+    expect(booked(12).match(/class="bb-lp-row"/g)).toHaveLength(10);
+    expect(booked(12)).toContain('<button type="button" class="bb-lp-more">+2 more</button>');
+    const cardSrc = read("client/src/baseboard/LeadPipelineCard.tsx"); // the link shows every one, right in the card
+    expect(cardSrc).toContain('onClick={() => setAllRows(true)}>+{pickedCount - pickedRows.length} more</button>');
+    expect(cardSrc).toContain("const pickedRows = allRows ? pickedAll : pickedAll.slice(0, CARD_ROWS);");
+    // The link is readable on the board (the new-lead popup's white "more" style hid it).
+    expect(read("client/src/baseboard/lead-pipeline.css")).toContain(".bb-root :is(.bb-lp-card,.bb-lp-full) .bb-lp-more{background:none;color:#55554f;padding:2px 2px;border-radius:0;font-size:12px}");
     expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #e8e8e4;padding:0;height:42px;box-sizing:border-box;");
     expect(css).toContain(".bb-lp-strip .bb-lp-none{margin:0;height:42px;");
     expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}");
