@@ -714,6 +714,17 @@ export const leadflowJobsRouter = router({
     });
   }),
 
+  /**
+   * "Today's jobs" card under Maya's reply (owner, 2026-12-26; server/todaysJobsCard.ts): today's jobs and where each team
+   * is from the team-app taps. Read-only, with the Day Board's own permission.
+   */
+  todaysJobsCard: dayBoardProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { readTodaysJobs } = await import("./todaysJobsCard");
+    return readTodaysJobs(db, Date.now());
+  }),
+
   dayBoardMessages: dayBoardProcedure.input(z.object({ leadflowJobId: z.number().int().positive() })).query(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");

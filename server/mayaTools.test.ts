@@ -73,7 +73,9 @@ describe("Maya's tools: what she can do", () => {
       // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), read-only.
       "show_follow_ups",
       // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), read-only.
-      "show_money_desk"]);
+      "show_money_desk",
+      // Today's jobs with the live "Today's jobs" card (owner, 2026-12-26: "proceed and build it"), read-only.
+      "show_todays_jobs"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {

@@ -68,6 +68,8 @@ describe("reading stays separate from acting", () => {
     "show_follow_ups",
     // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), also read-only.
     "show_money_desk",
+    // Today's jobs with the live "Today's jobs" card (owner, 2026-12-26), also read-only.
+    "show_todays_jobs",
     // One person's invoices and an invoice's PDF (owner-approved 2026-12-25), read-only, on boards that read the Invoices page.
     "invoice_status", "invoice_pdf"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {

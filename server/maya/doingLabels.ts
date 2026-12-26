@@ -46,6 +46,7 @@ const FIXED: Record<string, string> = {
   show_lead_pipeline: "checking today's leads",
   show_follow_ups: "checking the follow-ups",
   show_money_desk: "getting the Money Desk lists",
+  show_todays_jobs: "checking today's jobs",
   quality_check: "checking quality",
   hr_check: "checking the team records",
   ratings: "reading the ratings",
