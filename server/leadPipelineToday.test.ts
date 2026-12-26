@@ -373,15 +373,18 @@ describe("the card", () => {
     const text = words(html);
     expect(text).toContain("Leads right now");
     expect(text).toContain("1 of 15 leads booked · $214");
-    // "A · Sharp columns" (owner, 2026-12-26): stage · count headers, names without photos, a dot for texting/on a call, a price beside each booking.
-    expect(text).toMatch(/NEW · 1 .*TALKING · 1 .*QUOTED · 11 .*BOOKED · 1 .*LOST · 1/);
+    // "D · Pipeline strip" (owner, 2026-12-26): five stage counts (tap one), the chosen stage's leads as a list, sources in the top line.
+    expect(text).toMatch(/1 New 1 Talking 11 Quoted 1 Booked 1 Lost/);
     for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
-    expect(text).toContain("+8 more"); // 3 names per stage on the small card
-    expect(text).toMatch(/Ava \$214/);
-    expect(html.match(/class="bb-lp-live"/g)).toHaveLength(2); // Dana texting, Eli on a call
+    expect(html).toContain('aria-pressed="true" aria-label="1 booked"'); // bookings first when there are any
+    expect(text).toMatch(/Ava Thumbtack · \d+:\d\d [AP]M \$214/);
+    expect(text).not.toContain("Quinn"); // other stages wait for a tap
+    expect(text).toContain("Tap a stage to see its leads");
+    const noBookings = words(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, bookedCents: 0, leads: data.leads.filter((lead) => lead.stage !== "booked") } })));
+    expect(noBookings).toMatch(/Eli Thumbtack · .* On a call/); // otherwise the first stage with someone in it
     expect(html).not.toContain("bb-lp-face");
     expect(html).not.toMatch(/\/avatars\/\d{2}\.png/);
-    expect(text).toMatch(/6 Thumbtack .*1 Phone call .*0 Google .*0 Bark/); // Bark always 0
+    expect(text).toMatch(/Thumbtack 6 .*Phone call 1 .*Google 0 .*Bark 0/); // Bark always 0
     expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
     expect(text).toContain("Expand");
     expect(html).toContain("Open calls and texts"); // a tap opens the lead side panel; it has Open texts
@@ -448,7 +451,7 @@ describe("the card", () => {
   });
   it("without the page's opener a face still opens the side panel (its button then links to the lead)", () => {
     const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [view({ sessionId: 42 })] } }));
-    expect(html).toContain('<button type="button" class="bb-lp-mini"');
+    expect(html).toContain('<button type="button" class="bb-lp-row"');
     expect(read("client/src/baseboard/LeadHistoryPanel.tsx")).toContain('href={`/admin/leads?leadId=${lead.sessionId}`}');
   });
   it("Command Chat shows the card under agent replies (with who built it) and opens the existing text drawer", () => {

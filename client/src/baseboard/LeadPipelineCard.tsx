@@ -178,6 +178,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
   const [filter, setFilter] = useState<LeadFilter>("all");
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [full, setFull] = useState(startOpen);
+  const [stagePick, setStagePick] = useState<PipelineStageKey | null>(null);
   const cardRef = useRef<HTMLElement>(null);
   const expand = useCallback(() => { setHost(cardRef.current?.closest<HTMLElement>(".bb-main") ?? (typeof document === "undefined" ? null : document.body)); setFull(true); }, []);
   const shrink = useCallback(() => { setHost(null); setFull(false); }, []);
@@ -231,39 +232,52 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
   const dim = (lead: PipelineLeadView) => filter === "needs" ? !needKeys.has(lead.key) : filter === "talking" ? !lead.ring : false;
 
   // ── Small card (the default) ──
-  const card = <section ref={cardRef} className="tj-card bb-lp-card" aria-label="Leads right now">
-    {/* "A · Sharp columns" (owner, 2026-12-26): thin lines, no photos, a price beside each booking. */}
-    <header className="tj-head">
-      <div className="tj-head-text"><h3>Leads right now</h3><p><i className="tj-live" />{live}</p></div>
-      {!empty && <span className={`tj-tag ${needs.length ? "is-warn" : "is-ok"}`}>{needs.length ? `${needs.length} need you` : "All on track"}</span>}
-      {!empty && <button type="button" className="tj-icon" aria-label="Expand to the full board" title="Expand" aria-expanded={full} onClick={expand}><Maximize2 size={17} /></button>}
+  // "D · Pipeline strip" (owner, 2026-12-26): dark top line, five stage counts, the chosen stage's leads as a list.
+  const firstStage: PipelineStageKey = bookings ? "booked" : STAGES.find((stage) => count(stage.key))?.key ?? "booked";
+  const picked = stagePick ?? firstStage;
+  const pickedHere = picked === "booked" ? [...leads, ...others] : leads;
+  const pickedCount = pickedHere.filter((lead) => lead.stage === picked).length;
+  const pickedRows = stageFaces(pickedHere, picked).faces.slice(0, 4);
+  const sourceName = (lead: PipelineLeadView) => lead.via ?? SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  const card = <section ref={cardRef} className="tj-card bb-lp-card bb-lp-strip" aria-label="Leads right now">
+    <header className="bb-lp-top">
+      <div className="bb-lp-top-text">
+        <p><i className="tj-live" />Leads right now · {day} · {time}</p>
+        {empty ? <b>No leads yet today.</b> : <b className="bb-lp-done">{bookedLeads} of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked <span>·</span> {dollars(bookedCents)}</b>}
+      </div>
+      <div className="bb-lp-top-side">
+        {!empty && <span className={`bb-lp-flag${needs.length ? " is-warn" : ""}`}>{needs.length ? `${needs.length} need you` : "All on track"}</span>}
+        <span className="bb-lp-sources">{SOURCES.filter((source) => source.key !== "followups" && source.key !== "past").map((source) => {
+          const n = sourceCount(source.key);
+          return <span key={source.key} className={n ? "" : "is-zero"}>{source.name} <b>{n}</b></span>;
+        })}</span>
+      </div>
     </header>
-    {empty ? <p className="tj-note">No leads yet today.</p> : <>
-      <div className="tj-done bb-lp-done"><b>{bookedLeads}</b><span>of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked · <strong>{dollars(bookedCents)}</strong></span></div>
-      {needs.length > 0 && <div className="tj-chips">{needs.slice(0, 4).map(({ lead, line }) =>
-        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
-      <div className="bb-lp-cols">
+    {!empty && <>
+      <div className="bb-lp-stages" role="group" aria-label="Stages">
         {STAGES.map((stage) => {
-          const here = stage.key === "booked" ? [...leads, ...others] : leads;
-          const n = here.filter((lead) => lead.stage === stage.key).length;
-          const { faces } = stageFaces(here, stage.key);
-          return <div key={stage.key} className={`bb-lp-col${n ? "" : " is-empty"}`} style={{ borderTopColor: stage.line }} aria-label={`${n} ${stage.label.toLowerCase()}`}>
-            <h4 style={{ color: stage.ink }}>{stage.label} · <b>{n}</b></h4>
-            {n === 0 && <span className="bb-lp-none" aria-hidden="true">—</span>}
-            {faces.slice(0, 3).map((lead) => <button key={lead.key} type="button" className="bb-lp-mini" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
-              {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
-              <span className="bb-lp-name">{firstName(lead.name)}</span>
-              {stage.key === "booked" && lead.bookedCents ? <small>{dollars(lead.bookedCents)}</small> : null}</button>)}
-            {n > 3 && <button type="button" className="bb-lp-more" onClick={expand}>+{n - 3} more</button>}
-          </div>;
+          const n = stage.key === "booked" ? bookings : count(stage.key);
+          return <button key={stage.key} type="button" className={`bb-lp-stage${n ? "" : " is-zero"}${stage.key === picked ? " is-on" : ""}`} aria-pressed={stage.key === picked} aria-label={`${n} ${stage.label.toLowerCase()}`} onClick={() => setStagePick(stage.key)}>
+            <b>{n}</b><span>{stage.label[0]}{stage.label.slice(1).toLowerCase()}</span>
+          </button>;
         })}
       </div>
+      {needs.length > 0 && <div className="tj-chips bb-lp-needs">{needs.slice(0, 4).map(({ lead, line }) =>
+        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
+      <div className="bb-lp-rows">
+        {pickedCount === 0 && <p className="bb-lp-none">No one {picked === "booked" ? "booked" : picked === "lost" ? "lost" : `in ${STAGE_BY_KEY[picked].label.toLowerCase()}`} yet.</p>}
+        {pickedRows.map((lead) => <button key={lead.key} type="button" className="bb-lp-row" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
+          <span className="bb-lp-row-who">
+            {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
+            <b>{firstName(lead.name)}</b><small>{sourceName(lead)} · {clock(lead.receivedAtMs)}</small>
+          </span>
+          <span className="bb-lp-row-end">{lead.stage === "booked" && lead.bookedCents ? dollars(lead.bookedCents) : lead.ring === "call" ? "On a call" : lead.ring === "texting" ? "Texting now" : ""}</span>
+        </button>)}
+        {pickedCount > 4 && <button type="button" className="bb-lp-more" onClick={expand}>+{pickedCount - 4} more</button>}
+      </div>
     </>}
-    <footer className="tj-foot">
-      <span className="bb-lp-sources">{SOURCES.filter((source) => source.key !== "followups" && source.key !== "past").map((source) => {
-        const n = sourceCount(source.key);
-        return <span key={source.key} className={n ? "" : "is-zero"}><b>{n}</b> {source.name}</span>;
-      })}</span>
+    <footer className="bb-lp-bottom">
+      <span>{empty ? "" : "Tap a stage to see its leads"}</span>
       {!empty && <button type="button" className="tj-btn" onClick={expand}>Expand</button>}
       <a className="tj-btn tj-main" href={LEADS_PAGE_HREF}>Open Leads</a>
     </footer>
