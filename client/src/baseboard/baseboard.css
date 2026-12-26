@@ -60,7 +60,8 @@
 .bb-root .bb-brand { display: flex; align-items: center; gap: 12px; padding: 4px 9px 17px; font-size: 19px; font-weight: 650; color: var(--bb-text); }
 .bb-root .bb-brand-home { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
 .bb-root .bb-brand-home:hover { color: var(--bb-text); }
-.bb-root .bb-brand-logo { font-size: 25px; line-height: 30px; }
+.bb-root .bb-brand-logo { display: inline-flex; align-items: center; height: 30px; }
+.bb-root .bb-brand-logo svg { display: block; flex: none; }
 .bb-root .bb-brand-toggle { margin-left: auto; padding: 1px 6px; font-size: 19px; border-radius: 6px; }
 .bb-root .bb-brand-toggle:hover { background: var(--bb-nav-hover); }
 

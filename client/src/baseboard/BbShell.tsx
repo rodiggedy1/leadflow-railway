@@ -292,7 +292,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}${!shownAside && leadsOpen ? " bb-has-aside" : ""}`} onClick={onShellClick}>
       <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
-          <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
+          <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">{/* Logo B, "Rooms" (owner picked it 2026-12-26): four boards, the one you're in lit up. */}<svg width="26" height="26" viewBox="0 0 24 24"><rect x="2" y="2" width="9" height="9" rx="2.5" fill="#315a49" /><rect x="13" y="2" width="9" height="9" rx="2.5" fill="#b9c8ba" /><rect x="2" y="13" width="9" height="9" rx="2.5" fill="#b9c8ba" /><rect x="13" y="13" width="9" height="9" rx="2.5" fill="#b9c8ba" /></svg></span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
         </div>
         <WorkspaceSwitcher active={active} />
