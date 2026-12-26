@@ -53,3 +53,76 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 @keyframes bb-ledger-blink{0%,100%{opacity:1}50%{opacity:.3}}
 @keyframes bb-ledger-ring{from{transform:translate(-50%,-50%) scale(.7);opacity:.9}to{transform:translate(-50%,-50%) scale(1.8);opacity:0}}
 @media (prefers-reduced-motion:reduce){.bb-ledger-ring,.bb-ledger-live i{animation:none}}
+
+/* "Leads right now" in the "Today's jobs" style (LeadPipelineCard.tsx, 2026-12-26). Frame, header, tiles and the full view
+   come from todays-jobs.css (tj-*); these are the leads' own pieces. The bb-ledger styles above stay for the Follow-ups card. */
+.bb-lp{container-type:inline-size;max-width:640px}
+.bb-lp-face{position:relative;flex:none;display:inline-block;border-radius:50%;background:#e3e7e2}
+.bb-lp-face img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.bb-lp-face.is-lost img{filter:grayscale(1);opacity:.7}
+.bb-lp-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#315a49}
+.bb-lp-ring{position:absolute;inset:-3px;border-radius:50%;border:2px solid;pointer-events:none}
+.bb-lp-src{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;border:2px solid #fff}
+.bb-lp-chip{padding-left:5px !important}
+.bb-lp-cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.bb-lp-col{border-radius:12px;padding:9px 8px 8px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.bb-lp-col.is-empty{opacity:.6}
+.bb-lp-col h4{margin:0 0 2px;font-size:11px;font-weight:650;letter-spacing:.04em;white-space:nowrap}
+.bb-lp-col h4 b{font-size:17px;letter-spacing:0;margin-right:2px;font-variant-numeric:tabular-nums}
+.bb-lp-card .bb-lp-mini{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 4px;margin:0 -2px;border:0;border-radius:8px;background:rgba(255,255,255,.75);font:inherit;font-size:12.5px;color:#2e2e2c;cursor:pointer;text-align:left}
+.bb-lp-card .bb-lp-mini:hover{background:#fff}
+.bb-lp-mini span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.bb-lp-card,.bb-lp-full) .bb-lp-more{align-self:flex-start;border:0;background:none;padding:2px 2px;font:inherit;font-size:12px;font-weight:600;color:#55554f;cursor:pointer;text-decoration:none}
+:is(.bb-lp-card,.bb-lp-full) .bb-lp-more:hover{text-decoration:underline}
+.bb-lp-sources{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:#55554f}
+.bb-lp-sources span{display:inline-flex;align-items:center;gap:5px}
+.bb-lp-sources span.is-zero{color:#a3a39e}
+.bb-lp-sources i{width:7px;height:7px;border-radius:50%}
+/* Full view. */
+.bb-lp-full .tj-tile > b.bb-lp-money{color:#7a5a06}
+.bb-lp-sub{font-size:12.5px;color:#858582}
+.bb-lp-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.bb-lp-box{background:#fff;border:1px solid #e4e4e1;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.bb-lp-box-label{display:flex;align-items:center;gap:7px;font-size:13px;color:#6f6f6c}
+.bb-lp-box-label i{width:8px;height:8px;border-radius:50%}
+.bb-lp-quiet{margin:0;font-size:13.5px;color:#858582}
+.bb-lp-needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.bb-lp-full .bb-lp-need{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:10px 12px;border:1px solid #f2dfbd;border-radius:11px;background:#fffaf2;cursor:pointer;font:inherit}
+.bb-lp-full .bb-lp-need:hover{background:#fdf3e3}
+.bb-lp-need > span:last-child,.bb-lp-pill > span:last-child{display:flex;flex-direction:column;min-width:0}
+.bb-lp-need b{font-size:14px;font-weight:500;color:#80520f}
+.bb-lp-need small{font-size:13px;color:#6a6a65}
+.bb-lp-pills{display:flex;flex-wrap:wrap;gap:8px}
+.bb-lp-full .bb-lp-pill{display:flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border:1px solid #ececE8;border-radius:99px;background:#fff;cursor:pointer;font:inherit;text-align:left}
+.bb-lp-full .bb-lp-pill:hover{background:#f6f6f4}
+.bb-lp-pill b{font-size:13.5px;font-weight:500;color:#2e2e2c;white-space:nowrap}
+.bb-lp-pill small{font-size:12.5px;white-space:nowrap}
+.bb-lp-legend{margin:auto 0 0;font-size:12px;color:#77776f}
+.bb-lp-kanban{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:start}
+.bb-lp-lane{border-radius:14px;padding:12px 10px 10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bb-lp-lane h4{display:flex;align-items:baseline;gap:5px;margin:0;font-size:12px;font-weight:650;letter-spacing:.05em}
+.bb-lp-lane h4 b{font-size:20px;letter-spacing:0;font-variant-numeric:tabular-nums}
+.bb-lp-lane h4 em{margin-left:auto;font-style:normal;font-size:12.5px;letter-spacing:0}
+.bb-lp-lane-sub{margin-top:-8px;font-size:12px;color:#77776f}
+.bb-lp-full .bb-lp-lead{display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;text-align:left;padding:10px 11px;border:1px solid rgba(0,0,0,.04);border-radius:11px;background:#fff;cursor:pointer;font:inherit;box-shadow:0 1px 2px rgba(30,30,28,.05);transition:box-shadow .15s ease,transform .15s ease,opacity .2s ease}
+.bb-lp-full .bb-lp-lead:hover{transform:translateY(-1px);box-shadow:0 6px 14px -4px rgba(30,30,28,.18)}
+.bb-lp-full .bb-lp-lead.is-dim{opacity:.35}
+.bb-lp-lead-top{display:flex;align-items:center;gap:9px;min-width:0;margin-bottom:2px}
+.bb-lp-lead-top > span:last-child{display:flex;flex-direction:column;min-width:0}
+.bb-lp-lead-top b{font-size:13.5px;font-weight:600;color:#2e2e2c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb-lp-lead-top small{font-size:12px;color:#77776f}
+.bb-lp-job{font-size:12.5px;color:#55554f}
+.bb-lp-status{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35}
+.bb-lp-status i{width:6px;height:6px;flex:none;border-radius:50%;animation:tj-live 1.8s ease-in-out infinite}
+:is(.bb-lp-card,.bb-lp-full) :is(.bb-lp-mini,.bb-lp-more,.bb-lp-need,.bb-lp-pill,.bb-lp-lead):focus-visible{outline:2px solid #2f6bd8;outline-offset:2px}
+/* Narrow chat: the stage boxes become rows; a narrow board puts the two boxes and the lanes under each other. */
+@container (max-width:560px){
+  .bb-lp-cols{grid-template-columns:1fr;gap:4px}
+  .bb-lp-col{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px}
+  .bb-lp-col h4{width:92px;margin:0}
+}
+@media (max-width:900px){
+  .bb-lp-pair{grid-template-columns:1fr}
+  .bb-lp-kanban{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){.bb-lp-status i{animation:none}.bb-lp-full .bb-lp-lead{transition:none}}

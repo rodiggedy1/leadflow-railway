@@ -18,11 +18,10 @@ import { ArrowLeft, CalendarDays, Check, Maximize2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { buildCardView, LEGEND, LOOKS, type BlockView, type CardData, type CardView, type Filter, type RowView } from "./todaysJobsModel";
 import "./todays-jobs.css";
+import { BoardBuilding } from "./BoardBuilding";
 
 export const REFRESH_MS = 30_000;
 export const DAY_BOARD_HREF = "/admin/day-board";
-/** The full view opens by itself only for the person who asked, and only while the answer is new. */
-export const AUTO_OPEN_WINDOW_MS = 2 * 60_000;
 
 export type TodaysJobsMeta = { date: string; askedBy: string | null };
 
@@ -36,12 +35,6 @@ export function todaysJobsFromMetadata(metadata: string | null | undefined): Tod
   } catch { return null; }
 }
 
-/** Whether the full view should open by itself: the viewer asked, the answer is new, and it hasn't opened before. */
-export function shouldAutoOpen(meta: TodaysJobsMeta, viewerName: string | null | undefined, messageTs: number, nowMs: number, alreadyOpened: boolean): boolean {
-  return !alreadyOpened && Boolean(meta.askedBy && viewerName && meta.askedBy === viewerName) && nowMs - messageTs >= -60_000 && nowMs - messageTs < AUTO_OPEN_WINDOW_MS;
-}
-
-const openedKey = (messageId: number) => `tj-full-opened-${messageId}`;
 const dayLabel = (date: string) => date ? new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : "Today";
 
 function useNow(intervalMs: number) {
@@ -50,7 +43,8 @@ function useNow(intervalMs: number) {
   return now;
 }
 
-export function TodaysJobsCard({ meta, messageId, messageTs, viewerName }: { meta: TodaysJobsMeta; messageId: number; messageTs: number; viewerName?: string | null }) {
+/** Starts small under the reply (owner, 2026-12-26); Expand opens the full view. Until the data arrives, the agent "builds the board". */
+export function TodaysJobsCard({ meta, agent }: { meta: TodaysJobsMeta; agent?: string | null }) {
   const query = trpc.leadflowJobs.todaysJobsCard.useQuery(undefined, { refetchInterval: REFRESH_MS, refetchIntervalInBackground: false, staleTime: REFRESH_MS - 5_000, retry: false, throwOnError: false });
   const now = useNow(REFRESH_MS);
   const [filter, setFilter] = useState<Filter>("all");
@@ -59,18 +53,12 @@ export function TodaysJobsCard({ meta, messageId, messageTs, viewerName }: { met
   const cardRef = useRef<HTMLElement>(null);
   const open = useCallback(() => setHost(cardRef.current?.closest<HTMLElement>(".bb-main") ?? document.body), []);
   const close = useCallback(() => setHost(null), []);
-  useEffect(() => {
-    let opened = false;
-    try { opened = window.sessionStorage.getItem(openedKey(messageId)) === "1"; } catch { /* private mode: open at most once per load */ }
-    if (!shouldAutoOpen(meta, viewerName, messageTs, Date.now(), opened)) return;
-    try { window.sessionStorage.setItem(openedKey(messageId), "1"); } catch { /* ignore */ }
-    open();
-  }, [meta, viewerName, messageTs, messageId, open]);
 
   const data = query.data as CardData | undefined;
   const view = useMemo(() => data ? buildCardView(data, now, filter, selected) : null, [data, now, filter, selected]);
   const pick = useCallback((id: number) => setSelected((current) => current === id ? null : id), []);
   const forbidden = (query.error as { data?: { code?: string } } | null)?.data?.code === "FORBIDDEN";
+  if (!data && query.isLoading) return <BoardBuilding agent={agent} title="Today's jobs" icon={<CalendarDays size={19} />} what="today's jobs" />;
   const title = `Live · ${dayLabel(data?.date ?? meta.date)} · ${new Date(now).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })}`;
 
   return <section className="tj-card" aria-label="Today's jobs" ref={cardRef}>

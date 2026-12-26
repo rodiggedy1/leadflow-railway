@@ -11,7 +11,7 @@ import {
 import {
   blockTimes, buildCardView, CLIENT_PORTRAITS, customerPortrait, lookOf, matchesFilter, type CardData,
 } from "../client/src/baseboard/todaysJobsModel";
-import { shouldAutoOpen, todaysJobsFromMetadata } from "../client/src/baseboard/TodaysJobsCard";
+import { todaysJobsFromMetadata } from "../client/src/baseboard/TodaysJobsCard";
 
 const read = (path: string) => readFileSync(join(__dirname, "..", path), "utf8");
 // 2026-12-26 at 12:25 PM New York time (EST, UTC-5).
@@ -111,7 +111,7 @@ describe("wiring: read-only, the Day Board's permission, Maya's tool", () => {
   });
 });
 
-describe("card: pictures, metadata, opening by itself", () => {
+describe("card: pictures, metadata, starting small", () => {
   it("the same customer pictures, picked the same way, as the Day Board", () => {
     const dayBoard = read("client/src/pages/DayBoardExactLive.tsx");
     for (const url of CLIENT_PORTRAITS) expect(dayBoard).toContain(url);
@@ -125,14 +125,15 @@ describe("card: pictures, metadata, opening by itself", () => {
     expect(todaysJobsFromMetadata("{todaysJobs")).toBeNull();
     expect(todaysJobsFromMetadata(null)).toBeNull();
   });
-  it("the full view opens by itself only for the person who asked, while the answer is new, once", () => {
-    const meta = { date: "2026-12-26", askedBy: "Sam" };
-    expect(shouldAutoOpen(meta, "Sam", NOW - 30_000, NOW, false)).toBe(true);
-    expect(shouldAutoOpen(meta, "Kim", NOW - 30_000, NOW, false)).toBe(false);
-    expect(shouldAutoOpen(meta, "Sam", NOW - 5 * 60_000, NOW, false)).toBe(false);
-    expect(shouldAutoOpen(meta, "Sam", NOW - 30_000, NOW, true)).toBe(false);
-    expect(shouldAutoOpen({ ...meta, askedBy: null }, null, NOW, NOW, false)).toBe(false);
+  it("starts small (owner 2026-12-26): the full view opens only with Expand, and the agent builds the board until the data arrives", () => {
+    const card = readFileSync(join(__dirname, "../client/src/baseboard/TodaysJobsCard.tsx"), "utf8");
+    expect(card).not.toMatch(/shouldAutoOpen|sessionStorage|AUTO_OPEN/);
+    expect(card).toContain('const [host, setHost] = useState<HTMLElement | null>(null);'); // closed at first
+    expect(card).toContain('if (!data && query.isLoading) return <BoardBuilding agent={agent} title="Today\'s jobs"');
+    const page = readFileSync(join(__dirname, "../client/src/pages/CommandChatExactLive.tsx"), "utf8");
+    expect(page).toContain("<TodaysJobsCard meta={todaysJobs} agent={message.from} />");
   });
+
 });
 
 describe("card view: rows, blocks, needs you, details", () => {
