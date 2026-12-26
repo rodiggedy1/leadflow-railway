@@ -73,7 +73,7 @@ function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
   return (
     <div className="bb-workspace-wrap" ref={ref}>
       <button type="button" className={`bb-workspace${current ? " is-active" : ""}${open ? " is-open" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="bb-workspace-initial">{WORKSPACE_NAME[0]}</span>
+        <img className="bb-workspace-logo" src="/mib-logo-96.png" alt="" width="34" height="34" />{/* owner, 2026-12-26: the Maids in Black logo, flat on the sidebar */}
         <span className="bb-workspace-text"><span className="bb-workspace-name">{WORKSPACE_NAME}</span><small>{current ? current.label : "Workspace"}</small></span>
         <BbIcon name="chevrons" />
       </button>
