@@ -6569,14 +6569,14 @@ Return JSON with exactly these fields:
         const ts = Date.now();
         let smsProvenance: SmsSenderProvenance | null = null;
         let senderName: string | undefined;
-        if (input.claudeDraftSource) {
-          try {
-            const agentSession = await getAgentSessionFromCtx(ctx);
-            smsProvenance = reviewedClaudeSmsProvenance(input.claudeDraftSource, agentSession.agentName);
-            if (smsProvenance) senderName = agentSession.agentName;
-          } catch { /* Optional attribution must not block the existing send. */ }
-        }
-        history.push({ role: 'assistant', content: input.message, ts, ...(smsProvenance ? { senderName, smsProvenance } : {}) });
+        // Owner, 2026-12-26: every staff send keeps the name of the person who sent it (a Money Desk text by Carolann
+        // had no saved name, so the conversation showed whoever was looking). The Claude-draft label is unchanged.
+        try {
+          const agentSession = await getAgentSessionFromCtx(ctx);
+          senderName = agentSession.agentName?.trim() || undefined;
+          if (input.claudeDraftSource) smsProvenance = reviewedClaudeSmsProvenance(input.claudeDraftSource, agentSession.agentName);
+        } catch { /* Optional attribution must not block the existing send. */ }
+        history.push({ role: 'assistant', content: input.message, ts, ...(senderName ? { senderName } : {}), ...(smsProvenance ? { smsProvenance } : {}) });
 
         await db
           .update(conversationSessions)

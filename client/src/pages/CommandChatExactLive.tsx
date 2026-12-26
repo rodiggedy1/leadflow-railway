@@ -4117,6 +4117,8 @@ function SmsPhotoViewer({ viewer, onChange, onClose }: { viewer: { urls: string[
 }
 
 export function SmsConversationDrawer({ conversation, conversations, callerName, callerPhotoUrl, photoMap, businessDate, leadCardPhone, leadDraft, leadCardSnapshot, lead, onNotice, onOpenLeadDetails, onSessionResolved, onClose }: { conversation: SmsInboxConversation; conversations: SmsInboxConversation[]; callerName: string; callerPhotoUrl: string | null; photoMap: Record<string, string | null>; businessDate: string; leadCardPhone?: string | null; leadDraft?: { scenario: string; jobContext: string } | null; leadCardSnapshot?: CommandLead | null; lead: CommandLead | null; onNotice: (message: string) => void; onOpenLeadDetails: (lead: CommandLead) => void; onSessionResolved: (sessionId: number) => void; onClose: () => void }) {
+  // Owner, 2026-12-26: a sent text with no saved sender shows this, never the name of the person looking at it.
+  const UNNAMED_SMS_SENDER = "MIB Team";
   // Only explicit, verified Use reply selects assistance. No text/history inference.
   function createSmsDraftAttributionController() {
     let targetKey = "";
@@ -4574,7 +4576,7 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
     return { role: conversation.lastSenderRole === "user" ? "user" : "assistant", content: text, ts: (conversation.lastMsgTs ?? conversation.lastMessageTs) || undefined };
   }, [conversation, displayMessages.length, displayHistoryLoading]);
   const smsGroups = useMemo(() => smsGroupFlags(displayMessages.map((message) => ({
-    sender: message.role === "user" ? "in" : `out:${smsSenderLabel(message, callerName)}`,
+    sender: message.role === "user" ? "in" : `out:${smsSenderLabel(message, UNNAMED_SMS_SENDER)}`,
     ts: message.ts,
   })), Date.now()), [displayMessages, callerName]);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -4601,8 +4603,8 @@ export function SmsConversationDrawer({ conversation, conversations, callerName,
         ? <div className="ccc-live-empty" role="status">Text history could not be loaded.</div>
         : displayMessages.length === 0 ? <div className="ccc-live-empty" role="status">No text history yet.</div> : displayMessages.map((message, index) => {
       const outgoing = message.role !== "user";
-      const senderName = message.senderName?.trim() || callerName;
-      const senderLabel = smsSenderLabel(message, callerName);
+      const senderName = message.senderName?.trim() || UNNAMED_SMS_SENDER;
+      const senderLabel = smsSenderLabel(message, UNNAMED_SMS_SENDER);
       const parsedProvenance = smsSenderProvenanceSchema.safeParse(message.smsProvenance);
       const automaticSender = message.role === "assistant" && parsedProvenance.success
         && parsedProvenance.data.mode === "automatic" && message.opMsgId === parsedProvenance.data.providerMessageId;
