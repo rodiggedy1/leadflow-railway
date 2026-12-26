@@ -191,25 +191,33 @@ export function fullNameKey(name: unknown): string | null {
 }
 
 /**
- * Owner, 2026-12-26 (Dee showed as Quoted and also as a booking): a booking made today whose phone matches none of today's
- * leads goes on the lead with the same full name, when exactly one lead has that name and it isn't booked yet. Returns the
+ * Same person by name (owner, 2026-12-26: Natalie showed as Quoted and also as a booking): the first names agree, and the last
+ * names agree as far as both are given ("Natalie R." = "Natalie Rivera"; "Natalie" = "Natalie Rivera").
+ */
+export function samePersonName(a: unknown, b: unknown): boolean {
+  const words = (name: unknown) => typeof name === "string" ? name.toLowerCase().replace(/[^a-z'\- ]+/g, " ").split(" ").filter(Boolean) : [];
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length || x[0] !== y[0]) return false;
+  const lastX = x.length > 1 ? x[x.length - 1] : null, lastY = y.length > 1 ? y[y.length - 1] : null;
+  if (!lastX || !lastY || lastX === lastY) return true;
+  return (lastX.length === 1 || lastY.length === 1) && lastX[0] === lastY[0];
+}
+
+/**
+ * Owner, 2026-12-26 (Dee, then Natalie, showed as Quoted and also as a booking): a booking made today whose phone matches none
+ * of today's leads goes on the lead with the same name (samePersonName), when exactly one lead has that name and it isn't
+ * booked yet. Returns the
  * leads (that lead now Booked, with the price) and the ids of the bookings now on a lead, so they aren't listed twice.
  */
 export function bookingsOnLeadsByName(leads: PipelineLead[], rows: any[], leadPhones: Set<string>): { leads: PipelineLead[]; onLeadIds: Set<number>; bookedAt: Map<string, number> } {
   const onLeadIds = new Set<number>(), bookedAt = new Map<string, number>();
-  const byName = new Map<string, PipelineLead[]>();
-  for (const lead of leads) {
-    const key = lead.source === "bark" ? null : fullNameKey(lead.name);
-    if (key) byName.set(key, [...(byName.get(key) ?? []), lead]);
-  }
   const changed = new Map<string, PipelineLead>();
   for (const row of rows) {
     const id = Number(row.id);
     if (!Number.isFinite(id) || onLeadIds.has(id)) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
     if (phoneKey && leadPhones.has(phoneKey)) continue; // already on its lead
-    const name = fullNameKey(row.customerName);
-    const same = name ? byName.get(name) ?? [] : [];
+    const same = leads.filter((lead) => lead.source !== "bark" && samePersonName(lead.name, row.customerName));
     if (same.length !== 1) continue; // no lead, or two leads with that name: leave it as its own booking
     const lead = changed.get(same[0].key) ?? same[0];
     if (lead.stage === "booked" && !changed.has(lead.key)) continue; // that lead already has its booking

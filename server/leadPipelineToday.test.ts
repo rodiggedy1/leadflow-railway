@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import {
-  bookingsOnLeadsByName, bookingVia, fullNameKey, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
+  samePersonName, bookingsOnLeadsByName, bookingVia, fullNameKey, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
   type PipelineLead,
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
@@ -345,14 +345,14 @@ describe("the card", () => {
   it("activity in plain words (owner: \"just texted Maria 2 mins ago\")", () => {
     const maria = view({ key: "m", name: "Maria Lopez", source: "thumbtack", bookedCents: 21400 });
     const say = (kind: Parameters<typeof activityWords>[0]["kind"], minutesAgo = 2) => { const w = activityWords({ leadKey: "m", kind, atMs: NOW - minutesAgo * 60_000 }, maria, NOW); return w.before + w.name + w.after; };
-    expect(say("texted")).toBe("Just texted Maria");
-    expect(say("texted", 40)).toBe("Texted Maria");
-    expect(say("replied")).toBe("Maria replied");
-    expect(say("new")).toBe("New Thumbtack lead: Maria");
-    expect(say("quoted")).toBe("Sent a price to Maria");
-    expect(say("booked")).toBe("Maria booked · $214");
-    expect(say("optout")).toBe("Maria opted out");
-    expect(say("call")).toBe("On a call with Maria");
+    expect(say("texted")).toBe("Just texted Maria Lopez"); // full names (owner 2026-12-26)
+    expect(say("texted", 40)).toBe("Texted Maria Lopez");
+    expect(say("replied")).toBe("Maria Lopez replied");
+    expect(say("new")).toBe("New Thumbtack lead: Maria Lopez");
+    expect(say("quoted")).toBe("Sent a price to Maria Lopez");
+    expect(say("booked")).toBe("Maria Lopez booked · $214");
+    expect(say("optout")).toBe("Maria Lopez opted out");
+    expect(say("call")).toBe("On a call with Maria Lopez");
     expect([ago(NOW - 20_000, NOW), ago(NOW - 2 * 60_000, NOW), ago(NOW - 75 * 60_000, NOW)]).toEqual(["now", "2 min ago", "1 hr ago"]);
   });
   it("lead cost and cost per lead in the full view (owner 2026-12-24: blended = total lead cost / total leads)", () => {
@@ -377,11 +377,11 @@ describe("the card", () => {
     expect(text).toMatch(/1 New 1 Talking 11 Quoted 1 Booked 1 Lost/);
     for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
     expect(html).toContain('aria-pressed="true" aria-label="1 booked"'); // bookings first when there are any
-    expect(text).toMatch(/Ava Thumbtack · \d+:\d\d [AP]M \$214/);
+    expect(text).toMatch(/Ava Ford Thumbtack · \d+:\d\d [AP]M \$214/);
     expect(text).not.toContain("Quinn"); // other stages wait for a tap
     expect(text).toContain("Tap a stage to see its leads");
     const noBookings = words(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, bookedCents: 0, leads: data.leads.filter((lead) => lead.stage !== "booked") } })));
-    expect(noBookings).toMatch(/Eli Thumbtack · .* On a call/); // otherwise the first stage with someone in it
+    expect(noBookings).toMatch(/Eli Park Thumbtack · .* On a call/); // otherwise the first stage with someone in it
     // Paper look (owner 2026-12-26: "add the client photos"): each row shows the lead's photo.
     expect(html).toContain('<span class="bb-lp-face" style="width:28px;height:28px">');
     expect(html).toMatch(/\/avatars\/\d{2}\.png/);
@@ -416,7 +416,7 @@ describe("the card", () => {
     expect(needsYou([quiet, quieter, fresh, texting, talking], NOW).map((n) => [n.lead.key, n.line])).toEqual([["r", "No reply for 5 hr"], ["q", "No reply for 2 hr 40 min"]]);
     const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [quiet, fresh] } }));
     expect(words(html)).toContain("1 need you");
-    expect(words(html)).toContain("Priya · no reply for 2 hr 40 min");
+    expect(words(html)).toContain("Priya Shah · no reply for 2 hr 40 min");
     expect(words(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [fresh] } })))).toContain("All on track");
   });
   it("the job line on a lead's card", () => {
@@ -541,7 +541,7 @@ describe("Paper look (owner 2026-12-26: \"apply the styling to the existing lead
     for (const piece of ["Leads right now", "1 of 2 leads booked · $214", "Thumbtack 2", "Tap a stage to see its leads", "Expand", "Open Leads"]) expect(text).toContain(piece);
     for (const cls of ["bb-lp-top", "bb-lp-flag", "bb-lp-stages", "bb-lp-rows", "bb-lp-bottom"]) expect(html).toContain(`class="${cls}`);
     // the photo sits before the name in each row
-    expect(html).toMatch(/<span class="bb-lp-row-who"><span class="bb-lp-face" style="width:28px;height:28px"><img src="\/avatars\/\d\d\.png" alt=""\/>.*?<\/span><b>Ava<\/b>/);
+    expect(html).toMatch(/<span class="bb-lp-row-who"><span class="bb-lp-face" style="width:28px;height:28px"><img src="\/avatars\/\d\d\.png" alt=""\/>.*?<\/span><b>Ava Ford<\/b>/);
     const css = read("client/src/baseboard/lead-pipeline.css");
     expect(css).toContain(".tj-card.bb-lp-strip{padding:0;gap:0;border:1px solid #e2e2de;border-radius:8px;");
     expect(css).toContain(".bb-lp-top{background:#fff repeating-linear-gradient(135deg,rgba(0,0,0,.022) 0 6px,transparent 6px 12px);");
@@ -670,14 +670,23 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
   });
 
-  it("the name match only with a full name, one lead with it, and that lead not booked yet", () => {
+  it("the name match: same first name and last name as far as both give it, one lead with it, and that lead not booked yet", () => {
     const lead = (over: Partial<PipelineLead>): PipelineLead => ({ key: "k", sessionId: 1, name: "Dee Mars", phone: "+12025550115", source: "website", stage: "quoted", ring: null,
       receivedAtMs: NOW, lastTextAtMs: null, serviceType: null, bedrooms: null, bathrooms: null, address: null, bookedCents: null, costCents: null, ...over });
     const row = booking({ id: 9, customerName: "Dee Mars", customerPhone: "+12025550199", firstCleaningTotalCents: 10000 });
     expect(fullNameKey("Dee")).toBeNull();
     expect(fullNameKey(" Dee   O'Neil ")).toBe("dee o'neil");
     expect(bookingsOnLeadsByName([lead({})], [row], new Set()).onLeadIds).toEqual(new Set([9]));
-    expect(bookingsOnLeadsByName([lead({ name: "Dee" })], [booking({ id: 9, customerName: "Dee" })], new Set()).onLeadIds.size).toBe(0); // first name only
+    // owner 2026-12-26: Natalie showed as Quoted and also as a booking. A first name alone, or a last initial, still matches.
+    expect(bookingsOnLeadsByName([lead({ name: "Dee" })], [booking({ id: 9, customerName: "Dee" })], new Set()).onLeadIds).toEqual(new Set([9]));
+    expect(bookingsOnLeadsByName([lead({ name: "Dee" })], [row], new Set()).onLeadIds).toEqual(new Set([9]));
+    expect(bookingsOnLeadsByName([lead({})], [booking({ id: 9, customerName: "dee" })], new Set()).onLeadIds).toEqual(new Set([9]));
+    expect(bookingsOnLeadsByName([lead({ name: "Dee M." })], [row], new Set()).onLeadIds).toEqual(new Set([9]));
+    expect(bookingsOnLeadsByName([lead({ name: "Dee Lane" })], [row], new Set()).onLeadIds.size).toBe(0); // another last name: another person
+    expect(bookingsOnLeadsByName([lead({ name: "Deb Mars" })], [row], new Set()).onLeadIds.size).toBe(0); // another first name
+    expect(samePersonName("Natalie", "Natalie Rivera")).toBe(true);
+    expect(samePersonName("Natalie R.", "Natalie Rivera")).toBe(true);
+    expect(samePersonName("Natalie Rivera", "Natalie Ross")).toBe(false);
     expect(bookingsOnLeadsByName([lead({}), lead({ key: "k2" })], [row], new Set()).onLeadIds.size).toBe(0); // two leads named Dee Mars
     const booked = bookingsOnLeadsByName([lead({ stage: "booked", bookedCents: 5000 })], [row], new Set());
     expect(booked.onLeadIds.size).toBe(0); // already booked: the booking stays its own

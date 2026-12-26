@@ -77,6 +77,8 @@ const STAGES: Array<{ key: PipelineStageKey; label: string; sub: string; ink: st
 const GREEN = "#2f7a55", ORANGE = "#c2654a";
 const LEADS_PAGE_HREF = BB_SIDEBAR_ITEMS.find((item) => item.key === "leads")?.href ?? "/admin/leads-board";
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "Lead";
+/** The whole name as written (owner, 2026-12-26: "also use full names"). */
+const fullName = (name: string) => name.trim().replace(/\s+/g, " ") || "Lead";
 /** "$1,240": whole dollars. */
 export const dollars = (cents: number) => `$${Math.round(cents / 100).toLocaleString("en-US")}`;
 /** "now", "2 min ago", "1 hr ago". */
@@ -86,7 +88,7 @@ export const ago = (ms: number, nowMs: number) => {
 };
 /** One activity line, in plain words ("Just texted Maria", "Ava booked · $214"). */
 export function activityWords(item: PipelineActivityView, lead: PipelineLeadView, nowMs: number): { before: string; name: string; after: string } {
-  const name = firstName(lead.name), source = SOURCES.find((s) => s.key === lead.source)?.name ?? "";
+  const name = fullName(lead.name), source = SOURCES.find((s) => s.key === lead.source)?.name ?? "";
   switch (item.kind) {
     case "new": return { before: `New ${source} lead: `, name, after: "" };
     case "texted": return { before: nowMs - item.atMs <= 15 * 60_000 ? "Just texted " : "Texted ", name, after: "" };
@@ -291,13 +293,13 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
         })}
       </div>
       {needs.length > 0 && <div className="tj-chips bb-lp-needs">{needs.slice(0, 4).map(({ lead, line }) =>
-        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
+        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{fullName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
       <div className="bb-lp-rows">
         {pickedCount === 0 && <div className="bb-lp-none">No one {picked === "booked" ? "booked" : picked === "lost" ? "lost" : `in ${STAGE_BY_KEY[picked].label.toLowerCase()}`} yet.</div>}
         {pickedRows.map((lead) => <button key={lead.key} type="button" className="bb-lp-row" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
           <span className="bb-lp-row-who">
             {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
-            {face(lead, 28)}<b>{firstName(lead.name)}</b><small>{sourceName(lead)} · {clock(lead.receivedAtMs)}</small>
+            {face(lead, 28)}<b>{fullName(lead.name)}</b><small>{sourceName(lead)} · {clock(lead.receivedAtMs)}</small>
           </span>
           <span className="bb-lp-row-end">{lead.stage === "booked" && lead.bookedCents ? dollars(lead.bookedCents) : lead.ring === "call" ? "On a call" : lead.ring === "texting" ? "Texting now" : ""}</span>
         </button>)}
