@@ -232,33 +232,28 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
 
   // ── Small card (the default) ──
   const card = <section ref={cardRef} className="tj-card bb-lp-card" aria-label="Leads right now">
+    {/* "A · Sharp columns" (owner, 2026-12-26): thin lines, no photos, a price beside each booking. */}
     <header className="tj-head">
-      <span className="tj-head-icon" aria-hidden="true"><Filter size={18} /></span>
       <div className="tj-head-text"><h3>Leads right now</h3><p><i className="tj-live" />{live}</p></div>
       {!empty && <span className={`tj-tag ${needs.length ? "is-warn" : "is-ok"}`}>{needs.length ? `${needs.length} need you` : "All on track"}</span>}
       {!empty && <button type="button" className="tj-icon" aria-label="Expand to the full board" title="Expand" aria-expanded={full} onClick={expand}><Maximize2 size={17} /></button>}
     </header>
     {empty ? <p className="tj-note">No leads yet today.</p> : <>
-      <div className="tj-progress">
-        <div className="tj-progress-top">
-          <div className="tj-done"><b>{bookedLeads}</b><span>of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked · {dollars(bookedCents)}</span></div>
-          <div className="tj-mini">
-            {(["talking", "quoted", "new"] as const).map((key) => <span key={key}><i style={{ background: STAGE_BY_KEY[key].line }} /><b>{count(key)}</b> {key}</span>)}
-          </div>
-        </div>
-        {bar}
-      </div>
+      <div className="tj-done bb-lp-done"><b>{bookedLeads}</b><span>of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked · <strong>{dollars(bookedCents)}</strong></span></div>
       {needs.length > 0 && <div className="tj-chips">{needs.slice(0, 4).map(({ lead, line }) =>
-        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{face(lead, 22)}{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
+        <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
       <div className="bb-lp-cols">
         {STAGES.map((stage) => {
           const here = stage.key === "booked" ? [...leads, ...others] : leads;
           const n = here.filter((lead) => lead.stage === stage.key).length;
           const { faces } = stageFaces(here, stage.key);
-          return <div key={stage.key} className={`bb-lp-col${n ? "" : " is-empty"}`} style={{ background: stage.fill }} aria-label={`${n} ${stage.label.toLowerCase()}`}>
-            <h4 style={{ color: stage.ink }}><b>{n}</b> {stage.label}</h4>
+          return <div key={stage.key} className={`bb-lp-col${n ? "" : " is-empty"}`} style={{ borderTopColor: stage.line }} aria-label={`${n} ${stage.label.toLowerCase()}`}>
+            <h4 style={{ color: stage.ink }}>{stage.label} · <b>{n}</b></h4>
+            {n === 0 && <span className="bb-lp-none" aria-hidden="true">—</span>}
             {faces.slice(0, 3).map((lead) => <button key={lead.key} type="button" className="bb-lp-mini" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
-              {face(lead, 22)}<span>{firstName(lead.name)}</span></button>)}
+              {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
+              <span className="bb-lp-name">{firstName(lead.name)}</span>
+              {stage.key === "booked" && lead.bookedCents ? <small>{dollars(lead.bookedCents)}</small> : null}</button>)}
             {n > 3 && <button type="button" className="bb-lp-more" onClick={expand}>+{n - 3} more</button>}
           </div>;
         })}
@@ -267,7 +262,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
     <footer className="tj-foot">
       <span className="bb-lp-sources">{SOURCES.filter((source) => source.key !== "followups" && source.key !== "past").map((source) => {
         const n = sourceCount(source.key);
-        return <span key={source.key} className={n ? "" : "is-zero"}>{n > 0 && <i style={{ background: source.color }} aria-hidden="true" />}{n} {source.name}</span>;
+        return <span key={source.key} className={n ? "" : "is-zero"}><b>{n}</b> {source.name}</span>;
       })}</span>
       {!empty && <button type="button" className="tj-btn" onClick={expand}>Expand</button>}
       <a className="tj-btn tj-main" href={LEADS_PAGE_HREF}>Open Leads</a>

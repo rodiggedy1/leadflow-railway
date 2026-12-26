@@ -373,12 +373,14 @@ describe("the card", () => {
     const text = words(html);
     expect(text).toContain("Leads right now");
     expect(text).toContain("1 of 15 leads booked · $214");
-    expect(text).toMatch(/1 talking 11 quoted 1 new/);
+    // "A · Sharp columns" (owner, 2026-12-26): stage · count headers, names without photos, a dot for texting/on a call, a price beside each booking.
+    expect(text).toMatch(/NEW · 1 .*TALKING · 1 .*QUOTED · 11 .*BOOKED · 1 .*LOST · 1/);
     for (const label of ['aria-label="1 new"', 'aria-label="1 talking"', 'aria-label="11 quoted"', 'aria-label="1 booked"', 'aria-label="1 lost"']) expect(html).toContain(label);
-    expect(text).toContain("+8 more"); // 3 faces per stage on the small card
-    expect(html).toMatch(/\/avatars\/\d{2}\.png/);
-    expect(html).toContain("bb-lp-ring");
-    expect(html).toContain('class="bb-lp-face is-lost"');
+    expect(text).toContain("+8 more"); // 3 names per stage on the small card
+    expect(text).toMatch(/Ava \$214/);
+    expect(html.match(/class="bb-lp-live"/g)).toHaveLength(2); // Dana texting, Eli on a call
+    expect(html).not.toContain("bb-lp-face");
+    expect(html).not.toMatch(/\/avatars\/\d{2}\.png/);
     expect(text).toMatch(/6 Thumbtack .*1 Phone call .*0 Google .*0 Bark/); // Bark always 0
     expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
     expect(text).toContain("Expand");
