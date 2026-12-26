@@ -20,7 +20,6 @@ describe("alert sounds are off", () => {
     ["client/src/baseboard/BoardReminderPopup.tsx", "function playBell() {\n  if (ALERT_SOUNDS_OFF) return;"],
     ["client/src/components/ReminderPopup.tsx", "if (!ALERT_SOUNDS_OFF) try {\n      const ctx = new (window.AudioContext"],
     ["client/src/hooks/useNewReplyNotifier.ts", "function playChime() {\n  if (ALERT_SOUNDS_OFF) return;"],
-    ["client/src/components/StaffCalls.tsx", "const ring = () => {\n      if (ALERT_SOUNDS_OFF) return;"],
     ["client/src/components/SuperAlertWatcher.tsx", "if (muted || ALERT_SOUNDS_OFF) return;"],
   ];
   it.each(guarded)("%s checks the switch before playing", (path, line) => {
@@ -29,9 +28,15 @@ describe("alert sounds are off", () => {
     expect(source).toContain(line);
   });
 
+  it("a call from a teammate still rings (owner, 2026-12-26: \"a call from a teammate should ring\")", () => {
+    const calls = read("client/src/components/StaffCalls.tsx");
+    expect(calls).not.toContain("ALERT_SOUNDS_OFF");
+    expect(calls).toContain("const ring = () => {\n      try {\n        const audio = new Audio(RING_URL);");
+    expect(calls).not.toContain("silent: true");
+  });
+
   it("desktop pop-ups still show, without a system sound", () => {
     expect(read("client/src/components/CommandChatSlack.tsx")).toContain("tag: alert.tag, silent: true });");
-    expect(read("client/src/components/StaffCalls.tsx")).toContain("tag: `staff-call-${ringingId}`, silent: true });");
     expect(read("client/src/hooks/useOsNotification.ts").match(/silent: true,/g)).toHaveLength(2);
     const sw = read("client/public/sw.js");
     expect(sw).toContain("silent: true,");
