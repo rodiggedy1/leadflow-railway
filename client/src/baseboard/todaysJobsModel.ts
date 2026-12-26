@@ -125,7 +125,8 @@ export function buildCardView(data: CardData, nowMs: number, filter: Filter, sel
   last = Math.min(24, last);
   const rangeStartH = first - 0.5, rangeEndH = last + 0.5, span = rangeEndH - rangeStartH;
   const pct = (hours: number) => Math.max(0, Math.min(100, ((hours - rangeStartH) / span) * 100));
-  const step = span > 12 ? 2 : 1;
+  // Every hour like the Paper demo; every two hours only for a very long day.
+  const step = span > 15 ? 2 : 1;
   const ticks: Array<{ pct: number; label: string }> = [];
   for (let hour = first; hour <= last; hour += step) ticks.push({ pct: pct(hour), label: hourLabel(hour) });
 

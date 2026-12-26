@@ -155,6 +155,12 @@ describe("card: pictures, metadata, starting small", () => {
     // As wide as the demo (owner: "make it wider like the demo"); still shrinks on a narrow screen.
     expect(css).toContain(".tj-card { box-sizing: border-box; width: 100%; max-width: 860px;");
     expect(css).toContain(".tj-team-col { flex: none; width: 184px; }");
+    // Job blocks as in the Paper demo: status dot, photo, "Nora K.", tick after the name, 3px gap, hourly marks.
+    expect(card).toContain('<span className="tj-job-dot" style={{ background: L.color }} />');
+    expect(card).toContain("{big ? block.who : shortName(block.who)}");
+    expect(card).toContain("width: `calc(${block.widthPct}% - 3px)`");
+    expect(css).toContain(".tj-row { display: flex; min-height: 62px;");
+    expect(css).toContain("font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #111; }");
   });
 
 });

@@ -151,22 +151,29 @@ function Block({ block, big, on, onPick }: { block: BlockView; big: boolean; on:
   const L = LOOKS[block.look];
   // Paper look: a flat tint with no outline (a dashed one only for a job with no team).
   const style: React.CSSProperties = {
-    left: `${block.leftPct}%`, width: `${block.widthPct}%`, background: block.look === "not_started" ? "#f2f2f0" : L.bg,
+    left: `${block.leftPct}%`, width: `calc(${block.widthPct}% - 3px)`, background: block.look === "not_started" ? "#f2f2f0" : L.bg,
     borderColor: block.look === "unassigned" ? L.color + "99" : "transparent", borderStyle: block.look === "unassigned" ? "dashed" : "solid",
     boxShadow: on ? `0 0 0 2px #fff, 0 0 0 4px ${L.color}, 0 10px 22px -8px rgba(30,30,28,.28)` : undefined,
     zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : block.look === "completed" && !on ? 0.78 : 1,
   };
   return <button type="button" className={`tj-job${block.late ? " has-late" : ""}`} style={style} aria-label={block.title} title={block.title} aria-pressed={on} onClick={() => onPick(block.id)}>
     {L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "1c" }} />}
-    <span className="tj-job-who" style={{ color: L.ink }}>
+    <span className="tj-job-who">
+      <span className="tj-job-dot" style={{ background: L.color }} />
       <img src={block.pic} alt="" />
+      <span>{big ? block.who : shortName(block.who)}</span>
       {block.look === "completed" && <Check size={big ? 12 : 11} color={L.color} strokeWidth={3} />}
-      <span>{block.who}</span>
     </span>
     <span className="tj-job-time">{block.time}{big && block.area ? ` · ${block.area}` : ""}</span>
     {big && <span className="tj-job-label" style={{ color: L.ink }}>{block.label}</span>}
     {block.late && <span className="tj-late">{block.late}</span>}
   </button>;
+}
+
+/** "Nora K." as in the Paper demo: first name and last initial (the full name stays in the tooltip and full view). */
+function shortName(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : name;
 }
 
 function FullView({ view, title, host, filter, onFilter, selected, onPick, onClear, onClose }: {

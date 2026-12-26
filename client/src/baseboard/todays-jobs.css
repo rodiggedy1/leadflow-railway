@@ -44,26 +44,27 @@
 .tj-team-col { flex: none; width: 184px; }
 .tj-time-head .tj-team-col { padding: 9px 14px; font-size: 12px; color: #9a9a95; }
 .tj-lane { position: relative; flex: 1; min-width: 0; }
-.tj-tick { position: absolute; top: 9px; transform: translateX(-50%); font-size: 11.5px; color: #9a9a95; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tj-tick { position: absolute; top: 10px; transform: translateX(-50%); font-size: 11px; color: #9a9a95; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tj-nowpill { position: absolute; top: 6px; transform: translateX(-50%); padding: 0 7px; border: 1px solid #c4453c; border-radius: 99px; background: #fff; color: #c4453c; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; z-index: 2; }
-.tj-row { display: flex; min-height: 58px; border-bottom: 1px solid #ececE8; }
+.tj-row { display: flex; min-height: 62px; border-bottom: 1px solid #ececE8; }
 .tj-team { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; }
-.tj-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 10.5px; font-weight: 600; }
-.tj-team-text { display: flex; flex-direction: column; min-width: 0; }
+.tj-avatar { flex: none; width: 30px; height: 30px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+.tj-team-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tj-team-text > span { font-size: 13.5px; font-weight: 500; color: #2e2e2c; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tj-team-text small { font-size: 11.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tj-team-text small { font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tj-past { position: absolute; top: 0; bottom: 0; left: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,.022) 0 5px, transparent 5px 10px); }
 .tj-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: #f3f3f0; }
 .tj-ghost { position: absolute; top: 9px; bottom: 9px; border: 1.5px dashed #d9c3a0; border-radius: 8px; }
 .tj-nowline { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #c4453c; z-index: 0; pointer-events: none; }
-:is(.tj-card, .tj-full) .tj-job { position: absolute; top: 7px; bottom: 7px; margin: 0; padding: 0 8px 0 9px; border: 1px solid; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; font: inherit; transition: box-shadow .15s ease, filter .15s ease, opacity .2s ease; }
+:is(.tj-card, .tj-full) .tj-job { position: absolute; top: 8px; bottom: 8px; margin: 0; padding: 5px 7px; gap: 3px; border: 1px solid; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; font: inherit; transition: box-shadow .15s ease, filter .15s ease, opacity .2s ease; }
 :is(.tj-card, .tj-full) .tj-job:hover { filter: brightness(.97); }
 .tj-fill { position: absolute; left: 0; top: 0; bottom: 0; }
-.tj-job-who { position: relative; display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 12px; font-weight: 600; line-height: 1.3; }
-.tj-job-who img { width: 16px; height: 16px; flex: none; border-radius: 50%; object-fit: cover; background: #ececE8; }
+.tj-job-who { position: relative; display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #111; }
+.tj-job-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; }
+.tj-job-who img { width: 18px; height: 18px; flex: none; border-radius: 50%; object-fit: cover; background: #ececE8; }
 .tj-job-who svg { flex: none; }
 .tj-job-who span, .tj-job-time, .tj-job-label { overflow: hidden; text-overflow: ellipsis; }
-.tj-job-time { position: relative; max-width: 100%; font-size: 11px; color: #6a6a65; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.tj-job-time { position: relative; max-width: 100%; font-size: 11.5px; color: #5f5f5a; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .tj-job-label { position: relative; max-width: 100%; font-size: 11px; font-weight: 500; line-height: 1.35; }
 
 .tj-late { position: absolute; bottom: 4px; right: 4px; padding: 0 5px; border-radius: 5px; background: #f4dfbd; color: #7a4a0c; font-size: 10.5px; font-weight: 600; line-height: 16px; }
@@ -85,7 +86,7 @@
 .tj-timeline.is-big .tj-avatar { width: 34px; height: 34px; font-size: 12px; }
 .tj-timeline.is-big .tj-team-text > span { font-size: 14.5px; }
 .tj-timeline.is-big .tj-team-text small { font-size: 12.5px; white-space: normal; }
-.tj-timeline.is-big .tj-job { top: 8px; bottom: 8px; padding: 0 10px 0 12px; border-radius: 10px; }
+.tj-timeline.is-big .tj-job { top: 8px; bottom: 8px; padding: 0 10px 0 12px; gap: 1px; border-radius: 10px; }
 .tj-timeline.is-big .tj-job-who { font-size: 13px; }
 .tj-timeline.is-big .tj-job-who img { width: 20px; height: 20px; }
 .tj-timeline.is-big .tj-job-time { font-size: 11.5px; }
