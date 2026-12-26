@@ -445,9 +445,36 @@ describe("the card", () => {
     expect(html).toContain('aria-busy="true"');
     expect(words(renderToStaticMarkup(React.createElement(BoardBuilding, { agent: null, title: "Leads right now", icon: null, what: "x" })))).toContain("Maya is building the board");
     const card = read("client/src/baseboard/LeadPipelineCard.tsx");
-    expect(card).toContain('{!query.data && !failed\n      ? <BoardBuilding agent={agent} title="Leads right now"');
+    expect(card).toContain('{building\n      ? <BoardBuilding agent={agent} title="Leads right now"');
+    expect(card).toContain("const building = !query.data && !failed;");
     expect(card).toMatch(/<div ref=\{ref\} className="bb-lp">/); // the frame is on screen from the start, so the data is asked for at once
     expect(read("client/src/baseboard/todays-jobs.css")).toContain("@media (prefers-reduced-motion: reduce) {\n  .tj-dots i, .tj-skel-line, .tj-skel-box { animation: none; }");
+  });
+  it("owner bugs 2026-12-26: readable title, same height on every stage, stays in view when it first loads", () => {
+    // 1. The board paints every paragraph in a message dark grey, so the title line is not a paragraph.
+    const data = { date: "2026-12-24", generatedAtMs: NOW, sources: [],
+      leads: [view({ key: "c", stage: "booked", name: "Ava Ford", bookedCents: 21400 }), ...Array.from({ length: 6 }, (_, i) => view({ key: `q${i}`, stage: "quoted", name: `Quinn ${i}` }))] };
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data }));
+    expect(html).toMatch(/<div class="bb-lp-kicker"><i class="tj-live"><\/i>Leads right now · /);
+    expect(html).not.toMatch(/<p[ >]/);
+    const css = read("client/src/baseboard/lead-pipeline.css");
+    expect(css).toContain(".bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12px;color:#b5b5b5;");
+    // 2. Booked has 1 lead, Quoted 6: Booked shows 1 row + 3 blank rows + a hidden "more" line, the same height as Quoted (4 rows + "+2 more").
+    expect(html.match(/class="bb-lp-row"/g)).toHaveLength(1);
+    expect(html.match(/class="bb-lp-row bb-lp-blank" aria-hidden="true"/g)).toHaveLength(3);
+    expect(html).toContain('class="bb-lp-more bb-lp-blank" tabindex="-1" aria-hidden="true"');
+    expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #eeeeea;padding:0;height:42px;box-sizing:border-box;");
+    expect(css).toContain(".bb-lp-strip .bb-lp-none{margin:0;height:42px;");
+    expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}");
+    const small = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, leads: data.leads.slice(0, 2) } }));
+    expect(small).not.toContain("bb-lp-blank"); // 1 booked, 1 quoted: nothing to fill
+    // 3. When it finishes loading in view, it shows its top first and the board holds still.
+    const card = read("client/src/baseboard/LeadPipelineCard.tsx");
+    expect(card).toContain("if (card.top < view.top || card.top >= view.bottom) return;");
+    expect(card).toContain("const down = Math.min(card.bottom - view.bottom + 12, card.top - view.top - 12);");
+    expect(card).toContain("holdBoardScroll();");
+    const scroll = read("client/src/baseboard/boardScroll.ts");
+    expect(scroll.indexOf("if (boardScrollHeld()) { nearBottomRef.current = isNearBottom(stream); return; }")).toBeLessThan(scroll.indexOf("if (settling.current && target.current) { place.current(); return; }"));
   });
   it("without the page's opener a face still opens the side panel (its button then links to the lead)", () => {
     const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { date: "2026-12-24", generatedAtMs: NOW, sources: [], leads: [view({ sessionId: 42 })] } }));

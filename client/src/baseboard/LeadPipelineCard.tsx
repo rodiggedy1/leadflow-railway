@@ -9,7 +9,7 @@
  * The card refreshes about every 30 seconds while it is on screen.
  * Display only: it reads leadBoard.pipelineToday (server/leads/leadPipelineToday.ts) and never sends or changes anything.
  */
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Filter, Maximize2 } from "lucide-react";
 import { BB_SIDEBAR_ITEMS } from "./shellModel";
@@ -18,6 +18,7 @@ import { trpc } from "@/lib/trpc";
 import { getCustomerAvatarUrl } from "@/lib/customerAvatar";
 import { LeadHistoryPanel } from "./LeadHistoryPanel";
 import { BoardBuilding } from "./BoardBuilding";
+import { holdBoardScroll } from "./boardScroll";
 import "./todays-jobs.css";
 import "./lead-pipeline.css";
 
@@ -128,8 +129,25 @@ export function LeadPipelineCard({ agent }: { agent?: string | null } = {}) {
     enabled: onScreen, refetchInterval: onScreen ? REFRESH_MS : false, refetchIntervalInBackground: false, refetchOnWindowFocus: onScreen, retry: 1,
   });
   const failed = Boolean(query.error) && !query.data;
+  // First load (owner, 2026-12-26): the card grows from "building" to full size. If you could see it building,
+  // keep it on screen (its top first) and stop the board sliding past it to the very bottom.
+  const building = !query.data && !failed;
+  const sawBuilding = useRef(false);
+  if (building) sawBuilding.current = true;
+  useLayoutEffect(() => {
+    if (building || !sawBuilding.current) return;
+    sawBuilding.current = false;
+    const stream = ref.current?.closest<HTMLElement>(".ccc-message-stream");
+    if (!ref.current || !stream) return;
+    const view = stream.getBoundingClientRect();
+    const card = ref.current.getBoundingClientRect();
+    if (card.top < view.top || card.top >= view.bottom) return;
+    const down = Math.min(card.bottom - view.bottom + 12, card.top - view.top - 12);
+    if (down > 0) stream.scrollTop += down;
+    holdBoardScroll();
+  }, [building, ref]);
   return <div ref={ref} className="bb-lp">
-    {!query.data && !failed
+    {building
       ? <BoardBuilding agent={agent} title="Leads right now" icon={<Filter size={18} />} what="today's leads" />
       : <LeadPipelineView data={query.data ?? null} failed={failed} />}
   </div>;
@@ -238,11 +256,14 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
   const pickedHere = picked === "booked" ? [...leads, ...others] : leads;
   const pickedCount = pickedHere.filter((lead) => lead.stage === picked).length;
   const pickedRows = stageFaces(pickedHere, picked).faces.slice(0, 4);
+  // Same height for every stage (owner, 2026-12-26: tapping a stage moved the board): blank rows fill up to the busiest stage.
+  const most = Math.max(...STAGES.map((stage) => stage.key === "booked" ? bookings : count(stage.key)));
+  const blankRows = Math.max(0, Math.min(4, most) - Math.max(1, pickedRows.length));
   const sourceName = (lead: PipelineLeadView) => lead.via ?? SOURCES.find((s) => s.key === lead.source)?.name ?? "";
   const card = <section ref={cardRef} className="tj-card bb-lp-card bb-lp-strip" aria-label="Leads right now">
     <header className="bb-lp-top">
       <div className="bb-lp-top-text">
-        <p><i className="tj-live" />Leads right now · {day} · {time}</p>
+        <div className="bb-lp-kicker"><i className="tj-live" />Leads right now · {day} · {time}</div>
         {empty ? <b>No leads yet today.</b> : <b className="bb-lp-done">{bookedLeads} of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked <span>·</span> {dollars(bookedCents)}</b>}
       </div>
       <div className="bb-lp-top-side">
@@ -265,7 +286,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
       {needs.length > 0 && <div className="tj-chips bb-lp-needs">{needs.slice(0, 4).map(({ lead, line }) =>
         <button type="button" key={lead.key} className="tj-chip look-late bb-lp-chip" onClick={() => setPanelKey(lead.key)}>{firstName(lead.name)} · {line.toLowerCase()}</button>)}</div>}
       <div className="bb-lp-rows">
-        {pickedCount === 0 && <p className="bb-lp-none">No one {picked === "booked" ? "booked" : picked === "lost" ? "lost" : `in ${STAGE_BY_KEY[picked].label.toLowerCase()}`} yet.</p>}
+        {pickedCount === 0 && <div className="bb-lp-none">No one {picked === "booked" ? "booked" : picked === "lost" ? "lost" : `in ${STAGE_BY_KEY[picked].label.toLowerCase()}`} yet.</div>}
         {pickedRows.map((lead) => <button key={lead.key} type="button" className="bb-lp-row" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
           <span className="bb-lp-row-who">
             {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
@@ -273,7 +294,9 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
           </span>
           <span className="bb-lp-row-end">{lead.stage === "booked" && lead.bookedCents ? dollars(lead.bookedCents) : lead.ring === "call" ? "On a call" : lead.ring === "texting" ? "Texting now" : ""}</span>
         </button>)}
-        {pickedCount > 4 && <button type="button" className="bb-lp-more" onClick={expand}>+{pickedCount - 4} more</button>}
+        {Array.from({ length: blankRows }, (_, i) => <span key={`blank${i}`} className="bb-lp-row bb-lp-blank" aria-hidden="true" />)}
+        {pickedCount > 4 ? <button type="button" className="bb-lp-more" onClick={expand}>+{pickedCount - 4} more</button>
+          : most > 4 && <button type="button" className="bb-lp-more bb-lp-blank" tabIndex={-1} aria-hidden="true">+0 more</button>}
       </div>
     </>}
     <footer className="bb-lp-bottom">

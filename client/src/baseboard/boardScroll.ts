@@ -172,9 +172,10 @@ export function useBoardOpenPosition(options: {
     const events = ["pointerdown", "wheel", "touchstart", "keydown"] as const;
     events.forEach((name) => window.addEventListener(name, release, { passive: true, capture: true }));
     const onResize = () => {
-      if (settling.current && target.current) { place.current(); return; }
-      // While a card you clicked opens or folds, leave the page where it is and just note whether you're at the bottom now.
+      // While a card you clicked opens or folds (or a card that just loaded put itself in view), leave the page where it is
+      // and just note whether you're at the bottom now.
       if (boardScrollHeld()) { nearBottomRef.current = isNearBottom(stream); return; }
+      if (settling.current && target.current) { place.current(); return; }
       if (nearBottomRef.current) { stream.scrollTop = stream.scrollHeight; }
     };
     const resizes = new ResizeObserver(onResize);

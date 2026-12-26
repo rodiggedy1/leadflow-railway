@@ -130,7 +130,7 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 .tj-card.bb-lp-strip{padding:0;gap:0;border:1px solid #1a1a1a;border-radius:2px;box-shadow:none;overflow:hidden;color:#111}
 .bb-lp-top{background:#141414;color:#fff;padding:16px 22px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px 16px}
 .bb-lp-top-text{display:flex;flex-direction:column;gap:4px;min-width:0}
-.bb-lp-top-text p{margin:0;font-size:12px;color:#b5b5b5;letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;gap:7px}
+.bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12px;color:#b5b5b5;letter-spacing:.05em;text-transform:uppercase;display:flex;align-items:center;gap:7px}
 .bb-lp-top-text b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
 .bb-lp-top-text b span{color:#b5b5b5;font-weight:400}
 .bb-lp-top-side{display:contents}
@@ -153,7 +153,7 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 .bb-lp-strip .tj-chip{border-radius:2px}
 .bb-lp-strip .bb-lp-chip{padding-left:9px !important}
 .tj-card.bb-lp-strip .bb-lp-rows{padding:6px 22px 4px;display:flex;flex-direction:column}
-.tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #eeeeea;padding:10px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;text-align:left;color:#111;font-size:14px}
+.tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #eeeeea;padding:0;height:42px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;text-align:left;color:#111;font-size:14px}
 .tj-card.bb-lp-strip .bb-lp-row:last-of-type{border-bottom:0}
 .tj-card.bb-lp-strip .bb-lp-row:hover b{text-decoration:underline}
 .bb-lp-row-who{display:flex;align-items:center;gap:8px;min-width:0}
@@ -161,7 +161,8 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 .bb-lp-row-who small{font-size:13px;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bb-lp-row-end{flex:none;font-variant-numeric:tabular-nums;color:#111}
 .bb-lp-live{flex:none;width:6px;height:6px;border-radius:50%}
-.bb-lp-strip .bb-lp-none{margin:0;padding:12px 0;font-size:13px;color:#666}
+.bb-lp-strip .bb-lp-none{margin:0;height:42px;display:flex;align-items:center;font-size:13px;color:#666}
+.tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}
 .bb-lp-strip .bb-lp-more{align-self:flex-start;margin:6px 0 4px}
 .bb-lp-bottom{display:flex;align-items:center;gap:8px;padding:12px 22px;border-top:1px solid #e0e0dc}
 .bb-lp-bottom>span{flex:1;font-size:12px;color:#555}
