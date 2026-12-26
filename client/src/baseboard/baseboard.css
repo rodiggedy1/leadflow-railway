@@ -61,7 +61,7 @@
 .bb-root .bb-brand-home { display: flex; align-items: center; gap: 11px; color: inherit; font-weight: 680; letter-spacing: -.022em; text-decoration: none; } /* owner, 2026-12-26: logo A (ink), wordmark a touch bolder and tighter */
 .bb-root .bb-brand-home:hover { color: var(--bb-text); }
 .bb-root .bb-brand-logo { display: inline-flex; align-items: center; height: 30px; }
-.bb-root .bb-brand-logo svg { display: block; flex: none; overflow: visible; filter: drop-shadow(0 1px 1.5px rgba(20, 18, 16, .22)) drop-shadow(0 3px 6px rgba(20, 18, 16, .10)); }
+.bb-root .bb-brand-logo svg { display: block; flex: none; }
 .bb-root .bb-brand-toggle { margin-left: auto; padding: 1px 6px; font-size: 19px; border-radius: 6px; }
 .bb-root .bb-brand-toggle:hover { background: var(--bb-nav-hover); }
 
