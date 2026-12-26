@@ -133,7 +133,8 @@ function Timeline({ view, big, selected, onPick }: { view: CardView; big: boolea
 function Row({ row, view, big, selected, onPick }: { row: RowView; view: CardView; big: boolean; selected: number | null; onPick: (id: number) => void }) {
   return <div className="tj-row">
     <div className="tj-team-col tj-team">
-      <span className="tj-avatar" style={{ background: row.color, boxShadow: `0 0 0 2px #fff, 0 0 0 ${big ? 4 : 3.5}px ${row.ring}` }}>{row.initials}</span>
+      {/* Paper look (owner, 2026-12-26: "let's go with B. paper"): dark initials, the ring still shows where the team is. */}
+      <span className="tj-avatar" style={{ background: row.key === "__unassigned" ? row.color : "#2b2b2b", boxShadow: `0 0 0 2px #fff, 0 0 0 ${big ? 4 : 3.5}px ${row.ring}` }}>{row.initials}</span>
       <span className="tj-team-text"><span>{row.name}</span><small style={{ color: row.stateInk }}>{big ? row.state : row.short}</small></span>
     </div>
     <div className="tj-lane">
@@ -148,15 +149,15 @@ function Row({ row, view, big, selected, onPick }: { row: RowView; view: CardVie
 
 function Block({ block, big, on, onPick }: { block: BlockView; big: boolean; on: boolean; onPick: (id: number) => void }) {
   const L = LOOKS[block.look];
+  // Paper look: a flat tint with no outline (a dashed one only for a job with no team).
   const style: React.CSSProperties = {
-    left: `${block.leftPct}%`, width: `${block.widthPct}%`, background: L.bg,
-    borderColor: L.color + (block.look === "not_started" ? "66" : "4d"), borderStyle: block.look === "unassigned" ? "dashed" : "solid",
+    left: `${block.leftPct}%`, width: `${block.widthPct}%`, background: block.look === "not_started" ? "#f2f2f0" : L.bg,
+    borderColor: block.look === "unassigned" ? L.color + "99" : "transparent", borderStyle: block.look === "unassigned" ? "dashed" : "solid",
     boxShadow: on ? `0 0 0 2px #fff, 0 0 0 4px ${L.color}, 0 10px 22px -8px rgba(30,30,28,.28)` : undefined,
     zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : block.look === "completed" && !on ? 0.78 : 1,
   };
   return <button type="button" className={`tj-job${block.late ? " has-late" : ""}`} style={style} aria-label={block.title} title={block.title} aria-pressed={on} onClick={() => onPick(block.id)}>
-    {L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.fill }} />}
-    <span className="tj-job-edge" style={{ background: L.color }} />
+    {L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "1c" }} />}
     <span className="tj-job-who" style={{ color: L.ink }}>
       <img src={block.pic} alt="" />
       {block.look === "completed" && <Check size={big ? 12 : 11} color={L.color} strokeWidth={3} />}
@@ -213,7 +214,7 @@ function FullView({ view, title, host, filter, onFilter, selected, onPick, onCle
           <div className="tj-side-top"><Pill look={sj.look} /><button type="button" className="tj-icon" aria-label="Close job details" onClick={onClear}><X size={16} /></button></div>
           <div className="tj-who"><img src={sj.pic} alt="" /><div><b>{sj.job.customerName}</b><span>{sj.job.area ? `${sj.job.area} · ` : ""}{sj.booked}</span></div></div>
           <div className="tj-teambox">
-            <span className="tj-avatar" style={{ background: sj.teamColor }}>{sj.teamInitials}</span>
+            <span className="tj-avatar" style={{ background: sj.teamInitials === "?" ? sj.teamColor : "#2b2b2b" }}>{sj.teamInitials}</span>
             <span><b>{sj.team}</b><small style={{ color: sj.expectInk }}>{sj.expect}</small></span>
           </div>
           {sj.taps.length > 0 && <div className="tj-taps">
@@ -237,7 +238,7 @@ function FullView({ view, title, host, filter, onFilter, selected, onPick, onCle
           <div className="tj-side-group">
             <span className="tj-side-label">Teams right now</span>
             {view.rows.map((row) => <div key={row.key} className="tj-side-team">
-              <span className="tj-avatar" style={{ background: row.color, boxShadow: `0 0 0 2px #fff, 0 0 0 3.5px ${row.ring}` }}>{row.initials}</span>
+              <span className="tj-avatar" style={{ background: row.key === "__unassigned" ? row.color : "#2b2b2b", boxShadow: `0 0 0 2px #fff, 0 0 0 3.5px ${row.ring}` }}>{row.initials}</span>
               <span><span>{row.name}</span><small style={{ color: row.stateInk }}>{row.state}</small></span>
             </div>)}
           </div>

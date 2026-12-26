@@ -133,6 +133,26 @@ describe("card: pictures, metadata, starting small", () => {
     const page = readFileSync(join(__dirname, "../client/src/pages/CommandChatExactLive.tsx"), "utf8");
     expect(page).toContain("<TodaysJobsCard meta={todaysJobs} agent={message.from} />");
   });
+  it("Paper look (owner 2026-12-26: \"let's go with B. paper\"): hairlines, flat tints, no moving stripes, every element kept", () => {
+    const card = readFileSync(join(__dirname, "../client/src/baseboard/TodaysJobsCard.tsx"), "utf8");
+    const css = readFileSync(join(__dirname, "../client/src/baseboard/todays-jobs.css"), "utf8");
+    // Same pieces as before: header, tag, Expand, done count, counts, bar, chips, timeline, legend, footer buttons.
+    for (const piece of ['className="tj-head-icon"', "<h3>Today's jobs</h3>", '"All on track"', 'aria-label="Expand to the full board"', "<Progress view={view} />",
+      'className="tj-chips"', "<Timeline view={view} big={false}", 'className="tj-legend"', "Tap a job for details · updates by itself", ">Expand</button>", ">Open Day Board</a>"]) expect(card).toContain(piece);
+    // Flat job blocks: tint, no outline (dashed only with no team), no edge bar, a still progress fill.
+    expect(card).toContain('background: block.look === "not_started" ? "#f2f2f0" : L.bg');
+    expect(card).toContain('borderColor: block.look === "unassigned" ? L.color + "99" : "transparent"');
+    expect(card).toContain('background: L.color + "1c"');
+    expect(card).not.toContain("tj-job-edge");
+    // Dark initials with the status ring; the Unassigned row keeps its colour.
+    expect(card).toContain('background: row.key === "__unassigned" ? row.color : "#2b2b2b", boxShadow: `0 0 0 2px #fff, 0 0 0 ${big ? 4 : 3.5}px ${row.ring}`');
+    expect(css).toContain("border: 1px solid #e2e2de; border-radius: 8px;");
+    expect(css).not.toMatch(/tj-stripes|tj-glow|box-shadow: 0 1px 2px rgba\(30,30,28,\.04\), 0 8px 24px/);
+    expect(css).toContain(".tj-bar { display: flex; gap: 2px; height: 4px; }");
+    expect(css).toContain("border: 1px solid #c4453c; border-radius: 99px; background: #fff; color: #c4453c;");
+    expect(css).toContain(".tj-card > .tj-foot { margin: 0 -22px; padding: 14px 22px 0; border-top: 1px solid #ececE8; }");
+    expect(css).toContain(":is(.tj-card, .tj-full) .tj-btn.tj-main { background: #2b2b2b;");
+  });
 
 });
 

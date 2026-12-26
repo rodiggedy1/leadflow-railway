@@ -1,20 +1,20 @@
-/* "Today's jobs" card (TodaysJobsCard.tsx): the board card frame (board-card.css look) and the full view over the board. */
+/* "Today's jobs" card (TodaysJobsCard.tsx): the board card frame and the full view over the board.
+   Paper look (owner, 2026-12-26: "let's go with B. paper"): hairlines, small corners, flat tints, no moving stripes. */
 @keyframes tj-live { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
-@keyframes tj-stripes { from { background-position: 0 0; } to { background-position: 33.94px 0; } }
 @keyframes tj-in { from { opacity: 0; transform: translateY(6px) scale(.995); } to { opacity: 1; transform: none; } }
-@keyframes tj-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(216,95,104,.35); } 50% { box-shadow: 0 0 0 5px rgba(216,95,104,0); } }
 
-.tj-card { box-sizing: border-box; width: 100%; max-width: 640px; margin-top: 8px; background: #fff; border: 1px solid #e4e4e1; border-radius: 18px; padding: 20px 22px 18px; display: flex; flex-direction: column; gap: 16px; color: #3a3a38; font-size: 15px; line-height: 1.5; box-shadow: 0 1px 2px rgba(30,30,28,.04), 0 8px 24px -12px rgba(30,30,28,.10); }
+.tj-card { box-sizing: border-box; width: 100%; max-width: 640px; margin-top: 8px; background: #fff; border: 1px solid #e2e2de; border-radius: 8px; padding: 20px 22px 16px; display: flex; flex-direction: column; gap: 16px; color: #3a3a38; font-size: 15px; line-height: 1.5; }
 .tj-card *, .tj-full * { box-sizing: border-box; }
 .tj-head { display: flex; align-items: center; gap: 13px; }
-.tj-head-icon { flex: none; width: 34px; height: 34px; border-radius: 9px; background: #f3f3f1; color: #3a3a38; display: grid; place-items: center; }
+.tj-head-icon { flex: none; width: 36px; height: 36px; border-radius: 6px; background: #fff; border: 1px solid #e2e2de; color: #3a3a38; display: grid; place-items: center; }
 .tj-head-text { flex: 1; min-width: 0; }
-.tj-head-text h3 { margin: 0; font-size: 18px; font-weight: 500; letter-spacing: -.2px; color: #2e2e2c; line-height: 1.3; }
+.tj-head-text h3 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.2px; color: #2e2e2c; line-height: 1.3; }
 .tj-head-text p { margin: 0; display: flex; align-items: center; gap: 7px; color: #858582; font-size: 14px; }
 .tj-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #48a86d; animation: tj-live 1.8s ease-in-out infinite; }
-.tj-tag { flex: none; font-size: 12.5px; border-radius: 7px; padding: 4px 9px; white-space: nowrap; }
-.tj-tag.is-warn { background: #f6eee4; color: #946126; }
-.tj-tag.is-ok { background: #edf1ec; color: #3f7a57; }
+.tj-tag { flex: none; font-size: 12px; font-weight: 500; border: 1px solid; border-radius: 99px; padding: 4px 11px; white-space: nowrap; background: #fff; }
+.tj-tag.is-warn { border-color: #ecd9b8; color: #8a5a1e; }
+.tj-tag.is-ok { border-color: #cfe0d4; color: #2f6b45; }
+.tj-head .tj-icon { width: 32px; height: 32px; border: 1px solid #e2e2de; border-radius: 6px; background: #fff; }
 :is(.tj-card, .tj-full) .tj-icon { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #55504b; cursor: pointer; flex: none; }
 :is(.tj-card, .tj-full) .tj-icon:hover { background: rgba(0,0,0,.06); color: #1f1d1b; }
 .tj-note { margin: 0; padding: 14px 16px; border-radius: 12px; background: #f6f6f5; color: #6f6f6c; font-size: 14px; }
@@ -22,14 +22,14 @@
 .tj-progress { display: flex; flex-direction: column; gap: 10px; }
 .tj-progress-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .tj-done { display: flex; align-items: baseline; gap: 8px; }
-.tj-done b { font-size: 30px; font-weight: 600; letter-spacing: -.8px; color: #232321; font-variant-numeric: tabular-nums; line-height: 1; }
+.tj-done b { font-size: 38px; font-weight: 600; letter-spacing: -.8px; color: #232321; font-variant-numeric: tabular-nums; line-height: 1; }
 .tj-done span { font-size: 15px; color: #6f6f6c; }
 .tj-mini { display: flex; gap: 14px; flex-wrap: wrap; }
 .tj-mini span { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: #55554f; white-space: nowrap; }
 .tj-mini i, .tj-chip i, .tj-legend i, .tj-tile i, .tj-li > i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .tj-mini b { font-weight: 600; color: #2e2e2c; font-variant-numeric: tabular-nums; }
-.tj-bar { display: flex; gap: 3px; height: 8px; }
-.tj-bar span { flex: 1; border-radius: 99px; }
+.tj-bar { display: flex; gap: 2px; height: 4px; }
+.tj-bar span { flex: 1; border-radius: 1px; }
 
 .tj-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 :is(.tj-card, .tj-full) .tj-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px 0 10px; border-radius: 99px; border: 1px solid #ececE8; background: #fff; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 500; transition: background .15s ease, border-color .15s ease; }
@@ -38,14 +38,14 @@
 :is(.tj-card, .tj-full) .tj-chip.look-unassigned { color: #4b3bb0; background: #f8f6ff; border-color: #e2dcff; }
 :is(.tj-card, .tj-full) .tj-chip:hover { filter: brightness(1.02); border-color: #d6d6d1; }
 
-.tj-timeline { border: 1px solid #ececE8; border-radius: 14px; overflow: hidden; background: #fff; }
-.tj-time-head { display: flex; height: 34px; background: #fafaf9; border-bottom: 1px solid #ececE8; }
+.tj-timeline { border-top: 1px solid #e8e8e4; border-bottom: 1px solid #e8e8e4; overflow: hidden; background: #fff; }
+.tj-time-head { display: flex; height: 34px; background: #fff; border-bottom: 1px solid #e8e8e4; }
 .tj-team-col { flex: none; width: 158px; }
 .tj-time-head .tj-team-col { padding: 9px 14px; font-size: 12px; color: #9a9a95; }
 .tj-lane { position: relative; flex: 1; min-width: 0; }
 .tj-tick { position: absolute; top: 9px; transform: translateX(-50%); font-size: 11.5px; color: #9a9a95; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tj-nowpill { position: absolute; top: 6px; transform: translateX(-50%); padding: 1px 7px; border-radius: 99px; background: #d85f68; color: #fff; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; z-index: 2; animation: tj-glow 2.4s ease-in-out infinite; }
-.tj-row { display: flex; min-height: 58px; border-bottom: 1px solid #f2f2ef; }
+.tj-nowpill { position: absolute; top: 6px; transform: translateX(-50%); padding: 0 7px; border: 1px solid #c4453c; border-radius: 99px; background: #fff; color: #c4453c; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; z-index: 2; }
+.tj-row { display: flex; min-height: 58px; border-bottom: 1px solid #ececE8; }
 .tj-team { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; }
 .tj-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 10.5px; font-weight: 600; }
 .tj-team-text { display: flex; flex-direction: column; min-width: 0; }
@@ -54,13 +54,12 @@
 .tj-past { position: absolute; top: 0; bottom: 0; left: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,.022) 0 5px, transparent 5px 10px); }
 .tj-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: #f3f3f0; }
 .tj-ghost { position: absolute; top: 9px; bottom: 9px; border: 1.5px dashed #d9c3a0; border-radius: 8px; }
-.tj-nowline { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #d85f68; z-index: 4; pointer-events: none; }
-:is(.tj-card, .tj-full) .tj-job { position: absolute; top: 7px; bottom: 7px; margin: 0; padding: 0 8px 0 9px; border: 1px solid; border-radius: 9px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; font: inherit; box-shadow: 0 1px 2px rgba(30,30,28,.05); transition: box-shadow .15s ease, transform .15s ease, opacity .2s ease; }
-:is(.tj-card, .tj-full) .tj-job:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(0,0,0,.05), 0 6px 14px -4px rgba(30,30,28,.18); }
-.tj-fill { position: absolute; left: 0; top: 0; bottom: 0; animation: tj-stripes 1.6s linear infinite; }
-.tj-job-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+.tj-nowline { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #c4453c; z-index: 0; pointer-events: none; }
+:is(.tj-card, .tj-full) .tj-job { position: absolute; top: 7px; bottom: 7px; margin: 0; padding: 0 8px 0 9px; border: 1px solid; border-radius: 6px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; font: inherit; transition: box-shadow .15s ease, filter .15s ease, opacity .2s ease; }
+:is(.tj-card, .tj-full) .tj-job:hover { filter: brightness(.97); }
+.tj-fill { position: absolute; left: 0; top: 0; bottom: 0; }
 .tj-job-who { position: relative; display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 12px; font-weight: 600; line-height: 1.3; }
-.tj-job-who img { width: 16px; height: 16px; flex: none; border-radius: 50%; object-fit: cover; background: #ececE8; box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(30,30,28,.2); }
+.tj-job-who img { width: 16px; height: 16px; flex: none; border-radius: 50%; object-fit: cover; background: #ececE8; }
 .tj-job-who svg { flex: none; }
 .tj-job-who span, .tj-job-time, .tj-job-label { overflow: hidden; text-overflow: ellipsis; }
 .tj-job-time { position: relative; max-width: 100%; font-size: 11px; color: #6a6a65; line-height: 1.3; font-variant-numeric: tabular-nums; }
@@ -94,7 +93,7 @@
 .tj-timeline.is-big .tj-legend { gap: 6px 16px; padding: 11px 18px; }
 .tj-timeline.is-big .tj-legend span { font-size: 12px; }
 
-.tj-strip { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #f6f6f5; }
+.tj-strip { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 8px; background: #f6f6f5; }
 .tj-strip img { width: 34px; height: 34px; flex: none; border-radius: 50%; object-fit: cover; background: #ececE8; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #ececE8; }
 .tj-strip-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .tj-strip-text > span { display: flex; align-items: center; gap: 8px; }
@@ -103,11 +102,12 @@
 .tj-pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; white-space: nowrap; font-weight: 500; }
 
 .tj-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-.tj-foot > span { margin-right: auto; font-size: 13.5px; color: #858582; }
-:is(.tj-card, .tj-full) .tj-btn { font: inherit; font-size: 14.5px; font-weight: 450; min-height: 38px; padding: 0 15px; border-radius: 10px; cursor: pointer; background: #fff; border: 1px solid #e4e4e1; color: #2e2e2c; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
+.tj-card > .tj-foot { margin: 0 -22px; padding: 14px 22px 0; border-top: 1px solid #ececE8; }
+.tj-foot > span { margin-right: auto; font-size: 12.5px; color: #6f6f6c; }
+:is(.tj-card, .tj-full) .tj-btn { font: inherit; font-size: 14px; font-weight: 500; min-height: 36px; padding: 0 14px; border-radius: 6px; cursor: pointer; background: #fff; border: 1px solid #d6d6d2; color: #2e2e2c; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
 :is(.tj-card, .tj-full) .tj-btn:hover { background: #f6f6f3; }
-:is(.tj-card, .tj-full) .tj-btn.tj-main { background: #696967; border-color: #696967; color: #fff; }
-:is(.tj-card, .tj-full) .tj-btn.tj-main:hover { background: #585856; }
+:is(.tj-card, .tj-full) .tj-btn.tj-main { background: #2b2b2b; border-color: #2b2b2b; color: #fff; }
+:is(.tj-card, .tj-full) .tj-btn.tj-main:hover { background: #111; }
 .tj-job:focus-visible, .tj-chip:focus-visible, .tj-icon:focus-visible, .tj-btn:focus-visible, .tj-seg button:focus-visible, .tj-li:focus-visible { outline: 2px solid #2f6bd8; outline-offset: 2px; }
 
 /* Full view over the board (the proposal's Expand pattern: inside .bb-main, else the whole page). */
@@ -185,6 +185,7 @@
 }
 @media (max-width: 560px) {
   .tj-card { padding: 16px 14px 14px; }
+  .tj-card > .tj-foot { margin: 0 -14px; padding: 12px 14px 0; }
   .tj-team-col, .tj-timeline.is-big .tj-team-col { width: 104px; }
   .tj-team { gap: 7px; padding: 0 6px 0 10px; }
   .tj-mini, .tj-tag, .tj-tick { display: none; }
@@ -209,5 +210,4 @@
   .tj-dots i, .tj-skel-line, .tj-skel-box { animation: none; }
   .tj-live, .tj-fill, .tj-full, .tj-nowpill { animation: none; }
   .tj-job { transition: none; }
-  .tj-job:hover { transform: none; }
 }
