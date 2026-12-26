@@ -183,3 +183,69 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
   .bb-lp-strip .bb-lp-needs{padding:12px 16px 0}
   .bb-lp-bottom>span{display:none}
 }
+/* Refined Paper + lead cost (owner, 2026-12-26: "include lead cost for the day and cost per lead ... make it absolutely
+   worldclass", approved from the design demo). Overrides the Paper rules above; small card only. */
+.tj-card.bb-lp-strip{border:1px solid #e6e6e1;border-radius:12px;box-shadow:0 1px 2px rgba(20,20,18,.04),0 12px 32px -16px rgba(20,20,18,.14)}
+/* Header: fine paper grain instead of stripes */
+.bb-lp-top{background:#fcfcfa radial-gradient(rgba(0,0,0,.045) .6px,transparent .8px) 0 0/5px 5px;padding:20px 24px 16px;border-bottom:1px solid #ecece7;gap:8px 16px}
+.bb-lp-top-text{gap:6px}
+.bb-lp-top-text .bb-lp-kicker{font-size:12px;color:#77776f;letter-spacing:.01em}
+.bb-lp-top-text .bb-lp-kicker .tj-live{width:7px;height:7px;background:#3f9a62;box-shadow:0 0 0 3px rgba(63,154,98,.15)}
+.bb-lp-top-text b.bb-lp-done{font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
+.bb-lp-top-text b.bb-lp-done span{color:#c4c4bd;font-weight:400;margin:0 2px}
+/* Lead cost line (asked) */
+.bb-lp-cost{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;font-size:13px;color:#77776f;font-variant-numeric:tabular-nums}
+.bb-lp-cost>span{white-space:nowrap}
+.bb-lp-cost b{font-size:13px;font-weight:600;color:#111;letter-spacing:0}
+.bb-lp-cost i{width:3px;height:3px;border-radius:50%;background:#c4c4bd;margin:0 6px;align-self:center}
+/* Status pill with a dot */
+.bb-lp-flag{display:inline-flex;align-items:center;gap:6px;padding:5px 12px 5px 10px;background:#f3f8f4;border-color:#d8e8dc}
+.bb-lp-flag::before{content:"";width:6px;height:6px;border-radius:50%;background:#3f9a62}
+.bb-lp-flag.is-warn{background:#fdf7ec;border-color:#efdcb9}
+.bb-lp-flag.is-warn::before{background:#c2821a}
+.bb-lp-strip .bb-lp-sources{gap:4px 16px;font-size:12.5px;color:#77776f;margin-top:2px}
+/* Stages: open columns, no boxes; tapped stage = ink underline, no grey fill or green ring */
+.bb-lp-stages{margin:0 24px;border-bottom:1px solid #ecece7}
+.tj-card.bb-lp-strip .bb-lp-stage{border-right:0;padding:14px 4px 12px;background:transparent;position:relative;border-radius:0}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage{padding-left:18px}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:1px;background:#ecece7}
+.tj-card.bb-lp-strip .bb-lp-stage:hover{background:transparent}
+.tj-card.bb-lp-strip .bb-lp-stage:hover b{color:#000}
+.tj-card.bb-lp-strip .bb-lp-stage b{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.tj-card.bb-lp-strip .bb-lp-stage span{font-size:12.5px;color:#77776f}
+.tj-card.bb-lp-strip .bb-lp-stage.is-zero b{color:#cfcfc8}
+.tj-card.bb-lp-strip .bb-lp-stage.is-zero span{color:#a3a39e}
+.tj-card.bb-lp-strip .bb-lp-stage.is-on{background:transparent;box-shadow:inset 0 -2px 0 #111}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage.is-on{box-shadow:inset 0 -2px 0 #111}
+.tj-card.bb-lp-strip .bb-lp-stage:focus:not(:focus-visible){outline:none}
+.tj-card.bb-lp-strip .bb-lp-stage:focus-visible{outline:2px solid #111;outline-offset:-2px;border-radius:4px}
+/* Rows: more air, bigger photos, firm money column */
+.bb-lp-strip .bb-lp-needs{padding:14px 24px 2px}
+.tj-card.bb-lp-strip .bb-lp-rows{padding:4px 24px}
+.tj-card.bb-lp-strip .bb-lp-row{height:52px;padding:0;border-bottom:1px solid #f0f0ec}
+.tj-card.bb-lp-strip .bb-lp-row:hover{background:linear-gradient(90deg,transparent,#f7f7f4 12%,#f7f7f4 88%,transparent)}
+.tj-card.bb-lp-strip .bb-lp-row:hover b{text-decoration:none}
+.bb-lp-row-who{gap:12px}
+.bb-lp-row-who b{font-size:14.5px;font-weight:600;letter-spacing:-.005em}
+.bb-lp-row-who small{font-size:12.5px;color:#8a8a83}
+.bb-lp-row-end{font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.bb-lp-strip .bb-lp-face{box-shadow:0 0 0 1px rgba(0,0,0,.06)}
+/* Photo badge: always a small round dot (another page's style had stretched it) */
+.bb-lp-strip .bb-lp-face .bb-lp-src{padding:0;border-radius:50%;width:10px;height:10px;right:-1px;bottom:-1px;border:2px solid #fff;font-size:0}
+/* Footer */
+.bb-lp-bottom{padding:14px 24px;border-top:1px solid #ecece7;background:#fcfcfa;margin-top:0}
+.bb-lp-bottom>span{color:#8a8a83}
+.tj-card.bb-lp-strip .tj-btn{border-radius:8px;min-height:36px;padding:0 16px;border-color:#dcdcd6;box-shadow:0 1px 1px rgba(0,0,0,.03)}
+.tj-card.bb-lp-strip .tj-btn.tj-main{background:#161616;border-color:#161616}
+.tj-card.bb-lp-strip .tj-btn.tj-main::after{content:"→";margin-left:8px;opacity:.7}
+@container (max-width:560px){
+  .bb-lp-top{padding:16px 16px 14px}
+  .bb-lp-stages{margin:0 16px}
+  .tj-card.bb-lp-strip .bb-lp-stage,.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage{padding:12px 2px 10px 8px}
+  .tj-card.bb-lp-strip .bb-lp-stage:first-child{padding-left:2px}
+  .tj-card.bb-lp-strip .bb-lp-stage b{font-size:24px}
+  .tj-card.bb-lp-strip .bb-lp-rows{padding:4px 16px}
+  .bb-lp-strip .bb-lp-needs{padding:12px 16px 2px}
+  .bb-lp-bottom{padding:12px 16px}
+}
+@container (max-width:560px){.bb-lp-cost i{display:none}.bb-lp-cost{gap:2px 12px}}

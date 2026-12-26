@@ -265,6 +265,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
       <div className="bb-lp-top-text">
         <div className="bb-lp-kicker"><i className="tj-live" />Leads right now · {day} · {time}</div>
         {empty ? <b>No leads yet today.</b> : <b className="bb-lp-done">{bookedLeads} of {leads.length} {leads.length === 1 ? "lead" : "leads"} booked <span>·</span> {dollars(bookedCents)}</b>}
+        {!empty && <span className="bb-lp-cost"><span>Lead cost <b>{dollars(costCents)}</b></span><i aria-hidden="true" /><span>Per lead <b>{leads.length ? dollars(costCents / leads.length) : "—"}</b></span></span>}
       </div>
       <div className="bb-lp-top-side">
         {!empty && <span className={`bb-lp-flag${needs.length ? " is-warn" : ""}`}>{needs.length ? `${needs.length} need you` : "All on track"}</span>}

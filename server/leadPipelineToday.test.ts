@@ -540,6 +540,39 @@ describe("Paper look (owner 2026-12-26: \"apply the styling to the existing lead
   });
 });
 
+describe("Refined Paper + lead cost (owner 2026-12-26: \"include lead cost for the day and cost per lead\", refined look approved from the demo)", () => {
+  const base = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 2 }] };
+  const leads = [view({ key: "c", stage: "booked", name: "Ava Ford", phone: "+12025550103", source: "thumbtack", bookedCents: 21400 }),
+    view({ key: "t", stage: "talking", ring: "texting", name: "Dana Reyes", phone: "+12025550104", source: "thumbtack" })];
+
+  it("shows today's lead cost and the cost per lead under the headline", () => {
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...base, costCents: 14000, leads } }));
+    expect(words(html)).toContain("Lead cost $140 Per lead $70");
+    expect(html).toMatch(/1 of 2 leads booked.*?<\/b><span class="bb-lp-cost">/);
+    // every element from before is still there
+    for (const piece of ["Leads right now", "Thumbtack 2", "Tap a stage to see its leads", "Expand", "Open Leads"]) expect(words(html)).toContain(piece);
+  });
+
+  it("adds up each lead's cost when the day total is missing, and shows no cost line with no leads", () => {
+    const priced = [{ ...leads[0], costCents: 3000 }, { ...leads[1], costCents: 1000 }];
+    expect(words(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...base, leads: priced } })))).toContain("Lead cost $40 Per lead $20");
+    expect(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...base, bookedCents: 0, sources: [], leads: [] } }))).not.toContain("bb-lp-cost");
+  });
+
+  it("refined styles stay on the small card and fix the stretched photo badge", () => {
+    const css = read("client/src/baseboard/lead-pipeline.css");
+    const refined = css.slice(css.indexOf("/* Refined Paper + lead cost"));
+    expect(refined.length).toBeGreaterThan(100);
+    expect(refined).toContain(".bb-lp-cost{display:flex;flex-wrap:wrap;");
+    expect(refined).toContain(".tj-card.bb-lp-strip .bb-lp-stage.is-on{background:transparent;box-shadow:inset 0 -2px 0 #111}");
+    expect(refined).toContain(".tj-card.bb-lp-strip .bb-lp-stage:focus:not(:focus-visible){outline:none}");
+    expect(refined).toContain(".bb-lp-strip .bb-lp-face .bb-lp-src{padding:0;border-radius:50%;width:10px;height:10px;");
+    // nothing in the refined block styles the full view's faces or rows
+    expect(refined).not.toMatch(/(^|\n)\.bb-lp-face/);
+    expect(refined).not.toMatch(/bb-lp-full|bb-lp-kanban|bb-lp-lead\b/);
+  });
+});
+
 describe("every booking made today counts (owner 2026-12-25: \"you should count every booking\")", () => {
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
   const booking = (over: Record<string, unknown>) => ({ id: 1, customerName: "Nova Test", customerPhone: "+12025550150", source: "full_page", status: "needs_attention",
