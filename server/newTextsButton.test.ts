@@ -86,6 +86,10 @@ describe("new texts wiring", () => {
     const css = read("client/src/baseboard/baseboard-utility.css");
     expect(css).toContain("@media (min-width: 721px)");
     expect(css).toMatch(/\.bb-utility-end \.bb-tasksbtn > span, \.bb-root \.bb-utility-end \.bb-nt-button > span \{ display: none; \}/);
+    // Idea D (owner, 2026-12-26): Texts, Leads and Tasks in one soft grouped control.
+    expect(css).toContain(".bb-root .bb-utility-end .bb-utility-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 9px; background: #f1f1ef; }");
+    const shell = read("client/src/baseboard/BbShell.tsx");
+    expect(shell).toMatch(/<span className="bb-utility-group">\s*\{signedIn && searchTexts \? <NewTextsButton[\s\S]*?<UtilityLeadsButton[\s\S]*?<UtilityTasksLink[^\n]*\n\s*<\/span>/);
     expect(css).toMatch(/border: 0; border-radius: 8px; background: transparent; box-shadow: none;/);
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toMatch(/const smsUnreadIds = useMemo\(\(\) => unreadSmsIds\(smsSeen, smsInbox\)/);

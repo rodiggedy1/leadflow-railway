@@ -73,7 +73,15 @@
     display: block; position: absolute; top: 6px; left: 22px; width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 2px #ffffff;
   }
   .bb-root .bb-utility-end .bb-nt-button > .bb-nt-dot { background: #2f6fd6; }
-  .bb-root .bb-utility-end .bb-bell-slot, .bb-root .bb-utility-end .bb-bell-slot > button { width: auto; min-width: 34px; }
-  .bb-root .bb-utility-end .bb-bell-slot > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; }
-  .bb-root .bb-utility-end .bb-bell-slot .bb-count-bubble { position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; color: #6b6b66; font-size: 13px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+  /* Idea D (owner, 2026-12-26): the three sit in one soft grey control with thin lines between them. */
+  .bb-root .bb-utility-end .bb-utility-group { display: inline-flex; align-items: center; padding: 2px; border-radius: 9px; background: #f1f1ef; }
+  .bb-root .bb-utility-end .bb-utility-group .bb-tasksbtn, .bb-root .bb-utility-end .bb-utility-group .bb-nt-button { height: 30px; min-height: 30px; padding: 0 10px; border-radius: 7px; color: #55544f; }
+  .bb-root .bb-utility-end .bb-utility-group > * { position: relative; }
+  .bb-root .bb-utility-end .bb-utility-group > * + * { margin-left: 1px; }
+  .bb-root .bb-utility-end .bb-utility-group > * + *::before { content: ""; position: absolute; top: 7px; left: -1px; width: 1px; height: 16px; background: #e0e0dc; }
+  .bb-root .bb-utility-end .bb-utility-group .bb-tasksbtn:hover, .bb-root .bb-utility-end .bb-utility-group .bb-nt-button:hover { background: #e8e8e5; color: #37352f; }
+  .bb-root .bb-utility-end .bb-utility-group .bb-tasksbtn.is-active, .bb-root .bb-utility-end .bb-utility-group .bb-nt-button.is-open { background: #ffffff; color: #37352f; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+  .bb-root .bb-utility-end .bb-utility-group .bb-counter-dot.is-urgent, .bb-root .bb-utility-end .bb-utility-group .bb-nt-dot { top: 4px; box-shadow: 0 0 0 2px #f1f1ef; }
+  /* The bell: a small red dot when there is something unread; the number stays in its hover text and list. */
+  .bb-root .bb-utility-end .bb-bell-slot .bb-count-bubble { top: 7px; right: 8px; left: auto; min-width: 0; width: 7px; height: 7px; padding: 0; overflow: hidden; border-radius: 50%; background: #e5534b; color: transparent; font-size: 0; box-shadow: 0 0 0 2px #ffffff; }
 }

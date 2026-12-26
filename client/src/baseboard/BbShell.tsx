@@ -361,10 +361,13 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
           <div className="bb-utility-end">
             {/* Waiting on reply was taken out of the top bar (owner, 2026-12-26: mostly Thumbtack's system emails). */}
             {/* Owner-approved 2026-12-24: "N new texts", whose list opens by itself when a text comes in (boards only). */}
+            {/* Owner, 2026-12-26 (idea D): Texts, Leads and Tasks sit together in one soft grouped control. */}
+            <span className="bb-utility-group">
             {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
             {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
             <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
+            </span>
             <span className="bb-utility-divider" aria-hidden="true" />
             <UtilityCallsAndAvailability />
             <UtilityNotifications myName={myName} />
