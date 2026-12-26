@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   arrivalSentence, arrivalShort, calendarIcs, clockLabel, googleCalendarUrl, longDate, newYorkToUtcMs, outlookCalendarUrl, portalMoveTime, shortDate, weekdayName,
 } from "../shared/customerReminderCalendar";
-import { easternDate, esc, firstName, reminderEmail, reminderLinks, serviceLine, validEmail, type ReminderVisit } from "./customerReminderEmails";
+import { easternDate, esc, firstName, MY_HOME_URL, reminderEmail, reminderLinks, serviceLine, validEmail, type ReminderVisit } from "./customerReminderEmails";
 import { portalVisitMode } from "./customerPortalVisitChange";
 import { systemIntro } from "../client/src/baseboard/systemIntro";
 
@@ -69,6 +69,8 @@ describe("the reminder email", () => {
     expect(links.calendar).toBe(`${LINK}&view=calendar&visit=4321`);
     expect(links.stop).toBe(`${LINK}&view=reminders`);
     expect(reminderLinks(null, 7).reschedule).toBe("https://quote.maidinblack.com/my-home?view=reschedule&visit=7");
+    expect(reminderLinks(null, null)).toEqual({ reschedule: `${MY_HOME_URL}?view=reschedule`, cancel: `${MY_HOME_URL}?view=cancel`,
+      calendar: `${MY_HOME_URL}?view=calendar`, stop: `${MY_HOME_URL}?view=reminders` });
   });
   it("3-day email: subject, details, buttons, same-day line, no fees, stop link", () => {
     const mail = reminderEmail(visit(), "3day", reminderLinks(LINK, 4321));
@@ -133,6 +135,8 @@ describe("wiring", () => {
     const settings = src("server/settingsRouter.ts");
     expect(settings).toMatch(/key: REMINDER_EMAILS_SETTING,\s*value: "false"/);
     expect(settings).toContain("setReminderEmails");
+    expect(settings).toMatch(/sendTestReminderEmail: adminAgentProcedure/);
+    expect(src("client/src/pages/SettingsExactLive.tsx")).toContain("Send me a test email");
     expect(src("client/src/pages/SettingsExactLive.tsx")).toContain("<ReminderEmailsLive />");
   });
   it("the sign-in link passes the email's view and cleaning through to My Home", () => {

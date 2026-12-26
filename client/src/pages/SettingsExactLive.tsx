@@ -182,6 +182,10 @@ function ReminderEmailsLive() {
   const save = trpc.settings.setReminderEmails.useMutation({ onSettled: () => void utils.settings.reminderEmails.invalidate() });
   const enabled = state.data?.enabled ?? false;
   const last = state.data?.lastRun as null | { at: number; sent: number; failed: number; optedOut: number; already: number; changed: number; skipped: number };
+  const [testTo, setTestTo] = useState("");
+  const [testKind, setTestKind] = useState<"3day" | "1day">("3day");
+  const test = trpc.settings.sendTestReminderEmail.useMutation();
+  const sent = test.data;
   return <section className="settings-card" aria-label="Reminder emails"><header><div><span>Customers</span><h2>Reminder emails</h2>
     <p>Every morning at 9 AM, customers whose cleaning is 3 days away or tomorrow get a reminder email with buttons to reschedule, skip or cancel, and add it to their calendar in My Home. Each cleaning gets each email once. Customers can stop them from the email.</p></div></header>
     <div className="settings-live-fields">{state.isLoading ? <Loader2 className="settings-live-loader animate-spin" />
@@ -189,7 +193,17 @@ function ReminderEmailsLive() {
       : <><article className="settings-live-field"><div><b>Send reminder emails</b><p>Off until you turn it on.</p></div>
         <button type="button" className={`settings-toggle ${enabled ? "is-on" : ""}`} disabled={save.isPending} aria-pressed={enabled}
           onClick={() => save.mutate({ enabled: !enabled })}>{enabled ? <ToggleRight size={29} /> : <ToggleLeft size={29} />}<span>{enabled ? "Enabled" : "Disabled"}</span></button></article>
-        <article className="settings-live-field"><div><b>Last run</b><p>{last ? `${new Date(last.at).toLocaleString()}: ${last.sent} sent, ${last.failed} failed, ${last.optedOut} stopped by the customer, ${last.skipped} with no email on file.` : "Not run yet."}</p></div></article></>}</div>
+        <article className="settings-live-field"><div><b>Last run</b><p>{last ? `${new Date(last.at).toLocaleString()}: ${last.sent} sent, ${last.failed} failed, ${last.optedOut} stopped by the customer, ${last.skipped} with no email on file.` : "Not run yet."}</p></div></article>
+        <article className="settings-live-field"><div><b>Send me a test email</b>
+          <p>{sent ? (sent.sample
+            ? `Sent to ${sent.to}: a sample cleaning on ${sent.jobDate}. That address has no upcoming cleaning, so the buttons open the My Home sign-in page.`
+            : `Sent to ${sent.to}: its cleaning on ${sent.jobDate}. The buttons open that customer's My Home.`)
+            : "Sends the real reminder email to one address now, even while reminders are off. If the address has an upcoming cleaning, the email is for that cleaning; otherwise it shows a sample cleaning."}</p>
+          <input aria-label="Test email address" type="email" placeholder="you@example.com" value={testTo} onChange={event => setTestTo(event.target.value)} />
+          <select aria-label="Which reminder" value={testKind} onChange={event => setTestKind(event.target.value as "3day" | "1day")}>
+            <option value="3day">3 days before</option><option value="1day">1 day before</option></select></div>
+          <button type="button" className="settings-quiet" disabled={test.isPending || !testTo.trim()} onClick={() => test.mutate({ to: testTo.trim(), kind: testKind })}>{test.isPending ? "Sending..." : "Send test"}</button></article>
+        {(save.error || test.error) && <small role="alert">{(save.error ?? test.error)?.message}</small>}</>}</div>
   </section>;
 }
 

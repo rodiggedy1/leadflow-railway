@@ -56,8 +56,8 @@ export type ReminderVisit = {
 export type ReminderLinks = { reschedule: string; cancel: string; calendar: string; stop: string };
 
 /** The four buttons: My Home through the customer's sign-in link (or My Home's sign-in page when there is none). */
-export function reminderLinks(signInLink: string | null, jobId: number): ReminderLinks {
-  const at = (view: string, visit = true) => signInLink
+export function reminderLinks(signInLink: string | null, jobId: number | null): ReminderLinks {
+  const at = (view: string, visit = jobId !== null) => signInLink
     ? `${signInLink}&view=${view}${visit ? `&visit=${jobId}` : ""}`
     : `${MY_HOME_URL}?view=${view}${visit ? `&visit=${jobId}` : ""}`;
   return { reschedule: at("reschedule"), cancel: at("cancel"), calendar: at("calendar"), stop: at("reminders", false) };
@@ -273,6 +273,33 @@ export async function sendReminderEmails(deps: ReminderDeps): Promise<ReminderRu
     }
   }
   return summary;
+}
+
+/**
+ * Settings "Send me a test email" (owner-approved 2026-12-26): the real reminder email, sent now to one address typed by admin staff,
+ * whether the switch is on or off. It uses that address's own next cleaning when there is one (buttons signed in to that customer's
+ * My Home); otherwise a sample cleaning whose buttons open My Home's sign-in page, so no customer's sign-in link ever goes to another
+ * address. Nothing is recorded: the real reminders for that cleaning still go out as usual.
+ */
+export async function sendTestReminderEmail(deps: ReminderDeps, input: { to: string; kind: ReminderKind }): Promise<{ to: string; jobDate: string; sample: boolean }> {
+  const to = input.to.trim();
+  if (!validEmail(to)) throw new Error("Enter a valid email address.");
+  const pool = await deps.pool();
+  const today = easternDate(deps.now());
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `${VISIT_SQL} WHERE j.jobDate >= ? AND ${ACTIVE_SQL} AND LOWER(TRIM(COALESCE(NULLIF(TRIM(j.customerEmail), ''), b.customerEmail))) = ? ORDER BY j.jobDate, j.id LIMIT 10`,
+    [today, ...INACTIVE_VISIT, normalEmail(to)]);
+  const own = rows.map(visitFrom).find((visit): visit is ReminderVisit => visit !== null) ?? null;
+  let link: string | null = null;
+  if (own) { try { link = await deps.signInLink(own); } catch (error) { console.warn("[ReminderEmails] test: sign-in link unavailable:", (error as Error)?.message); } }
+  const visit: ReminderVisit = own ?? {
+    jobId: 0, jobDate: addDays(today, REMINDER_DAYS[input.kind]), email: to, customerName: null, customerPhone: null,
+    address: "123 Sample Street, Washington, DC 20001", serviceName: "Standard Cleaning", bedrooms: 2, bathrooms: 1, teamName: null,
+    recurring: true, arrival: { start: "09:00", end: "10:00" },
+  };
+  const message = reminderEmail(visit, input.kind, reminderLinks(link, own ? own.jobId : null));
+  await deps.sendEmail({ ...message, to });
+  return { to, jobDate: visit.jobDate, sample: !own };
 }
 
 /** The Settings switch ("customerReminderEmails", off by default). */

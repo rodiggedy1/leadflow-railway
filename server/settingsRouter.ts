@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { adminAgentProcedure, protectedProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { appSettings, customPayRules } from "../drizzle/schema";
@@ -638,6 +639,16 @@ export const settingsRouter = router({
     await seedDefaultSettings();
     await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, REMINDER_EMAILS_SETTING));
     return { enabled: input.enabled };
+  }),
+  /** "Send me a test email" (owner-approved 2026-12-26): the real reminder email to one address, now, switch on or off. */
+  sendTestReminderEmail: adminAgentProcedure.input(z.object({ to: z.string().max(320), kind: z.enum(["3day", "1day"]) })).mutation(async ({ input }) => {
+    const { sendTestReminderEmail } = await import("./customerReminderEmails");
+    const { liveReminderDeps } = await import("./customerReminderEmailsLive");
+    try {
+      return await sendTestReminderEmail(liveReminderDeps(), input);
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `Test email not sent: ${String((error as Error)?.message ?? error).slice(0, 200)}` });
+    }
   }),
   setNativeRecurrence: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
     const db = await getDb();

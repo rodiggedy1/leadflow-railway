@@ -23,6 +23,11 @@ change approved: "database approval is fine").
 - Cleanings that exist only in the old booking system: Reschedule keeps the existing request popup; Skip/Cancel says
   "please text us".
 
+- **Send me a test email** (owner, Settings, admin only): sends the real reminder email (3-day or 1-day) to one typed address
+  right away, switch on or off. If that address has an upcoming cleaning, the email is for that cleaning (buttons signed in
+  to that customer's My Home); otherwise a sample cleaning whose buttons open the My Home sign-in page, so no customer's
+  sign-in link goes to another address. Nothing is recorded; the real reminders still go out as usual.
+
 ## What changes for the office
 
 - The Command Chat card and the office text still come for every My Home change, now saying what was done:
@@ -44,7 +49,7 @@ change approved: "database approval is fine").
 ## Checks
 
 - New tests: `server/customerReminderEmails.test.ts` (14, offline) and `server/customerReminderEmails.localdb.test.ts`
-  (7, local throwaway database; fake email sender, office text stubbed): sends once per kind, skips other days / no
+  (8, local throwaway database, including the test email: own cleaning, sample, bad address, nothing recorded; fake email sender, office text stubbed): sends once per kind, skips other days / no
   email / stopped / cancelled, re-runs send nothing, failure not retried, switch off sends nothing, move only that
   cleaning (first and later visits), same-day refused, old-system cleanings stay a request, someone else's cleaning not
   found, skip keeps the rest, one-time cancel cancels the booking, stop list.
@@ -62,5 +67,6 @@ change approved: "database approval is fine").
 
 ## After release (owner)
 
-1. Settings → turn on "Reminder emails". The next 9 AM run sends; "Last run" shows the counts.
-2. Optional first check: move a test cleaning of your own in My Home and confirm the Command Chat card.
+1. Optional: Settings → Reminder emails → "Send me a test email" to your own address, and check it on your phone.
+2. Settings → turn on "Reminder emails". The next 9 AM run sends; "Last run" shows the counts.
+3. Optional first check: move a test cleaning of your own in My Home and confirm the Command Chat card.

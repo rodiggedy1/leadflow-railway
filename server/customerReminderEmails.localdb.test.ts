@@ -213,4 +213,24 @@ run("Reminder emails and My Home changes (local database)", { timeout: 300_000 }
     expect(await optOut(pool as any, ["pat@example.invalid"], { source: "my_home", accountId: 5, now: 2 })).toBe(0);
     expect(await isOptedOut(pool as any, "PAT@example.invalid")).toBe(true);
   });
+
+  it("Send me a test email: the address's own next cleaning (its sign-in link), else a sample with no sign-in link; records nothing; switch off", async () => {
+    const { sendTestReminderEmail } = await import("./customerReminderEmails");
+    const c = await customer({ first: 5 });
+    const own = await sendTestReminderEmail(deps(), { to: `  ${c.email.toUpperCase()} `, kind: "3day" });
+    expect(own).toEqual({ to: c.email.toUpperCase(), jobDate: addDays(today(), 5), sample: false });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe(c.email.toUpperCase());
+    expect(sent[0].bodyHtml).toContain(`customer-portal/handoff?access=FAKE${c.visits[0]}&amp;view=reschedule&amp;visit=${c.visits[0]}`);
+    const sample = await sendTestReminderEmail(deps(), { to: "owner-test@example.invalid", kind: "1day" });
+    expect(sample).toEqual({ to: "owner-test@example.invalid", jobDate: addDays(today(), 1), sample: true });
+    expect(sent[1].to).toBe("owner-test@example.invalid");
+    expect(sent[1].bodyHtml).not.toContain("handoff");
+    expect(sent[1].bodyHtml).not.toContain("visit=");
+    expect(sent[1].bodyHtml).toContain("my-home?view=reschedule");
+    expect(sent[1].bodyHtml).not.toContain(c.name);
+    await expect(sendTestReminderEmail(deps(), { to: "not an email", kind: "3day" })).rejects.toThrow("Enter a valid email address.");
+    expect(sent).toHaveLength(2);
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM customer_reminder_emails WHERE jobId = ?", [c.visits[0]])) as any)[0][0].n).toBe(0);
+  });
 });
