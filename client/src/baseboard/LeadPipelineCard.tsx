@@ -290,7 +290,7 @@ export function LeadPipelineView({ data, loading = false, failed = false, startO
         {pickedRows.map((lead) => <button key={lead.key} type="button" className="bb-lp-row" title={`${lead.name} · ${ledgerNote(lead, nowMs)}`} aria-label={`${lead.name}, ${ledgerNote(lead, nowMs)}. Open calls and texts`} onClick={() => setPanelKey(lead.key)}>
           <span className="bb-lp-row-who">
             {lead.ring && <i className="bb-lp-live" style={{ background: lead.ring === "call" ? ORANGE : GREEN }} aria-hidden="true" />}
-            <b>{firstName(lead.name)}</b><small>{sourceName(lead)} · {clock(lead.receivedAtMs)}</small>
+            {face(lead, 28)}<b>{firstName(lead.name)}</b><small>{sourceName(lead)} · {clock(lead.receivedAtMs)}</small>
           </span>
           <span className="bb-lp-row-end">{lead.stage === "booked" && lead.bookedCents ? dollars(lead.bookedCents) : lead.ring === "call" ? "On a call" : lead.ring === "texting" ? "Texting now" : ""}</span>
         </button>)}

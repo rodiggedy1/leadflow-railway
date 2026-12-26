@@ -382,8 +382,9 @@ describe("the card", () => {
     expect(text).toContain("Tap a stage to see its leads");
     const noBookings = words(renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, bookedCents: 0, leads: data.leads.filter((lead) => lead.stage !== "booked") } })));
     expect(noBookings).toMatch(/Eli Thumbtack · .* On a call/); // otherwise the first stage with someone in it
-    expect(html).not.toContain("bb-lp-face");
-    expect(html).not.toMatch(/\/avatars\/\d{2}\.png/);
+    // Paper look (owner 2026-12-26: "add the client photos"): each row shows the lead's photo.
+    expect(html).toContain('<span class="bb-lp-face" style="width:28px;height:28px">');
+    expect(html).toMatch(/\/avatars\/\d{2}\.png/);
     expect(text).toMatch(/Thumbtack 6 .*Phone call 1 .*Google 0 .*Bark 0/); // Bark always 0
     expect(html).toContain('href="/admin/leads-board">Open Leads</a>');
     expect(text).toContain("Expand");
@@ -458,12 +459,12 @@ describe("the card", () => {
     expect(html).toMatch(/<div class="bb-lp-kicker"><i class="tj-live"><\/i>Leads right now · /);
     expect(html).not.toMatch(/<p[ >]/);
     const css = read("client/src/baseboard/lead-pipeline.css");
-    expect(css).toContain(".bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12px;color:#b5b5b5;");
+    expect(css).toContain(".bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12.5px;color:#5f5f5a;");
     // 2. Booked has 1 lead, Quoted 6: Booked shows 1 row + 3 blank rows + a hidden "more" line, the same height as Quoted (4 rows + "+2 more").
     expect(html.match(/class="bb-lp-row"/g)).toHaveLength(1);
     expect(html.match(/class="bb-lp-row bb-lp-blank" aria-hidden="true"/g)).toHaveLength(3);
     expect(html).toContain('class="bb-lp-more bb-lp-blank" tabindex="-1" aria-hidden="true"');
-    expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #eeeeea;padding:0;height:42px;box-sizing:border-box;");
+    expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #e8e8e4;padding:0;height:42px;box-sizing:border-box;");
     expect(css).toContain(".bb-lp-strip .bb-lp-none{margin:0;height:42px;");
     expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}");
     const small = renderToStaticMarkup(React.createElement(LeadPipelineView, { data: { ...data, leads: data.leads.slice(0, 2) } }));
@@ -513,6 +514,29 @@ describe("the card", () => {
     // Money Desk on request (owner, 2026-12-25: "Add post on request") splits the same way.
     expect(chat).toContain("if (!proposal && (options.leadPipeline || options.followUps || options.moneyDesk || options.todaysJobs)) {");
     expect(read("server/maya/tools.ts")).toMatch(/start your reply with one short intro line and no numbers/);
+  });
+});
+
+describe("Paper look (owner 2026-12-26: \"apply the styling to the existing leads card (keeping all lead card elements in place)\", then \"add a little background texture and add the client photos\")", () => {
+  it("keeps every element, shows each lead's photo in the rows, and uses the jobs card's Paper colours", () => {
+    const data = { date: "2026-12-24", generatedAtMs: NOW, bookedCents: 21400, sources: [{ source: "thumbtack" as const, count: 2 }],
+      leads: [view({ key: "c", stage: "booked", name: "Ava Ford", phone: "+12025550103", source: "thumbtack", bookedCents: 21400 }),
+        view({ key: "t", stage: "talking", ring: "texting", name: "Dana Reyes", phone: "+12025550104", source: "thumbtack" })] };
+    const html = renderToStaticMarkup(React.createElement(LeadPipelineView, { data }));
+    const text = words(html);
+    for (const piece of ["Leads right now", "1 of 2 leads booked · $214", "Thumbtack 2", "Tap a stage to see its leads", "Expand", "Open Leads"]) expect(text).toContain(piece);
+    for (const cls of ["bb-lp-top", "bb-lp-flag", "bb-lp-stages", "bb-lp-rows", "bb-lp-bottom"]) expect(html).toContain(`class="${cls}`);
+    // the photo sits before the name in each row
+    expect(html).toMatch(/<span class="bb-lp-row-who"><span class="bb-lp-face" style="width:28px;height:28px"><img src="\/avatars\/\d\d\.png" alt=""\/>.*?<\/span><b>Ava<\/b>/);
+    const css = read("client/src/baseboard/lead-pipeline.css");
+    expect(css).toContain(".tj-card.bb-lp-strip{padding:0;gap:0;border:1px solid #e2e2de;border-radius:8px;");
+    expect(css).toContain(".bb-lp-top{background:#fff repeating-linear-gradient(135deg,rgba(0,0,0,.022) 0 6px,transparent 6px 12px);");
+    expect(css).toContain(".bb-lp-flag{justify-self:end;white-space:nowrap;font-size:12px;font-weight:500;padding:5px 11px;border:1px solid #cfe0d4;border-radius:999px;color:#2f6b45;");
+    expect(css).toContain(".bb-lp-flag.is-warn{border-color:#ecd9b8;color:#8a5a1e}");
+    expect(css).toContain(".tj-card.bb-lp-strip .bb-lp-stage.is-on{background:#fafaf8;box-shadow:inset 0 -2px 0 #2b2b2b}");
+    expect(css).toContain(".tj-card.bb-lp-strip .tj-btn{border-radius:6px;border-color:#d6d6d2;font-size:13px;font-weight:500;");
+    expect(css).toContain(".tj-card.bb-lp-strip .tj-btn.tj-main{background:#2b2b2b;border-color:#2b2b2b;color:#fff}");
+    expect(css).not.toContain("#141414");
   });
 });
 
