@@ -9,6 +9,7 @@
 // The new-lead alert (owner decisions 2026-12-21): everyone signed in sees it; it rings again every minute until someone
 // claims the lead; it still rings when the AI has already texted the lead. It disappears for everyone once the lead is
 // claimed, booked or closed. "Hide for me" hides it in this browser only.
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Bell, Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
@@ -62,6 +63,7 @@ function WaitClock({ since, label = "Waiting since it came in" }: { since: numbe
 // ── Sound (the two-note chime from the demo; no sound file) ───────────────────────────────────────────────────
 let audioContext: AudioContext | null = null;
 function playChime() {
+  if (ALERT_SOUNDS_OFF) return;
   try {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) return;

@@ -30,7 +30,7 @@ function showAndSound({ title, body, tag, icon, url, playSound }) {
     badge: "/favicon.ico",
     tag: tag ?? "leadflow-msg",
     renotify: true,
-    silent: false,
+    silent: true, // owner, 2026-12-26: pop-ups stay, no sound
     vibrate: [200, 100, 200],
     data: { url: targetUrl },
   });

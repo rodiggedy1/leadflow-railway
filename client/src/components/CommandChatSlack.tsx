@@ -227,7 +227,7 @@ export function useDesktopAlerts(onNotice: (message: string) => void) {
     if (!enabled) return false;
     if (document.visibilityState === "visible" && document.hasFocus()) return false;
     try {
-      const popup = new Notification(alert.title, { body: alert.body.slice(0, 180), tag: alert.tag });
+      const popup = new Notification(alert.title, { body: alert.body.slice(0, 180), tag: alert.tag, silent: true });
       popup.onclick = () => {
         try { window.focus(); } catch { /* some browsers refuse focus */ }
         alert.onClick?.();

@@ -16,6 +16,7 @@
  *
  * Mute state is persisted in localStorage.
  */
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useCallback, useState } from "react";
 
 const CHIME_URL = "/sound_chime_snap.wav";
@@ -32,7 +33,7 @@ export function useNotificationSound() {
   });
 
   const playSound = useCallback(() => {
-    if (muted) return;
+    if (muted || ALERT_SOUNDS_OFF) return;
     try {
       const audio = new Audio(CHIME_URL);
       audio.volume = 0.7;

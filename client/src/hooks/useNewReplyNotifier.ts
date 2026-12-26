@@ -12,6 +12,7 @@
  *   useNewReplyNotifier(unreadJobIds, jobs);
  */
 
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useEffect, useRef } from "react";
 
 const CHIME_URL =
@@ -59,6 +60,7 @@ async function loadBuffer(): Promise<AudioBuffer | null> {
 }
 
 function playChime() {
+  if (ALERT_SOUNDS_OFF) return;
   const ctx = getAudioContext();
   if (!ctx || !audioBuffer) return;
   try {

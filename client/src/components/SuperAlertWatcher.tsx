@@ -24,6 +24,7 @@
  *   To avoid double-showing when OpsChat is open, we hide this watcher's
  *   overlay when the ops chat window state is "open".
  */
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { useOpsStream } from "@/hooks/useOpsStream";
@@ -82,7 +83,7 @@ export default function SuperAlertWatcher() {
   const { muted } = useNotificationSound();
   const prevAlertId = useRef<number | null>(null);
   const playSuperAlertSound = () => {
-    if (muted) return;
+    if (muted || ALERT_SOUNDS_OFF) return;
     try {
       const audio = new Audio("/sound_super_alert.wav");
       audio.volume = 0.85;

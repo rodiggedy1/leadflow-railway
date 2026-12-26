@@ -6,6 +6,7 @@
  *   those are on) and the floating call window. The window is Daily's own call screen: mute, camera, share screen and
  *   leave. It is mounted once per page (the Baseboard shell, and the classic Command Chat page).
  */
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loader2, Maximize2, Minimize2, Phone, PhoneOff } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -110,6 +111,7 @@ function StaffCallLayerInner() {
   useEffect(() => {
     if (!ringingId) return;
     const ring = () => {
+      if (ALERT_SOUNDS_OFF) return;
       try {
         const audio = new Audio(RING_URL);
         audio.volume = 0.8;
@@ -121,7 +123,7 @@ function StaffCallLayerInner() {
     if (!alerted.current.has(ringingId) && document.visibilityState !== "visible" && desktopAlertsOn()) {
       alerted.current.add(ringingId);
       try {
-        const alert = new Notification(`Incoming call from ${ringingFrom}`, { body: "Open LeadFlow to answer.", tag: `staff-call-${ringingId}` });
+        const alert = new Notification(`Incoming call from ${ringingFrom}`, { body: "Open LeadFlow to answer.", tag: `staff-call-${ringingId}`, silent: true });
         alert.onclick = () => { window.focus(); alert.close(); };
       } catch { /* desktop alerts are optional */ }
     }

@@ -2,6 +2,7 @@
 // when a reminder is due"). Same server calls and choices as the old Ops Chat popup (components/ReminderPopup.tsx):
 // snooze 5 / 15 / 30 minutes or dismiss, and the same two-tone bell. The look follows the boards: the face of whoever set
 // it (an AI teammate's picture, or the person's initials), the time, the text with tags in blue, and a link to the board.
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useEffect, useRef, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
 import { BB_BOARDS } from "./shellModel";
@@ -34,6 +35,7 @@ function initials(name: string): string {
 }
 
 function playBell() {
+  if (ALERT_SOUNDS_OFF) return;
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();

@@ -1,3 +1,4 @@
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { Fragment, FormEvent, createContext, memo, type CSSProperties, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import CommandChatEmailDetail from "./CommandChatEmailDetail";
@@ -2518,7 +2519,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
         && message.quickAction === null
         && !effectiveMentionNames.has(message.from)
       ));
-      if (newLeads.length > 0 && isNotifLeader && !notifMuted) {
+      if (newLeads.length > 0 && isNotifLeader && !notifMuted && !ALERT_SOUNDS_OFF) {
         try {
           const audio = new Audio(LEAD_ALERT_URL);
           audio.volume = 0.75;
