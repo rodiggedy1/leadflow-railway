@@ -200,35 +200,43 @@ function ContactClientPanel({ job, onClose, onCall }: { job: ContactJob; onClose
   </div>;
 }
 
-function JobCard({ job, onOpen, onContact, onViewTomorrowDetails, onStartDriving, tomorrowLabel }: { job: PortalJob; onOpen?: () => void; onContact?: () => void; onViewTomorrowDetails?: () => void; onStartDriving?: () => void; tomorrowLabel?: string }) {
+type DrawerSheet = "eta" | "late" | "arrive";
+
+/** Card chip, as in the approved demo (owner, 2026-12-26). */
+function cardChip(job: PortalJob) {
+  if (jobIsComplete(job)) return { label: "Done", kind: "done" };
+  if (job.jobStatus === "running_late") return { label: "Running late", kind: "late" };
+  if (DRIVING_STATUSES.includes(job.jobStatus)) return { label: "On the way", kind: "driving" };
+  if (job.jobStatus === "arrived") return { label: "Arrived", kind: "here" };
+  if (AT_HOME_STATUSES.includes(job.jobStatus)) return { label: "In progress", kind: "here" };
+  return job.addressLocked ? { label: "Locked", kind: "locked" } : { label: "Confirmed", kind: "locked" };
+}
+
+/** One card per job with one clear action for its stage (owner, 2026-12-26: "there are too many buttons"). */
+function JobCard({ job, onOpen, onViewTomorrowDetails, onSheet, isNext, tomorrowLabel }: { job: PortalJob; onOpen?: () => void; onViewTomorrowDetails?: () => void; onSheet?: (sheet: DrawerSheet) => void; isNext?: boolean; tomorrowLabel?: string }) {
   const complete = jobIsComplete(job);
   const isTomorrow = Boolean(tomorrowLabel);
+  const driving = DRIVING_STATUSES.includes(job.jobStatus);
+  const atHome = AT_HOME_STATUSES.includes(job.jobStatus);
+  const chip = cardChip(job);
+  const open = isTomorrow ? onViewTomorrowDetails : onOpen;
+  const size = `${serviceLabel(job)} · ${job.bedrooms !== null ? `${job.bedrooms} bed / ` : ""}${job.bathrooms} bath`;
+  const stop = (event: React.SyntheticEvent) => event.stopPropagation();
   return (
-    <article className={`cp-job-card ${complete ? "cp-job-card--complete" : ""}${isTomorrow ? " cp-job-card--tomorrow" : ""}`}>
-      {complete && <div className="cp-job-card__complete-banner"><CheckCircle2 size={15} aria-hidden="true" /><span>Completed</span></div>}
-      {tomorrowLabel && <span className="cp-job-card__tomorrow-label"><CalendarDays size={13} />Tomorrow · {tomorrowLabel}</span>}
-      <div className="cp-job-card__head">
-        <div className="cp-timebox"><b>{parseTime(job.time).replace(" ", "\n")}</b></div>
-        <div className="cp-job-card__main">
-          <div className="cp-job-card__title-line"><h3>{job.customerName}</h3><StatusPill job={job} /></div>
-          <p className="cp-job-card__service">{serviceLabel(job)}</p>
-          <p className="cp-job-card__address"><MapPin size={14} />{placeLine(job)}</p>
-          {job.addressLocked && !complete && !isTomorrow && <p className="cp-lock-line"><Lock size={12} />{LOCKED_ADDRESS_LINE}</p>}
-          <div className="cp-tags">
-            <JobSequenceBadge job={job} />
-            {job.bedrooms !== null && <span>{job.bedrooms} bed{job.bedrooms === 1 ? "" : "s"}</span>}
-            <span>{job.bathrooms} bath{job.bathrooms === 1 ? "" : "s"}</span>
-            {(job.extras ?? []).slice(0, 2).map(extra => <span key={extra}>{extra.replaceAll("_", " ")}</span>)}
-          </div>
-          <div className="cp-job-card__payment"><span>Team payment</span><strong>{formatMoney(job.basePay)}</strong></div>
-        </div>
-      </div>
-      <div className="cp-job-card__actions">
-        {!isTomorrow && !complete && <button className="cp-btn cp-btn--subtle" onClick={onContact}><MessageCircle size={15} />Contact client</button>}
-        {job.addressLocked ? !isTomorrow && !complete && onStartDriving && <button className="cp-btn cp-btn--dark" onClick={onStartDriving}><Navigation size={15} />Start driving</button> : <button className="cp-btn cp-btn--subtle" onClick={() => openDirections(job.address)}><Navigation size={15} />Navigate</button>}
-        {isTomorrow && onViewTomorrowDetails && <button className="cp-btn cp-btn--primary" onClick={onViewTomorrowDetails}>View details<ChevronRight size={15} /></button>}
-        {!isTomorrow && onOpen && <button className="cp-btn cp-btn--primary" onClick={onOpen}>{complete ? "View job" : "Open job"}<ChevronRight size={15} /></button>}
-      </div>
+    <article className={`cp-jc${complete ? " is-done" : ""}${driving ? " is-driving" : ""}`} role="button" tabIndex={0} onClick={open} onKeyDown={event => { if (event.key === "Enter") open?.(); }}>
+      <div className="cp-jc__top"><b>{parseTime(job.time)}</b><span className={`cp-jc__chip cp-jc__chip--${chip.kind}`}>{chip.label}</span></div>
+      {tomorrowLabel && <span className="cp-jc__day">Tomorrow · {tomorrowLabel}</span>}
+      <h3>{job.customerName}</h3>
+      <p className="cp-jc__place">{placeLine(job)}</p>
+      <p className="cp-jc__size">{size}</p>
+      <p className="cp-jc__pay">Team pay <b>{formatMoney(job.basePay)}</b></p>
+      {!isTomorrow && !complete && job.addressLocked && <div className="cp-jc__lock">{LOCKED_ADDRESS_LINE}.</div>}
+      {!isTomorrow && !complete && <div className="cp-jc__actions" onClick={stop} onKeyDown={stop}>
+        {job.addressLocked && isNext && onSheet && <button className="cp-jc__btn cp-jc__btn--dark" onClick={() => onSheet("eta")}>Start driving</button>}
+        {driving && <div className="cp-jc__pair"><button className="cp-jc__btn cp-jc__btn--dark" onClick={() => openDirections(job.address)}>Navigate</button><button className="cp-jc__btn cp-jc__btn--green" onClick={() => onSheet?.("arrive")}>I’ve arrived</button></div>}
+        {driving && <button className="cp-jc__link" onClick={() => onSheet?.("late")}>Running late?</button>}
+        {atHome && <button className="cp-jc__btn cp-jc__btn--primary" onClick={onOpen}>Open job</button>}
+      </div>}
     </article>
   );
 }
@@ -275,10 +283,10 @@ function TomorrowJobDetailsDrawer({ job, onClose }: { job: PortalJob; onClose: (
 
 type JobProgress = { jobStatus: string; etaTimestamp: number | null; etaTimeStr: string | null };
 
-function JobDrawer({ job, todayJobs, startDriving, onClose, onProgress, onOtherJobProgress, onOpenJob, onContact }: { job: PortalJob; todayJobs: PortalJob[]; startDriving?: boolean; onClose: () => void; onProgress: (progress: JobProgress) => void; onOtherJobProgress: (portalJobKey: string, progress: JobProgress) => void; onOpenJob: (job: PortalJob) => void; onContact: () => void }) {
-  const [etaOpen, setEtaOpen] = useState(Boolean(startDriving));
-  const [lateOpen, setLateOpen] = useState(false);
-  const [arrivalConfirm, setArrivalConfirm] = useState(false);
+function JobDrawer({ job, todayJobs, initialSheet, onClose, onProgress, onOtherJobProgress, onOpenJob, onContact }: { job: PortalJob; todayJobs: PortalJob[]; initialSheet?: DrawerSheet; onClose: () => void; onProgress: (progress: JobProgress) => void; onOtherJobProgress: (portalJobKey: string, progress: JobProgress) => void; onOpenJob: (job: PortalJob) => void; onContact: () => void }) {
+  const [etaOpen, setEtaOpen] = useState(initialSheet === "eta");
+  const [lateOpen, setLateOpen] = useState(initialSheet === "late");
+  const [arrivalConfirm, setArrivalConfirm] = useState(initialSheet === "arrive");
   const [selectedEta, setSelectedEta] = useState<number>(20);
   const [selectedLate, setSelectedLate] = useState<number>(15);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -475,7 +483,7 @@ function CleanerPortalConnected() {
   const [tomorrowDetailsJob, setTomorrowDetailsJob] = useState<PortalJob | null>(null);
   const [contactJob, setContactJob] = useState<ContactJob | null>(null);
   const [selectedPayWeek, setSelectedPayWeek] = useState<PayWeekKey>("current");
-  const [startDrivingKey, setStartDrivingKey] = useState<string | null>(null);
+  const [sheetFor, setSheetFor] = useState<{ key: string; sheet: DrawerSheet } | null>(null);
   const [progressByJobKey, setProgressByJobKey] = useState<Record<string, { jobStatus: string; etaTimestamp: number | null; etaTimeStr: string | null }>>({});
   const [availabilityOpen, setAvailabilityOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -530,7 +538,13 @@ function CleanerPortalConnected() {
 
   const jobs = (((routeDay === "tomorrow" ? tomorrowQuery.data : todayQuery.data) ?? []) as PortalJob[]).map(job => ({ ...job, ...progressByJobKey[job.portalJobKey] }));
   const todayJobs = ((todayQuery.data ?? []) as PortalJob[]).map(job => ({ ...job, ...progressByJobKey[job.portalJobKey] }));
-  const openStartDriving = (job: PortalJob) => { setStartDrivingKey(job.portalJobKey); setSelectedJob(job); };
+  const openSheet = (job: PortalJob, sheet: DrawerSheet) => { setSheetFor({ key: job.portalJobKey, sheet }); setSelectedJob(job); };
+  // The next job to drive to: the first one today not yet started (it gets the Start driving button and the leave-by bar).
+  // None while the team is already driving to a job; from a job in progress, Start driving on the next one asks for its sign-off first.
+  const drivingNow = todayJobs.some(job => !jobIsComplete(job) && DRIVING_STATUSES.includes(job.jobStatus));
+  const leaveJob = drivingNow ? null : todayJobs.find(job => !jobIsComplete(job) && !DRIVING_STATUSES.includes(job.jobStatus) && !AT_HOME_STATUSES.includes(job.jobStatus)) ?? null;
+  const leaveByLabel = leaveJob ? leaveBy(leaveJob.time) : null;
+  const doneCount = jobs.filter(jobIsComplete).length;
   const saveJobProgress = (portalJobKey: string, progress: { jobStatus: string; etaTimestamp: number | null; etaTimeStr: string | null }) => {
     setProgressByJobKey(current => ({ ...current, [portalJobKey]: progress }));
     // The street address and entry details come from the server once the status allows them.
@@ -584,10 +598,10 @@ function CleanerPortalConnected() {
     <header className="cp-topbar"><div className="cp-brand"><span className="cp-logo">M</span><span><b>Maids in Black</b><small>Cleaner Portal</small></span></div><div className="cp-user"><span className="cp-avatar">{initial}</span><span>{meQuery.data.name}</span><button className="cp-icon-button cp-menu-button" onClick={() => setMenuOpen(!menuOpen)} aria-label="Portal menu"><Menu size={19} /></button>{menuOpen && <div className="cp-user-menu"><button onClick={() => logoutMutation.mutate()}><LogOut size={15} />Log out</button></div>}</div></header>
     <div className="cp-shell"><aside className="cp-nav"><nav>{navItems.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setPage(id)} className={page === id ? "is-active" : ""}><Icon size={17} /><span>{label}</span></button>)}</nav></aside>
       <main className="cp-main">
-        {page === "today" && <section><div className="cp-page-head"><div><span className="cp-eyebrow">{displayedDayLabel} · {displayedDateLabel}</span><h1>{viewingTomorrow ? "Tomorrow’s work." : `Good day, ${firstName}.`}</h1><p>{routeLoading ? "Loading tomorrow’s assigned jobs…" : activeJobs.length ? `You have ${activeJobs.length} active job${activeJobs.length === 1 ? "" : "s"} ${viewingTomorrow ? "tomorrow" : "today"}.` : jobs.length ? `${displayedDayLabel}’s jobs are complete.` : `No jobs assigned for ${viewingTomorrow ? "tomorrow" : "today"}.`}</p></div><div className="cp-head-actions"><button className="cp-btn cp-btn--subtle" onClick={() => setAvailabilityOpen(true)}><CalendarDays size={16} />Set availability</button></div></div>
+        {page === "today" && <section className="cp-today"><header className="cp-dayhead"><div><span>Maids in Black{teamScheduleQuery.data?.teamName ? ` · ${teamScheduleQuery.data.teamName}` : ""}</span><h1>{displayedDayLabel}, {formatPortalDayAndDate(displayedDate, true).replace(",", "")}</h1><p>{routeLoading ? "Loading…" : `${doneCount} of ${jobs.length} cleaning${jobs.length === 1 ? "" : "s"} done`}</p></div><div className="cp-dayhead__pay"><span>Team pay</span><strong>{formatMoney(dailyTeamPayment)}</strong><small>{viewingTomorrow ? "Tomorrow’s total" : "Today’s total"}</small></div></header>
           <div className="cp-day-switcher" role="tablist" aria-label="Job day"><button type="button" role="tab" aria-selected={!viewingTomorrow} className={!viewingTomorrow ? "is-active" : ""} onClick={() => setRouteDay("today")}>Today</button><button type="button" role="tab" aria-selected={viewingTomorrow} className={viewingTomorrow ? "is-active" : ""} onClick={() => setRouteDay("tomorrow")}>Tomorrow <span>· {formatPortalDayAndDate(tomorrowDate, true)}</span></button></div>
-          {!viewingTomorrow && nextJob && <div className="cp-hero"><div><span className="cp-live">{jobIsComplete(nextJob) ? "DAY COMPLETE" : "NEXT JOB"}</span><h2>{jobIsComplete(nextJob) ? "Great work today." : `${ordinal(nextJob.jobIndex)} job is ready`}</h2><p>{nextJob.customerName} · {serviceLabel(nextJob)} · {placeLine(nextJob)}</p><div className="cp-hero-actions"><button className="cp-btn cp-btn--primary" onClick={() => setSelectedJob(nextJob)}>{jobIsComplete(nextJob) ? "Review job" : `View ${ordinal(nextJob.jobIndex).toLowerCase()} job`}<ChevronRight size={16} /></button>{jobIsComplete(nextJob) ? null : nextJob.addressLocked ? <button className="cp-btn cp-btn--dark" onClick={() => openStartDriving(nextJob)}><Navigation size={16} />Start driving</button> : <button className="cp-btn cp-btn--subtle" onClick={() => openDirections(nextJob.address)}><Navigation size={16} />Navigate</button>}</div></div><div className="cp-hero-side"><div className="cp-hero-side__stat"><span>Assigned jobs</span><strong>{jobs.length}</strong><small>{activeJobs.length} active today</small></div><div className="cp-hero-side__stat cp-hero-side__stat--payment"><span>Team payment</span><strong>{formatMoney(dailyTeamPayment)}</strong><small>Today’s total</small></div></div></div>}
-          {routeLoading ? <div className="cp-loading-inline"><Loader2 className="cp-spin" />Loading tomorrow’s assigned jobs…</div> : routeError ? <div className="cp-empty">Tomorrow’s assigned jobs could not be loaded. <button className="cp-text-action" onClick={() => tomorrowQuery.refetch()}>Try again</button></div> : <div className="cp-layout"><section className="cp-panel"><div className="cp-panel-title"><div><span className="cp-eyebrow">{displayedDayLabel}’s route</span><h2>Assigned jobs</h2></div><button className="cp-text-action" onClick={() => setPage("jobs")}>View all <ChevronRight size={15} /></button></div>{jobs.length === 0 ? <div className="cp-empty">No active jobs are assigned for {viewingTomorrow ? "tomorrow" : "today"}.</div> : jobs.map(job => <JobCard key={job.portalJobKey} job={job} tomorrowLabel={viewingTomorrow ? formatPortalDayAndDate(job.jobDate) : undefined} onOpen={viewingTomorrow ? undefined : () => setSelectedJob(job)} onContact={viewingTomorrow ? undefined : () => setContactJob(job)} onViewTomorrowDetails={viewingTomorrow ? () => setTomorrowDetailsJob(job) : undefined} onStartDriving={viewingTomorrow ? undefined : () => openStartDriving(job)} />)}</section><aside className="cp-side-stack"><section className="cp-panel"><span className="cp-eyebrow">Route</span><h3>{displayedDayLabel}’s drive</h3><div className="cp-route-list">{jobs.map(job => <div key={job.portalJobKey}><span className="cp-route-dot" /><p><b>{job.customerName}</b><small>{placeLine(job)}</small></p><time>{job.time}</time></div>)}</div></section><section className="cp-panel"><span className="cp-eyebrow">Shift status</span><h3>{portalDataQuery.data?.tomorrowAvailability.submitted ? "Availability saved" : "Set tomorrow’s availability"}</h3><p className="cp-muted">Keep dispatch up to date with your current weekly schedule.</p><button className="cp-btn cp-btn--subtle cp-btn--wide" onClick={() => setAvailabilityOpen(true)}>Set availability</button></section></aside></div>}
+          {!viewingTomorrow && leaveJob && leaveByLabel && <div className="cp-leave-bar">Leave by {leaveByLabel} for {leaveJob.customerName.trim().split(/\s+/)[0]}, {leaveJob.time}</div>}
+          {routeLoading ? <div className="cp-loading-inline"><Loader2 className="cp-spin" />Loading tomorrow’s assigned jobs…</div> : routeError ? <div className="cp-empty">Tomorrow’s assigned jobs could not be loaded. <button className="cp-text-action" onClick={() => tomorrowQuery.refetch()}>Try again</button></div> : <div className="cp-layout"><section className="cp-jc-list">{jobs.length === 0 ? <div className="cp-empty">No active jobs are assigned for {viewingTomorrow ? "tomorrow" : "today"}.</div> : jobs.map(job => <JobCard key={job.portalJobKey} job={job} tomorrowLabel={viewingTomorrow ? formatPortalDayAndDate(job.jobDate) : undefined} isNext={!viewingTomorrow && leaveJob?.portalJobKey === job.portalJobKey} onOpen={viewingTomorrow ? undefined : () => setSelectedJob(job)} onSheet={viewingTomorrow ? undefined : sheet => openSheet(job, sheet)} onViewTomorrowDetails={viewingTomorrow ? () => setTomorrowDetailsJob(job) : undefined} />)}<button type="button" className="cp-text-action cp-today__availability" onClick={() => setAvailabilityOpen(true)}><CalendarDays size={15} />Set availability</button></section><aside className="cp-side-stack"><section className="cp-panel"><span className="cp-eyebrow">{displayedDayLabel}</span><h3>Assigned jobs: {jobs.length}</h3><p className="cp-muted">Team payment {formatMoney(dailyTeamPayment)} · {viewingTomorrow ? "Tomorrow’s total" : "Today’s total"}</p></section><section className="cp-panel"><span className="cp-eyebrow">Route</span><h3>{displayedDayLabel}’s drive</h3><div className="cp-route-list">{jobs.map(job => <div key={job.portalJobKey}><span className="cp-route-dot" /><p><b>{job.customerName}</b><small>{placeLine(job)}</small></p><time>{job.time}</time></div>)}</div></section><section className="cp-panel"><span className="cp-eyebrow">Shift status</span><h3>{portalDataQuery.data?.tomorrowAvailability.submitted ? "Availability saved" : "Set tomorrow’s availability"}</h3><p className="cp-muted">Keep dispatch up to date with your current weekly schedule.</p><button className="cp-btn cp-btn--subtle cp-btn--wide" onClick={() => setAvailabilityOpen(true)}>Set availability</button></section></aside></div>}
         </section>}
         {page === "jobs" && <section><div className="cp-page-head"><div><span className="cp-eyebrow">My work</span><h1>My jobs</h1><p>Your current workweek, using your existing assigned job list.</p></div></div><div className="cp-panel cp-job-list">{weekQuery.isLoading ? <div className="cp-loading-inline"><Loader2 className="cp-spin" />Loading assigned jobs…</div> : weekQuery.isError ? <div className="cp-empty">Your assigned jobs could not be loaded.</div> : weekJobs.length === 0 ? <div className="cp-empty">No upcoming jobs this week.</div> : weekJobs.map(job => <div className="cp-week-job" key={job.portalJobKey}><div className="cp-week-job__date"><b>{job.dateLabel === "today" ? "Today" : job.jobDate}</b><small>{job.time}</small></div><div><StatusPill job={job} /><h3>{job.customerName} · {serviceLabel(job)}</h3><p><MapPin size={14} />{placeLine(job)}</p></div>{job.dateLabel === "today" && <button className="cp-btn cp-btn--primary cp-btn--small" onClick={() => { const todayJob = jobs.find(item => item.portalJobKey === job.portalJobKey); if (todayJob) setSelectedJob(todayJob); }}>Open</button>}</div>)}</div></section>}
         {page === "schedule" && <section><div className="cp-page-head"><div><span className="cp-eyebrow">Schedule</span><h1>Your availability</h1><p>Set the workdays that dispatch should use for your team schedule.</p></div><button className="cp-btn cp-btn--primary" onClick={() => setAvailabilityOpen(true)}>Set availability</button></div><div className="cp-panel cp-schedule-card"><CalendarDays size={25} /><h2>{teamScheduleQuery.data?.teamName ? `${teamScheduleQuery.data.teamName} schedule` : "Weekly availability"}</h2><p>Your existing weekly schedule and next-day availability check-in stay in one place.</p>{teamScheduleQuery.data?.schedule && <div className="cp-schedule-days">{WEEK_DAYS.map(day => <span key={day} className={teamScheduleQuery.data?.schedule?.[day.toLowerCase() as "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"] === 1 ? "is-working" : ""}>{day}</span>)}</div>}<button className="cp-btn cp-btn--primary" onClick={() => setAvailabilityOpen(true)}>Update availability</button></div></section>}
@@ -611,7 +625,7 @@ function CleanerPortalConnected() {
     </div>
     <AvailabilityDialog open={availabilityOpen} schedule={teamScheduleQuery.data?.schedule} onClose={() => setAvailabilityOpen(false)} onSave={values => availabilityMutation.mutate(values)} saving={availabilityMutation.isPending} />
     {tomorrowDetailsJob && <TomorrowJobDetailsDrawer job={withCurrentVisitDetails(tomorrowDetailsJob, tomorrowQuery.data as PortalJob[] | undefined)} onClose={() => setTomorrowDetailsJob(null)} />}
-    {selectedJob && <JobDrawer key={selectedJob.portalJobKey} job={{ ...withCurrentVisitDetails(selectedJob, todayQuery.data as PortalJob[] | undefined), ...progressByJobKey[selectedJob.portalJobKey] }} todayJobs={todayJobs} startDriving={startDrivingKey === selectedJob.portalJobKey} onClose={() => { setSelectedJob(null); setStartDrivingKey(null); }} onProgress={progress => saveJobProgress(selectedJob.portalJobKey, progress)} onOtherJobProgress={saveJobProgress} onOpenJob={job => { setStartDrivingKey(null); setSelectedJob(job); }} onContact={() => setContactJob(selectedJob)} />}
+    {selectedJob && <JobDrawer key={selectedJob.portalJobKey} job={{ ...withCurrentVisitDetails(selectedJob, todayQuery.data as PortalJob[] | undefined), ...progressByJobKey[selectedJob.portalJobKey] }} todayJobs={todayJobs} initialSheet={sheetFor?.key === selectedJob.portalJobKey ? sheetFor.sheet : undefined} onClose={() => { setSelectedJob(null); setSheetFor(null); }} onProgress={progress => saveJobProgress(selectedJob.portalJobKey, progress)} onOtherJobProgress={saveJobProgress} onOpenJob={job => { setSheetFor(null); setSelectedJob(job); }} onContact={() => setContactJob(selectedJob)} />}
     {contactJob && <ContactClientPanel job={{ ...contactJob, ...progressByJobKey[contactJob.portalJobKey] }} onClose={() => setContactJob(null)} onCall={callClient} />}
   </div>;
 }

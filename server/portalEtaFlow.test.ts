@@ -177,3 +177,44 @@ describe("Navigate and the phone screen", () => {
     expect(page).toContain("Mark job complete");
   });
 });
+
+describe("Cleaner cards in the demo's look (owner, 2026-12-26: too many buttons)", () => {
+  it("finds the town in addresses written without commas, never the street", () => {
+    expect(addressArea("12 Elm St Bethesda MD 20814")).toBe("Bethesda, MD 20814");
+    expect(addressArea("8 Oak Ave Apt 4 Silver Spring MD 20910")).toBe("Silver Spring, MD 20910");
+    expect(addressArea("8 Oak Ave Apt 4 Silver Spring, MD 20910")).toBe("Silver Spring, MD 20910");
+    expect(addressArea("4400 Connecticut Ave NW Washington DC 20008")).toBe("Washington, DC 20008");
+    expect(addressArea("12 Elm St, Bethesda MD 20814")).toBe("Bethesda MD 20814");
+    expect(addressArea("12 Elm St 20814")).toBe("20814");
+    expect(addressArea("99 Long Hollow Winding Old Mill Rd X MD 20814")).toBe("X, MD 20814");
+    for (const address of ["12 Elm St Bethesda MD 20814", "8 Oak Ave Apt 4 Silver Spring MD 20910", "12 Elm St 20814"]) {
+      expect(addressArea(address)).not.toMatch(/Elm|Oak|\b12\b|\b8\b/);
+    }
+  });
+
+  it("gives each card one action for its stage, and keeps pay on the card and the total in the top bar", () => {
+    const page = read("client/src/pages/CleanerPortalConnected.tsx");
+    const card = page.slice(page.indexOf("function JobCard("), page.indexOf("function SignaturePad("));
+    expect(card).not.toContain("Contact client");
+    expect(card).toContain('job.addressLocked && isNext && onSheet && <button className="cp-jc__btn cp-jc__btn--dark" onClick={() => onSheet("eta")}>Start driving</button>');
+    expect(card).toContain("openDirections(job.address)}>Navigate</button>");
+    expect(card).toContain('onSheet?.("arrive")}>I’ve arrived</button>');
+    expect(card).toContain('onSheet?.("late")}>Running late?</button>');
+    expect(card).toContain("{atHome && <button");
+    expect(card).toContain("Team pay <b>{formatMoney(job.basePay)}</b>");
+    expect(page).not.toContain('className="cp-hero"');
+    expect(page).toContain('<div className="cp-dayhead__pay"><span>Team pay</span><strong>{formatMoney(dailyTeamPayment)}</strong>');
+    expect(page).toContain("Leave by {leaveByLabel} for");
+    // Only one Start driving at a time: none while the team is already on the way to a job.
+    expect(page).toContain("const leaveJob = drivingNow ? null : todayJobs.find(");
+    // Contact client stays in the job screen.
+    expect(page.slice(page.indexOf("function JobDrawer("))).toContain("Contact client");
+  });
+
+  it("opens the job screen straight on the sheet the card button asked for", () => {
+    const page = read("client/src/pages/CleanerPortalConnected.tsx");
+    expect(page).toContain('const [etaOpen, setEtaOpen] = useState(initialSheet === "eta");');
+    expect(page).toContain('const [lateOpen, setLateOpen] = useState(initialSheet === "late");');
+    expect(page).toContain('const [arrivalConfirm, setArrivalConfirm] = useState(initialSheet === "arrive");');
+  });
+});

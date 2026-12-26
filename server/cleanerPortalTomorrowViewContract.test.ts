@@ -34,13 +34,13 @@ describe("visible Cleaner Portal Tomorrow view", () => {
   it("opens a read-only details drawer for Tomorrow while keeping current-day workflow actions unavailable", () => {
     const page = read("client/src/pages/CleanerPortalConnected.tsx");
     expect(page).toContain("!isTomorrow && !complete");
-    expect(page).toContain("!isTomorrow && onOpen");
-    expect(page).toContain("isTomorrow && onViewTomorrowDetails");
-    expect(page).toContain("View details");
+    // One-action cards (owner, 2026-12-26): tapping a Tomorrow card opens the read-only details; it has no workflow buttons.
+    expect(page).toContain("const open = isTomorrow ? onViewTomorrowDetails : onOpen;");
+    expect(page).toContain("{!isTomorrow && !complete && <div className=\"cp-jc__actions\"");
     expect(page).toContain("const [tomorrowDetailsJob, setTomorrowDetailsJob]");
     expect(page).toContain("<TomorrowJobDetailsDrawer job={withCurrentVisitDetails(tomorrowDetailsJob, tomorrowQuery.data as PortalJob[] | undefined)}");
     expect(page).toContain('onViewTomorrowDetails={viewingTomorrow ? () => setTomorrowDetailsJob(job) : undefined}');
-    expect(page).toContain("!viewingTomorrow && nextJob");
+    expect(page).toContain("!viewingTomorrow && leaveJob");
     const tomorrowDrawer = page.slice(page.indexOf("function TomorrowJobDetailsDrawer"), page.indexOf("function JobDrawer"));
     expect(tomorrowDrawer).toContain("Service address");
     expect(tomorrowDrawer).toContain("Booking status");
@@ -66,11 +66,12 @@ describe("visible Cleaner Portal Tomorrow view", () => {
   it("gives completed cards a visible banner and distinct color treatment without changing their available actions", () => {
     const page = read("client/src/pages/CleanerPortalConnected.tsx");
     const styles = read("client/src/pages/cleaner-portal-connected.css");
-    expect(page).toContain('complete && <div className="cp-job-card__complete-banner"');
-    expect(page).toContain("<span>Completed</span>");
+    // One-action cards (owner, 2026-12-26): a finished job shows a Done chip, is faded, and still opens when tapped.
+    expect(page).toContain('if (jobIsComplete(job)) return { label: "Done", kind: "done" };');
     expect(page).toContain('complete ? "Completed" : statusLabel(job.jobStatus)');
-    expect(styles).toContain(".cp-job-card--complete{position:relative;overflow:hidden;opacity:1");
-    expect(styles).toContain(".cp-job-card__complete-banner");
-    expect(page).toContain('onOpen}>{complete ? "View job" : "Open job"}');
+    expect(page).toContain('<article className={`cp-jc${complete ? " is-done" : ""}');
+    expect(styles).toContain(".cp-jc.is-done{opacity:.62}");
+    expect(styles).toContain(".cp-jc__chip--done");
+    expect(page).toContain("onClick={open}");
   });
 });

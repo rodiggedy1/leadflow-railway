@@ -48,3 +48,24 @@ Branch `claude/portal-eta-flow`, from `main` at 505dd5ec. Approved by the owner 
 - **Code:** re-release `main` at `505dd5ec` (the commit before this change) with the usual release steps.
 - **Database:** nothing to undo. Progress rows written by Start driving / Running late are the same kind the
   portal already writes (status on_the_way, ETA time).
+
+## Follow-up: cards in the demo's look (2026-12-26, owner: "there are too many buttons")
+
+Commit after c7d1afd8 on the same branch. Screen only, plus the town finder.
+
+- Today page: dark day header (team, date, "0 of 3 cleanings done", today's team pay total), then the yellow
+  "Leave by … for …" bar. The "First job is ready" box and the two number boxes are gone (desktop keeps the totals
+  in the side column).
+- Each card: time, a chip (Locked / On the way / Running late / Arrived / In progress / Done), name, town,
+  "service · beds / baths", a small "Team pay" line, and the grey lock line. One action by stage:
+  next job → **Start driving**; while driving → **Navigate** + **I've arrived**, with a small **Running late?** link;
+  arrived or working → **Open job**. Other cards have no button; tapping a card opens it. Only one job shows
+  Start driving at a time, and none while the team is already on the way somewhere.
+- **Contact client** left the cards; it is still in the job screen.
+- Town finder: addresses written without commas ("12 Elm St Bethesda MD 20814") now show "Bethesda, MD 20814";
+  if no town can be found it shows the state and zip, never the street.
+- Tests: 3 new in `server/portalEtaFlow.test.ts`; two text checks in `server/cleanerPortalTomorrowViewContract.test.ts`
+  updated for the new cards (Tomorrow cards still only open read-only details; finished jobs still open).
+  Portal/Instinct set: 148 failing before and after (same tests). Type check 580. Build passes.
+- Rollback: code: re-release `c7d1afd8` (the release before this follow-up), or `505dd5ec` to remove the whole
+  Start driving flow. Database: nothing.
