@@ -82,13 +82,13 @@ run("cleaner texts and YES confirmations: real local TiDB, fake texts", { timeou
     expect(await readCleanerTodayForInstinct(db, "+13025550000")).toBeNull();
   });
 
-  it("#1 answered from the jobs (no staff task) → green card: every item ticked by LeadFlow AI, left Open (unclaimed), with the text and the reply", async () => {
+  it("#1 answered from the jobs (no staff task) → green card: every item ticked by LeadFlow AI, closed by LeadFlow AI (owner, 2026-12-26), with the text and the reply", async () => {
     const { runInstinctHandledWork } = await import("./instinctHandledWork");
     const c = await cleaner();
     const t = await textFrom(c.phone, "What's the gate code at Fiona's?", "The gate code is 4321 and the key is under the mat.");
     expect(await runInstinctHandledWork(db, work(t.binding, { cleanerText: true }) as any, { now: () => NOW })).toBe("card");
     const [card] = await tasksFor(t.sessionId);
-    expect(card.task).toMatchObject({ title: "Answered a cleaner's question", status: "unclaimed", owner: null, completedAt: null,
+    expect(card.task).toMatchObject({ title: "Answered a cleaner's question", status: "done", owner: { id: "leadflow-ai" }, completedBy: { id: "leadflow-ai" }, completedAt: NOW,
       sourceText: "What's the gate code at Fiona's?", reply: { status: "sent", text: "The gate code is 4321 and the key is under the mat.", providerMessageId: expect.stringMatching(/^OUT-H-/) } });
     expect(card.task.items.every((item: any) => item.completedBy?.id === "leadflow-ai" && item.completedAt === NOW)).toBe(true);
     expect(sent).toEqual([]);
@@ -183,7 +183,7 @@ run("cleaner texts and YES confirmations: real local TiDB, fake texts", { timeou
     const [call] = await rows("SELECT smsConfirmedAt, aiOutcome, aiOutcomeLabel, manualOutcome FROM confirmation_calls WHERE id = ?", [asked.callId]);
     expect(call).toMatchObject({ smsConfirmedAt: NOW, aiOutcome: "confirmed", aiOutcomeLabel: "Confirmed via SMS ✓", manualOutcome: null });
     const [card] = await tasksFor(t.sessionId);
-    expect(card.task).toMatchObject({ title: "Appointment confirmed by text", status: "unclaimed", reply: { status: "sent", text: "Thanks, you're confirmed for tomorrow at 10:00 AM!" } });
+    expect(card.task).toMatchObject({ title: "Appointment confirmed by text", status: "done", completedBy: { id: "leadflow-ai" }, reply: { status: "sent", text: "Thanks, you're confirmed for tomorrow at 10:00 AM!" } });
     expect(card.task.items).toEqual([expect.objectContaining({ completedBy: { id: "leadflow-ai", name: "LeadFlow AI" }, title: `Recorded as confirmed on the Confirmation Calls page: cleaning tomorrow at 10:00 AM (${TOMORROW}).` })]);
     expect(sent).toEqual([]);
     // A second YES: already recorded, the time isn't changed.

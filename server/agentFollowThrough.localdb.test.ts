@@ -177,6 +177,61 @@ run("after the card, on a real local TiDB", () => {
     expect((await thread(id))[0]).toMatchObject({ authorName: "Maya", activeDedupKey: `follow:${id}` });
   });
 
+  describe("finished tasks close (owner, 2026-12-26: \"the things the agent does they just close them\")", () => {
+    const task = async (phone: string) => {
+      const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [phone, "Dana Reyes", "[]"]);
+      const stamp = Date.now();
+      const id = await db.transaction(async (tx) => (await createClaudeCustomerTaskPersistence().createTask(tx, { sessionId: Number(session.insertId), customerName: "Dana Reyes",
+        customerPhone: phone, sourceMessageId: `FT-${stamp}-${Math.random()}`, sourceText: "The key is under the mat", receivedAt: stamp, receivingPhoneNumberId: "PN-line-2",
+        receivingPhoneNumber: "+13025550100" }, { replyText: "Got it, thanks!", task: { title: "Save the key location", items: [{ title: "Add the key note", evidenceQuote: "The key is under the mat" }] } }, `ft-close:${stamp}:${Math.random()}`))!) as number;
+      await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [new Date(NOW - 2 * 60_000), id]);
+      return id;
+    };
+
+    it("handled with nothing left for a person: closed in the teammate's name, items ticked, and the card still there to open", async () => {
+      const id = await task("+13025550171");
+      script.push(toolUse("finish_card", { outcome: "handled", summary: "Saved the key note." }), said("Saved the key note on Dana's cleaning."));
+      expect(await followThroughCard(db, await cardRow(id), deps)).toBe("handled");
+      const done = await createClaudeCustomerTasksStore(db).get(id);
+      expect(done).toMatchObject({ status: "done", owner: { id: "maya-ai", name: "Maya" }, completedBy: { id: "maya-ai", name: "Maya" } });
+      expect(done?.items.every((item) => item.completedBy?.id === "maya-ai")).toBe(true);
+      expect(await row(id)).toBeTruthy();
+      expect((await thread(id))[0]).toMatchObject({ authorName: "Maya", body: "Saved the key note on Dana's cleaning." });
+    });
+
+    it("handled, but something didn't work (an orange line on the card): left open", async () => {
+      const id = await task("+13025550172");
+      script.push(toolUse("add_note", {}), toolUse("finish_card", { outcome: "handled", summary: "Done." }), said("Done."));
+      expect(await followThroughCard(db, await cardRow(id), deps)).toBe("handled");
+      expect((await createClaudeCustomerTasksStore(db).get(id))?.status).toBe("unclaimed");
+    });
+
+    it("needs a person, or no finish_card: left open", async () => {
+      const needs = await task("+13025550173");
+      script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Call Dana back." }), said("Dana wants a call back."));
+      expect(await followThroughCard(db, await cardRow(needs), deps)).toBe("needs_you");
+      expect((await createClaudeCustomerTasksStore(db).get(needs))?.status).toBe("unclaimed");
+      const checked = await task("+13025550174");
+      script.push(said("Looked at it."));
+      expect(await followThroughCard(db, await cardRow(checked), deps)).toBe("checked");
+      expect((await createClaudeCustomerTasksStore(db).get(checked))?.status).toBe("unclaimed");
+    });
+
+    it("closing never takes a task from a person, and a closed task stays as it is", async () => {
+      const { closeHandledTask } = await import("./maya/handoffs");
+      const store = createClaudeCustomerTasksStore(db);
+      const person = await task("+13025550175");
+      await store.claimTask(person, { id: "staff-7", name: "Jo Park" });
+      expect(await closeHandledTask(db, { id: person, quickAction: "claude_customer_task" }, ["Grant"])).toBe("left");
+      expect(await store.get(person)).toMatchObject({ status: "claimed", owner: { id: "staff-7" } });
+      const free = await task("+13025550176");
+      expect(await closeHandledTask(db, { id: free, quickAction: "claude_customer_task" }, ["Grant", "Elena"])).toBe("closed");
+      expect(await store.get(free)).toMatchObject({ status: "done", completedBy: { id: "grant-ai", name: "Grant" }, completionNote: "Closed after Elena finished their part." });
+      expect(await closeHandledTask(db, { id: free, quickAction: "claude_customer_task" }, ["Maya"])).toBe("left");
+      expect((await store.get(free))?.completedBy).toMatchObject({ id: "grant-ai" });
+    });
+  });
+
   it("task cards in their real format: claimed, finished, handled by Instinct, or with a booking change are left alone", async () => {
     const make = async (phone: string) => {
       const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [phone, "Ebony Bard", "[]"]);

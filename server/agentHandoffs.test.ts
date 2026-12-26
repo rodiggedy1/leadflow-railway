@@ -96,9 +96,10 @@ describe("source checks", () => {
     expect(body.indexOf("switchOn")).toBeGreaterThan(-1);
     expect(body.indexOf("switchOn")).toBeLessThan(body.indexOf("waitingAsks"));
   });
-  it("only a task an AI teammate claimed is closed for them; a person's task is never touched", () => {
+  it("only a task an AI teammate claimed (or nobody claimed: owner, 2026-12-26) is closed for them; a person's task is never touched", () => {
     expect(handoffs).toMatch(/\^\[a-z\]\+-ai\$/);
-    expect(handoffs).toContain('status !== "claimed"');
+    expect(handoffs).toContain('let owner = task.status === "claimed" ? task.owner : null;');
+    expect(handoffs).toContain('if (task.status === "unclaimed" && !task.owner && names[0]) {');
   });
 });
 
