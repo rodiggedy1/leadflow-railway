@@ -3,7 +3,8 @@
 @keyframes tj-live { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
 @keyframes tj-in { from { opacity: 0; transform: translateY(6px) scale(.995); } to { opacity: 1; transform: none; } }
 
-.tj-card { box-sizing: border-box; width: 100%; max-width: 640px; margin-top: 8px; background: #fff; border: 1px solid #e2e2de; border-radius: 8px; padding: 20px 22px 16px; display: flex; flex-direction: column; gap: 16px; color: #3a3a38; font-size: 15px; line-height: 1.5; }
+/* As wide as the demo (owner, 2026-12-26: "make it wider like the demo"). */
+.tj-card { box-sizing: border-box; width: 100%; max-width: 860px; margin-top: 8px; background: #fff; border: 1px solid #e2e2de; border-radius: 8px; padding: 20px 22px 16px; display: flex; flex-direction: column; gap: 16px; color: #3a3a38; font-size: 15px; line-height: 1.5; }
 .tj-card *, .tj-full * { box-sizing: border-box; }
 .tj-head { display: flex; align-items: center; gap: 13px; }
 .tj-head-icon { flex: none; width: 36px; height: 36px; border-radius: 6px; background: #fff; border: 1px solid #e2e2de; color: #3a3a38; display: grid; place-items: center; }
@@ -40,7 +41,7 @@
 
 .tj-timeline { border-top: 1px solid #e8e8e4; border-bottom: 1px solid #e8e8e4; overflow: hidden; background: #fff; }
 .tj-time-head { display: flex; height: 34px; background: #fff; border-bottom: 1px solid #e8e8e4; }
-.tj-team-col { flex: none; width: 158px; }
+.tj-team-col { flex: none; width: 184px; }
 .tj-time-head .tj-team-col { padding: 9px 14px; font-size: 12px; color: #9a9a95; }
 .tj-lane { position: relative; flex: 1; min-width: 0; }
 .tj-tick { position: absolute; top: 9px; transform: translateX(-50%); font-size: 11.5px; color: #9a9a95; white-space: nowrap; font-variant-numeric: tabular-nums; }

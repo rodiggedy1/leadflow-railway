@@ -152,6 +152,9 @@ describe("card: pictures, metadata, starting small", () => {
     expect(css).toContain("border: 1px solid #c4453c; border-radius: 99px; background: #fff; color: #c4453c;");
     expect(css).toContain(".tj-card > .tj-foot { margin: 0 -22px; padding: 14px 22px 0; border-top: 1px solid #ececE8; }");
     expect(css).toContain(":is(.tj-card, .tj-full) .tj-btn.tj-main { background: #2b2b2b;");
+    // As wide as the demo (owner: "make it wider like the demo"); still shrinks on a narrow screen.
+    expect(css).toContain(".tj-card { box-sizing: border-box; width: 100%; max-width: 860px;");
+    expect(css).toContain(".tj-team-col { flex: none; width: 184px; }");
   });
 
 });
