@@ -278,7 +278,7 @@ describe("reading today's leads (invented rows)", () => {
     const history = (items: Array<[string, number, string]>) => JSON.stringify(items.map(([role, atMs, content]) => ({ role, content, ts: atMs })));
     const db = fakeDb([
       [], // no lead came in today
-      [ // every booking made today: Pat (whose lead came in yesterday), Gus (no lead at all), and a cancelled one
+      [ // every booking made today: Pat (whose lead came in yesterday), Gus (no lead at all), and Zed (cancelled later: still booked today)
         { id: 1, customerName: "Pat Rowe", customerPhone: "+12025550120", source: "sms", status: "booked", firstCleaningTotalCents: 45000, createdAt: at(30) },
         { id: 2, customerName: "Gus Hale", customerPhone: "+12025550121", source: "admin", status: "booked", firstCleaningTotalCents: 17000, createdAt: at(20) },
         { id: 3, customerName: "Zed Ray", customerPhone: "+12025550122", source: "sms", status: "cancelled", firstCleaningTotalCents: 9000, createdAt: at(10) },
@@ -294,8 +294,8 @@ describe("reading today's leads (invented rows)", () => {
     const result = await readLeadPipelineToday(db, NOW, new Set());
     expect(result.leads.map((l) => [l.name, l.source, l.stage, l.bookedCents])).toEqual([["Pat Rowe", "website", "booked", 45000]]);
     expect(result.sources.find((s) => s.source === "website")?.count).toBe(1);
-    expect(result.otherBookings.map((b) => b.name)).toEqual(["Gus Hale"]);
-    expect(result.bookedCents).toBe(45000 + 17000);
+    expect(result.otherBookings.map((b) => b.name)).toEqual(["Gus Hale", "Zed Ray"]);
+    expect(result.bookedCents).toBe(45000 + 17000 + 9000);
     // Only today's activity is listed (not yesterday's "new lead"), and nothing but reads.
     expect(result.activity.every((item) => item.atMs >= start)).toBe(true);
     const lookBack = db.seen[2];
@@ -587,7 +587,7 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
     expect(bookingVia({})).toBe("Booking");
   });
 
-  it("counts website, staff and link bookings; leaves out unfinished checkouts, cancelled, moved-from-Launch27, re-cleans and today's leads", () => {
+  it("counts every booking made today, whatever its status or how it was made (owner, 2026-12-26: \"IF SOMEONE BOOKS THEY ... BOOKED\"); today's leads' bookings stay on their lead", () => {
     const rows = [
       booking({ id: 1 }), // website checkout, finished
       booking({ id: 1, funnelSource: "book-page" }), // the same booking twice (two checkout records): once
@@ -601,14 +601,22 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
       booking({ id: 9, customerName: "Kit Noone", customerPhone: null, firstCleaningTotalCents: null, funnelSource: "customer-booking-link", createdAt: at(5) }),
     ];
     const others = otherBookingsToday(rows, new Set(["2025550104"]));
-    expect(others.map((b) => [b.name, b.via, b.bookedCents])).toEqual([
-      ["Nova Test", "Website", 21400], ["Rosa Prueba", "Lena", 23900], ["Kit Noone", "Booking link", null],
+    expect(others.map((b) => [b.bookingId, b.name, b.via, b.bookedCents])).toEqual([
+      [1, "Nova Test", "Website", 21400],
+      [3, "Nova Test", "Website", 21400], // waiting for the card: booked
+      [4, "Nova Test", "Website", 21400], // cancelled later: booked today
+      [5, "Nova Test", "Website", 21400], // moved from Launch27 today
+      [6, "Nova Test", "Website", 21400], // re-clean
+      [2, "Rosa Prueba", "Lena", 23900], [9, "Kit Noone", "Booking link", null],
     ]);
     const sum = summarize([], "2026-12-24", NOW, [], others);
-    expect(sum.bookedCents).toBe(45300);
+    expect(sum.bookedCents).toBe(21400 * 5 + 23900);
     expect(sum.leads).toEqual([]); // not leads: no lead count, source count or lead cost
     expect(sum.sources.every((s) => s.count === 0)).toBe(true);
-    expect(pipelineForMaya(sum).otherBookingsToday).toEqual([{ name: "Nova", via: "Website", amount: "$214" }, { name: "Rosa", via: "Lena", amount: "$239" }, { name: "Kit", via: "Booking link", amount: null }]);
+    expect(pipelineForMaya(sum).otherBookingsToday).toEqual([
+      ...Array.from({ length: 5 }, () => ({ name: "Nova", via: "Website", amount: "$214" })),
+      { name: "Rosa", via: "Lena", amount: "$239" }, { name: "Kit", via: "Booking link", amount: null },
+    ]);
   });
 
   it("a booking by someone who isn't one of today's leads shows on the card (reads only)", async () => {
@@ -660,7 +668,7 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
     const booked = bookingsOnLeadsByName([lead({ stage: "booked", bookedCents: 5000 })], [row], new Set());
     expect(booked.onLeadIds.size).toBe(0); // already booked: the booking stays its own
     expect(booked.leads[0].bookedCents).toBe(5000);
-    expect(bookingsOnLeadsByName([lead({})], [{ ...row, status: "cancelled" }], new Set()).onLeadIds.size).toBe(0);
+    expect(bookingsOnLeadsByName([lead({})], [{ ...row, status: "pending_payment" }], new Set()).onLeadIds).toEqual(new Set([9])); // every status counts
     expect(bookingsOnLeadsByName([lead({})], [row], new Set(["2025550199"])).onLeadIds.size).toBe(0); // its phone is another lead's
   });
 

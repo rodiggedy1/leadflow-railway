@@ -145,10 +145,8 @@ export function leadActivity(input: {
   return events;
 }
 
-// Bookings that are not a sale made today: never finished on the website, cancelled, or not new (a Launch27 customer moved
-// into LeadFlow, a free re-clean).
-const NOT_COUNTED_STATUSES = new Set(["pending_payment", "expired", "cancelled", "canceled"]);
-const NOT_COUNTED_SOURCES = new Set(["launch27_migration", "reclean"]);
+// Every booking made today counts, whatever its status or how it was made (owner, 2026-12-26: "THERE IS NO SUCH THING AS
+// NOT A SALE YET. IF SOMEONE BOOKS THEY ... BOOKED").
 
 /** How a booking was made, in plain words, from its checkout record and who booked it. */
 export function bookingVia(row: { funnelSource?: unknown; bookedByAgentName?: unknown }): string {
@@ -171,7 +169,6 @@ export function otherBookingsToday(rows: any[], leadPhones: Set<string>, onLeadI
     const id = Number(row.id);
     if (!Number.isFinite(id) || seen.has(id) || onLeadIds.has(id)) continue;
     seen.add(id);
-    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
     if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue;
     const key = phoneKey ? `booking:${phoneKey}` : `booking:id:${id}`;
@@ -210,7 +207,6 @@ export function bookingsOnLeadsByName(leads: PipelineLead[], rows: any[], leadPh
   for (const row of rows) {
     const id = Number(row.id);
     if (!Number.isFinite(id) || onLeadIds.has(id)) continue;
-    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
     if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue; // already on its lead, or ours
     const name = fullNameKey(row.customerName);
@@ -235,7 +231,6 @@ export function bookingsOnLeadsByName(leads: PipelineLead[], rows: any[], leadPh
 export function bookedTodayPhones(rows: any[]): Set<string> {
   const phones = new Set<string>();
   for (const row of rows) {
-    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
     if (phoneKey && !INTERNAL_NUMBERS.has(phoneKey)) phones.add(phoneKey);
   }
@@ -371,7 +366,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
   const bookedPhones = new Set<string>(), linkPhones = new Set<string>(), bookedCentsByPhone = new Map<string, number>(), bookedAtByPhone = new Map<string, number>();
   if (phoneKeys.length) {
     for (const row of rowsOf(await db.execute(sql`SELECT customerPhone, firstCleaningTotalCents, createdAt FROM bookings WHERE customerPhone IN (${sql.join(variants, sql`, `)})
-        AND createdAt >= ${new Date(start - BEFORE_LEAD_MS)} AND status NOT IN ('cancelled', 'canceled')`))) {
+        AND createdAt >= ${new Date(start - BEFORE_LEAD_MS)}`))) {
       const key = leadPhoneKey(row.customerPhone);
       if (!key) continue;
       bookedPhones.add(key);

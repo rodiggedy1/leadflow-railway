@@ -105,9 +105,9 @@ run("Leads right now on a real local TiDB", () => {
     ]);
     expect(Object.fromEntries(result.sources.map((s) => [s.source, s.count]))).toEqual({ thumbtack: 2, website: 1, phone: 1, google: 1, bark: 0, followups: 0, past: 0 });
     expect(result.leads.find((l) => l.name === "Gia Romano")?.bookedCents).toBe(21450);
-    // Every booking made today: Gia (a lead) plus Nova (not a lead); Kit's unfinished checkout doesn't count.
-    expect(result.otherBookings.map((b) => [b.name, b.bookedCents])).toEqual([["Nova Test", 18900]]);
-    expect(result.bookedCents).toBe(21450 + 18900);
+    // Every booking made today counts (owner, 2026-12-26): Gia (a lead), Nova and Kit (waiting for the card: still booked).
+    expect(result.otherBookings.map((b) => [b.name, b.bookedCents])).toEqual([["Nova Test", 18900], ["Kit Noone", 30000]]);
+    expect(result.bookedCents).toBe(21450 + 18900 + 30000);
     // Lead cost: Ava's $22 Thumbtack lead; Hana's ($22) and Ben's are not bought, so they don't count.
     expect(result.leads.find((l) => l.name === "Ava Quinn")?.costCents).toBe(2200);
     expect(result.costCents).toBe(2200);
