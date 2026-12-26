@@ -295,13 +295,8 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     }
   }, [board, data.isAuthenticated, data.leadsLoading, leads, notifyDesktop, onOpen]);
 
-  // Ring again every minute while a lead is waiting to be claimed (one tab of this browser rings).
+  // A new lead rings once when it comes in. No repeat ring while it waits (owner, 2026-12-26: "you can turn this off").
   const ringingCount = ringingLeads.length;
-  useEffect(() => {
-    if (!ringingCount) return;
-    const timer = setInterval(() => { ringOnce(0, ringingCount); }, 5_000);
-    return () => clearInterval(timer);
-  }, [ringingCount]);
 
   // While the tab is in the background and a lead is ringing, the tab title says so.
   useEffect(() => {
