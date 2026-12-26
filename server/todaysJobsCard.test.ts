@@ -9,7 +9,7 @@ import {
   areaOf, buildTodaysJobs, estimatedMinutes, jobStatus, needsYou, todaysJobsForMaya, type TodaysJobRow,
 } from "./todaysJobsCard";
 import {
-  blockTimes, buildCardView, CLIENT_PORTRAITS, customerPortrait, lookOf, matchesFilter, type CardData,
+  blockTimes, buildCardView, CLIENT_PORTRAITS, customerPortrait, lookOf, LOOKS, matchesFilter, type CardData,
 } from "../client/src/baseboard/todaysJobsModel";
 import { todaysJobsFromMetadata } from "../client/src/baseboard/TodaysJobsCard";
 
@@ -140,9 +140,18 @@ describe("card: pictures, metadata, starting small", () => {
     for (const piece of ['className="tj-head-icon"', "<h3>Today's jobs</h3>", '"All on track"', 'aria-label="Expand to the full board"', "<Progress view={view} />",
       'className="tj-chips"', "<Timeline view={view} big={false}", 'className="tj-legend"', "Tap a job for details · updates by itself", ">Expand</button>", ">Open Day Board</a>"]) expect(card).toContain(piece);
     // Flat job blocks: tint, no outline (dashed only with no team), no edge bar, a still progress fill.
-    expect(card).toContain('background: block.look === "not_started" ? "#f2f2f0" : L.bg');
+    expect(card).toContain("background: L.bg,");
+    // Exactly the Paper demo's colours (owner: "the card has to look EXACTLY like your B. Paper demo").
+    expect(LOOKS.completed).toMatchObject({ color: "#2f6b45", bg: "#f1f5f2" });
+    expect(LOOKS.in_progress).toMatchObject({ color: "#3f9a62", bg: "#eaf4ee" });
+    expect(LOOKS.arrived).toMatchObject({ color: "#2a8585", bg: "#e8f3f3" });
+    expect(LOOKS.not_started).toMatchObject({ color: "#8f8f8a", bg: "#f4f4f2" });
+    expect([LOOKS.on_the_way.color, LOOKS.late.color, LOOKS.no_checkin.color, LOOKS.unassigned.color]).toEqual(["#3b6fd4", "#c2821a", "#c4453c", "#7a68c9"]);
+    expect(css).toContain(".tj-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 14px; background: #fafaf8; }");
+    expect(css).toContain(".tj-card .tj-head .tj-icon { width: 32px; height: 32px; border: 1px solid #e2e2de;");
     expect(card).toContain('borderColor: block.look === "unassigned" ? L.color + "99" : "transparent"');
-    expect(card).toContain('background: L.color + "1c"');
+    // The small card shows flat tints like the demo; the progress fill stays in the full view.
+    expect(card).toContain('{big && L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "14" }} />}');
     expect(card).not.toContain("tj-job-edge");
     // Dark initials with the status ring; the Unassigned row keeps its colour.
     expect(card).toContain('background: row.key === "__unassigned" ? row.color : "#2b2b2b", boxShadow: `0 0 0 2px #fff, 0 0 0 ${big ? 4 : 3.5}px ${row.ring}`');
@@ -150,7 +159,7 @@ describe("card: pictures, metadata, starting small", () => {
     expect(css).not.toMatch(/tj-stripes|tj-glow|box-shadow: 0 1px 2px rgba\(30,30,28,\.04\), 0 8px 24px/);
     expect(css).toContain(".tj-bar { display: flex; gap: 2px; height: 4px; }");
     expect(css).toContain("border: 1px solid #c4453c; border-radius: 99px; background: #fff; color: #c4453c;");
-    expect(css).toContain(".tj-card > .tj-foot { margin: 0 -22px; padding: 14px 22px 0; border-top: 1px solid #ececE8; }");
+    expect(css).toContain(".tj-card > .tj-foot { margin: 2px -22px 0; padding: 14px 22px; border-top: 1px solid #e8e8e4; }");
     expect(css).toContain(":is(.tj-card, .tj-full) .tj-btn.tj-main { background: #2b2b2b;");
     // As wide as the demo (owner: "make it wider like the demo"); still shrinks on a narrow screen.
     expect(css).toContain(".tj-card { box-sizing: border-box; width: 100%; max-width: 860px;");

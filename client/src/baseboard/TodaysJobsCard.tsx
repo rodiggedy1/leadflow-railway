@@ -96,7 +96,7 @@ function Pill({ look }: { look: keyof typeof LOOKS }) {
 function Bar({ view }: { view: CardView }) {
   const label = `${view.counts.done} of ${view.counts.total} jobs done, ${view.counts.cleaning} cleaning, ${view.counts.onTheWay} on the way`;
   return <div className="tj-bar" role="img" aria-label={label}>{view.segments.map((look, index) =>
-    <span key={index} style={{ background: look === "not_started" ? "#e4e5e6" : look === "unassigned" ? "#d9d1ff" : LOOKS[look].color }} />)}</div>;
+    <span key={index} style={{ background: look === "not_started" ? "#e4e4e0" : LOOKS[look].color }} />)}</div>;
 }
 
 function Progress({ view }: { view: CardView }) {
@@ -151,13 +151,13 @@ function Block({ block, big, on, onPick }: { block: BlockView; big: boolean; on:
   const L = LOOKS[block.look];
   // Paper look: a flat tint with no outline (a dashed one only for a job with no team).
   const style: React.CSSProperties = {
-    left: `${block.leftPct}%`, width: `calc(${block.widthPct}% - 3px)`, background: block.look === "not_started" ? "#f2f2f0" : L.bg,
+    left: `${block.leftPct}%`, width: `calc(${block.widthPct}% - 3px)`, background: L.bg,
     borderColor: block.look === "unassigned" ? L.color + "99" : "transparent", borderStyle: block.look === "unassigned" ? "dashed" : "solid",
     boxShadow: on ? `0 0 0 2px #fff, 0 0 0 4px ${L.color}, 0 10px 22px -8px rgba(30,30,28,.28)` : undefined,
-    zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : block.look === "completed" && !on ? 0.78 : 1,
+    zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : 1,
   };
   return <button type="button" className={`tj-job${block.late ? " has-late" : ""}`} style={style} aria-label={block.title} title={block.title} aria-pressed={on} onClick={() => onPick(block.id)}>
-    {L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "1c" }} />}
+    {big && L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "14" }} />}
     <span className="tj-job-who">
       <span className="tj-job-dot" style={{ background: L.color }} />
       <img src={block.pic} alt="" />

@@ -23,18 +23,19 @@ export type Look = JobStatus | "late" | "no_checkin" | "unassigned";
 export type Filter = "all" | "needs" | "onsite";
 
 // Day Board status colours (DayBoardExactLive statusConfig) on the board card's light surface.
+// The Paper demo's colours (owner, 2026-12-26: "the card has to look EXACTLY like your B. Paper demo").
 export const LOOKS: Record<Look, { label: string; color: string; bg: string; ink: string; pill: string; fill?: string }> = {
-  completed: { label: "Completed", color: "#48a86d", bg: "#f1f7f3", ink: "#2f6e48", pill: "#e3f1e8" },
-  in_progress: { label: "In Progress", color: "#23bd7e", bg: "#f3fbf7", ink: "#136b47", pill: "#dcf3e8", fill: "repeating-linear-gradient(135deg, rgba(35,189,126,.20) 0 6px, rgba(35,189,126,.12) 6px 12px)" },
-  arrived: { label: "Arrived", color: "#39bbb7", bg: "#eef8f8", ink: "#1b6f6c", pill: "#dcf2f1" },
-  finishing_up: { label: "Finishing Up", color: "#39bbb7", bg: "#f1faf9", ink: "#1b6f6c", pill: "#dcf2f1", fill: "repeating-linear-gradient(135deg, rgba(57,187,183,.22) 0 6px, rgba(57,187,183,.13) 6px 12px)" },
-  on_the_way: { label: "On the Way", color: "#4a94f5", bg: "#eff5fe", ink: "#1f5cb0", pill: "#e0ecfd" },
-  running_late: { label: "Running Late", color: "#e8a345", bg: "#fdf5e8", ink: "#80520f", pill: "#fbebd0" },
-  late: { label: "Running Late", color: "#e8a345", bg: "#fdf5e8", ink: "#80520f", pill: "#fbebd0" },
-  issue: { label: "Issue", color: "#e66c75", bg: "#fdf0f1", ink: "#a32f39", pill: "#fbe1e3" },
-  no_checkin: { label: "No check-in", color: "#e66c75", bg: "#fdf0f1", ink: "#a32f39", pill: "#fbe1e3" },
-  not_started: { label: "Not Started", color: "#a3acb4", bg: "#fafafa", ink: "#3f4850", pill: "#eff0f1" },
-  unassigned: { label: "Unassigned", color: "#a792ff", bg: "#f8f6ff", ink: "#4b3bb0", pill: "#ece8ff" },
+  completed: { label: "Completed", color: "#2f6b45", bg: "#f1f5f2", ink: "#2f6b45", pill: "#e3ede6" },
+  in_progress: { label: "In Progress", color: "#3f9a62", bg: "#eaf4ee", ink: "#2f7a4c", pill: "#dcede3", fill: "#3f9a62" },
+  arrived: { label: "Arrived", color: "#2a8585", bg: "#e8f3f3", ink: "#1f6e6e", pill: "#d8ebeb" },
+  finishing_up: { label: "Finishing Up", color: "#2a8585", bg: "#e8f3f3", ink: "#1f6e6e", pill: "#d8ebeb", fill: "#2a8585" },
+  on_the_way: { label: "On the Way", color: "#3b6fd4", bg: "#edf2fb", ink: "#2c55a8", pill: "#dde7f8" },
+  running_late: { label: "Running Late", color: "#c2821a", bg: "#fbf4e8", ink: "#8a5a1e", pill: "#f5e6cc" },
+  late: { label: "Running Late", color: "#c2821a", bg: "#fbf4e8", ink: "#8a5a1e", pill: "#f5e6cc" },
+  issue: { label: "Issue", color: "#c4453c", bg: "#fbefee", ink: "#a3352d", pill: "#f5dad8" },
+  no_checkin: { label: "No check-in", color: "#c4453c", bg: "#fbefee", ink: "#a3352d", pill: "#f5dad8" },
+  not_started: { label: "Not Started", color: "#8f8f8a", bg: "#f4f4f2", ink: "#5f5f5a", pill: "#ececea" },
+  unassigned: { label: "Unassigned", color: "#7a68c9", bg: "#f4f2fb", ink: "#5747a8", pill: "#e6e1f7" },
 };
 export const LEGEND: Look[] = ["not_started", "on_the_way", "arrived", "in_progress", "running_late", "completed", "no_checkin", "unassigned"];
 const ON_SITE: Look[] = ["arrived", "in_progress", "finishing_up"];
@@ -156,7 +157,7 @@ export function buildCardView(data: CardData, nowMs: number, filter: Filter, sel
   });
   const open = jobs.filter((job) => looks.get(job.id) === "unassigned");
   if (open.length) {
-    rows.push({ key: "__unassigned", name: "Unassigned", initials: "?", color: "#b3a6f2", ring: LOOKS.unassigned.color,
+    rows.push({ key: "__unassigned", name: "Unassigned", initials: "?", color: LOOKS.unassigned.color, ring: LOOKS.unassigned.color,
       state: `${open.length} ${open.length === 1 ? "job needs" : "jobs need"} a team`, short: "Needs a team", stateInk: LOOKS.unassigned.ink,
       blocks: open.map(block).filter((b): b is BlockView => b !== null) });
   }
