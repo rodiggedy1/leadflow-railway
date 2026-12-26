@@ -41,6 +41,23 @@ export function simulateServerStartForTests(at = Date.now()): void {
 
 export interface QuoOutgoingText { id?: string; text?: string; body?: string; createdAt?: string; direction?: string }
 
+/**
+ * Sender labels (owner, 2026-12-26: "everything else should be an agent (human or ai) or 'instinct'"): true when this
+ * server itself sent this text within the last 2 hours (matched by Quo's message ID, or by recipient + wording). Quo reports
+ * every text LeadFlow sends as sent by the Quo account's own user (the owner), so these are labelled "Instinct" instead.
+ * Only the labels change; nothing is sent, paused or saved differently. Never throws.
+ */
+export function isOwnText(leadPhone: string, msg: QuoOutgoingText, now = Date.now()): boolean {
+  try {
+    forget(now);
+    if (msg?.id && ownIds.has(msg.id)) return true;
+    const content = String(msg?.text ?? msg?.body ?? "");
+    return !!leadPhone && !!content.trim() && ownTexts.has(textKey(leadPhone, content));
+  } catch { return false; }
+}
+/** The label LeadFlow's own automatic texts get when no agent saved them first. */
+export const OWN_TEXT_SENDER = "Instinct";
+
 /** True when this outgoing Quo text was typed by staff in the Quo app (not sent by this LeadFlow server). */
 export function isQuoStaffText(leadPhone: string, msg: QuoOutgoingText, now = Date.now()): boolean {
   if (msg?.direction !== "outgoing") return false;

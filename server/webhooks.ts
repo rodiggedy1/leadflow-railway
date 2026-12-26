@@ -20,6 +20,7 @@
  * }
  */
 
+import { isOwnText, OWN_TEXT_SENDER } from "./instinct/quoStaffTexts";
 import type { Express } from "express";
 import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { sameCleanerPhone } from "./cleanerPhoneMatch";
@@ -2986,6 +2987,8 @@ async function handleCsOutboundMessage(msg: any) {
       }
     } catch { /* ignore */ }
   }
+  // LeadFlow's own texts are reported as sent by the Quo account's user (the owner): label them Instinct (owner, 2026-12-26).
+  if (isOwnText(leadPhone, msg)) outboundSenderName = OWN_TEXT_SENDER;
   history.push({ role: "assistant", content: outboundText, ts: now, senderName: outboundSenderName, opMsgId: messageId });
   // A staff text typed in the Quo app pauses Instinct for this customer for 15 minutes; LeadFlow's own texts never do.
   await (await import("./instinct/quoStaffTexts")).pauseForQuoStaffText(leadPhone, msg, outboundSenderName);
@@ -3286,7 +3289,8 @@ export async function syncAllOutboundMessages(leadPhone: string, sessionId: numb
       const msgTs = m.createdAt ? new Date(m.createdAt).getTime() : 0;
       const isInbound = m.direction === "incoming";
       const role = isInbound ? "user" : "assistant";
-      const senderName = isInbound ? undefined : ((m.userId && opUserMap[m.userId]) ? opUserMap[m.userId] : "OpenPhone");
+      // LeadFlow's own texts are reported as sent by the Quo account's user (the owner): label them Instinct (owner, 2026-12-26).
+      const senderName = isInbound ? undefined : isOwnText(leadPhone, m) ? OWN_TEXT_SENDER : ((m.userId && opUserMap[m.userId]) ? opUserMap[m.userId] : "OpenPhone");
 
       // Step 1: Skip if already synced by exact OpenPhone message ID
       if (msgId && syncedIds.has(msgId)) continue;

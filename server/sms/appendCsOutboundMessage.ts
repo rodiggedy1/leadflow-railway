@@ -130,10 +130,18 @@ export async function appendCsOutboundMessage(
       }
 
       // Dedup: skip if same openPhoneMessageId already present
-      if (
-        openPhoneMessageId &&
-        history.some((m) => m.opMsgId === openPhoneMessageId)
-      ) {
+      const already = openPhoneMessageId ? history.find((m) => m.opMsgId === openPhoneMessageId) : undefined;
+      if (already) {
+        // Quo's report of this same text was saved first, named after the Quo account's user (the owner). Put the real
+        // sender's name on it instead (owner, 2026-12-26: "everything else should be an agent (human or ai) or 'instinct'").
+        // Only the label changes: no second copy, nothing else in the conversation moves.
+        if (senderName && already.role === "assistant" && already.senderName !== senderName) {
+          already.senderName = senderName;
+          await (db as any)
+            .update(conversationSessions)
+            .set({ messageHistory: JSON.stringify(history) })
+            .where(eq(conversationSessions.id, sessionId));
+        }
         console.log(
           `[appendCsOutbound] Duplicate opMsgId=${openPhoneMessageId} for session ${sessionId} — skipping`,
         );
