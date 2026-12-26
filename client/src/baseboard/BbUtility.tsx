@@ -27,7 +27,7 @@ export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => voi
   const urgent = openTasks.some((task) => taskUrgency(task.title ?? "").urgent);
   const label = `Tasks and approvals${open ? `, ${open} open` : ""}${urgent ? ", some urgent" : ""}`;
   return (
-    <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`} title="Tasks and approvals" aria-label={label} aria-expanded={active} onClick={onOpen}>
+    <button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`} title={counterLabel(open, "open task", "open tasks")} aria-label={label} aria-expanded={active} onClick={onOpen}>
       <i className={`bb-counter-dot${urgent ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="tasks" />
       <span>{counterLabel(open, "task", "tasks")}</span>{open ? <b>{open > 99 ? "99+" : open}</b> : null}
     </button>
@@ -40,7 +40,7 @@ export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => voi
 export function UtilityLeadsButton({ onOpen, active = false, count, ringing }: { onOpen: () => void; active?: boolean; count: number; ringing: boolean }) {
   const label = `Leads${count ? `, ${count} need someone` : ""}${ringing ? ", a new lead is waiting to be claimed" : ""}`;
   return (
-    <button type="button" className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`} title="Leads" aria-label={label} aria-expanded={active} aria-controls="bb-leads-panel" onClick={onOpen}>
+    <button type="button" className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`} title={counterLabel(count, "lead", "leads")} aria-label={label} aria-expanded={active} aria-controls="bb-leads-panel" onClick={onOpen}>
       <i className={`bb-counter-dot${ringing ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="leads" />
       <span>{counterLabel(count, "lead", "leads")}</span>{count ? <b>{count > 99 ? "99+" : count}</b> : null}
       {ringing ? <i className="bb-leadsbtn-ring" aria-hidden="true" /> : null}

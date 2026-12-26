@@ -76,8 +76,8 @@ describe("Waiting on reply list", () => {
     expect(source).toContain("navigate(openTextHref(conversation))");
   });
 
-  it("is on every board's top bar for signed-in staff, and sends nothing", () => {
-    expect(read("client/src/baseboard/BbShell.tsx")).toMatch(/signedIn \? <WaitingOnReplyButton texts=\{searchTexts\} \/>/);
+  it("is no longer in the top bar (owner, 2026-12-26), and sends nothing", () => {
+    expect(read("client/src/baseboard/BbShell.tsx")).not.toContain("WaitingOnReplyButton");
     for (const file of ["client/src/baseboard/WaitingOnReplyButton.tsx", "server/leads/waitingOnReply.ts", "server/leads/waitingOnReplyCache.ts"]) {
       expect(read(file)).not.toMatch(/sendSms|sendOpenPhone|twilio|startCall/i);
     }

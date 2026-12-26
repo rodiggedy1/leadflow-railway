@@ -79,6 +79,14 @@ describe("new texts wiring", () => {
 
   it("is in the boards' top bar and counts arrivals from the existing new-text alert", () => {
     expect(read("client/src/baseboard/BbShell.tsx")).toMatch(/signedIn && searchTexts \? <NewTextsButton texts=\{searchTexts\} \/>/);
+    // Quiet top bar (owner, 2026-12-26): always the icon, the count beside it, a blue dot only while there are new texts.
+    const button = read("client/src/baseboard/NewTextsButton.tsx");
+    expect(button).toContain('<MessageSquareText aria-hidden="true" />{count ? <i className="bb-nt-dot" aria-hidden="true" /> : null}');
+    expect(button).toContain('{count ? <b>{count > 99 ? "99+" : count}</b> : null}');
+    const css = read("client/src/baseboard/baseboard-utility.css");
+    expect(css).toContain("@media (min-width: 721px)");
+    expect(css).toMatch(/\.bb-utility-end \.bb-tasksbtn > span, \.bb-root \.bb-utility-end \.bb-nt-button > span \{ display: none; \}/);
+    expect(css).toMatch(/border: 0; border-radius: 8px; background: transparent; box-shadow: none;/);
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toMatch(/const smsUnreadIds = useMemo\(\(\) => unreadSmsIds\(smsSeen, smsInbox\)/);
     expect(page).toMatch(/if \(arrived\.some\(\(conversation\) => !\(watching && conversation\.id === openSmsId\)\)\) setSmsArrivals\(\(count\) => count \+ 1\);/);
