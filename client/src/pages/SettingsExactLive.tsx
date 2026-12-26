@@ -184,6 +184,7 @@ function ReminderEmailsLive() {
   const last = state.data?.lastRun as null | { at: number; sent: number; failed: number; optedOut: number; already: number; changed: number; skipped: number };
   const [testTo, setTestTo] = useState("");
   const [testKind, setTestKind] = useState<"3day" | "1day">("3day");
+  const [testHint, setTestHint] = useState(false);
   const test = trpc.settings.sendTestReminderEmail.useMutation();
   const sent = test.data;
   return <section className="settings-card" aria-label="Reminder emails"><header><div><span>Customers</span><h2>Reminder emails</h2>
@@ -199,10 +200,12 @@ function ReminderEmailsLive() {
             ? `Sent to ${sent.to}: a sample cleaning on ${sent.jobDate}. That address has no upcoming cleaning, so the buttons open the My Home sign-in page.`
             : `Sent to ${sent.to}: its cleaning on ${sent.jobDate}. The buttons open that customer's My Home.`)
             : "Sends the real reminder email to one address now, even while reminders are off. If the address has an upcoming cleaning, the email is for that cleaning; otherwise it shows a sample cleaning."}</p>
-          <input aria-label="Test email address" type="email" placeholder="you@example.com" value={testTo} onChange={event => setTestTo(event.target.value)} />
+          <input aria-label="Test email address" type="email" placeholder="you@example.com" value={testTo} onChange={event => setTestTo(event.target.value)}
+            onKeyDown={event => { if (event.key === "Enter" && testTo.trim() && !test.isPending) test.mutate({ to: testTo.trim(), kind: testKind }); }} />
           <select aria-label="Which reminder" value={testKind} onChange={event => setTestKind(event.target.value as "3day" | "1day")}>
             <option value="3day">3 days before</option><option value="1day">1 day before</option></select></div>
-          <button type="button" className="settings-quiet" disabled={test.isPending || !testTo.trim()} onClick={() => test.mutate({ to: testTo.trim(), kind: testKind })}>{test.isPending ? "Sending..." : "Send test"}</button></article>
+          <button type="button" className="settings-quiet" disabled={test.isPending} onClick={() => testTo.trim() ? test.mutate({ to: testTo.trim(), kind: testKind }) : setTestHint(true)}>{test.isPending ? "Sending..." : "Send test"}</button></article>
+        {testHint && !testTo.trim() ? <small role="alert">Type the email address to send the test to.</small> : null}
         {(save.error || test.error) && <small role="alert">{(save.error ?? test.error)?.message}</small>}</>}</div>
   </section>;
 }

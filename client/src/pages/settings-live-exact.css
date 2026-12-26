@@ -89,3 +89,9 @@
 .settings-live .settings-lead-text-log ul { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; max-height: 420px; overflow-y: auto; }
 .settings-live .settings-lead-text-log li { display: grid; gap: 3px; font-size: 11.5px; color: #c9c9cf; overflow-wrap: anywhere; }
 .settings-live .settings-lead-text-log q { color: #9a9aa2; font-style: italic; }
+/* Reminder emails: "Send me a test email" (owner, 2026-12-26: the box was invisible, so Send test never became clickable). */
+.settings-live .settings-live-field input[aria-label="Test email address"], .settings-live .settings-live-field select[aria-label="Which reminder"] { height: 30px; margin-top: 8px; border: 1px solid #3a3a3f; border-radius: 6px; background: #1c1c1f; color: #e6e6ea; font-size: 12px; }
+.settings-live .settings-live-field input[aria-label="Test email address"] { width: 100%; max-width: 240px; margin-right: 8px; padding: 0 8px; }
+.settings-live .settings-live-field:has(input[aria-label="Test email address"]) > .settings-quiet { justify-self: end; }
+.settings-live .settings-live-field input[aria-label="Test email address"]::placeholder { color: #6f6f78; }
+.settings-live .settings-live-field select[aria-label="Which reminder"] { padding: 0 6px; }

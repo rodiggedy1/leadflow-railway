@@ -137,6 +137,8 @@ describe("wiring", () => {
     expect(settings).toContain("setReminderEmails");
     expect(settings).toMatch(/sendTestReminderEmail: adminAgentProcedure/);
     expect(src("client/src/pages/SettingsExactLive.tsx")).toContain("Send me a test email");
+    expect(src("client/src/pages/SettingsExactLive.tsx")).toContain('className="settings-quiet" disabled={test.isPending} onClick=');
+    expect(src("client/src/pages/settings-live-exact.css")).toMatch(/input\[aria-label="Test email address"\][^{]*\{[^}]*background: #1c1c1f; color: #e6e6ea;/);
     expect(src("client/src/pages/SettingsExactLive.tsx")).toContain("<ReminderEmailsLive />");
   });
   it("the sign-in link passes the email's view and cleaning through to My Home", () => {
