@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import {
-  bookingVia, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
+  bookingsOnLeadsByName, bookingVia, fullNameKey, customerTexts, leadActivity, otherBookingsToday, pipelineForMaya, pipelineRing, pipelineSource, pipelineStage, readLeadPipelineToday, summarize, todayRange, TEXTING_NOW_MS, priceCents, thumbtackLeadCosts,
   type PipelineLead,
 } from "./leads/leadPipelineToday";
 import { THUMBTACK_NOTICE_WAIT_MS, isThumbtackSource, thumbtackBoughtStatus } from "./leads/thumbtackBought";
@@ -545,6 +545,39 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
     const empty = await readLeadPipelineToday(fakeDb([[], [booking({ id: 2 })], []]), NOW, new Set());
     expect(empty.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]);
     expect(empty.bookedCents).toBe(21400);
+  });
+
+  it("a booking with a different phone goes on the lead with the same full name (owner 2026-12-26: Dee showed twice)", async () => {
+    const db = fakeDb([
+      [{ id: 15, leadPhone: "+12025550115", leadName: "Dee Mars", leadSource: "form", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" }],
+      [booking({ id: 4, customerName: "dee  MARS", customerPhone: "+12025550199", firstCleaningTotalCents: 25600 }), booking({ id: 2 })], // every booking today
+      [], // earlier leads of today's bookings
+      [], // their other conversations
+      [], // bookings by phone: none (the phones differ)
+      [], // booking links
+    ]);
+    const result = await readLeadPipelineToday(db, NOW, new Set());
+    expect(result.leads.map((l) => [l.name, l.stage, l.bookedCents])).toEqual([["Dee Mars", "booked", 25600]]);
+    expect(result.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]); // Dee is not listed a second time
+    expect(result.bookedCents).toBe(25600 + 21400);
+    expect(result.activity.some((item) => item.kind === "booked" && item.leadKey === result.leads[0].key)).toBe(true);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+  });
+
+  it("the name match only with a full name, one lead with it, and that lead not booked yet", () => {
+    const lead = (over: Partial<PipelineLead>): PipelineLead => ({ key: "k", sessionId: 1, name: "Dee Mars", phone: "+12025550115", source: "website", stage: "quoted", ring: null,
+      receivedAtMs: NOW, lastTextAtMs: null, serviceType: null, bedrooms: null, bathrooms: null, address: null, bookedCents: null, costCents: null, ...over });
+    const row = booking({ id: 9, customerName: "Dee Mars", customerPhone: "+12025550199", firstCleaningTotalCents: 10000 });
+    expect(fullNameKey("Dee")).toBeNull();
+    expect(fullNameKey(" Dee   O'Neil ")).toBe("dee o'neil");
+    expect(bookingsOnLeadsByName([lead({})], [row], new Set()).onLeadIds).toEqual(new Set([9]));
+    expect(bookingsOnLeadsByName([lead({ name: "Dee" })], [booking({ id: 9, customerName: "Dee" })], new Set()).onLeadIds.size).toBe(0); // first name only
+    expect(bookingsOnLeadsByName([lead({}), lead({ key: "k2" })], [row], new Set()).onLeadIds.size).toBe(0); // two leads named Dee Mars
+    const booked = bookingsOnLeadsByName([lead({ stage: "booked", bookedCents: 5000 })], [row], new Set());
+    expect(booked.onLeadIds.size).toBe(0); // already booked: the booking stays its own
+    expect(booked.leads[0].bookedCents).toBe(5000);
+    expect(bookingsOnLeadsByName([lead({})], [{ ...row, status: "cancelled" }], new Set()).onLeadIds.size).toBe(0);
+    expect(bookingsOnLeadsByName([lead({})], [row], new Set(["2025550199"])).onLeadIds.size).toBe(0); // its phone is another lead's
   });
 
   it("the card puts them in the Booked column with how they booked; leads today, sources and cost per lead don't change", () => {

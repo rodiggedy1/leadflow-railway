@@ -165,11 +165,11 @@ export function bookingVia(row: { funnelSource?: unknown; bookedByAgentName?: un
  * entry per phone (a booking without a phone is its own), oldest first. `leadPhones` are the shown leads' phones (last 10
  * digits); their bookings are already on their lead.
  */
-export function otherBookingsToday(rows: any[], leadPhones: Set<string>): PipelineBooking[] {
+export function otherBookingsToday(rows: any[], leadPhones: Set<string>, onLeadIds: Set<number> = new Set()): PipelineBooking[] {
   const seen = new Set<number>(), byKey = new Map<string, PipelineBooking>();
   for (const row of rows) {
     const id = Number(row.id);
-    if (!Number.isFinite(id) || seen.has(id)) continue;
+    if (!Number.isFinite(id) || seen.has(id) || onLeadIds.has(id)) continue;
     seen.add(id);
     if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
@@ -186,6 +186,46 @@ export function otherBookingsToday(rows: any[], leadPhones: Set<string>): Pipeli
       bookedAtMs: msOf(row.createdAt) ?? 0, bookedCents: add, via: bookingVia(row) });
   }
   return Array.from(byKey.values()).sort((a, b) => a.bookedAtMs - b.bookedAtMs);
+}
+
+/** "Dee  O'Neil" → "dee o'neil"; null unless it has at least two words (a full name). */
+export function fullNameKey(name: unknown): string | null {
+  const words = typeof name === "string" ? name.toLowerCase().replace(/[^a-z'\- ]+/g, " ").split(" ").filter(Boolean) : [];
+  return words.length >= 2 ? words.join(" ") : null;
+}
+
+/**
+ * Owner, 2026-12-26 (Dee showed as Quoted and also as a booking): a booking made today whose phone matches none of today's
+ * leads goes on the lead with the same full name, when exactly one lead has that name and it isn't booked yet. Returns the
+ * leads (that lead now Booked, with the price) and the ids of the bookings now on a lead, so they aren't listed twice.
+ */
+export function bookingsOnLeadsByName(leads: PipelineLead[], rows: any[], leadPhones: Set<string>): { leads: PipelineLead[]; onLeadIds: Set<number>; bookedAt: Map<string, number> } {
+  const onLeadIds = new Set<number>(), bookedAt = new Map<string, number>();
+  const byName = new Map<string, PipelineLead[]>();
+  for (const lead of leads) {
+    const key = lead.source === "bark" ? null : fullNameKey(lead.name);
+    if (key) byName.set(key, [...(byName.get(key) ?? []), lead]);
+  }
+  const changed = new Map<string, PipelineLead>();
+  for (const row of rows) {
+    const id = Number(row.id);
+    if (!Number.isFinite(id) || onLeadIds.has(id)) continue;
+    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
+    const phoneKey = leadPhoneKey(row.customerPhone);
+    if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue; // already on its lead, or ours
+    const name = fullNameKey(row.customerName);
+    const same = name ? byName.get(name) ?? [] : [];
+    if (same.length !== 1) continue; // no lead, or two leads with that name: leave it as its own booking
+    const lead = changed.get(same[0].key) ?? same[0];
+    if (lead.stage === "booked" && !changed.has(lead.key)) continue; // that lead already has its booking
+    const cents = Number(row.firstCleaningTotalCents);
+    const add = Number.isFinite(cents) && cents > 0 ? Math.round(cents) : 0;
+    changed.set(lead.key, { ...lead, stage: "booked", bookedCents: (changed.has(lead.key) ? lead.bookedCents ?? 0 : 0) + add || null });
+    onLeadIds.add(id);
+    const at = msOf(row.createdAt);
+    if (at !== null) bookedAt.set(lead.key, Math.min(at, bookedAt.get(lead.key) ?? Infinity));
+  }
+  return { leads: leads.map((lead) => changed.get(lead.key) ?? lead), onLeadIds, bookedAt };
 }
 
 /**
@@ -383,7 +423,9 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     }];
   });
   const leadPhones = new Set(leads.filter((lead) => lead.source !== "bark").map((lead) => leadPhoneKey(lead.phone)).filter((key): key is string => key !== null));
-  return summarize(leads, date, nowMs, activity, otherBookingsToday(todaysBookings, leadPhones));
+  const byName = bookingsOnLeadsByName(leads, todaysBookings, leadPhones);
+  byName.bookedAt.forEach((atMs, leadKey) => activity.push({ leadKey, kind: "booked", atMs }));
+  return summarize(byName.leads, date, nowMs, activity, otherBookingsToday(todaysBookings, leadPhones, byName.onLeadIds));
 }
 
 /** What Maya reads (first names only, no phone numbers): the card itself shows the details. */
