@@ -45,8 +45,9 @@ function NewTexts({ texts, info }: { texts: CommandSearchTexts; info: NewTextsIn
   return (
     <div className="bb-nt">
       <button type="button" className={`bb-nt-button${count ? " has-new" : ""}${open ? " is-open" : ""}`} aria-expanded={open} aria-controls="bb-nt-list"
-        aria-label={count ? `${newTextsLabel(count)}. Show texts` : "Show texts"} title="Texts" onClick={() => setOpen((value) => !value)}>
-        {count ? <i className="bb-nt-dot" aria-hidden="true" /> : <MessageSquareText aria-hidden="true" />}<span>{newTextsLabel(count)}</span>
+        aria-label={count ? `${newTextsLabel(count)}. Show texts` : "Show texts"} title={newTextsLabel(count)} onClick={() => setOpen((value) => !value)}>
+        <MessageSquareText aria-hidden="true" />{count ? <i className="bb-nt-dot" aria-hidden="true" /> : null}<span>{newTextsLabel(count)}</span>
+        {count ? <b>{count > 99 ? "99+" : count}</b> : null}
       </button>
       {open ? <NewTextsList texts={texts} unreadIds={info.unreadIds} onClose={() => setOpen(false)} /> : null}
     </div>

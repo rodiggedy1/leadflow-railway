@@ -49,3 +49,31 @@
 @media (max-width: 480px) {
   .bb-root .bb-owner-compact { display: none; }
 }
+
+/* Quiet top bar (owner, 2026-12-26: "make everything more subtle ... use icons"): Texts, Leads and Tasks are plain icons
+   with a grey count beside them, like the phone, calendar and bell icons. No borders or coloured fills; a small dot on the
+   icon only for what needs attention (blue: new texts; red: a lead waiting to be claimed, an urgent task). Desktop only. */
+@media (min-width: 721px) {
+  .bb-root .bb-utility-end { gap: 2px; }
+  .bb-root .bb-utility-end .bb-nt { margin-right: 0; }
+  .bb-root .bb-utility-end .bb-tasksbtn, .bb-root .bb-utility-end .bb-nt-button {
+    position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; min-height: 34px; padding: 0 9px;
+    border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: #6b6b66; font-size: 13px; font-weight: 500;
+  }
+  .bb-root .bb-utility-end .bb-tasksbtn:hover, .bb-root .bb-utility-end .bb-nt-button:hover { background: var(--bb-hover, #f6f6f3); color: #37352f; }
+  .bb-root .bb-utility-end .bb-tasksbtn.is-active, .bb-root .bb-utility-end .bb-nt-button.is-open { background: var(--bb-nav-active, #ececea); color: #37352f; }
+  .bb-root .bb-utility-end .bb-tasksbtn > svg, .bb-root .bb-utility-end .bb-nt-button > svg { display: block; width: 19px; height: 19px; color: #555555; }
+  .bb-root .bb-utility-end .bb-tasksbtn > span, .bb-root .bb-utility-end .bb-nt-button > span { display: none; }
+  .bb-root .bb-utility-end .bb-tasksbtn > b, .bb-root .bb-utility-end .bb-nt-button > b {
+    display: inline; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; color: inherit;
+    font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums;
+  }
+  .bb-root .bb-utility-end .bb-tasksbtn > .bb-counter-dot { display: none; }
+  .bb-root .bb-utility-end .bb-tasksbtn > .bb-counter-dot.is-urgent, .bb-root .bb-utility-end .bb-nt-button > .bb-nt-dot {
+    display: block; position: absolute; top: 6px; left: 22px; width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 2px #ffffff;
+  }
+  .bb-root .bb-utility-end .bb-nt-button > .bb-nt-dot { background: #2f6fd6; }
+  .bb-root .bb-utility-end .bb-bell-slot, .bb-root .bb-utility-end .bb-bell-slot > button { width: auto; min-width: 34px; }
+  .bb-root .bb-utility-end .bb-bell-slot > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; }
+  .bb-root .bb-utility-end .bb-bell-slot .bb-count-bubble { position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; color: #6b6b66; font-size: 13px; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+}
