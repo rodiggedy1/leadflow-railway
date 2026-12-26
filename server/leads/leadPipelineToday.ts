@@ -78,6 +78,8 @@ export const TEXTING_NOW_MS = 15 * MINUTE;
 /** Messages up to this long before the lead arrived still belong to it (clock differences between systems). */
 const BEFORE_LEAD_MS = 10 * MINUTE;
 const INTERNAL_NUMBERS = new Set(["2028519290"]);
+/** How far back a lead that booked today may have come in and still count as today's lead (owner, 2026-12-26). */
+export const BOOKED_TODAY_LOOKBACK_DAYS = 30;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
 const QUOTE_STAGES = new Set(["QUOTE_SENT", "FLOWC_QUOTE_SENT"]);
 const PRICE_PATTERN = /\$\s?\d{2,4}/;
@@ -186,6 +188,20 @@ export function otherBookingsToday(rows: any[], leadPhones: Set<string>): Pipeli
   return Array.from(byKey.values()).sort((a, b) => a.bookedAtMs - b.bookedAtMs);
 }
 
+/**
+ * Phones (last 10 digits) that booked today with a booking that counts as a sale (owner, 2026-12-26: "Count them"): their
+ * lead conversation counts as today's lead even if it came in on an earlier day.
+ */
+export function bookedTodayPhones(rows: any[]): Set<string> {
+  const phones = new Set<string>();
+  for (const row of rows) {
+    if (NOT_COUNTED_STATUSES.has(lower(row.status)) || NOT_COUNTED_SOURCES.has(lower(row.source))) continue;
+    const phoneKey = leadPhoneKey(row.customerPhone);
+    if (phoneKey && !INTERNAL_NUMBERS.has(phoneKey)) phones.add(phoneKey);
+  }
+  return phones;
+}
+
 export function summarize(leads: PipelineLead[], date: string, nowMs: number, activity: PipelineActivity[] = [], otherBookings: PipelineBooking[] = []): LeadPipeline {
   const shown = leads.filter((lead) => lead.source !== "bark"); // Bark stays 0 until the owner says otherwise
   const shownKeys = new Set(shown.map((lead) => lead.key));
@@ -257,20 +273,6 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)})
     ORDER BY createdAt ASC LIMIT 400`));
 
-  // One lead per phone (a conversation without a phone is its own lead); its source is its first conversation that has one.
-  type Group = { key: string; phoneKey: string | null; rows: any[]; source: PipelineSource | null };
-  const groups = new Map<string, Group>();
-  for (const row of sessions) {
-    const phoneKey = leadPhoneKey(row.leadPhone);
-    if (phoneKey && INTERNAL_NUMBERS.has(phoneKey)) continue;
-    const source = pipelineSource(row);
-    const key = phoneKey ?? `session:${row.id}`;
-    const group = groups.get(key) ?? { key, phoneKey, rows: [], source: null };
-    group.rows.push(row);
-    if (!group.source && source) group.source = source;
-    groups.set(key, group);
-  }
-  const counted = Array.from(groups.values()).filter((group) => group.source !== null);
   // Every booking made today, whoever made it (owner, 2026-12-25); the ones of today's leads stay on their lead.
   // If this read fails, the card shows as before (today's leads only) instead of not at all.
   const readTodaysBookings = async () => {
@@ -284,7 +286,42 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
       return [];
     }
   };
-  if (!counted.length) return summarize([], date, nowMs, [], otherBookingsToday(await readTodaysBookings(), new Set()));
+  const todaysBookings = await readTodaysBookings();
+
+  // A lead that booked today counts as today's lead even if it came in earlier (owner, 2026-12-26: "Count them"): its
+  // conversations from the last BOOKED_TODAY_LOOKBACK_DAYS are read too, oldest first, so its source is where it came from.
+  // If this read fails, the card shows as before.
+  const todayPhones = new Set(sessions.map((row) => leadPhoneKey(row.leadPhone)).filter((key): key is string => key !== null));
+  const lookBack = Array.from(bookedTodayPhones(todaysBookings)).filter((key) => !todayPhones.has(key));
+  let earlier: any[] = [];
+  if (lookBack.length) {
+    try {
+      earlier = rowsOf(await db.execute(sql`SELECT id, leadPhone, leadName, leadSource, utmSource, gclid, stage, isBooked, smsOptOut, lostReason,
+      serviceType, bedrooms, bathrooms, address, barkQA, createdAt, messageHistory
+    FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(lookBack).map((p) => sql`${p}`), sql`, `)})
+      AND createdAt >= ${new Date(start - BOOKED_TODAY_LOOKBACK_DAYS * DAY)} AND createdAt < ${new Date(start)}
+      AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)})
+    ORDER BY createdAt ASC LIMIT 400`));
+    } catch (error) {
+      console.warn("[leadPipeline] earlier leads of today's bookings could not be read:", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  // One lead per phone (a conversation without a phone is its own lead); its source is its first conversation that has one.
+  type Group = { key: string; phoneKey: string | null; rows: any[]; source: PipelineSource | null };
+  const groups = new Map<string, Group>();
+  for (const row of [...earlier, ...sessions]) {
+    const phoneKey = leadPhoneKey(row.leadPhone);
+    if (phoneKey && INTERNAL_NUMBERS.has(phoneKey)) continue;
+    const source = pipelineSource(row);
+    const key = phoneKey ?? `session:${row.id}`;
+    const group = groups.get(key) ?? { key, phoneKey, rows: [], source: null };
+    group.rows.push(row);
+    if (!group.source && source) group.source = source;
+    groups.set(key, group);
+  }
+  const counted = Array.from(groups.values()).filter((group) => group.source !== null);
+  if (!counted.length) return summarize([], date, nowMs, [], otherBookingsToday(todaysBookings, new Set()));
 
   // Every conversation of these phones touched since yesterday (the inbox copy holds texts too), and today's bookings.
   const phoneKeys = counted.map((group) => group.phoneKey).filter((key): key is string => key !== null);
@@ -312,8 +349,6 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     }
   }
 
-  const todaysBookings = await readTodaysBookings();
-
   // What the bought Thumbtack leads cost (owner, 2026-12-24: lead cost for the day, and blended cost per lead).
   const costs = counted.some((group) => group.source === "thumbtack" && group.phoneKey) ? await thumbtackLeadCosts(db, start - BEFORE_LEAD_MS) : new Map<string, number>();
 
@@ -337,7 +372,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     });
     const { ring, lastTextAtMs } = pipelineRing({ stage, onCall: group.phoneKey !== null && liveCalls.has(group.phoneKey), messages, nowMs });
     activity.push(...leadActivity({ key: group.key, stage, ring, optedOut, receivedAtMs, messages, nowMs,
-      bookedAtMs: group.phoneKey !== null ? bookedAtByPhone.get(group.phoneKey) ?? null : null }));
+      bookedAtMs: group.phoneKey !== null ? bookedAtByPhone.get(group.phoneKey) ?? null : null }).filter((item) => item.atMs >= start)); // today's only
     const pick = (field: string) => text(group.rows.map((row) => row[field]).reverse().find((value) => text(value)), 255);
     return [{
       key: group.key, sessionId: Number(newest.id), name: pick("leadName") ?? "New lead", phone: group.phoneKey ? text(newest.leadPhone, 40) : null,

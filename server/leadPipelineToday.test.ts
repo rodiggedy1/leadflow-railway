@@ -244,6 +244,7 @@ describe("reading today's leads (invented rows)", () => {
         { id: 16, leadPhone: "+12025550105", leadName: "Eli Park", leadSource: "inbound-sms", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(50), messageHistory: "[]" },
         { id: 17, leadPhone: "+12025550107", leadName: "Fay Lee", leadSource: "yelp", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: at(40), messageHistory: "[]" },
       ],
+      [], // every booking made today (read right after today's leads)
       [ // every conversation of these phones: Ava answered in the inbox copy 5 minutes ago
         { leadPhone: "+12025550101", smsOptOut: 0, messageHistory: history([["user", 5, "Yes please, Friday works"]]) },
       ],
@@ -268,6 +269,55 @@ describe("reading today's leads (invented rows)", () => {
     expect(events).toHaveLength(1);
     expect(db.seen[db.seen.length - 1]).toBe(events[0]);
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+  });
+
+  it("a lead that booked today counts even if it came in yesterday, under its own source (owner, 2026-12-26: \"Count them\")", async () => {
+    const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
+    const { start } = todayRange(NOW);
+    const yesterday = new Date(start - 3 * 3_600_000);
+    const history = (items: Array<[string, number, string]>) => JSON.stringify(items.map(([role, atMs, content]) => ({ role, content, ts: atMs })));
+    const db = fakeDb([
+      [], // no lead came in today
+      [ // every booking made today: Pat (whose lead came in yesterday), Gus (no lead at all), and a cancelled one
+        { id: 1, customerName: "Pat Rowe", customerPhone: "+12025550120", source: "sms", status: "booked", firstCleaningTotalCents: 45000, createdAt: at(30) },
+        { id: 2, customerName: "Gus Hale", customerPhone: "+12025550121", source: "admin", status: "booked", firstCleaningTotalCents: 17000, createdAt: at(20) },
+        { id: 3, customerName: "Zed Ray", customerPhone: "+12025550122", source: "sms", status: "cancelled", firstCleaningTotalCents: 9000, createdAt: at(10) },
+      ],
+      [ // their lead conversations from the last 30 days: Pat's website form came in yesterday evening
+        { id: 31, leadPhone: "+12025550120", leadName: "Pat Rowe", leadSource: "form", stage: "AVAILABILITY", isBooked: 0, smsOptOut: 0, createdAt: yesterday,
+          messageHistory: history([["assistant", start - 2 * 3_600_000, "Hi Pat!"], ["user", NOW - 60 * 60_000, "Monday works"]]) },
+      ],
+      [], // every conversation of these phones
+      [{ customerPhone: "+12025550120", firstCleaningTotalCents: 45000, createdAt: at(30) }], // bookings of these phones
+      [], // booking links
+    ]);
+    const result = await readLeadPipelineToday(db, NOW, new Set());
+    expect(result.leads.map((l) => [l.name, l.source, l.stage, l.bookedCents])).toEqual([["Pat Rowe", "website", "booked", 45000]]);
+    expect(result.sources.find((s) => s.source === "website")?.count).toBe(1);
+    expect(result.otherBookings.map((b) => b.name)).toEqual(["Gus Hale"]);
+    expect(result.bookedCents).toBe(45000 + 17000);
+    // Only today's activity is listed (not yesterday's "new lead"), and nothing but reads.
+    expect(result.activity.every((item) => item.atMs >= start)).toBe(true);
+    const lookBack = db.seen[2];
+    expect(lookBack).toMatch(/FROM conversation_sessions WHERE leadPhone IN/);
+    expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
+  });
+
+  it("no earlier lookup when nobody new booked today; a failed lookup keeps the card as before", async () => {
+    const quiet = fakeDb([[], []]);
+    const result = await readLeadPipelineToday(quiet, NOW, new Set());
+    expect(result.leads).toEqual([]);
+    expect(quiet.seen).toHaveLength(2);
+    let calls = 0;
+    const failing = { seen: [] as string[], async execute() {
+      calls += 1;
+      if (calls === 1) return [[]];
+      if (calls === 2) return [[{ id: 5, customerName: "Pat Rowe", customerPhone: "+12025550120", source: "sms", status: "booked", firstCleaningTotalCents: 45000, createdAt: new Date(NOW) }]];
+      throw new Error("lookup failed");
+    } };
+    const fallback = await readLeadPipelineToday(failing, NOW, new Set());
+    expect(fallback.leads).toEqual([]);
+    expect(fallback.otherBookings.map((b) => b.name)).toEqual(["Pat Rowe"]);
   });
 });
 
@@ -475,10 +525,11 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
   it("a booking by someone who isn't one of today's leads shows on the card (reads only)", async () => {
     const db = fakeDb([
       [{ id: 14, leadPhone: "+12025550104", leadName: "Dev Shah", leadSource: "form", stage: "QUOTE_SENT", isBooked: 0, smsOptOut: 0, createdAt: at(80), messageHistory: "[]" }],
+      [booking({ id: 2, createdAt: at(40) }), booking({ id: 3, customerPhone: "+12025550104", firstCleaningTotalCents: 18900 })], // every booking today
+      [], // Nova had no lead in the last 30 days
       [], // their other conversations
       [{ customerPhone: "+12025550104", firstCleaningTotalCents: 18900, createdAt: at(40) }], // Dev booked
       [], // booking links
-      [booking({ id: 2, createdAt: at(40) }), booking({ id: 3, customerPhone: "+12025550104", firstCleaningTotalCents: 18900 })], // every booking today
     ]);
     const result = await readLeadPipelineToday(db, NOW, new Set());
     expect(result.leads.map((l) => [l.name, l.stage])).toEqual([["Dev Shah", "booked"]]);
@@ -486,7 +537,7 @@ describe("every booking made today counts (owner 2026-12-25: \"you should count 
     expect(result.bookedCents).toBe(18900 + 21400);
     expect(db.seen.every((q) => /^\s*SELECT/i.test(q))).toBe(true);
     // With no leads today at all, the bookings still show.
-    const empty = await readLeadPipelineToday(fakeDb([[], [booking({ id: 2 })]]), NOW, new Set());
+    const empty = await readLeadPipelineToday(fakeDb([[], [booking({ id: 2 })], []]), NOW, new Set());
     expect(empty.otherBookings.map((b) => b.name)).toEqual(["Nova Test"]);
     expect(empty.bookedCents).toBe(21400);
   });
