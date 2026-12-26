@@ -651,8 +651,6 @@
 .ccc-proposal-shot{display:block;width:100%;padding:0;margin:0;border:0;background:#f4f2ef;cursor:zoom-in;text-align:left}
 .ccc-proposal-shot[hidden]{display:none}
 .ccc-proposal-card .ccc-proposal-pages{display:block;width:100%;aspect-ratio:612/420;overflow:hidden}
-.ccc-proposal-card[data-open="true"] .ccc-proposal-shot{cursor:zoom-out}
-.ccc-proposal-card[data-open="true"] .ccc-proposal-pages{aspect-ratio:auto;overflow:visible}
 .ccc-proposal-pages canvas{display:block;width:100%;height:auto;background:#fff}
 .ccc-proposal-pages canvas+canvas{border-top:6px solid #f4f2ef}
 .ccc-proposal-card[data-state="loading"] .ccc-proposal-pages{background:linear-gradient(#2b2826 0 38%,#f4f2ef 38%)}
@@ -666,3 +664,23 @@
 .ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand{margin:0 0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;padding:0;border:0;border-radius:8px;background:transparent;color:#55504b;box-shadow:none;cursor:pointer}
 .ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand:hover{background:rgba(0,0,0,.06);color:#1f1d1b}
 .ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand:focus:not(:focus-visible){outline:none}
+/* Full view (owner, 2026-12-26): covers the board's main area; the whole window on a page without the sidebar. */
+.ccc-proposal-full{position:absolute;inset:0;z-index:85;display:flex;flex-direction:column;background:#efefec;color:#1f1d1b}
+.ccc-proposal-full[data-host="page"]{position:fixed;z-index:1000}
+.ccc-proposal-full-bar{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid #eeeee9;background:#fff}
+.ccc-proposal-full-bar>svg{width:18px;height:18px;flex:none;color:#55504b}
+.ccc-proposal-full-bar>b{min-width:0;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-proposal-full .ccc-proposal-tool{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex:none;margin:0;padding:0;border:0;border-radius:9px;background:transparent;color:#292a28;box-shadow:none;cursor:pointer;text-decoration:none}
+.ccc-proposal-full .ccc-proposal-tool:hover{background:rgba(0,0,0,.06)}
+.ccc-proposal-full .ccc-proposal-zoom{margin-left:auto;display:flex;align-items:center;flex:none;height:38px;border:1px solid #e5e5e1;border-radius:10px;background:#fff}
+.ccc-proposal-full .ccc-proposal-zoom button{display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;margin:0;padding:0;border:0;border-radius:9px;background:transparent;color:#292a28;box-shadow:none;cursor:pointer}
+.ccc-proposal-full .ccc-proposal-zoom button:hover:not(:disabled){background:rgba(0,0,0,.06)}
+.ccc-proposal-full .ccc-proposal-zoom button:disabled{color:#bdb8b3;cursor:default}
+.ccc-proposal-full .ccc-proposal-zoom span{min-width:52px;text-align:center;font-size:14px;color:#55504b}
+.ccc-proposal-full-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding:24px}
+.ccc-proposal-full-pages{margin:0 auto}
+.ccc-proposal-full-pages[data-state="loading"]{aspect-ratio:612/792;background:linear-gradient(#2b2826 0 22%,#fff 22%)}
+.ccc-proposal-full-pages[data-state="failed"]{display:none}
+.ccc-proposal-full-pages canvas{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.ccc-proposal-full-pages canvas+canvas{margin-top:16px}
+.ccc-proposal-full-failed{margin:40px auto;max-width:520px;text-align:center;font-size:15px;color:#55504b}

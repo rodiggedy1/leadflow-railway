@@ -9,7 +9,8 @@
  * The server (server/commandChatSlack.ts) checks every rule; this file only shows what the server allows.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Loader2, Maximize2, Minimize2, Pin, PinOff, SmilePlus, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ArrowUp, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Loader2, Maximize2, Minus, Pin, PinOff, Plus, SmilePlus, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 
 // ── Formatting and link chips (team chat only) ──────────────────────────────────────────────────────────────
@@ -240,14 +241,14 @@ const PROPOSAL_MAX_PAGES = 6;
 
 /** Draws the proposal's pages as pictures into `holder` with the PDF reader (loaded only when a proposal is on screen).
  *  Closed, the card shows only the top of page 1; open, it shows every page. */
-async function drawProposalPages(href: string, holder: HTMLElement) {
+async function drawProposalPages(href: string, holder: HTMLElement, width?: number) {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
   const pdf = await pdfjs.getDocument({ url: href, disableRange: true, disableStream: true }).promise;
   try {
     const title = (await pdf.getMetadata().catch(() => null))?.info as { Title?: unknown } | undefined;
-    const cssWidth = Math.min(holder.clientWidth || 640, 760);
-    const pixels = Math.min(window.devicePixelRatio || 1, 2);
+    const cssWidth = width ?? Math.min(holder.clientWidth || 640, 760);
+    const pixels = Math.min(window.devicePixelRatio || 1, 2, 2400 / cssWidth); // full view: at most 2400 pixels across
     const canvases: HTMLCanvasElement[] = [];
     for (let number = 1; number <= Math.min(pdf.numPages, PROPOSAL_MAX_PAGES); number += 1) {
       const page = await pdf.getPage(number);
@@ -265,10 +266,61 @@ async function drawProposalPages(href: string, holder: HTMLElement) {
   }
 }
 
-/** Proposals (owner asked 2026-12-25): the card shows the top of page 1 with the expand icon; expanding grows the same
- *  card to the whole proposal, right there in the chat (no PDF viewer). The name opens the PDF in a new tab. */
+/** Zoom steps in the full view; 100 is "Fit" (the page as wide as the space). */
+const PROPOSAL_ZOOMS = [50, 75, 100, 125, 150];
+
+/** The full view (owner, 2026-12-26: "it should expand horizontally as well and fill out the screen"): the proposal
+ *  covers the board's main area (the whole window on a page without the Baseboard sidebar), its pages as wide as the
+ *  space at Fit, with back (or Esc), zoom, download and open-in-new-tab. */
+function ProposalFullView({ href, fileName, title, host, onClose }: {
+  href: string; fileName: string; title: string; host: HTMLElement; onClose: () => void;
+}) {
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const [zoom, setZoom] = useState(100);
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  useEffect(() => {
+    let live = true;
+    const holder = pagesRef.current;
+    if (!holder) return;
+    const width = Math.min(1600, Math.max(holder.clientWidth, 800));
+    drawProposalPages(href, holder, width).then(() => { if (live) setState("ready"); }, () => { if (live) setState("failed"); });
+    return () => { live = false; };
+  }, [href]);
+  useEffect(() => {
+    backRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const step = (by: number) => setZoom((current) => {
+    const at = PROPOSAL_ZOOMS.indexOf(current);
+    return PROPOSAL_ZOOMS[Math.min(PROPOSAL_ZOOMS.length - 1, Math.max(0, at + by))];
+  });
+  return createPortal(<div className="ccc-proposal-full" data-host={host === document.body ? "page" : "main"} role="dialog" aria-modal="true" aria-label={title}>
+    <div className="ccc-proposal-full-bar">
+      <button ref={backRef} type="button" className="ccc-proposal-tool" aria-label="Back to the board" title="Back (Esc)" onClick={onClose}><ArrowLeft size={20} /></button>
+      <FileText aria-hidden="true" />
+      <b>{title}</b>
+      <div className="ccc-proposal-zoom">
+        <button type="button" aria-label="Zoom out" disabled={zoom === PROPOSAL_ZOOMS[0]} onClick={() => step(-1)}><Minus size={16} /></button>
+        <span>{zoom === 100 ? "Fit" : `${zoom}%`}</span>
+        <button type="button" aria-label="Zoom in" disabled={zoom === PROPOSAL_ZOOMS[PROPOSAL_ZOOMS.length - 1]} onClick={() => step(1)}><Plus size={16} /></button>
+      </div>
+      <a className="ccc-proposal-tool" href={href} download={fileName} aria-label="Download the PDF" title="Download the PDF"><Download size={19} /></a>
+      <a className="ccc-proposal-tool" href={href} target="_blank" rel="noreferrer" aria-label="Open the PDF in a new tab" title="Open the PDF in a new tab"><ExternalLink size={19} /></a>
+    </div>
+    <div className="ccc-proposal-full-scroll">
+      <div ref={pagesRef} className="ccc-proposal-full-pages" data-state={state} style={{ width: `${zoom}%` }} aria-hidden="true" />
+      {state === "failed" && <p className="ccc-proposal-full-failed">The proposal could not be shown here. <a href={href} target="_blank" rel="noreferrer">Open the PDF</a></p>}
+    </div>
+  </div>, host);
+}
+
+/** Proposals (owner asked 2026-12-25): the card shows the top of page 1 with the expand icon. Expanding opens the full
+ *  view over the board (owner, 2026-12-26). The name opens the PDF in a new tab. */
 function ProposalPreview({ url }: { url: string }) {
-  const [open, setOpen] = useState(false);
+  const [host, setHost] = useState<HTMLElement | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [name, setName] = useState<string | null>(null);
   const pagesRef = useRef<HTMLSpanElement>(null);
@@ -281,25 +333,25 @@ function ProposalPreview({ url }: { url: string }) {
     drawProposalPages(href, holder).then((customer) => { if (live) { setName(customer); setState("ready"); } }, () => { if (live) setState("failed"); });
     return () => { live = false; };
   }, [href]);
-  const toggle = () => setOpen((value) => {
-    if (value) requestAnimationFrame(() => cardRef.current?.scrollIntoView?.({ block: "nearest" }));
-    return !value;
-  });
-  const label = open ? "Close proposal" : "Expand proposal";
+  const open = () => setHost(cardRef.current?.closest<HTMLElement>(".bb-main") ?? document.body);
+  const close = useCallback(() => setHost(null), []);
+  const title = name ? `${name} · Proposal` : "Cleaning proposal";
+  const label = "Expand proposal";
   return <div className="ccc-proposal-preview">
-    <div className="ccc-proposal-card" data-state={state} data-open={open ? "true" : "false"} ref={cardRef}>
-      <button type="button" className="ccc-proposal-shot" onClick={toggle} aria-label={label} hidden={state === "failed"}>
+    <div className="ccc-proposal-card" data-state={state} ref={cardRef}>
+      <button type="button" className="ccc-proposal-shot" onClick={open} aria-label={label} hidden={state === "failed"}>
         <span ref={pagesRef} className="ccc-proposal-pages" aria-hidden="true" />
       </button>
       <div className="ccc-proposal-bar">
         <FileText aria-hidden="true" />
-        <a href={href} target="_blank" rel="noreferrer" title="Open the PDF in a new tab"><b>{name ? `${name} · Proposal` : "Cleaning proposal"}</b></a>
+        <a href={href} target="_blank" rel="noreferrer" title="Open the PDF in a new tab"><b>{title}</b></a>
         <span>Proposal</span>
-        {state !== "failed" && <button type="button" className="ccc-proposal-expand" aria-expanded={open} aria-label={label} onClick={toggle}>
-          {open ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+        {state !== "failed" && <button type="button" className="ccc-proposal-expand" aria-expanded={host !== null} aria-label={label} onClick={open}>
+          <Maximize2 size={17} />
         </button>}
       </div>
     </div>
+    {host && <ProposalFullView href={href} fileName={chatFileName(url)} title={title} host={host} onClose={close} />}
   </div>;
 }
 
