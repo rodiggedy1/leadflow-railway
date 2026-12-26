@@ -65,6 +65,12 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
       return { persona: "maya", line: `${first(text(m.customerName) ?? beforeDot(lineOf(body, 1))) ?? "A customer"} just sent us a message through the customer portal. Here it is 👇`, keepBody: true };
     case "customer_portal_reschedule_request":
       return { persona: "maya", line: `${first(beforeDot(lineOf(body, 1))) ?? "A customer"} wants to reschedule (asked through the customer portal). I haven't changed anything yet. Can someone sort out a new time?`, keepBody: true };
+    case "customer_portal_visit_changed": {
+      // My Home changes (owner-approved 2026-12-26): the customer already moved, skipped or cancelled it themselves.
+      const change = text(m.change);
+      const did = change === "moved" ? "moved their cleaning" : change === "skipped" ? "skipped a cleaning" : "cancelled their cleaning";
+      return { persona: "maya", line: `${first(text(m.customerName) ?? beforeDot(lineOf(body, 1))) ?? "A customer"} ${did} in My Home. It's already on the schedule; here are the details 👇`, keepBody: true };
+    }
     case "customer_portal_add_extras_request":
       return { persona: "maya", line: `${first(beforeDot(lineOf(body, 1))) ?? "A customer"} would like to add extras (asked through the customer portal). Nothing has been charged yet.`, keepBody: true };
     case "customer_portal_service_request":

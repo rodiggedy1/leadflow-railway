@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "table": "customer_reminder_emails",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "bigint",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "jobId",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "kind",
+      "columnType": "varchar(8)",
+      "nullable": false
+    },
+    {
+      "name": "jobDate",
+      "columnType": "varchar(10)",
+      "nullable": false
+    },
+    {
+      "name": "email",
+      "columnType": "varchar(320)",
+      "nullable": false
+    },
+    {
+      "name": "status",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "note",
+      "columnType": "varchar(255)",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "updatedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "uq_cre_job_kind_date",
+      "columns": [
+        "jobId",
+        "kind",
+        "jobDate"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_cre_created",
+      "columns": [
+        "createdAtMs"
+      ],
+      "unique": false
+    }
+  ]
+}

@@ -466,6 +466,26 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] Invoices: scheduled (8:07 AM ET daily; weekly invoices and reminder emails)");
 
+  // ── Cleaning reminder emails (owner-approved 2026-12-26): 9:00 AM ET daily. Does nothing unless switched on (Settings,
+  // "customerReminderEmails", off by default). Each upcoming cleaning 3 days and 1 day away gets one email, never twice.
+  // ./customerReminderEmails.
+  cron.schedule("0 0 9 * * *", async () => {
+    try {
+      const { runReminderEmailsIfEnabled } = await import("./customerReminderEmails");
+      const { liveReminderDeps } = await import("./customerReminderEmailsLive");
+      const result = await runReminderEmailsIfEnabled(liveReminderDeps());
+      const summary = result
+        ? `sent: ${result.sent}, failed: ${result.failed}, stopped by customer: ${result.optedOut}, already sent: ${result.already}, changed: ${result.changed}, no email: ${result.skipped}`
+        : "switched off, nothing sent";
+      console.log(`[InternalCron] ReminderEmails — ${summary}`);
+      await recordHeartbeat("reminder-emails", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] ReminderEmails failed:", err);
+      await recordHeartbeat("reminder-emails", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] ReminderEmails: scheduled (9:00 AM ET daily; runs only when switched on in Settings)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {

@@ -42,7 +42,7 @@ export const CARD_BOARD_HINTS: Readonly<Record<string, RouteBoard>> = {
   noshow_alert: SAME_DAY_BOARD, post_start_overdue: SAME_DAY_BOARD, portal_ghost: SAME_DAY_BOARD, lockout_case: SAME_DAY_BOARD,
   weekly_schedule: "schedule", schedule_escalation_flag: "schedule", booking_rescheduled: "schedule", customer_portal_reschedule_request: "schedule",
   booking_change: "schedule", booking_note: "schedule", launch27_change: "schedule", native_recurrence_run: "schedule", checkin_availability: "schedule",
-  customer_portal_add_extras_request: "schedule",
+  customer_portal_add_extras_request: "schedule", customer_portal_visit_changed: "schedule",
   payment_recovery: "payments", madison_payment_result: "payments", madison_invoice_result: "payments",
   low_rating: "renewals", review_confirmed: "renewals",
   kudos_card: "announcements",
