@@ -173,9 +173,15 @@ describe("the company knowledge (owner-approved 2026-12-15): established facts o
     expect(knowledge).toMatch(/Deep cleaning is a total reset: everything in a standard cleaning plus hard-to-reach spots and hidden grime, baseboards, window sills and light fixtures/);
   });
   it("services we don't book by text go to the office; hourly and every 3 or 4 weeks only on request", () => {
-    expect(knowledge).toMatch(/office, Airbnb, event and post-renovation cleaning, but those aren't booked by text: give the office number/);
+    expect(knowledge).toMatch(/office, Airbnb and event cleaning, but those aren't booked by text: give the office number/);
     expect(knowledge).toMatch(/Hourly cleaning only if they ask for it: \$70 per cleaner per hour/);
     expect(knowledge).toMatch(/Every 3 or 4 weeks only if they ask \(priced like monthly\)/);
+  });
+  it("post-renovation is booked by text as a deep cleaning, never sent to the office (owner, 2026-12-26)", () => {
+    expect(knowledge).toMatch(/Post-renovation cleaning is booked by text as a deep cleaning: price the rooms being cleaned as deep with get_price, add any paid extras they need, put which areas were renovated in the booking notes, and book it like any other cleaning\./);
+    const officeLine = knowledge.split("\n").find(line => /aren't booked by text/.test(line))!;
+    expect(officeLine).not.toMatch(/renovat/i);
+    expect(knowledge.match(/aren't booked by text/g)).toHaveLength(1);
   });
   it("every company fact is one the existing knowledge base states (no new claims)", async () => {
     const { MAIDS_IN_BLACK_KNOWLEDGE_BASE: kb } = await import("../../knowledgeBase");
