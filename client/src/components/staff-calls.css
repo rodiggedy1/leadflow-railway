@@ -53,3 +53,14 @@
 @keyframes sc-nudge{0%,100%{transform:translateY(0)}20%{transform:translateY(-6px) rotate(-8deg)}40%{transform:translateY(0) rotate(8deg)}60%{transform:rotate(-4deg)}}
 @keyframes sc-shake{0%,82%,100%{transform:translateX(0)}84%{transform:translateX(-10px) rotate(-1deg)}86%{transform:translateX(10px) rotate(1deg)}88%{transform:translateX(-8px)}90%{transform:translateX(8px)}92%{transform:translateX(-4px)}94%{transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){.sc-ov,.sc-call,.sc-kick::before,.sc-face::before,.sc-face::after,.sc-face i,.sc-yes i{animation:none}}
+
+/* AI teammates calling (2026-12-26): what it's about, and the live-voice window */
+.sc-ov .sc-call p.sc-about{margin:10px auto 0;max-width:300px;padding:8px 12px;border-radius:10px;background:#f3f4f2;color:#1f2a24;font-size:13.5px;line-height:1.4;font-weight:600}
+.sc-window.sc-ai{height:auto;min-height:0}
+.sc-window.sc-ai header button.is-on{background:#fde68a;color:#78350f}
+.sc-ai-body{padding:10px 14px 14px;max-height:240px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.4}
+.sc-ai-body p{margin:0}
+.sc-ai-body .sc-ai-about{padding:6px 9px;border-radius:8px;background:#2a2a30;color:#e2e2e6;font-weight:600}
+.sc-ai-body .sc-ai-them b{color:#a5b4fc}
+.sc-ai-body .sc-ai-you b{color:#5eead4}
+.sc-ai-body .sc-ai-wait{color:#a6a6ae}

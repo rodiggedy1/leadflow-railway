@@ -219,6 +219,13 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["title", "text"] } },
     // A cleaning's before/after photos under the reply (owner-approved 2026-12-23, ./cleaningPhotos).
     ATTACH_PHOTOS_TOOL as unknown as Anthropic.Tool,
+    // Calling office staff (owner-approved 2026-12-26, ./teammateCalls): only when a person asks.
+    { name: "call_staff", description: "Call someone on the office staff through LeadFlow: their screen rings and you talk with them by voice. Only when a person here asks you to call someone, for example \"call @carolann and see if she's at her desk, tell her we have an emergency\". Give who to call, what to tell them and what to find out. When the call ends you post what they said in this thread. Never call anyone on your own.",
+      input_schema: { type: "object", properties: {
+        people: { type: "array", items: { type: "string" }, description: "Who to call, by name, as they were named." },
+        message: string("What to tell them and what to find out, in the words of the person who asked."),
+        about: string("A few words for their screen, for example \"Emergency: are you at your desk?\"."),
+      }, required: ["people", "message"] } },
     // Posting on a board (owner-approved 2026-12-20: "i can tell them to post something in the sales board and they get it").
     { name: "post_on_board", description: `Post a message from you on one of the team's boards, only when someone asked you to post, share or put something there. It is a new message in that board's main chat, with a PDF of the full detail if you give documentTitle and documentText. The boards and their AI teammates: ${boardDirectory()}. People name a board loosely ("the sales board", "HR", "Rafael's board"); "the board" on its own usually means the board you're on, or the one the conversation is about. If it could be two boards, ask. To answer in this chat, just reply: don't use this tool for that.`,
       input_schema: { type: "object", properties: {
@@ -1225,6 +1232,29 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const count = (kind: string) => result.photos.photos.filter((photo) => photo.kind === kind).length;
         return { output: { attached: true, before: count("before"), after: count("after"), other: count("general"),
           next: "They show under your reply as a Before / After card. Keep your reply short." } };
+      }
+      case "call_staff": {
+        // Only at a person's direction (owner, 2026-12-26: "they can call at the direction of a human").
+        if (message.authorRole !== "office") return fail(name, "You only call someone when a person on the team asks you to.");
+        const calls = await import("./teammateCalls");
+        const names = Array.isArray(input.people) ? input.people.filter((one): one is string => typeof one === "string") : [];
+        const { found, unclear } = calls.matchStaff(await calls.activeStaff(db), names);
+        if (unclear.length) return fail(name, `I couldn't tell who ${unclear.join(", ")} is on the staff list. Ask which person they mean.`);
+        if (!found.length) return fail(name, "Say who to call.");
+        const ask = text(input.message);
+        if (!ask) return fail(name, "Say what to tell them and what to find out.");
+        const { boardChatTeammates: teammatesOf, MAYA_TEAMMATE: maya } = await import("./chat");
+        const channel = message.channel ?? planPlace.channel;
+        const role = teammatesOf(planPlace.channel).find((one) => one.name === teammateName)?.role ?? maya.role;
+        const rung = calls.ringTeammateCall(await calls.liveTeammateCallDeps(), {
+          teammate: { name: teammateName, role, channel: planPlace.channel, place }, to: found, reason: "asked", askedBy: message.authorName,
+          place: { channel, parentId: message.threadParentId ?? message.id },
+          about: text(input.about) || ask.slice(0, 120),
+          brief: `${message.authorName} asked you, in ${place}: "${message.body.slice(0, 1200)}". What to tell them and find out: ${ask}`,
+        });
+        if (!rung.ok) return fail(name, rung.reason);
+        const who = rung.call.ringing.map((person) => person.name).join(", ");
+        return done(name, { calling: rung.call.ringing.map((person) => person.name), next: "Their screen is ringing now. Say you're calling them. When the call ends, what they said is posted in this thread." }, `Calling ${who}`);
       }
       case "post_on_board": {
         const channel = boardChannel(text(input.board));

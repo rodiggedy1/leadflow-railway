@@ -686,6 +686,21 @@ export function startInternalCron(): void {
     }
   }, { timezone: "America/New_York" });
 
+  // ── AI teammates calling the office: every minute (owner-approved 2026-12-26) ──
+  // A lockout or emergency card waiting 20 minutes for a person, with nobody on the staff responding, rings the whole office
+  // once (server/maya/teammateCalls.ts). Nothing to do (one read) while no such card is open.
+  cron.schedule("50 * * * * *", async () => {
+    try {
+      const { liveTeammateCallDeps, runTeammateCallChecks } = await import("./maya/teammateCalls");
+      const deps = await liveTeammateCallDeps();
+      if (!deps.db) return;
+      const result = await runTeammateCallChecks(deps);
+      if (result.called > 0) console.log(`[InternalCron] AI teammate calls to the office: ${result.called}`);
+    } catch (err) {
+      console.error("[InternalCron] AI teammate call checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
   // ── AI teammate timers: every minute (owner-approved 2026-12-20) ────────────
   // A timer an AI teammate set for itself ("if she doesn't text back in 5 minutes, call her", server/maya/timers.ts) is
   // started in the app when it is set; this catches any the app lost on a restart. A timer is claimed before it runs, so

@@ -11,6 +11,7 @@ import { registerCronRoutes } from "../cronSync";
 import { registerFollowUpCronRoutes } from "../followUpCron";
 import { registerVapiWebhookRoute } from "../vapiWebhook";
 import { registerMeetingCallRoute } from "../maya/meeting";
+import { registerTeammateCallRoute } from "../maya/teammateCalls";
 import { registerThumbTackBridgeRoute } from "../thumbtackBridgeRoute";
 import { registerThumbTackWebhookCaptureRoute } from "../thumbtackWebhookCapture";
 import { registerCallCenterCronRoute } from "../callCommandCenterCron";
@@ -1692,6 +1693,8 @@ async function startServer() {
   registerVapiWebhookRoute(app);
   // Morning meeting live call: the AI teammates' requests (owner-approved 2026-12-20, ../maya/meeting)
   registerMeetingCallRoute(app);
+  // AI teammates calling office staff: the voice's requests (owner-approved 2026-12-26, ../maya/teammateCalls)
+  registerTeammateCallRoute(app);
   // Thumbtack Chrome extension bridge: SMS + Vapi conference call
   registerThumbTackBridgeRoute(app);
   // Thumbtack diagnostic capture: payload shape only, no lead/SMS side effects

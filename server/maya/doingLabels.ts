@@ -53,6 +53,7 @@ const FIXED: Record<string, string> = {
   plan_steps: "planning the steps",
   tick_step: "working through the steps",
   post_on_board: "posting on a board",
+  call_staff: "calling someone",
   invoice_setup: "setting up invoices",
   invoice_status: "checking invoices",
   change_invoice_setup: "changing invoice set-up",

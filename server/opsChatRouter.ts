@@ -285,6 +285,16 @@ async function slackChatContext(ctx: { opsCaller: { id: string; name: string; is
 function staffCallLinePosted() {
   broadcastOpsUpdate("new_message", { channel: "dm" });
 }
+/** AI teammates calling office staff (./maya/teammateCalls): the live pieces, and its errors as the page's. */
+async function teammateCallAction<T>(run: (calls: typeof import("./maya/teammateCalls"), deps: Awaited<ReturnType<typeof import("./maya/teammateCalls")["liveTeammateCallDeps"]>>) => Promise<T>): Promise<T> {
+  const calls = await import("./maya/teammateCalls");
+  try {
+    return await run(calls, await calls.liveTeammateCallDeps());
+  } catch (error) {
+    if (error instanceof calls.TeammateCallError) throw new TRPCError({ code: error.code, message: error.message });
+    throw error;
+  }
+}
 async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action();
@@ -464,7 +474,16 @@ export const opsChatRouter = router({
   /** Whether calls are on, calls ringing for me, and my own call. Checked every few seconds by the page. */
   staffCallState: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
     const { db, identity } = await slackChatContext(ctx);
-    return staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+    const state = await staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+    // AI teammates calling (owner-approved 2026-12-26, ./maya/teammateCalls): their calls ring in the same popup.
+    const teammate = await teammateCallAction((calls, deps) => calls.teammateCallState(deps, identity))
+      .catch(() => ({ incoming: [], taken: [] as Array<{ callId: string; teammate: string; byName: string }> }));
+    return {
+      ...state,
+      incoming: [...state.incoming.map((ring) => ({ ...ring, about: null as string | null, teammate: false })), ...teammate.incoming.map((ring) => ({ ...ring, about: ring.about as string | null }))],
+      teammateTaken: teammate.taken,
+      teammateCalls: Boolean(process.env.VAPI_PUBLIC_KEY),
+    };
   })),
   startStaffCall: opsChatProcedure
     .input(z.object({ toKey: z.string().min(1).max(320) }))
@@ -489,6 +508,25 @@ export const opsChatRouter = router({
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return staffCalls.leaveStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  // ── AI teammates calling office staff (owner-approved 2026-12-26; ./maya/teammateCalls) ───────────────────
+  answerTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.answerTeammateCall(deps, identity, input.callId));
+    })),
+  declineTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.declineTeammateCall(deps, identity, input.callId));
+    })),
+  endTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80), heard: z.array(z.string().max(1000)).max(20).default([]) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.endTeammateCall(deps, identity, input.callId, input.heard));
     })),
   /** PDF, Word, Excel, CSV and text files up to 12 MB, stored like photos. */
   uploadChatFile: opsChatProcedure
