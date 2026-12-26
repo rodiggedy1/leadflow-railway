@@ -77,7 +77,6 @@ const MINUTE = 60_000, DAY = 86_400_000;
 export const TEXTING_NOW_MS = 15 * MINUTE;
 /** Messages up to this long before the lead arrived still belong to it (clock differences between systems). */
 const BEFORE_LEAD_MS = 10 * MINUTE;
-const INTERNAL_NUMBERS = new Set(["2028519290"]);
 /** How far back a lead that booked today may have come in and still count as today's lead (owner, 2026-12-26). */
 export const BOOKED_TODAY_LOOKBACK_DAYS = 30;
 const LOST_STAGES = new Set(["LOST", "NOT_INTERESTED"]);
@@ -170,7 +169,7 @@ export function otherBookingsToday(rows: any[], leadPhones: Set<string>, onLeadI
     if (!Number.isFinite(id) || seen.has(id) || onLeadIds.has(id)) continue;
     seen.add(id);
     const phoneKey = leadPhoneKey(row.customerPhone);
-    if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue;
+    if (phoneKey && leadPhones.has(phoneKey)) continue;
     const key = phoneKey ? `booking:${phoneKey}` : `booking:id:${id}`;
     const cents = Number(row.firstCleaningTotalCents);
     const add = Number.isFinite(cents) && cents > 0 ? Math.round(cents) : null;
@@ -208,7 +207,7 @@ export function bookingsOnLeadsByName(leads: PipelineLead[], rows: any[], leadPh
     const id = Number(row.id);
     if (!Number.isFinite(id) || onLeadIds.has(id)) continue;
     const phoneKey = leadPhoneKey(row.customerPhone);
-    if (phoneKey && (leadPhones.has(phoneKey) || INTERNAL_NUMBERS.has(phoneKey))) continue; // already on its lead, or ours
+    if (phoneKey && leadPhones.has(phoneKey)) continue; // already on its lead
     const name = fullNameKey(row.customerName);
     const same = name ? byName.get(name) ?? [] : [];
     if (same.length !== 1) continue; // no lead, or two leads with that name: leave it as its own booking
@@ -232,7 +231,7 @@ export function bookedTodayPhones(rows: any[]): Set<string> {
   const phones = new Set<string>();
   for (const row of rows) {
     const phoneKey = leadPhoneKey(row.customerPhone);
-    if (phoneKey && !INTERNAL_NUMBERS.has(phoneKey)) phones.add(phoneKey);
+    if (phoneKey) phones.add(phoneKey);
   }
   return phones;
 }
@@ -347,7 +346,6 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
   const groups = new Map<string, Group>();
   for (const row of [...earlier, ...sessions]) {
     const phoneKey = leadPhoneKey(row.leadPhone);
-    if (phoneKey && INTERNAL_NUMBERS.has(phoneKey)) continue;
     const source = pipelineSource(row);
     const key = phoneKey ?? `session:${row.id}`;
     const group = groups.get(key) ?? { key, phoneKey, rows: [], source: null };
