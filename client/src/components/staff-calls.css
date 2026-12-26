@@ -8,17 +8,29 @@
 
 .sc-avatar{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;object-fit:cover;background:#3a3a40;color:#ffffff;font:600 16px/1 system-ui,sans-serif}
 
-.sc-incoming{position:fixed;top:18px;left:50%;z-index:2147483000;display:flex;align-items:center;gap:12px;width:min(440px,calc(100vw - 24px));padding:14px 16px;border-radius:14px;background:#1d1d21;color:#f2f2f4;box-shadow:0 12px 40px rgba(0,0,0,.35);transform:translateX(-50%);animation:sc-pop .18s ease-out;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-.sc-incoming .sc-avatar{animation:sc-pulse 1.4s ease-in-out infinite}
-.sc-incoming-text{display:flex;flex:1;flex-direction:column;min-width:0}
-.sc-incoming-text strong{overflow:hidden;font-size:14px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
-.sc-incoming-text small{margin-top:2px;color:#a6a6ae;font-size:12px}
-.sc-incoming-actions{display:flex;gap:8px}
-.sc-incoming-actions button{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:0;border-radius:8px;color:#ffffff;font:600 13px/1 system-ui,sans-serif;cursor:pointer}
-.sc-incoming-actions button svg{width:14px;height:14px}
-.sc-incoming-actions button:disabled{opacity:.6;cursor:default}
-.sc-decline{background:#c0392b}
-.sc-join{background:#1f8a52}
+/* Incoming call: the whole screen dims and a big card rings in the middle (owner chose demo A, 2026-12-26). */
+.sc-ov{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:16px;background:rgba(12,14,12,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:sc-fade .2s ease-out;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;text-align:center}
+.sc-call{position:relative;box-sizing:border-box;width:min(400px,100%);padding:30px 26px 24px;border-radius:24px;background:#ffffff;color:#242522;box-shadow:0 0 0 4px rgba(31,138,82,.55),0 30px 90px rgba(0,0,0,.5);animation:sc-pop .28s cubic-bezier(.2,1.4,.4,1),sc-shake 3.2s ease-in-out .6s infinite}
+.sc-kick{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:99px;background:rgba(210,58,44,.12);color:#d23a2c;font-size:13px;font-weight:700;line-height:1.5}
+.sc-kick::before{content:"";width:9px;height:9px;border-radius:50%;background:#d23a2c;animation:sc-blink 1s steps(2) infinite}
+.sc-face{position:relative;width:112px;height:112px;margin:26px auto 18px}
+.sc-face span,.sc-face img{position:absolute;inset:0;z-index:2;display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:#315a49;color:#ffffff;font-size:38px;font-weight:700;object-fit:cover}
+.sc-face::before,.sc-face::after,.sc-face i{content:"";position:absolute;inset:0;border:3px solid #1f8a52;border-radius:50%;animation:sc-wave 2s ease-out infinite}
+.sc-face::after{animation-delay:.66s}
+.sc-face i{animation-delay:1.33s}
+.sc-call h2{margin:0;color:#242522;font-size:30px;font-weight:700;line-height:1.1}
+.sc-ov .sc-call p{margin:8px 0 0;color:#6f6f69;font-size:15px;line-height:1.5}
+.sc-timer{margin-top:4px;color:#6f6f69;font-size:13px;font-variant-numeric:tabular-nums;line-height:1.5}
+.sc-acts{display:flex;justify-content:center;gap:44px;margin-top:26px}
+.sc-call button.sc-act{display:flex;flex-direction:column;align-items:center;gap:8px;padding:0;border:0;background:none;color:#242522;font:600 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;cursor:pointer}
+.sc-act i{display:grid;place-items:center;width:72px;height:72px;border-radius:50%;color:#ffffff}
+.sc-act svg{width:30px;height:30px}
+.sc-call button.sc-act:disabled{opacity:.6;cursor:default}
+.sc-no i{background:#d23a2c}
+.sc-no svg{transform:rotate(135deg)}
+.sc-yes i{background:#1f8a52;animation:sc-nudge 1.2s ease-in-out infinite}
+.sc-call button.sc-mute{min-height:44px;margin-top:18px;padding:0;border:0;background:none;color:#6f6f69;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;text-decoration:underline;cursor:pointer}
+.sc-call button:focus-visible{outline:3px solid #f5c443;outline-offset:3px}
 
 .sc-window{position:fixed;right:18px;bottom:18px;z-index:2147482999;display:flex;flex-direction:column;width:min(380px,calc(100vw - 24px));height:min(320px,calc(100vh - 36px));border-radius:12px;background:#1d1d21;color:#f2f2f4;box-shadow:0 12px 40px rgba(0,0,0,.35);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 .sc-window.is-big{width:min(900px,calc(100vw - 36px));height:min(620px,calc(100vh - 36px))}
@@ -34,6 +46,10 @@
 
 .sc-notice{position:fixed;bottom:18px;left:50%;z-index:2147483001;padding:10px 14px;border-radius:10px;background:#1d1d21;color:#f2f2f4;box-shadow:0 8px 24px rgba(0,0,0,.3);transform:translateX(-50%);font:500 13px/1.3 system-ui,sans-serif}
 
-@keyframes sc-pop{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
-@keyframes sc-pulse{0%,100%{box-shadow:0 0 0 0 rgba(31,138,82,.6)}50%{box-shadow:0 0 0 8px rgba(31,138,82,0)}}
-@media (prefers-reduced-motion:reduce){.sc-incoming,.sc-incoming .sc-avatar{animation:none}}
+@keyframes sc-fade{from{opacity:0}}
+@keyframes sc-pop{from{transform:scale(.7);opacity:0}}
+@keyframes sc-wave{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.75);opacity:0}}
+@keyframes sc-blink{50%{opacity:0}}
+@keyframes sc-nudge{0%,100%{transform:translateY(0)}20%{transform:translateY(-6px) rotate(-8deg)}40%{transform:translateY(0) rotate(8deg)}60%{transform:rotate(-4deg)}}
+@keyframes sc-shake{0%,82%,100%{transform:translateX(0)}84%{transform:translateX(-10px) rotate(-1deg)}86%{transform:translateX(10px) rotate(1deg)}88%{transform:translateX(-8px)}90%{transform:translateX(8px)}92%{transform:translateX(-4px)}94%{transform:translateX(0)}}
+@media (prefers-reduced-motion:reduce){.sc-ov,.sc-call,.sc-kick::before,.sc-face::before,.sc-face::after,.sc-face i,.sc-yes i{animation:none}}

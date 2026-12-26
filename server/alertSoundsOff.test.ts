@@ -55,7 +55,10 @@ describe("alert sounds", () => {
   it("a call from a teammate still rings (owner, 2026-12-26: \"a call from a teammate should ring\")", () => {
     const calls = read("client/src/components/StaffCalls.tsx");
     expect(calls).not.toContain("ALERT_SOUNDS_OFF");
-    expect(calls).toContain("const ring = () => {\n      try {\n        const audio = new Audio(RING_URL);");
+    expect(calls).toContain("useEffect(() => (ringingId && silencedId !== ringingId ? startIncomingRing() : undefined), [ringingId, silencedId]);");
+    // owner, 2026-12-26: "not hearing any ringing". The ring is made in the page and made ready at the first click or key.
+    expect(calls).toContain('window.addEventListener("pointerdown", unlock, true);');
+    expect(calls).toMatch(/function startIncomingRing\(\): \(\) => void \{[\s\S]*?return \(\) => window\.clearInterval\(timer\);/);
     expect(calls).not.toContain("silent: true");
   });
 

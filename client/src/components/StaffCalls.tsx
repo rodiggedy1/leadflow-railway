@@ -32,8 +32,8 @@ export function useCurrentStaffCall() {
 let layerOwner: symbol | null = null;
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: true } as const;
-const RING_URL = "/sound_chime_snap.wav";
-const RING_EVERY_MS = 2_500;
+/** Incoming ring (owner, 2026-12-26: "not hearing any ringing"): a phone-style "brrring brrring", then a pause, over and over. */
+const RING_EVERY_MS = 3_600;
 /** The desktop-alerts switch in Command Chat (DESKTOP_ALERTS_STORAGE_KEY in ./CommandChatSlack, not imported so this stays small). */
 const DESKTOP_ALERTS_KEY = "cmd_desktop_alerts";
 
@@ -78,6 +78,69 @@ function desktopAlertsOn() {
   }
 }
 
+// One sound player for the page. Browsers only let a page play sound after a click or key press, so it is made ready at the
+// first one anywhere on the page; a call that rings later can then be heard even if nobody has clicked since.
+let ringAudio: AudioContext | null = null;
+function ringPlayer(): AudioContext | null {
+  try {
+    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Context) return null;
+    ringAudio = ringAudio ?? new Context();
+    if (ringAudio.state === "suspended") void ringAudio.resume().catch(() => undefined);
+    return ringAudio;
+  } catch {
+    return null;
+  }
+}
+let ringUnlockWatching = false;
+function readyRingOnFirstClick() {
+  if (ringUnlockWatching) return;
+  ringUnlockWatching = true;
+  const unlock = () => {
+    if (ringPlayer()?.state === "running") {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    }
+  };
+  window.addEventListener("pointerdown", unlock, true);
+  window.addEventListener("keydown", unlock, true);
+}
+
+/** Plays the incoming ring until the returned function is called. */
+function startIncomingRing(): () => void {
+  const audio = ringPlayer();
+  if (!audio) return () => undefined;
+  const burst = (at: number) => {
+    const tone = audio.createOscillator(), gain = audio.createGain();
+    tone.type = "square";
+    for (let t = 0; t < 0.8; t += 0.05) tone.frequency.setValueAtTime(t % 0.1 < 0.05 ? 1046 : 1318, at + t);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.09, at + 0.02);
+    gain.gain.setValueAtTime(0.09, at + 0.76);
+    gain.gain.linearRampToValueAtTime(0, at + 0.8);
+    tone.connect(gain).connect(audio.destination);
+    tone.start(at);
+    tone.stop(at + 0.82);
+  };
+  const ringOnce = () => {
+    try {
+      if (audio.state === "suspended") void audio.resume().catch(() => undefined);
+      const start = audio.currentTime + 0.05;
+      burst(start);
+      burst(start + 1.05);
+    } catch { /* sound is optional: the popup still shows */ }
+  };
+  ringOnce();
+  const timer = window.setInterval(ringOnce, RING_EVERY_MS);
+  return () => window.clearInterval(timer);
+}
+
+const initials = (name: string) => name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.charAt(0).toUpperCase()).join("") || "?";
+const ringingFor = (startedAt: number, now: number) => {
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
 function Avatar({ name, photoUrl }: { name: string; photoUrl: string | null }) {
   return photoUrl ? <img className="sc-avatar" src={photoUrl} alt="" /> : <span className="sc-avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>;
 }
@@ -103,21 +166,33 @@ function StaffCallLayerInner() {
   const [notice, setNotice] = useState("");
   const incoming = state.data?.incoming.find((ring) => ring.callId !== call?.callId) ?? null;
 
-  // Ring while a call is ringing for me, and tell me once on the desktop when the tab is in the background.
+  // Ring while a call is ringing for me (until I answer, decline or silence it), flash the tab's title, and tell me once on
+  // the desktop when the tab is in the background.
   const alerted = useRef(new Set<string>());
   const ringingId = incoming && !call ? incoming.callId : "";
   const ringingFrom = incoming?.fromName ?? "";
+  const [silencedId, setSilencedId] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { readyRingOnFirstClick(); }, []);
+  useEffect(() => (ringingId && silencedId !== ringingId ? startIncomingRing() : undefined), [ringingId, silencedId]);
   useEffect(() => {
     if (!ringingId) return;
-    const ring = () => {
-      try {
-        const audio = new Audio(RING_URL);
-        audio.volume = 0.8;
-        void audio.play().catch(() => undefined);
-      } catch { /* sound is optional */ }
+    const flash = `Incoming call · ${ringingFrom}`;
+    let base: string | null = null, on = false;
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+      on = !on;
+      if (on) { if (document.title !== flash) { base = document.title; document.title = flash; } }
+      else if (document.title === flash && base !== null) document.title = base;
+    }, 900);
+    return () => {
+      window.clearInterval(timer);
+      if (document.title === flash && base !== null) document.title = base;
     };
-    ring();
-    const timer = window.setInterval(ring, RING_EVERY_MS);
+  }, [ringingId, ringingFrom]);
+  useEffect(() => {
+    if (!ringingId) return;
     if (!alerted.current.has(ringingId) && document.visibilityState !== "visible" && desktopAlertsOn()) {
       alerted.current.add(ringingId);
       try {
@@ -125,7 +200,6 @@ function StaffCallLayerInner() {
         alert.onclick = () => { window.focus(); alert.close(); };
       } catch { /* desktop alerts are optional */ }
     }
-    return () => window.clearInterval(timer);
   }, [ringingId, ringingFrom]);
 
   useEffect(() => {
@@ -151,12 +225,18 @@ function StaffCallLayerInner() {
 
   const mine = call && state.data?.mine?.callId === call.callId ? state.data.mine : null;
   return <>
-    {incoming && !call ? <div className="sc-incoming" role="alertdialog" aria-label={`Incoming call from ${incoming.fromName}`}>
-      <Avatar name={incoming.fromName} photoUrl={incoming.fromPhotoUrl} />
-      <div className="sc-incoming-text"><strong>Incoming call from {incoming.fromName}</strong><small>Voice call · you can turn your camera on in the call</small></div>
-      <div className="sc-incoming-actions">
-        <button type="button" className="sc-decline" onClick={refuse} disabled={decline.isPending || answer.isPending}><PhoneOff />Decline</button>
-        <button type="button" className="sc-join" onClick={join} disabled={answer.isPending}>{answer.isPending ? <Loader2 className="animate-spin" /> : <Phone />}Join</button>
+    {incoming && !call ? <div className="sc-ov" role="alertdialog" aria-modal="true" aria-label={`Incoming call from ${incoming.fromName}`}>
+      <div className="sc-call">
+        <span className="sc-kick">Incoming call</span>
+        <div className="sc-face"><i />{incoming.fromPhotoUrl ? <img src={incoming.fromPhotoUrl} alt="" /> : <span>{initials(incoming.fromName)}</span>}</div>
+        <h2>{incoming.fromName}</h2>
+        <p>is calling you · voice call</p>
+        <div className="sc-timer">Ringing {ringingFor(incoming.startedAt, now)}</div>
+        <div className="sc-acts">
+          <button type="button" className="sc-act sc-no" onClick={refuse} disabled={decline.isPending || answer.isPending}><i><Phone /></i>Decline</button>
+          <button type="button" className="sc-act sc-yes" onClick={join} disabled={answer.isPending}><i>{answer.isPending ? <Loader2 className="animate-spin" /> : <Phone />}</i>Answer</button>
+        </div>
+        {silencedId !== incoming.callId ? <button type="button" className="sc-mute" onClick={() => setSilencedId(incoming.callId)}>Silence ring</button> : null}
       </div>
     </div> : null}
     {call ? <CallWindow call={call} status={mine?.status ?? (call.role === "caller" ? "ringing" : "active")} outcome={mine?.outcome ?? null} onNotice={setNotice} /> : null}
