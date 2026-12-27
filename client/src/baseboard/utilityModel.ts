@@ -75,7 +75,8 @@ export function buildNotices({ messages, threads, people, myNames, lastSeenMenti
       who: message.from, photoUrl: photoFor(message.from), unread: message.id > lastSeenMentionId, href: BOARD_HREF })) : [];
   const threadNotices: Notice[] = threads.filter((thread) => thread.lastReplyFrom && !mine.has(thread.lastReplyFrom.trim().toLowerCase())).map((thread) => ({
     key: `thread-${thread.parentId}`, kind: "thread" as const, title: `${thread.lastReplyFrom} replied in a thread`, body: firstLineOf(thread.lastReplyBody ?? thread.parentBody),
-    where: BOARD_ROOM, ts: thread.lastReplyTs, who: thread.lastReplyFrom ?? "", photoUrl: photoFor(thread.lastReplyFrom ?? ""), unread: thread.hasUnread, href: BOARD_HREF,
+    // Owner, 2026-12-27: a thread reply opens that thread on the board (the board reads ?thread=), not just the board.
+    where: BOARD_ROOM, ts: thread.lastReplyTs, who: thread.lastReplyFrom ?? "", photoUrl: photoFor(thread.lastReplyFrom ?? ""), unread: thread.hasUnread, href: `${BOARD_HREF}?thread=${thread.parentId}`,
   }));
   const dms: Notice[] = people.filter((person) => person.lastMessage && !person.lastMessage.mine).map((person) => ({
     key: `dm-${person.key}`, kind: "dm" as const, title: `Message from ${person.name}`, body: firstLineOf(person.lastMessage!.body), where: "Direct message",

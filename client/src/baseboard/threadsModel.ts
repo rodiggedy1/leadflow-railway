@@ -16,6 +16,7 @@ export type ThreadItem = {
   replyCount: number; lastReply: { id: number; from: string; ai: boolean; body: string; ts: number } | null; lastActivityTs: number; participants: string[];
   unread: boolean; newCount: number; inIt: boolean; following: boolean; mentioned: boolean; mine: boolean; waitingOnMe: boolean;
   working: { name: string; doing: string | null } | null;
+  searchText?: string;
 };
 
 /** Which threads a tab shows. Read / unread like Slack (owner, 2026-12-24: "let's go to slack read/unread"); no Done. */
@@ -30,7 +31,8 @@ export function inTab(thread: ThreadItem, tab: ThreadsTab): boolean {
 export function matchesSearch(thread: ThreadItem, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const text = [thread.title, thread.boardLabel, thread.parentFrom, thread.lastReply?.body ?? "", thread.lastReply?.from ?? "", ...thread.participants].join(" ").toLowerCase();
+  // Owner, 2026-12-27: search every word of the thread (first message and all replies), not only its first and last lines.
+  const text = [thread.title, thread.boardLabel, thread.parentFrom, thread.lastReply?.body ?? "", thread.lastReply?.from ?? "", ...thread.participants, thread.searchText ?? ""].join(" ").toLowerCase();
   return words.every((word) => text.includes(word));
 }
 
@@ -42,7 +44,10 @@ export function filterThreads(threads: readonly ThreadItem[], tab: ThreadsTab, b
 export type ThreadGroup = { key: "waiting" | "today" | "yesterday" | "earlier"; label: string; items: ThreadItem[] };
 const dayKey = (at: number) => { const date = new Date(at); return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`; };
 
-/** Waiting on you first, then Today, Yesterday and Earlier by the last reply. */
+/**
+ * Today, Yesterday and Earlier, newest reply first (owner, 2026-12-27: most recently answered threads at the top).
+ * "Waiting on you" is its own tab; it no longer pins old threads above new ones.
+ */
 export function groupThreads(threads: readonly ThreadItem[], _tab: ThreadsTab, now = Date.now()): ThreadGroup[] {
   const today = dayKey(now);
   const yesterday = dayKey(now - 24 * 60 * 60 * 1000);
@@ -54,9 +59,10 @@ export function groupThreads(threads: readonly ThreadItem[], _tab: ThreadsTab, n
   ];
   for (const thread of threads) {
     const day = dayKey(thread.lastActivityTs);
-    const group = thread.waitingOnMe ? groups[0] : day === today ? groups[1] : day === yesterday ? groups[2] : groups[3];
+    const group = day === today ? groups[1] : day === yesterday ? groups[2] : groups[3];
     group.items.push(thread);
   }
+  for (const group of groups) group.items.sort((a, b) => b.lastActivityTs - a.lastActivityTs);
   return groups.filter((group) => group.items.length);
 }
 

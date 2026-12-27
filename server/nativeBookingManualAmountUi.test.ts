@@ -174,13 +174,15 @@ function drawerHarness(selection: any, commercialDraft: any = null) {
 }
 
 describe("native booking manual amount editor", () => {
-  it("renders the current effective cents and explicit first-only choice without making requests", () => {
+  it("renders the current effective cents and asks this job or future jobs (nothing pre-picked) without making requests", () => {
     const h = harness(); const tree = h.render();
     expect(amountInput(tree).props.value).toBe("175.49");
-    expect(radio(tree, "visit").props.checked).toBe(true);
+    // Owner, 2026-12-27: a recurring booking always asks; neither choice is picked in advance.
+    expect(radio(tree, "visit").props.checked).toBe(false);
     expect(radio(tree, "subsequent").props.checked).toBe(false);
     expect(text(tree)).toContain("This job only"); expect(text(tree)).toContain("This and future jobs");
-    expect(text(tree)).toContain("Future visits remain $150.00");
+    expect(text(tree)).toContain("Choose this job only, or this and future jobs.");
+    h.choose("visit"); expect(text(h.render())).toContain("Future visits remain $150.00");
     expect(h.mutation.mutateAsync).not.toHaveBeenCalled(); expect(h.uuid).not.toHaveBeenCalled();
     expect(h.useMutation).toHaveBeenCalledWith({ retry: false });
     expect(elements(tree).filter(node => node.type === "button")).toHaveLength(0);
@@ -195,6 +197,9 @@ describe("native booking manual amount editor", () => {
 
   it("reports dirty and invalid state to the footer without submitting on input or scope changes", () => {
     const h = harness(); h.render(); h.edit("180.01");
+    // A new price on a recurring booking cannot be saved until this job / future jobs is picked.
+    expect(h.controller()).toMatchObject({ dirty: true, canSave: false });
+    h.choose("visit");
     expect(h.controller()).toMatchObject({ dirty: true, canSave: true });
     expect(h.onSaveStateChange).toHaveBeenLastCalledWith({ identity: h.controller().identity, dirty: true, canSave: true });
     h.edit("175.49"); expect(h.controller().dirty).toBe(false);
@@ -230,7 +235,7 @@ describe("native booking manual amount editor", () => {
       .mockResolvedValueOnce(response())
       .mockRejectedValueOnce(conflict) };
     const h = harness({ mutation });
-    h.edit("180.01"); expect(await h.save({ deferRefresh: true })).toBe(true);
+    h.edit("180.01"); h.choose("visit"); expect(await h.save({ deferRefresh: true })).toBe(true);
     expect(h.controller().dirty).toBe(false);
     // Failed background refresh leaves the authoritative props at 17549/r3.
     h.edit("175.49");
@@ -298,7 +303,7 @@ describe("native booking manual amount editor", () => {
   it("prevents duplicate controller requests synchronously, before mutation pending state rerenders", async () => {
     const pending = deferred<UpdateNativeBookingManualAmountResult>();
     const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(() => pending.promise) } });
-    h.edit("180.01"); const save = h.controller().save;
+    h.edit("180.01"); h.choose("visit"); const save = h.controller().save;
     const first = save(); expect(await save()).toBe(false);
     expect(h.mutation.mutateAsync).toHaveBeenCalledTimes(1); expect(h.uuid).toHaveBeenCalledTimes(1);
     expect(amountInput(h.render()).props.disabled).toBe(true);
@@ -324,14 +329,14 @@ describe("native booking manual amount editor", () => {
   });
 
   it.each([["0", 0], ["0.01", 1], ["1.1", 110], ["1.01", 101], ["100000.00", 10_000_000]])("parses %s into strict integer cents %i without adding a new cap", async (value, cents) => {
-    const h = harness(); h.edit(value); await h.save();
+    const h = harness(); h.edit(value); h.choose("visit"); await h.save();
     expect(h.mutation.mutateAsync.mock.calls[0][0].amountCents).toBe(cents);
     expect(h.parse(h.format(cents as number))).toBe(cents);
   });
 
   it("uses revision zero for native bookings without existing override metadata", async () => {
     const h = harness({ initial: { ...active, manualAmountRevision: undefined as any } });
-    h.edit("180.01"); await h.save(); expect(h.mutation.mutateAsync.mock.calls[0][0].expectedRevision).toBe(0);
+    h.edit("180.01"); h.choose("visit"); await h.save(); expect(h.mutation.mutateAsync.mock.calls[0][0].expectedRevision).toBe(0);
   });
 
   it("offers only this job for one-time service and cannot create recurrence", async () => {
@@ -348,7 +353,7 @@ describe("native booking manual amount editor", () => {
   it.each([{ key: "booking:72", id: 72 }, { requestedLocalDate: "2026-11-21" }, { manualAmountRevision: 4 }, { firstCleaningTotalCents: 17600 }])("suppresses a late save response after selection/date/revision/price changes: %j", async changed => {
     const pending = deferred<UpdateNativeBookingManualAmountResult>();
     const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(() => pending.promise) } });
-    h.edit("180.01"); const click = h.save(); h.replace({ ...changed, firstCleaningTotalCents: 19000 });
+    h.edit("180.01"); h.choose("visit"); const click = h.save(); h.replace({ ...changed, firstCleaningTotalCents: 19000 });
     pending.resolve(response()); expect(await click).toBe(false);
     expect(amountInput(h.render()).props.value).toBe("190.00"); expect(text(h.render())).not.toContain("amount was saved");
     expect(h.onAmountUpdated).toHaveBeenCalledTimes(1);
@@ -369,7 +374,7 @@ describe("native booking manual amount editor", () => {
   it.each([{ firstCleaningTotalCents: 18001, manualAmountRevision: 5 }, { firstCleaningTotalCents: 19000, manualAmountRevision: 4 }, { firstCleaningTotalCents: 18001, manualAmountRevision: 4, recurrence: "monthly" }])("rejects an external authoritative refresh during a deferred footer save: %j", async changed => {
     const pending = deferred<UpdateNativeBookingManualAmountResult>();
     const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(() => pending.promise) } });
-    h.edit("180.01"); const saving = h.save({ deferRefresh: true }); h.replace(changed);
+    h.edit("180.01"); h.choose("visit"); const saving = h.save({ deferRefresh: true }); h.replace(changed);
     pending.resolve(response()); expect(await saving).toBe(false);
     expect(h.onAmountUpdated).not.toHaveBeenCalled(); expect(text(h.render())).not.toContain("amount was saved");
     expect(amountInput(h.render()).props.value).toBe((changed.firstCleaningTotalCents / 100).toFixed(2));
@@ -379,7 +384,7 @@ describe("native booking manual amount editor", () => {
     for (const unmount of [false, true]) {
       const pending = deferred<UpdateNativeBookingManualAmountResult>();
       const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(() => pending.promise) } });
-      h.edit("180.01"); const click = h.save();
+      h.edit("180.01"); h.choose("visit"); const click = h.save();
       if (unmount) h.unmount(); else { h.replace({ key: "booking:72", id: 72 }); h.replace({ key: "booking:71", id: 71 }); }
       pending.resolve(response()); expect(await click).toBe(false);
       expect(text(h.render())).not.toContain("amount was saved");
@@ -393,16 +398,16 @@ describe("native booking manual amount editor", () => {
     expect(await oldController.save()).toBe(false); expect(h.mutation.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("resets series scope visibly when the selected booking changes", () => {
+  it("resets series scope visibly when the selected booking changes (back to nothing picked)", () => {
     const h = harness(); h.choose("subsequent"); h.replace({ key: "booking:72", id: 72 });
-    expect(radio(h.render(), "visit").props.checked).toBe(true); expect(radio(h.render(), "subsequent").props.checked).toBe(false);
+    expect(radio(h.render(), "visit").props.checked).toBe(false); expect(radio(h.render(), "subsequent").props.checked).toBe(false);
   });
 
   it("reports a stale-revision conflict with an explicit authoritative reload, never retries", async () => {
     const pendingReload = deferred<void>();
     const error = { message: "The cleaning amount was edited by someone else. Refresh before saving.", data: { code: "CONFLICT" } };
     const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(async () => { throw error; }) }, reload: () => pendingReload.promise });
-    h.edit("180.01"); await h.save(); const tree = h.render();
+    h.edit("180.01"); h.choose("visit"); await h.save(); const tree = h.render();
     expect(text(tree)).toContain("The cleaning amount was edited by someone else."); expect(text(tree)).toContain("Reload booking");
     expect(h.onReload).not.toHaveBeenCalled(); expect(h.onAmountUpdated).not.toHaveBeenCalled();
     await h.save(); expect(h.mutation.mutateAsync).toHaveBeenCalledTimes(1);
@@ -414,7 +419,7 @@ describe("native booking manual amount editor", () => {
 
   it("keeps the conflict visible when a requested authoritative reload fails", async () => {
     const h = harness({ mutation: { isPending: false, mutateAsync: vi.fn(async () => { throw { message: "Stale revision", data: { code: "CONFLICT" } }; }) }, reload: async () => { throw new Error("Synthetic reload failure"); } });
-    h.edit("180.01"); await h.save(); await button(h.render(), "Reload booking").props.onClick();
+    h.edit("180.01"); h.choose("visit"); await h.save(); await button(h.render(), "Reload booking").props.onClick();
     expect(text(h.render())).toContain("Stale revision"); expect(h.controller().canSave).toBe(false);
   });
 
@@ -433,7 +438,7 @@ describe("native booking manual amount editor", () => {
   });
 
   it("does not apply a mismatched response amount", async () => {
-    const h = harness({ result: response({ bookingId: 72 }) }); h.edit("190.00"); await h.save();
+    const h = harness({ result: response({ bookingId: 72 }) }); h.edit("190.00"); h.choose("visit"); await h.save();
     expect(text(h.render())).toContain("did not match this booking"); expect(amountInput(h.render()).props.value).toBe("190.00");
     expect(h.controller().canSave).toBe(false);
   });

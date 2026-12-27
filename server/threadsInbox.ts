@@ -79,7 +79,16 @@ export type ThreadSummary = {
   mine: boolean;
   waitingOnMe: boolean;
   working: ThreadWorking;
+  /** Every word of the thread (first message and all replies, with names), lower case, for the page's search. */
+  searchText: string;
 };
+
+const SEARCH_TEXT_MAX = 2000;
+/** The thread's words for search (owner, 2026-12-27: "searching for names … does not find the thread"). */
+export function threadSearchText(parent: ThreadRow, replies: readonly ThreadRow[]): string {
+  const rows = [parent, ...replies].filter((row) => !deleted(row));
+  return rows.map((row) => `${row.authorName} ${row.body ?? ""}`).join(" ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, SEARCH_TEXT_MAX);
+}
 
 const LINE_MAX = 200;
 export function firstLine(body: string | null | undefined, max = LINE_MAX): string {
@@ -149,6 +158,7 @@ export function summarizeThread(parent: ThreadRow, replies: readonly ThreadRow[]
     mine,
     waitingOnMe: isWaitingOnMe(parent, replies, viewer),
     working,
+    searchText: threadSearchText(parent, replies),
   };
 }
 
@@ -197,7 +207,8 @@ export async function loadThreadsInbox(db: Db, viewer: Viewer & { readerId: stri
     isNull(opsChatMessages.threadParentId),
     isNull(opsChatMessages.cleanerJobId),
     isNull(opsChatMessages.dmThread),
-  ))).filter((row: ThreadRow & { quickAction: string | null }) => row.channel && THREAD_CHANNELS.includes(row.channel) && isPersonStarted(row));
+    // Owner, 2026-12-27 ("add cards"): threads under cards and agents' posts are listed too, not only threads people started.
+  ))).filter((row: ThreadRow & { quickAction: string | null }) => row.channel && THREAD_CHANNELS.includes(row.channel));
   if (!parents.length) return { threads: [], counts: { unread: 0, waiting: 0, mentions: 0 }, days };
 
   // Older replies of these threads (a thread started before the window): same index, from the oldest parent on.
@@ -250,13 +261,13 @@ export async function saveThreadMark(db: Db, viewer: { readerId: string; name: s
   }
 }
 
-/** The thread's newest reply id, or null when it is not a person-started thread on Command Chat or a board. Counts replies saved
+/** The thread's newest reply id, or null when it is not a thread on Command Chat or a board (cards included, 2026-12-27). Counts replies saved
  * under any board, like the list does (an AI teammate from another board, e.g. Maya, saves its reply under its own board). */
 export async function latestReplyId(db: Db, parentId: number): Promise<number | null> {
   const [parent] = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, createdAt: opsChatMessages.createdAt, threadParentId: opsChatMessages.threadParentId, dmThread: opsChatMessages.dmThread, cleanerJobId: opsChatMessages.cleanerJobId,
     authorRole: opsChatMessages.authorRole, quickAction: opsChatMessages.quickAction })
     .from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1);
-  if (!parent || parent.threadParentId || parent.dmThread || parent.cleanerJobId != null || !parent.channel || !THREAD_CHANNELS.includes(parent.channel) || !isPersonStarted(parent)) return null;
+  if (!parent || parent.threadParentId || parent.dmThread || parent.cleanerJobId != null || !parent.channel || !THREAD_CHANNELS.includes(parent.channel)) return null;
   const rows: Array<{ id: number }> = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
     .where(and(inArray(opsChatMessages.channel, [...THREAD_CHANNELS]), gte(opsChatMessages.createdAt, parent.createdAt), eq(opsChatMessages.threadParentId, parentId)));
   return rows.reduce((max, row) => Math.max(max, row.id), 0);

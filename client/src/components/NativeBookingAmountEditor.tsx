@@ -42,6 +42,15 @@ export function nativeBookingAmountSummary(result: UpdateNativeBookingManualAmou
   return `${selected} ${visits}${future}`;
 }
 
+type AmountScope = "visit" | "subsequent" | null;
+export function isRecurringAmount(recurrence: string | null | undefined): boolean {
+  return recurrence === "weekly" || recurrence === "biweekly" || recurrence === "triweekly" || recurrence === "fourweekly" || recurrence === "monthly";
+}
+/** Recurring bookings start with no choice (the person must pick); one-time bookings are "this job only". */
+export function initialAmountScope(recurrence: string | null | undefined): AmountScope {
+  return isRecurringAmount(recurrence) ? null : "visit";
+}
+
 export function NativeBookingAmountEditor({
   active,
   disabled = false,
@@ -76,10 +85,12 @@ export function NativeBookingAmountEditor({
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
+  // Owner, 2026-12-27: a recurring booking always asks "this job only" or "this and future jobs" (nothing pre-picked).
+  const recurring = isRecurringAmount(active.recurrence);
   const [draft, setDraft] = useState(() => ({
     identity,
     amount: active.firstCleaningTotalCents === null ? "" : formatNativeBookingAmount(active.firstCleaningTotalCents),
-    scope: "visit" as "visit" | "subsequent",
+    scope: initialAmountScope(active.recurrence) as AmountScope,
   }));
   const [savedDraft, setSavedDraft] = useState<{ identity: string; amount: number; scope: string } | null>(null);
   const [notice, setNotice] = useState<{ identity: string; selection: string; message: string; error: boolean; reloadRequired: boolean } | null>(null);
@@ -91,15 +102,14 @@ export function NativeBookingAmountEditor({
     setDraft({
       identity,
       amount: active.firstCleaningTotalCents === null ? "" : formatNativeBookingAmount(active.firstCleaningTotalCents),
-      scope: "visit",
+      scope: initialAmountScope(active.recurrence),
     });
   }, [identity]);
 
-  const recurring = active.recurrence === "weekly" || active.recurrence === "biweekly" || active.recurrence === "triweekly" || active.recurrence === "fourweekly" || active.recurrence === "monthly";
   const currentDraft = draft.identity === identity ? draft : {
     identity,
     amount: active.firstCleaningTotalCents === null ? "" : formatNativeBookingAmount(active.firstCleaningTotalCents),
-    scope: "visit" as const,
+    scope: initialAmountScope(active.recurrence),
   };
   const amountCents = parseNativeBookingAmount(currentDraft.amount);
   const currentNotice = notice && (notice.error ? notice.identity === identity : notice.selection === selection) ? notice : null;
@@ -108,7 +118,8 @@ export function NativeBookingAmountEditor({
   const alreadySaved = savedDraft?.identity === identity && savedDraft.amount === amountCents && savedDraft.scope === currentDraft.scope;
   const acknowledgedAmount = savedDraft?.identity === identity ? savedDraft.amount : active.firstCleaningTotalCents;
   const dirty = !alreadySaved && (amountCents !== acknowledgedAmount || currentDraft.scope === "subsequent");
-  const canSave = !busy && !disabled && !unavailable && amountCents !== null && !currentNotice?.reloadRequired;
+  const needsScope = currentDraft.scope === null && amountCents !== acknowledgedAmount;
+  const canSave = !busy && !disabled && !unavailable && amountCents !== null && !needsScope && !currentNotice?.reloadRequired;
   const save = async (options?: { deferRefresh?: boolean }): Promise<boolean> => {
     if (active.source !== "booking" || !mounted.current || inFlight.current || !canSave || currentIdentity.current !== identity) return false;
     if (!recurring && currentDraft.scope !== "visit") return false;
@@ -124,7 +135,7 @@ export function NativeBookingAmountEditor({
         expectedAmountCents: active.firstCleaningTotalCents!,
         expectedRevision: active.manualAmountRevision ?? 0,
         amountCents,
-        scope: currentDraft.scope,
+        scope: currentDraft.scope ?? "visit",
         requestId: crypto.randomUUID(),
       });
       // The footer defers refresh until the existing details save finishes.
@@ -139,7 +150,7 @@ export function NativeBookingAmountEditor({
         return false;
       }
       if (currentIdentity.current !== identity) return true;
-      setSavedDraft({ identity, amount: result.selectedAmountCents, scope: currentDraft.scope });
+      setSavedDraft({ identity, amount: result.selectedAmountCents, scope: currentDraft.scope ?? "visit" });
       setDraft({ ...currentDraft, amount: formatNativeBookingAmount(result.selectedAmountCents) });
       setNotice({ identity, selection, message: nativeBookingAmountSummary(result), error: false, reloadRequired: false });
       return true;
@@ -211,7 +222,9 @@ export function NativeBookingAmountEditor({
         )}
       </fieldset>
       <p id={`booking-amount-hint-${active.id}`} className="bcr-editor-hint">
-        {currentDraft.scope === "visit"
+        {currentDraft.scope === null
+          ? `Choose this job only, or this and future jobs.${active.futureVisitTotalCents !== null ? ` Future visits remain $${formatNativeBookingAmount(active.futureVisitTotalCents)}.` : ""}`
+          : currentDraft.scope === "visit"
           ? recurring && active.futureVisitTotalCents !== null
             ? `Only this job. Future visits remain $${formatNativeBookingAmount(active.futureVisitTotalCents)}.`
             : "Only this job. This does not create recurring visits."

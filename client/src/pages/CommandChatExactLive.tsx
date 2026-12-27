@@ -2980,7 +2980,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const cardReactions = Object.entries(reactions);
   const cardChat = <>
     {cardReactions.length > 0 && <div className="ccc-live-reaction-strip">{cardReactions.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
-    {message.replyCount > 0 && !followThrough && !followDone && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
+    {/* Owner, 2026-12-27: every card with replies shows the faces and "N replies" under it, agent working or not. */}
+    {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
     <div className="ccc-live-message-tools ccc-live-hover-tools bb-delivered-tools" role="toolbar" aria-label="Message actions"><button type="button" onClick={() => onReaction("👍")}>👍</button><ReactionPicker onPick={onReaction} /><button type="button" className="ccc-live-quote-reply-action" onClick={onReply} aria-label="Reply" title="Reply with a quote"><Reply /></button><button type="button" className="ccc-live-thread-action" onClick={onThread} aria-label="Thread" title="Reply in thread"><MessageSquareText /></button><PinMessageButton messageId={message.id} /></div>
   </>;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
