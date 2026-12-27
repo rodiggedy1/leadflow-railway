@@ -39,7 +39,9 @@ const EMOJI_PARTS = new RegExp("[\\p{Extended_Pictographic}\\u200d\\ufe0f]", "gu
 
 /** Row statuses in lead_followup_texts for these steps (B1 statuses plus "staff" = handed to staff with a follow-up task,
  *  "stopped" = the AI decided a follow-up won't help, "waiting" = the customer will reach out: one check-in later). */
-export type NudgeStatus = "sending" | "sent" | "failed" | "preview" | "held" | "skipped" | "staff" | "stopped" | "waiting" | "preview_staff" | "preview_stop" | "preview_wait";
+export type NudgeStatus = "sending" | "sent" | "failed" | "preview" | "held" | "skipped" | "staff" | "stopped" | "waiting" | "preview_staff" | "preview_stop" | "preview_wait"
+  /** The "Waiting on customer" card for an existing customer (step "cw"): posted, or would be in Preview. */
+  | "card" | "preview_card";
 /** Reasons that end the whole silence (no later follow-up in it). */
 export const ENDING_REASONS: ReadonlySet<string> = new Set(["needs_staff", "not_needed"]);
 /** The customer said they'll reach out when ready: one light check-in if we haven't heard from them after this long. */
@@ -154,6 +156,10 @@ export interface NudgeFacts {
   rows: NudgeRow[];
   /** When the switch was last turned to Preview or On. */
   sinceMs: number;
+  /** Existing customers (customerBookingFollowUps.ts): the silence is worked out there (their booking request), and only
+   *  our texts from this time on set where the conversation stopped. Leads leave both out. */
+  anchorMs?: number;
+  stageFromMs?: number;
 }
 
 export type NudgeDecision =
@@ -167,7 +173,7 @@ export function decideNudge(facts: NudgeFacts, now: number): NudgeDecision {
   if (facts.isBooked) return { action: "none", reason: "booked" };
   if (facts.optedOut || messages.some(m => m.from === "customer" && isOptOutText(m.text))) return { action: "none", reason: "opted_out" };
   if (facts.isLost) return { action: "none", reason: "lost" };
-  const silence = silenceAnchor(messages);
+  const silence = facts.anchorMs !== undefined ? { anchorMs: facts.anchorMs } : silenceAnchor(messages);
   if (silence.anchorMs === null) return { action: "none", reason: silence.reason };
   const anchorMs = silence.anchorMs;
   if (anchorMs < facts.sinceMs) return { action: "none", reason: "before_switch" };
@@ -181,7 +187,7 @@ export function decideNudge(facts: NudgeFacts, now: number): NudgeDecision {
   const step = reachOut ? (done.has("c3") ? undefined : "c3" as const) : NUDGE_STEPS.find(s => !done.has(s));
   if (!step) return { action: "none", reason: "finished" };
 
-  const stage = nudgeStage(messages);
+  const stage = nudgeStage(facts.stageFromMs !== undefined ? messages.filter(m => m.atMs >= facts.stageFromMs!) : messages);
   const normal = stepTimes(step, stage, anchorMs);
   const plannedAt = reachOut ? nextSendTime(Math.max(normal.plannedAt, reachOut.at + REACH_OUT_WAIT_MS)) : normal.plannedAt;
   const windowEnd = reachOut ? plannedAt + DAY : normal.windowEnd;

@@ -160,6 +160,11 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
       return { persona: "person", line: `New issue: ${text(m.issueTitle) ?? plain(body)}`, keepBody: Boolean(text(m.notes)) };
     case "kudos_card":
       return { persona: "person", line: `Kudos to ${text(m.recipientName) ?? "the team"}${text(m.tagLabel) ? ` for ${text(m.tagLabel)!.toLowerCase()}` : ""}!`, keepBody: false };
+    case "customer_waiting":
+      // Existing customer who asked to book and hasn't answered our follow-ups (owner-approved 2026-12-27).
+      return { persona: "maya", line: text(m.staffReason)
+        ? `${first(text(m.customerName)) ?? "A customer"} asked to book and needs a person to answer. Can someone take this?`
+        : `${first(text(m.customerName)) ?? "A customer"} asked to book but hasn't answered my follow-ups. Can someone give them a call?`, keepBody: true };
     case "follow_up_created":
       return { persona: "person", line: `I set a follow-up for ${text(m.name) ?? "a customer"}${text(m.dueLabel) ? ` (${text(m.dueLabel)})` : ""}.`, keepBody: false };
   }

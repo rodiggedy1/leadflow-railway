@@ -16,7 +16,7 @@ const run = local ? describe : describe.skip;
 let pool: mysql.Pool;
 let db: ReturnType<typeof drizzle>;
 const et = (day: number, hour: number, minute = 0) => easternToMs(2026, 12, day, hour, minute); // Mon Dec 14 2026 …
-const SETTING_KEYS = "('conversationFollowUpsMode', 'conversationFollowUpsSince', 'conversationFollowUpsTestPhones')";
+const SETTING_KEYS = "('conversationFollowUpsMode', 'conversationFollowUpsSince', 'conversationFollowUpsTestPhones', 'customerFollowUpsMode', 'customerFollowUpsSince')";
 const LINK = "https://book.example.test/book/mib-lisa-7h7h7h7h";
 const NOTICE = "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.";
 
@@ -92,7 +92,7 @@ run("follow-ups in conversations on a real local TiDB", () => {
   });
 
   it("is off by default and then does nothing at all (the AI is never asked)", async () => {
-    expect(await readNudgeSettings(db)).toEqual({ mode: "off", sinceMs: null, testPhones: [] });
+    expect(await readNudgeSettings(db)).toEqual({ mode: "off", sinceMs: null, testPhones: [], customerMode: "off", customerSinceMs: null });
     ids.old = await session("Olga Test", "+12155550304", et(13, 9), [us(et(13, 9, 1), "Hi Olga!"), them(et(13, 9, 5), "how much for 2 bed?"), us(et(13, 9, 10), "It's $180.")]);
     expect(await runConversationFollowUps(db, deps, await at(et(14, 8, 30)))).toMatchObject({ mode: "off", leads: 0 });
     expect(prompts).toEqual([]);

@@ -339,19 +339,21 @@ export const leadBoardRouter = router({
   setConversationFollowUps: adminAgentProcedure.input(z.object({
     mode: z.enum(["off", "preview", "on"]),
     testPhones: z.string().max(400).default(""),
+    /** Existing customers who asked to book (owner-approved 2026-12-27). Left out = unchanged. */
+    customerMode: z.enum(["off", "preview", "on"]).optional(),
   })).mutation(async ({ input, ctx }) => {
     const db = await database();
     const settings = await saveNudgeSettings(db, input);
-    console.log(`[ConversationFollowUps] ${ctx.agent.agentName} set follow-ups in conversations to "${settings.mode}" (${settings.testPhones.length} test numbers)`);
+    console.log(`[ConversationFollowUps] ${ctx.agent.agentName} set follow-ups in conversations to "${settings.mode}", existing customers "${settings.customerMode}" (${settings.testPhones.length} test numbers)`);
     return settings;
   }),
   /** Same work as the 5-minute run (useful where scheduled jobs are off, like staging). Refused while switched off. */
   runConversationFollowUpsNow: adminAgentProcedure.mutation(async ({ ctx }) => {
     const db = await database();
     const settings = await readNudgeSettings(db);
-    if (settings.mode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Follow-ups in conversations are off. Choose Preview or On first." });
+    if (settings.mode === "off" && settings.customerMode === "off") throw new TRPCError({ code: "BAD_REQUEST", message: "Follow-ups in conversations are off. Choose Preview or On first." });
     const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
-    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
+    console.log(`[ConversationFollowUps] Run now by ${ctx.agent.agentName} (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}, customer cards ${summary.cards}`);
     return summary;
   }),
   /** Lead review (owner, 2026-12-13): where the newest leads stopped, with their conversations. Admins only; reads only. */

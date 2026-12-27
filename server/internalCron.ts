@@ -552,10 +552,11 @@ export function startInternalCron(): void {
       const db = await getDb();
       if (!db) return;
       const { productionNudgeDeps, readNudgeSettings, runConversationFollowUps } = await import("./leads/conversationFollowUpJob");
-      if ((await readNudgeSettings(db)).mode === "off") return;
+      const nudgeSettings = await readNudgeSettings(db);
+      if (nudgeSettings.mode === "off" && nudgeSettings.customerMode === "off") return;
       const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
-      if (summary.written || summary.skipped || summary.failed) {
-        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
+      if (summary.written || summary.skipped || summary.failed || summary.cards) {
+        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}, customer cards ${summary.cards}`);
       }
     } catch (err) {
       console.error("[InternalCron] ConversationFollowUps failed:", err instanceof Error ? err.message : String(err));
