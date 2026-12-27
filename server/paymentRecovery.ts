@@ -173,13 +173,8 @@ async function openOrUpdateCard(db: Db, row: PaymentRow, target: RecoveryTarget,
     throw error;
   }
   refreshChat();
-  if (!Number.isSafeInteger(cardId) || cardId <= 0) return;
-  try {
-    const taskId = await createRecoveryTask(db, cardId, `payrec-task:${row.id}`, customerName, row.customerPhone, text, now);
-    if (taskId) await db.update(opsChatMessages).set({ metadata: JSON.stringify({ ...meta, taskId }) }).where(eq(opsChatMessages.id, cardId));
-  } catch (error) {
-    console.warn(`[PaymentRecovery] card #${cardId}: the task could not be made: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
-  }
+  // No second (task) card for the same decline (owner, 2026-12-27: one card per event; it replaces the 2026-12-16 task).
+  // The card and its buttons are the work. Cards made before keep their task, which the buttons still close.
 }
 
 // ── The staff task (same kind as the Changed in Launch27 card's task) ────────────────────────────────────────────────
@@ -189,8 +184,9 @@ export const paymentRecoveryTaskItem = (cardText: string) => `${cardText} Use th
 const rowsOf = (result: unknown): Record<string, any>[] => ((result as any)?.[0] ?? []) as Record<string, any>[];
 
 /** Always made (owner, 2026-12-16: a task must not depend on a conversation). Linked to the customer's LeadFlow text
- * conversation when there is one, so it also shows under that conversation's Related tasks. Nothing is sent. */
-async function createRecoveryTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, text: string, now: number): Promise<number | null> {
+ * conversation when there is one, so it also shows under that conversation's Related tasks. Nothing is sent.
+ * Not called for new cards since 2026-12-27 (one card per event); exported only so tests can make a card from before. */
+export async function createRecoveryTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, text: string, now: number): Promise<number | null> {
   const phone = normalizePhone(customerPhone) || (customerPhone ?? "").trim() || "no phone on file";
   const [session] = normalizePhone(customerPhone)
     ? rowsOf(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`))

@@ -1435,8 +1435,12 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
 /** Several requests in one text (owner, 2026-12-01): once Instinct has done its part, the customer's other requests move to
  * a separate staff task (same customer, conversation and reply), marked on this task as moved by LeadFlow AI, so this card
  * shows as handled. Once only per task (its own unique key); returns the new task's ID, or null when nothing is left. */
-export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[] } | null> {
+export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[]; addedToOpenTask?: boolean } | null> {
   return db.transaction(async tx => {
+    // The conversation is locked before the task (the order Instinct's reply uses), as the person's open card may take these.
+    const [peek] = rowsOf(await tx.execute(sql`SELECT sessionId FROM ops_chat_messages WHERE id = ${taskId} AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} LIMIT 1`));
+    const sessionId = Number(peek?.sessionId);
+    if (Number.isSafeInteger(sessionId) && sessionId > 0) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${sessionId} FOR UPDATE`);
     const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
     if (!canChangeBookings(task) || task.status === "done") return null;
     const leftover = task.items.filter(item => !item.completedBy);
@@ -1444,6 +1448,21 @@ export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: 
     const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
     // A call's other requests stay a call task (same call, transcript and recording) (owner, 2026-12-03).
     const call = "call" in task && task.call.provider === "vapi" ? task.call : undefined;
+    // One card per person (owner, 2026-12-27): the person's open card from today takes the other requests, if there is one.
+    if (!call && task.sessionId) {
+      const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
+      const open = await openTaskForConversation(tx, task.sessionId, Date.now(), task.sourceMessageId);
+      if (open && open.id !== task.id) {
+        const now = Date.now();
+        const id = await addToOpenTask(tx, open, { key: `claude-task-secondary:${taskId}`, sourceMessageId: task.sourceMessageId, text: task.sourceText,
+          itemPrefix: "leftover", items: leftover.map(item => ({ title: item.title })) }, now);
+        const moved = new Set(leftover.map(item => item.id));
+        await persistence().saveTask(tx, { ...task,
+          items: task.items.map(item => moved.has(item.id) ? { ...item, completedBy: actor, completedAt: now } : item),
+          activity: [...task.activity, ...leftover.map(item => ({ action: "item_completed" as const, actor, at: now, note: `Moved to task #${id}: ${item.title}`.slice(0, 300) }))] } as CustomerTask);
+        return { id, titles: leftover.map(item => item.title), addedToOpenTask: true };
+      }
+    }
     const id = await persistence().createTask(tx, { ...(call ? { call } : {}), sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
       sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
       receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },

@@ -206,12 +206,15 @@ run("unverified receiving line on a real local TiDB", { timeout: 60_000 }, () =>
     expect((await tasks(sid)).map(row => row.task.sourceMessageId).sort()).toEqual([a, b].sort());
   });
 
-  it("consecutive failed texts each get a review task, so the request is never left unattended", async () => {
+  // One card per person per day (owner, 2026-12-27): the second failed text's review is a step on the first review card.
+  it("consecutive failed texts each get a review, on the person's one open card, so the request is never left unattended", async () => {
     const phone = newPhone(), a = "AC-cons-a", b = "AC-cons-b";
     const sid = await conversation(phone, [text(a, "My cleaner never showed up")]);
     expect(await pipeline(lineOk, fails(() => appendTurn(sid, text(b, "Hello??", at + 20_000)))).service(event(sid, phone, a, "My cleaner never showed up"))).toEqual({ outcome: "failed" });
     expect(await pipeline(lineOk, fails()).service({ ...event(sid, phone, b, "Hello??"), receivedAt: at + 20_000 })).toEqual({ outcome: "failed" });
-    expect((await tasks(sid)).map(row => row.task.sourceMessageId).sort()).toEqual([a, b].sort());
+    const cards = await tasks(sid);
+    expect(cards.map(row => row.task.sourceMessageId)).toEqual([a]);
+    expect(cards[0].task.items.filter((item: any) => item.id.startsWith("review-") && item.evidenceQuote === "Hello??" && !item.completedBy)).toHaveLength(1);
     expect(reviewLines().map(line => line.reason)).toEqual(["REVIEW_TASK_CREATED", "REVIEW_TASK_CREATED"]);
   });
 

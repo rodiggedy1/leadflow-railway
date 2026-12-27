@@ -7,7 +7,7 @@ import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_CUSTOMER_TASK_ACTION as action, customerTaskSchema, latestTaskText, taskLaterMessages } from "../../shared/claudeCustomerTasks";
-import { createInstinctTask, type EtaTaskSource } from "./etaRequest";
+import { createEtaWaitTask, createInstinctTask, type EtaTaskSource } from "./etaRequest";
 import { listTeamAvailabilityNotes, AVAILABILITY_ITEM_PREFIX, TEAM_AVAILABILITY_TASK_TITLE } from "./cleanerNotices";
 
 vi.mock("../sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
@@ -32,6 +32,8 @@ function fakeDb(options: { cleanerPhones?: string[] } = {}) {
       if (s.startsWith("SELECT leadPhone FROM conversation_sessions")) return [[{ leadPhone: p[0] === 77 ? "+17035550199" : "+12025550111" }]];
       if (s.includes("FROM cleaner_profiles")) return [(options.cleanerPhones ?? []).some(phone => phone.endsWith(String(p[0]))) ? [{ id: 9 }] : []];
       if (s.includes("FROM ops_chat_messages WHERE activeDedupKey = ?")) return [state.cards.filter(row => row.activeDedupKey === p[0])];
+      if (s.includes("AND sessionId = ? AND metadata LIKE ?")) return [state.cards.filter(row => row.channel === "command" && row.quickAction === p[0]
+        && row.sessionId === p[1] && String(row.metadata).includes(String(p[2]).replace(/^%|%$/g, ""))).map(row => ({ id: row.id }))];
       if (s.includes("FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ? AND sessionId = ?")) return [state.cards
         .filter(row => row.channel === "command" && row.quickAction === p[0] && row.sessionId === p[1]).sort((a, b) => b.id - a.id)];
       if (s.includes("FROM madison_sms_drafts")) return [[]];
@@ -196,17 +198,90 @@ describe("which cards stay separate, and where the code is wired", () => {
     expect(store).toContain("WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1");
     expect(store).toContain("const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId) : null;");
   });
-  it("only Instinct's handled work and team availability ask to merge; ETA, Maya and staff-created tasks do not", () => {
+  it("handled work, team availability, ETA waits, the no-card check and Maya's tasks ask to merge (owner, 2026-12-27)", () => {
     const handled = read("server/instinct/instinctHandledWork.ts");
     expect(handled).toContain(`{ closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: "handled" } }`);
     expect(handled).toContain("{ closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: AVAILABILITY_ITEM_PREFIX } }");
-    expect((read("server/instinct/etaRequest.ts").match(/mergeIntoOpenTask/g) ?? []).length).toBe(4);
-    for (const file of ["server/maya/tools.ts", "server/instinct/textBookingCardCheck.ts", "server/lockoutCase.ts"]) expect(read(file)).not.toContain("mergeIntoOpenTask");
+    expect(read("server/instinct/etaRequest.ts")).toContain(`dedupKey, Date.now, { mergeIntoOpenTask: { itemPrefix: "eta" } });`);
+    expect(read("server/instinct/textBookingCardCheck.ts")).toContain(`dedupKey, () => nowMs, { mergeIntoOpenTask: { itemPrefix: "nocard" } });`);
+    expect(read("server/maya/tools.ts")).toContain(`{ mergeIntoOpenTask: { itemPrefix: "maya", onMerged: (taskId) => { addedTo = taskId; } } }`);
+    expect(read("server/lockoutCase.ts")).not.toContain("mergeIntoOpenTask");
   });
   it("the board, Tasks page and task popup show the newest text; the popup lists every later text", () => {
     for (const file of ["client/src/components/ClaudeCustomerTasks.tsx", "client/src/baseboard/BoardTasksPanel.tsx", "client/src/pages/BaseboardTasks.tsx"]) {
       expect(read(file)).toContain("latestTaskText(task)");
     }
     expect(read("client/src/components/ClaudeCustomerTasks.tsx")).toContain("Later message · ");
+  });
+});
+
+describe("one card per person per day: ETA waits, the no-card check and Maya's tasks join it (owner, 2026-12-27)", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(1_000); });
+  afterEach(() => { vi.useRealTimers(); });
+  const close = (h: ReturnType<typeof fakeDb>, id: number) => {
+    const row = h.state.cards.find(card => card.id === id);
+    const meta = JSON.parse(row.metadata);
+    const actor = { id: "staff-1", name: "Staff Example" };
+    meta.task = { ...meta.task, status: "done", owner: actor, claimedAt: 1_500, completedAt: 1_500, completedBy: actor, completionNote: null,
+      items: meta.task.items.map((item: any) => ({ ...item, completedBy: item.completedBy ?? actor, completedAt: item.completedAt ?? 1_500 })) };
+    row.metadata = JSON.stringify(meta);
+  };
+
+  it("a Get ETA wait joins the person's open card instead of a new card", async () => {
+    const h = fakeDb();
+    const open = await createInstinctTask(h.db, source("in-1", "Can you bring a ladder?"), { title: "Ladder", items: [{ title: "Bring a ladder" }] }, "k-1");
+    const eta = await createEtaWaitTask(h.db, source("in-2", "Where are the cleaners?"), "The cleaner hasn't answered after 15 minutes.", "cs-eta-wait:v1:9");
+    expect(eta).toBe(open);
+    expect(h.state.cards).toHaveLength(1);
+    expect(h.task(open!).items.map((item: any) => item.title)).toEqual(["Bring a ladder", "The cleaner hasn't answered after 15 minutes."]);
+    expect(latestTaskText(h.task(open!))).toBe("Where are the cleaners?");
+  });
+  it("the same ETA wait is added once, and never comes back as a new card after that card is closed", async () => {
+    const h = fakeDb();
+    const open = await createInstinctTask(h.db, source("in-1", "Hi"), { title: "Open", items: [{ title: "Open" }] }, "k-1");
+    expect(await createEtaWaitTask(h.db, source("in-2", "Where are they?"), "No answer yet.", "cs-eta-wait:v1:9")).toBe(open);
+    expect(await createEtaWaitTask(h.db, source("in-2", "Where are they?"), "No answer yet.", "cs-eta-wait:v1:9")).toBeNull();
+    close(h, open!);
+    expect(await createEtaWaitTask(h.db, source("in-2", "Where are they?"), "No answer yet.", "cs-eta-wait:v1:9")).toBeNull();
+    expect(h.state.cards).toHaveLength(1);
+    // A different wait with no open card: its own card, as before.
+    const next = await createEtaWaitTask(h.db, source("in-3", "Still waiting"), "Asked again.", "cs-eta-wait:v1:10");
+    expect(next).not.toBe(open);
+    expect(h.state.cards).toHaveLength(2);
+  });
+  it("with no open card, an ETA wait is its own card as before", async () => {
+    const h = fakeDb();
+    const id = await createEtaWaitTask(h.db, source("in-1", "Where are they?"), "No answer yet.", "cs-eta-wait:v1:9");
+    expect(h.task(id!).title).toBe("Customer is waiting for an ETA");
+    expect(h.state.cards).toHaveLength(1);
+  });
+  it("Maya's task and the no-card check join too; Maya is told it was added to the open card", async () => {
+    const h = fakeDb();
+    const open = await createInstinctTask(h.db, source("in-1", "Hi"), { title: "Open", items: [{ title: "Open" }] }, "k-1");
+    let addedTo: number | null = null;
+    const maya = await createInstinctTask(h.db, source("maya-task-1", "Maya: follow up on the invoice"), { title: "Invoice", items: [{ title: "Send the invoice" }] },
+      "maya-task-1", Date.now, { mergeIntoOpenTask: { itemPrefix: "maya", onMerged: (id) => { addedTo = id; } } });
+    const noCard = await createInstinctTask(h.db, source("in-1", "Hi"), { title: "Text booking: no card yet", items: [{ title: "No card 3 hours later" }] },
+      "text-booking-card:v1:booking:5", Date.now, merge("nocard"));
+    expect([maya, noCard, addedTo]).toEqual([open, open, open]);
+    expect(h.state.cards).toHaveLength(1);
+    let notCalled = true;
+    close(h, open!);
+    await createInstinctTask(h.db, source("maya-task-2", "Maya: call back"), { title: "Call back", items: [{ title: "Call back" }] },
+      "maya-task-2", Date.now, { mergeIntoOpenTask: { itemPrefix: "maya", onMerged: () => { notCalled = false; } } });
+    expect(notCalled).toBe(true);
+    expect(h.state.cards).toHaveLength(2);
+  });
+});
+
+describe("twin cards stop: the heads-up card is the only card (owner, 2026-12-27)", () => {
+  const read = (path: string) => readFileSync(resolve(__dirname, "../..", path), "utf8");
+  it("a new or changed booking card and a payment-declined card no longer make a task card of their own", () => {
+    const watch = read("server/la" + "unch27ChangeWatch.ts"), recovery = read("server/paymentRecovery.ts");
+    expect(watch).not.toContain("await createChangeTask(");
+    expect(recovery).not.toContain("await createRecoveryTask(");
+    // Cards made before keep their task, and the card's buttons still close it.
+    expect(watch).toContain("if (meta.taskId && actor?.id && actor.name) {");
+    expect(recovery).toContain("async function completeRecoveryTask(");
   });
 });

@@ -561,14 +561,7 @@ async function createNewBookingCard(db: Db, booking: Launch27Booking, at: VisitA
     if (/duplicate/i.test(String((error as Error)?.message ?? ""))) return false;
     throw error;
   }
-  if (Number.isSafeInteger(cardId) && cardId > 0) {
-    try {
-      const taskId = await createChangeTask(db, cardId, `l27new-task:${ids[0]}`, customerName, booking.phone || null, text, now, "new_booking");
-      if (taskId) await db.update(opsChatMessages).set({ metadata: JSON.stringify({ ...meta, taskId }) }).where(eq(opsChatMessages.id, cardId));
-    } catch (error) {
-      console.warn(`[Launch27ChangeWatch] new booking card #${cardId}: the task could not be made: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
-    }
-  }
+  // No second (task) card for the same booking (owner, 2026-12-27: one card per event); the card and its Got it are the work.
   return true;
 }
 
@@ -598,15 +591,8 @@ async function createChangeCard(db: Db, change: Launch27Change, booking: { custo
     if (/duplicate/i.test(String((error as Error)?.message ?? ""))) return false;
     throw error;
   }
-  // The task (owner, 2026-12-15) so the change isn't missed. A task that can't be made leaves the card as it is.
-  if (Number.isSafeInteger(cardId) && cardId > 0) {
-    try {
-      const taskId = await createChangeTask(db, cardId, `l27chg-task:${change.kind}:${change.bookingId}:${at}`.slice(0, 128), customerName, booking?.customerPhone ?? null, text, now);
-      if (taskId) await db.update(opsChatMessages).set({ metadata: JSON.stringify({ ...meta, taskId }) }).where(eq(opsChatMessages.id, cardId));
-    } catch (error) {
-      console.warn(`[Launch27ChangeWatch] card #${cardId}: the task could not be made: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
-    }
-  }
+  // No second (task) card for the same change (owner, 2026-12-27: one card per event; it replaces the 2026-12-15 task).
+  // The card and its buttons are the work. Cards made before keep their task, which the buttons still close.
   return true;
 }
 
@@ -628,8 +614,9 @@ const rowsOf = (result: unknown): Record<string, any>[] => ((result as any)?.[0]
 /**
  * A staff task (the same kind as Instinct's tasks) for a Launch27 change card. Only for a customer with a LeadFlow text
  * conversation (tasks belong to one); otherwise the card alone. The same change never makes a second task. Nothing is sent.
+ * Not called for new cards since 2026-12-27 (one card per event); exported only so tests can make a card from before.
  */
-async function createChangeTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, cardText: string, now: number,
+export async function createChangeTask(db: Db, cardId: number, dedupKey: string, customerName: string, customerPhone: string | null, cardText: string, now: number,
   kind: "change" | "new_booking" = "change"): Promise<number | null> {
   const phone = normalizePhone(customerPhone);
   if (!phone) return null;

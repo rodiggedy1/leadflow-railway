@@ -210,6 +210,16 @@ function taskCreatedAt(task: CustomerTask, row: Record<string, any>): number {
   return Number.isFinite(fallback) ? fallback : 0;
 }
 
+/** The task (open or done) of this conversation that already took this piece of work (addToOpenTask's `key` and kind), so
+ * a job that runs again never adds it twice, nor makes a new card for it once that task is closed. */
+export async function taskWithAddedWork(tx: Tx, sessionId: number | null | undefined, key: string, itemPrefix?: string): Promise<number | null> {
+  if (!sessionId) return null;
+  const marker = `"id":"${itemPrefix ?? "added"}-${hash(key).slice(0, 10)}-%`;
+  const [row] = rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${action}
+    AND sessionId = ${sessionId} AND metadata LIKE ${`%${marker}`} ORDER BY id DESC LIMIT 1`));
+  return row ? Number(row.id) : null;
+}
+
 /** Adds a later text's work to the person's open task (see openTaskForConversation). `key` names this piece of work: the
  * same key twice adds nothing the second time. Items marked done are ticked by LeadFlow AI. Returns the task's id. */
 export async function addToOpenTask(tx: Tx, task: CustomerTask, work: { key: string; sourceMessageId: string; text: string;
@@ -516,6 +526,23 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       }
       let task = await replyTask(tx, draft, claim);
       let id = task?.id ?? null;
+      // No task of its own: the review joins the person's open card from today (owner, 2026-12-27: one card per person).
+      // Conversation lock as in reviewBlock above (receipt first, then the conversation). That card's reply is left as it is.
+      if (!task) {
+        await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${claim.binding.sessionId} FOR UPDATE`);
+        const open = await openTaskForConversation(tx, claim.binding.sessionId, Date.now(), claim.binding.providerMessageId);
+        if (open) {
+          id = await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: claim.binding.providerMessageId,
+            text: claim.binding.inboundText, itemPrefix: "review",
+            items: [{ title: uncertain ? "Verify whether the SMS was accepted before any manual follow-up" : "Review the unanswered customer message and follow up" }] });
+          // Not `taskId`: that names the reply's own task, whose reply this text's sending may still update.
+          const reviewState = { ...state, reviewTaskId: id, failureReviewRecorded: true, failureReviewCode: code };
+          const changed = header(await tx.execute(sql`UPDATE madison_sms_drafts SET capabilityResult = ${JSON.stringify(reviewState)},
+            updatedAt = NOW(3) WHERE id = ${claim.draftId} AND capability = ${capability}`));
+          if (changed.affectedRows !== 1) throw new Error("CUSTOMER_REPLY_FAILURE_REVIEW_SAVE_FAILED");
+          return { taskId: id, notify: true };
+        }
+      }
       if (!task) {
         id = await createTask(tx, {
           sessionId: claim.binding.sessionId, customerName: claim.binding.customerName, customerPhone: claim.binding.fromPhone,
@@ -566,6 +593,14 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
           if (rows(await tx.execute(sql`SELECT id FROM madison_sms_drafts WHERE inboundOpenPhoneId = ${identity.sourceMessageId} FOR UPDATE`)).length) return { skipped: "REPLY_ATTEMPT_EXISTS" };
           const key = taskKeyFor({ account: "openphone", providerMessageId: identity.sourceMessageId, receivingPhoneNumberId: identity.receivingPhoneNumberId } as CustomerSmsBinding);
           if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${key} FOR UPDATE`)).length) return { skipped: "TASK_EXISTS" };
+          if (await taskWithAddedWork(tx, identity.sessionId, key, "review")) return { skipped: "TASK_EXISTS" };
+          // The person's open card from today takes the review (owner, 2026-12-27: one card per person).
+          const open = await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId);
+          if (open) {
+            const openId = await addToOpenTask(tx, open, { key, sourceMessageId: identity.sourceMessageId, text: identity.sourceText,
+              itemPrefix: "review", items: [{ title: "Review the unanswered customer message and follow up" }] });
+            return { taskId: openId, notify: true };
+          }
           const id = await createTask(tx, { sessionId: identity.sessionId, customerName: identity.customerName, customerPhone: identity.customerPhone,
             sourceMessageId: identity.sourceMessageId, sourceText: identity.sourceText, receivedAt: identity.receivedAt,
             receivingPhoneNumberId: identity.receivingPhoneNumberId,

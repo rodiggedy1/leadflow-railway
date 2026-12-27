@@ -169,7 +169,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // a separate task), so this card shows as handled. The task is then closed below unless a warning keeps it open.
   try {
     const moved = await actions.moveLeftoverItemsToNewTask(db, taskId, AI);
-    if (moved) done.push(`The customer's other requests are in a separate task (#${moved.id}): ${moved.titles.join("; ")}`.slice(0, 300));
+    if (moved) done.push((moved.addedToOpenTask ? `The customer's other requests were added to their open task (#${moved.id}): ${moved.titles.join("; ")}`
+      : `The customer's other requests are in a separate task (#${moved.id}): ${moved.titles.join("; ")}`).slice(0, 300));
   } catch (error) {
     console.error("[BookingAutopilot] other requests not moved:", messageOf(error));
     const fresh = await actions.readBookingTask(db, taskId);

@@ -776,8 +776,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!title || !items.length) return fail(name, "A task needs a title and at least one step.");
         const { createInstinctTask, sourceFromBinding } = await import("../instinct/etaRequest");
         const source = sourceFromBinding(await binding(phone, "task"));
-        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now);
+        // The person's open card from today takes these steps instead of a new card (owner, 2026-12-27: one card per person).
+        let addedTo: number | null = null;
+        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now,
+          { mergeIntoOpenTask: { itemPrefix: "maya", onMerged: (taskId) => { addedTo = taskId; } } });
         if (id === null) return fail(name, "The task could not be created.");
+        if (addedTo !== null) return done(name, { taskId: id, addedToOpenTask: true }, `Added to task #${id} "${title}": ${items.join("; ")}`.slice(0, 300));
         return done(name, { taskId: id }, `Created task #${id} "${title}"`);
       }
       case "claim_task": {
