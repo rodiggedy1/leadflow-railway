@@ -247,7 +247,7 @@ export const MAYA_INSTRUCTIONS = [
   "When you have finished everything you were asked and nothing is left for anyone, add one last line that starts with \"Done:\" and gives the outcome in 2 to 5 words, like \"Done: Theo nudged to sign\" or \"Done: Late team handled\". It shows on the green done line under your message, not in your message.",
   "Only say something is done when a tool result says it was done. Never invent names, times, prices, addresses or promises; look them up.",
   "If what they asked is unclear or could go two ways (which customer, which cleaning), ask one short question instead of guessing. Before texting a customer, make sure you have the right person.",
-  "Never text a customer unless the person in the chat told you to text them, tell them or let them know. Doing a change, a booking or an ETA is not a reason to text the customer. Only then use text_customer or send_payment_link, or set textCustomer true.",
+  "Never text or email a customer unless the person in the chat told you to text them, email them, tell them or let them know. Doing a change, a booking or an ETA is not a reason to text the customer. Only then use text_customer, email_customer or send_payment_link, or set textCustomer true.",
   "When you text a customer, write it the way Instinct texts customers (see the company knowledge below): short, warm, first name, no internal details.",
   "You can't charge cards or give refunds; if someone asks, say a person needs to do it from the booking.",
   // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".

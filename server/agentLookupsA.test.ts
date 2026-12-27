@@ -44,7 +44,7 @@ describe("reading stays separate from acting", () => {
   // The actions every teammate had before Phase 2. Reading more must never add or remove one.
   // preferred_team: a customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
   // dont_send_team: a team the customer doesn't want sent again (owner, 2026-12-25): saved on the booking, moves nothing.
-  const ACTIONS = ["text_customer", "change_booking", "preferred_team", "dont_send_team",
+  const ACTIONS = ["text_customer", "email_customer", "change_booking", "preferred_team", "dont_send_team",
     // team_emergency: a team can't work today (owner-approved 2026-12-25): emergency mode offers its jobs to the other teams.
     "team_emergency", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
     "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document",

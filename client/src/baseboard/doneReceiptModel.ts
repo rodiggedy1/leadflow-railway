@@ -139,7 +139,7 @@ function actionWords(action: SavedAction): DoneStep | null {
   const quoted = QUOTED.exec(summary);
   switch (action.tool) {
     case "complete_task": return { text: "Closed the task", at: null, kind: "closing" };
-    case "text_customer": case "text_team":
+    case "text_customer": case "email_customer": case "text_team":
       return quoted ? { text: quoted[1]!, detail: `“${quoted[2]}”`, at: null, kind: "done" } : { text: summary, at: null, kind: "done" };
     case "add_note": return { text: "Added a note on the booking", detail: quoted ? `“${quoted[2]}”` : null, at: null, kind: "done" };
     case "reply_in_portal": return { text: "Answered in the portal", detail: quoted ? `“${quoted[2]}”` : null, at: null, kind: "done" };
