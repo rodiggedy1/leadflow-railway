@@ -18,7 +18,7 @@ const childModules: Record<string, unknown> = {
   "@/components/BookingPaymentActions": { BookingPaymentActions: noop },
   "@/components/PortalRequestPaymentActions": { PortalRequestPaymentActions: noop },
   "@/components/BookingTeamMagicLink": { BookingTeamMagicLink: noop },
-  "@/components/BookingPreferredTeam": { BookingPreferredTeam: noop },
+  "@/components/BookingPreferredTeam": { BookingPreferredTeam: noop, BookingTeamWishTag: noop },
   "@/components/NativeBookingAmountEditor": { NativeBookingAmountEditor: noop },
   "@/components/BookingCancelReinstate": { CancelBookingDialog: noop, CancelledPanel: noop, ReinstateDialog: noop },
   "@/components/BookingActivity": { BookingActivityPanel: noop },

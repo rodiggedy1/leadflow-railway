@@ -62,7 +62,7 @@ import "./bookings-notes.css";
 import "./booking-drawer-v10.css";
 import { RescheduleCalendar, rescheduleWhenLabel } from "@/components/RescheduleCalendar";
 import { BookingDatePicker } from "@/components/BookingDatePicker";
-import { BookingPreferredTeam } from "@/components/BookingPreferredTeam";
+import { BookingPreferredTeam, BookingTeamWishTag } from "@/components/BookingPreferredTeam";
 
 const NAV = [
   { label: "Home", icon: House },
@@ -1657,6 +1657,8 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
                           ? "Unassigned"
                           : "Choose a cleaning team")}
                   </strong>
+                  {/* ★ Preferred / ⊘ Don't send next to the name (owner's demo, 2026-12-27). */}
+                  <BookingTeamWishTag bookingId={active.id} assignedTeamId={active.assignedTeamId ?? null} />
                   <small data-saving={model.assignBookingTeam.isPending ? "true" : undefined}>
                     {model.assignBookingTeam.isPending
                       ? "Saving assignment…"
@@ -1740,7 +1742,10 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
             )}
             {/* The customer's preferred team (owner-approved 2026-12-25): right under the assigned team, red when different. */}
             {active.source === "booking" && (
-              <BookingPreferredTeam bookingId={active.id} assignedTeamId={active.assignedTeamId ?? null} teams={model.bookingTeams} />
+              <BookingPreferredTeam bookingId={active.id} assignedTeamId={active.assignedTeamId ?? null} teams={model.bookingTeams}
+                avatar={name => ({ initials: initialsFor(name), color: avatarColorFor(name) })}
+                onAssignTeam={teamId => model.assignActiveBookingTeam(teamId)}
+                assignDisabled={model.assignBookingTeam.isPending || active.teamAppointment === "loading"} />
             )}
           </section>
           </div>

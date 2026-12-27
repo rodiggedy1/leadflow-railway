@@ -804,3 +804,28 @@
 .bb-root .bb-book .bcr-photo-lightbox header .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(196, 80, 64, 0.84); background: rgba(196, 80, 64, 0.28); color: #353b34; }
 .bb-root .bb-book .bcr-photo-remove-confirm { border: 1px solid rgba(196, 80, 64, 0.7); background: rgba(30, 40, 34, 0.46); }
 .bb-root .bb-book .bcr-photo-remove-error { color: #b0463b; }
+/* Preferred / Don't send, light (owner's demo, 2026-12-27). */
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row { border-top-color: #e6e8e5; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-none { color: #a3aba1; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-face { border: 1px solid rgba(36, 52, 42, 0.276); color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip { border-color: #d3e5d9; background: #eef5f0; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip strong { color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-icon { color: #2f7a55; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button { color: #8d968b; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button:hover:not(:disabled) { background: rgba(36, 52, 42, 0.08); color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] { border-color: #f0d3cc; background: #fbefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] strong { color: #7d2c1f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] .bcr-wish-icon { color: #b3412f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why { color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why b, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why q { color: #4b5349; opacity: 1; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add { border-color: #e0e3df; color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add:hover:not(:disabled) { border-color: #48785c; color: #30573d; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu { border-color: #e6e8e5; background: #fff; box-shadow: 0 12px 32px rgba(28, 40, 32, 0.14); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu input { background: #f5f6f4; color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button { color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button:hover:not(:disabled) { background: #f5f6f4; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button small, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu p { color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="good"] { border-color: #d3e5d9; background: #eef5f0; color: #2f7a55; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="bad"] { border-color: #f0d3cc; background: #fbefec; color: #b3412f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="bad"] { border-color: #f0d3cc; background: #fbefec; color: #7d2c1f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="warn"] { border-color: #efdfc6; background: #fbf4ea; color: #6f4a1c; }

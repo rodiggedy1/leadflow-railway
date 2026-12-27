@@ -331,18 +331,52 @@ aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker small { display: none; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker small[data-saving] { display: inline; flex: none; color: var(--v10-muted); font-size: 12px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-assignment-picker select { flex: 0 1 200px; width: auto; min-width: 120px; height: 32px; margin: 0; padding: 0 28px 0 10px; font-size: 12px; }
-/* Preferred team (owner-approved 2026-12-25): its own line under the assigned team; red when a different team is assigned. */
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 8px; border-top: 1px solid var(--v10-line, #e7e7e7); }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team > span { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team strong { color: var(--v10-text); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team span small { color: var(--v10-muted); font-size: 12px; overflow-wrap: anywhere; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team[data-different] strong,
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team[data-different] span small { color: #ff8a8a; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send-team { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send-team button { height: 24px; padding: 0 8px; font-size: 11px; }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send[data-different] .bcr-dont-send-team:not([data-assigned]) strong,
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-dont-send[data-different] .bcr-dont-send-team:not([data-assigned]) small { color: var(--v10-muted); }
-aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-preferred-team select { flex: 0 1 200px; width: auto; min-width: 120px; height: 32px; margin: 0; padding: 0 28px 0 10px; font-size: 12px; }
+/* Preferred / Don't send (owner's demo, 2026-12-27): one row each under the team, chips with an × and a dashed "+ Add" menu with search;
+   a red or amber bar under the team when the team on the cleaning is a don't-send team or not the preferred one. */
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row { flex: 1 1 100%; grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: 124px minmax(0, 1fr); column-gap: 20px; align-items: start; margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(148,164,189,.1); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row > .bcr-v10-label { grid-column: 1; align-self: start; padding-top: 6px !important; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-items { grid-column: 2; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-none { color: #66738a; font-size: 13px; line-height: 34px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-face { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; color: #fff; font-size: 9px; font-style: normal; font-weight: 700; letter-spacing: .02em; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip { max-width: 100%; height: 34px; padding: 0 4px 0 8px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid rgba(94,213,172,.28); border-radius: 10px; background: rgba(94,213,172,.08); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v10-text); font-size: 13.5px; font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-icon { flex: none; color: var(--v10-green); font-size: 13px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button { width: 24px; height: 24px; flex: none; margin: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: #8593ab; font-size: 15px; line-height: 1; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button:hover:not(:disabled) { background: rgba(148,164,189,.14); color: var(--v10-text); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] { border-color: rgba(255,138,138,.32); background: rgba(255,138,138,.08); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] strong { color: #ffb3a8; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] .bcr-wish-icon { color: #ff8a8a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why { flex: 1 1 100%; margin: 0 0 0 2px; color: var(--v10-muted); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why + .bcr-wish-why { margin-top: -6px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why b { color: var(--v10-text); font-weight: 600; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why q { color: var(--v10-text); font-style: italic; opacity: .85; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menuwrap { position: relative; display: inline-block; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add { height: 34px; margin: 0; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--v10-line-2); border-radius: 10px; background: transparent; box-shadow: none; color: var(--v10-muted); font-size: 13px; font-weight: 550; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add:hover:not(:disabled) { border-color: var(--v10-accent); color: var(--v10-text); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add span { font-size: 15px; line-height: 1; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu { position: fixed; z-index: 1000; width: 250px; max-height: 300px; overflow-y: auto; padding: 6px; border: 1px solid var(--v10-line); border-radius: 12px; background: var(--v10-surface-2); box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu input { width: 100%; height: 32px; margin: 0 0 4px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--v10-bg); color: var(--v10-text); font-size: 13px; outline: none; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu p { margin: 0; padding: 8px; color: var(--v10-muted); font-size: 13px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button { width: 100%; height: 36px; margin: 0; padding: 0 8px; display: flex; align-items: center; gap: 9px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--v10-text); font-size: 13.5px; font-weight: 550; text-align: left; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button:hover:not(:disabled) { background: rgba(148,164,189,.1); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button:disabled { opacity: .45; cursor: default; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button small { margin-left: auto; flex: none; color: var(--v10-muted); font-size: 12px; font-weight: 500; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag { flex: none; height: 24px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; font-size: 12px; font-style: normal; font-weight: 600; white-space: nowrap; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="good"] { border: 1px solid rgba(94,213,172,.3); background: rgba(94,213,172,.1); color: var(--v10-green); }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="bad"] { border: 1px solid rgba(255,138,138,.34); background: rgba(255,138,138,.1); color: #ff8a8a; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert { flex: 1 1 100%; grid-column: 2 / -1; min-width: 0; margin-top: 10px; padding: 9px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; border-radius: 10px; font-size: 13px; line-height: 18px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="bad"] { border: 1px solid rgba(255,138,138,.34); background: rgba(255,138,138,.1); color: #ffc2b8; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="warn"] { border: 1px solid rgba(230,187,123,.34); background: rgba(230,187,123,.1); color: #f0d3a6; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert + .bcr-wish-alert { margin-top: 8px; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert button { height: auto; margin: 0 0 0 auto; padding: 0; border: 0; background: transparent; box-shadow: none; color: inherit; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 650px) {
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row { grid-template-columns: minmax(0, 1fr); }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row > .bcr-v10-label { grid-row: 1; padding-top: 0 !important; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-items { grid-column: 1; grid-row: 2; }
+  aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert { grid-column: 1 / -1; }
+}
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option { width: auto; flex: 1 1 auto; height: auto; margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option strong { font-size: 13px; }
 aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-team-option span { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 0 8px; }
