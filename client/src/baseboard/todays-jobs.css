@@ -194,6 +194,28 @@
   .tj-head-text h3, .tj-head-text p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tj-foot > span { display: none; }
 }
+/* The card fits the space it is in, not only the window (owner, 2026-12-27: "in threads you need to resize cards to fit the
+   viewing space"): a thread pane is narrower than the board, so the same steps apply by the card's own width. */
+.tj-card { container: tj-card / inline-size; }
+/* Narrower card: the team's initials circle steps aside (the name is beside it) so the full name and status fit, the status
+   may take two lines, and every other hour is labelled so the hours never run together. */
+@container tj-card (max-width: 700px) {
+  .tj-team-col, .tj-timeline.is-big .tj-team-col { width: 128px; }
+  .tj-team { gap: 0; padding: 0 8px 0 12px; }
+  .tj-team .tj-avatar { display: none; }
+  .tj-team-text small { white-space: normal; }
+  .tj-tick:nth-child(even) { visibility: hidden; }
+  .tj-mini { gap: 12px; }
+}
+/* Very narrow: every third hour labelled; the footer hint gives its room to the buttons. */
+@container tj-card (max-width: 460px) {
+  .tj-team-col, .tj-timeline.is-big .tj-team-col { width: 104px; }
+  .tj-team { padding: 0 6px 0 10px; }
+  .tj-tick:nth-child(even) { visibility: visible; }
+  .tj-tick:not(:nth-child(3n+1)) { visibility: hidden; }
+  .tj-head-text h3, .tj-head-text p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tj-foot > span { display: none; }
+}
 /* "Maya is building the board…" (BoardBuilding.tsx): shown until the card's data arrives. */
 @keyframes tj-shimmer { 0% { background-position: -320px 0; } 100% { background-position: 320px 0; } }
 @keyframes tj-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }

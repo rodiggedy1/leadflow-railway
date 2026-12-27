@@ -55,3 +55,45 @@ describe("B: the card a thread starts from, at its top", () => {
     expect(readFileSync(join(__dirname, "../client/src/components/ClaudeCustomerTasks.tsx"), "utf8")).toContain("return useContext(TaskContext) !== null;");
   });
 });
+
+// Owner, 2026-12-27: "in threads you need to resize cards to fit the viewing space. biggest issue are the big cards like job status".
+describe("cards fit the thread pane", () => {
+  const css = (file: string) => readFileSync(join(__dirname, "../client/src", file), "utf8");
+  const pageCss = css("pages/command-chat-exact-live.css");
+  const threadCss = css("baseboard/baseboard-thread.css");
+
+  it("a reply's cards sit in their own box, so the name line's side-by-side layout never squeezes a card into a column", () => {
+    expect(threadEntry).toContain('<section className="ccc-thread-cards"><MessageCards id={entry.id}');
+    expect(pageCss).toContain(".ccc-live-thread-entry>div>div{display:flex"); // the name line's rule is unchanged
+    expect(pageCss).toContain(".ccc-live-thread-entry .ccc-thread-cards{display:block;min-width:0;max-width:100%}");
+  });
+
+  it("the reply's text styles (bold names, times, chat bubbles) stay off the cards", () => {
+    for (const rule of [".ccc-live-thread-entry strong:not(.ccc-thread-cards *){", ".ccc-live-thread-entry time:not(.ccc-thread-cards *){",
+      ".ccc-live-thread-entry p:not(.ccc-thread-cards *){", ".ccc-live-thread-entry.is-mine p:not(.ccc-thread-cards *){", ".ccc-live-thread-entry.is-root p:not(.ccc-thread-cards *){"]) {
+      expect(pageCss).toContain(rule);
+    }
+    for (const rule of [".ccc-live-thread-entry strong:not(.ccc-thread-cards *) {", ".ccc-live-thread-entry time:not(.ccc-thread-cards *) {",
+      ".ccc-live-thread-entry p:not(.ccc-thread-cards *),", ".ccc-live-thread-entry.is-mine p:not(.ccc-thread-cards *),", ".ccc-live-thread-entry.is-root p:not(.ccc-thread-cards *) {"]) {
+      expect(threadCss).toContain(rule);
+    }
+  });
+
+  it("Today's jobs follows its own width: smaller team column and every other hour, then every third hour", () => {
+    const jobs = css("baseboard/todays-jobs.css");
+    expect(jobs).toContain(".tj-card { container: tj-card / inline-size; }");
+    expect(jobs).toContain("@container tj-card (max-width: 700px) {");
+    expect(jobs).toContain(".tj-tick:nth-child(even) { visibility: hidden; }");
+    expect(jobs).toContain("@container tj-card (max-width: 460px) {");
+    expect(jobs).toContain(".tj-tick:not(:nth-child(3n+1)) { visibility: hidden; }");
+    expect(jobs).toContain("@media (max-width: 560px)"); // the small-window rules stay
+    expect(css("baseboard/TodaysJobsCard.tsx")).toContain("left: `clamp(28px, ${view.nowPct}%, calc(100% - 28px))`");
+  });
+
+  it("Money Desk folds by its own width too", () => {
+    const md = css("baseboard/money-desk.css");
+    expect(md).toContain(".bb-root .md-board-card { container: md-card / inline-size; }");
+    expect(md).toContain("@container md-card (max-width: 640px) {");
+    expect(md).toContain("@media (max-width: 760px) {");
+  });
+});

@@ -43,6 +43,14 @@
 .bb-root .md-more { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid #f4f4f1; padding: 9px 16px; font: inherit; font-size: 12.5px; color: #315a49; font-weight: 600; background: #fbfbfa; cursor: pointer; }
 .bb-root .md-more.is-note { color: #8b8c84; font-weight: 500; cursor: default; }
 .bb-root .md-empty { padding: 14px 16px; font-size: 13px; color: #8b8c84; }
+/* The cards fit the space they are in, not only the window (owner, 2026-12-27: "in threads you need to resize cards to fit
+   the viewing space"): in a narrow thread pane the same fold as a small window applies. */
+.bb-root .md-board-card { container: md-card / inline-size; }
+@container md-card (max-width: 640px) {
+  .bb-root .md-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bb-root .md-row { grid-template-columns: 36px minmax(0, 1fr); }
+  .bb-root .md-right { grid-column: 2 / -1; justify-content: space-between; }
+}
 @media (max-width: 760px) {
   .bb-root .md-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bb-root .md-row { grid-template-columns: 36px minmax(0, 1fr); }

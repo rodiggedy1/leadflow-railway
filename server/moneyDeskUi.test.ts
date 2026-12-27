@@ -127,7 +127,7 @@ describe("Money Desk board wiring", () => {
   });
   it("keeps every style under .bb-root .md-", () => {
     const css = read("client/src/baseboard/money-desk.css").replace(/\/\*[\s\S]*?\*\//g, "");
-    const selectors = css.replace(/@media[^{]+\{/g, "").split("}").map((block) => block.split("{")[0].trim()).filter(Boolean);
+    const selectors = css.replace(/@(media|container)[^{]+\{/g, "").split("}").map((block) => block.split("{")[0].trim()).filter(Boolean);
     for (const selector of selectors) for (const part of selector.split(",")) expect(part.trim()).toMatch(/^\.bb-root \.md-/);
   });
   it("the server has no send of its own", () => {

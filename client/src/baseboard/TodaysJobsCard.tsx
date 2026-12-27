@@ -119,7 +119,7 @@ function Timeline({ view, big, selected, onPick }: { view: CardView; big: boolea
       <span className="tj-team-col">{big ? "Team · where they are" : ""}</span>
       <div className="tj-lane">
         {view.ticks.map((tick) => <span key={tick.label} className="tj-tick" style={{ left: `${tick.pct}%`, opacity: Math.abs(tick.pct - view.nowPct) < (big ? 5 : 7) ? 0 : 1 }}>{tick.label}</span>)}
-        <span className="tj-nowpill" style={{ left: `${view.nowPct}%` }}>{view.nowLabel}</span>
+        <span className="tj-nowpill" style={{ left: `clamp(28px, ${view.nowPct}%, calc(100% - 28px))` }}>{view.nowLabel}</span>
       </div>
     </div>
     {view.rows.map((row) => <Row key={row.key} row={row} view={view} big={big} selected={selected} onPick={onPick} />)}
