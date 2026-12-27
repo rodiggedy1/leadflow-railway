@@ -1875,7 +1875,7 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
                 </div>
               </div>
             )}</>}
-            {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}
+            {active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} look="panel" />}
           </section>
           <BookingPayrollPanel active={active} model={model} />
           </div>

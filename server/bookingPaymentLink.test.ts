@@ -107,7 +107,7 @@ describe("safety in the code", () => {
   });
   it("the customer page is a public route and the CRM shows the new actions for LeadFlow bookings", () => {
     expect(read("client/src/App.tsx")).toContain('<Route path={"/add-payment/:token"} component={BookingPaymentLink} />');
-    expect(read("client/src/pages/BookingsCRMExactLive.tsx")).toContain('{active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}');
+    expect(read("client/src/pages/BookingsCRMExactLive.tsx")).toContain('{active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} look="panel" />}');
     expect(read("client/src/pages/BookingsCRMExactLive.tsx")).not.toContain("BookingCardLinkButton");
   });
 });
