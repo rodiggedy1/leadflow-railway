@@ -55,6 +55,19 @@ const run = (checks?: typeof SALES_CHECKS[number][]) => buildSalesReport({ nowMs
 const names = (section: any) => section.items.map((item: any) => item.customer).sort();
 
 describe("sales check report", () => {
+  it("lists every lead (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 in, 60 out; a capped read says so", () => {
+    const many: SalesLead[] = Array.from({ length: 60 }, (_, i) => ({ lead: lead({ name: `New ${i}`, createdAtMs: NOW - 3 * HOUR - i * MIN }), claimedBy: null }));
+    const booked = Array.from({ length: 60 }, (_, i) => ({ name: `Booked ${i}`, source: "form", amount: null }));
+    const report = buildSalesReport({ nowMs: NOW, facts: { leads: many, quoteOnly: [], bookedYesterday: booked }, checks: ["unclaimed", "yesterday_results"] }) as any;
+    expect(report.unclaimed.total).toBe(60);
+    expect(report.unclaimed.items).toHaveLength(60);
+    expect(report.unclaimed.note).toBeUndefined();
+    expect(report.yesterday_results.leadBookingsMadeYesterday.items).toHaveLength(60);
+    expect(report.more).toBeUndefined();
+    expect((buildSalesReport({ nowMs: NOW, facts: { ...facts, leadsInWindowCapped: 2400 }, checks: ["unclaimed"] }) as any).more)
+      .toBe("Only the newest 2000 of 2400 lead conversations were read; the oldest leads of the period may be missing.");
+  });
+
   it("runs all twelve checks when none are named, and only the named ones otherwise", () => {
     const report = run();
     for (const check of SALES_CHECKS) expect(report[check], check).toBeDefined();

@@ -341,12 +341,14 @@ export const AVAILABILITY_ITEM_PREFIX = "availability";
 
 export interface TeamAvailabilityNote { taskId: number; at: number; from: string | null; said: string; items: Array<{ title: string; done: boolean }>; needsStaff: boolean }
 
-/** The team-availability records of the last 14 days (newest first), for the Command Chat icon. Read-only. */
-export async function listTeamAvailabilityNotes(db: Db, nowMs = Date.now()): Promise<TeamAvailabilityNote[]> {
+/** The team-availability records of the last 14 days (newest first), for the Command Chat icon. Read-only.
+ * `all`: every record of the 14 days, for the AI teammates' lookups (owner, 2026-12-27: "Remove the caps that hide data");
+ * the icon keeps its newest 40. */
+export async function listTeamAvailabilityNotes(db: Db, nowMs = Date.now(), options: { all?: boolean } = {}): Promise<TeamAvailabilityNote[]> {
   const { CLAUDE_CUSTOMER_TASK_ACTION, ADDED_STEP_ID } = await import("../../shared/claudeCustomerTasks");
   const found = rows(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}
     AND (body LIKE ${`${TEAM_AVAILABILITY_TASK_TITLE}%`} OR metadata LIKE ${`%"id":"${AVAILABILITY_ITEM_PREFIX}-%`})
-    AND createdAt >= ${new Date(nowMs - 14 * 86_400_000)} ORDER BY id DESC LIMIT 40`));
+    AND createdAt >= ${new Date(nowMs - 14 * 86_400_000)} ORDER BY id DESC${options.all ? sql`` : sql` LIMIT 40`}`));
   const notes: TeamAvailabilityNote[] = [];
   for (const row of found) {
     try {

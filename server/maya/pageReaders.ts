@@ -22,13 +22,10 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
 // ───────────── booking_notes ─────────────
 
-export const BOOKING_NOTES_MAX_BOOKINGS = 5;
-export const BOOKING_NOTES_MAX_HISTORY = 30;
-export const BOOKING_NOTES_MAX_APPOINTMENTS = 30;
 
 export const BOOKING_NOTES_TOOL = {
   name: "booking_notes",
-  description: "The Booking CRM Notes for a customer's LeadFlow bookings, the same as each booking's Notes tab: the general cleaning instructions (and who last changed them), the customer's own booking notes, the private office notes, the instructions on each appointment (added by staff or by an AI booking change), the imported Launch27 note, and the notes history: every note added, edited or deleted, by whom and when (New York time). Office notes are staff-only, as on the page: they never go to customers or cleaners. Give the customer's phone, or a booking number. Up to the 5 newest bookings. Read-only. A customer whose bookings are only in Launch27 has no LeadFlow notes here: their notes are in read_customer.",
+  description: "The Booking CRM Notes for a customer's LeadFlow bookings, the same as each booking's Notes tab: the general cleaning instructions (and who last changed them), the customer's own booking notes, the private office notes, the instructions on each appointment (added by staff or by an AI booking change), the imported Launch27 note, and the notes history: every note added, edited or deleted, by whom and when (New York time). Office notes are staff-only, as on the page: they never go to customers or cleaners. Give the customer's phone, or a booking number. Every booking, newest first. Read-only. A customer whose bookings are only in Launch27 has no LeadFlow notes here: their notes are in read_customer.",
   input_schema: { type: "object", properties: {
     phone: { type: "string", description: "The customer's phone number." },
     bookingId: { type: "number", description: "A LeadFlow booking number, instead of the phone." },
@@ -51,9 +48,10 @@ export async function bookingNotesFor(db: Db, input: { phone?: string | null; bo
   const rows: Array<Record<string, any>> = await db.select({ id: bookings.id, customerName: bookings.customerName, customerPhone: bookings.customerPhone,
     status: bookings.status, serviceName: bookings.serviceName, firstDate: bookings.requestedLocalDate, recurrence: bookings.recurrence })
     .from(bookings).where(bookingId ? eq(bookings.id, bookingId) : eq(bookings.customerPhone, input.phone!))
-    .orderBy(desc(bookings.id)).limit(BOOKING_NOTES_MAX_BOOKINGS + 1);
+    .orderBy(desc(bookings.id));
   if (!rows.length) return { bookings: [], note: bookingId ? "There's no LeadFlow booking with that number." : "No LeadFlow booking for this phone. If the customer is only in Launch27, their notes are in read_customer." };
-  const shown = rows.slice(0, BOOKING_NOTES_MAX_BOOKINGS);
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every booking, appointment note and history entry.
+  const shown = rows;
   const records = await notesService.bookingNoteRecords(db, shown.map((row) => row.id));
   const result = [];
   for (const row of shown) {
@@ -66,26 +64,25 @@ export async function bookingNotesFor(db: Db, input: { phone?: string | null; bo
       customerNotes: notes.customerNotes,
       launch27Note: notes.launch27StaffNotes,
       officeNotes: notes.office.map((note) => ({ text: note.text, by: note.by, at: easternTime(note.at), edited: edited(note.edited) })),
-      appointmentInstructions: notes.appointments.slice(0, BOOKING_NOTES_MAX_APPOINTMENTS).map((note) => ({ appointment: note.jobDate, time: note.jobTime, text: note.text,
+      appointmentInstructions: notes.appointments.map((note) => ({ appointment: note.jobDate, time: note.jobTime, text: note.text,
         addedBy: note.source === "ai" ? `${note.by} (AI booking change)` : note.by, at: easternTime(note.at), edited: edited(note.edited) })),
-      history: records.filter((record) => record.bookingId === row.id).reverse().slice(0, BOOKING_NOTES_MAX_HISTORY).map((record) => ({
+      history: records.filter((record) => record.bookingId === row.id).reverse().map((record) => ({
         what: record.target ? `${HISTORY_LABELS[record.kind]}: ${TARGET_LABELS[record.target.type]}` : HISTORY_LABELS[record.kind],
         appointment: record.jobDate, text: record.text, ...(record.previousText != null ? { previousText: record.previousText } : {}),
         by: record.by.name, at: easternTime(record.at),
       })),
     });
   }
-  return { bookings: result, ...(rows.length > BOOKING_NOTES_MAX_BOOKINGS ? { note: `Showing the ${BOOKING_NOTES_MAX_BOOKINGS} newest bookings.` } : {}) };
+  return { bookings: result };
 }
 
 // ───────────── schedule_week ─────────────
 
 export const SCHEDULE_WEEK_MAX_DAYS = 14;
-export const SCHEDULE_WEEK_MAX_CLEANINGS = 150;
 
 export const SCHEDULE_WEEK_TOOL = {
   name: "schedule_week",
-  description: "The schedule for up to 14 days in a row (default: 7 days from today), New York dates, the same visits as the Schedule page and Day Board (without cancelled, rescheduled or missing-from-Launch27 visits). For each day: how many cleanings, how many have no team yet, each team's cleanings and first start time, which teams are working that day and which are off (and why: weekly day off, a day override with its note, or marked unavailable), using the Schedule page's own team availability. Also the cleaners' recent call-outs (the same list as team_availability). Compare a team's cleanings with whether it's working to see who has room. Set cleanings to true to list each cleaning too (up to 150). Read-only.",
+  description: "The schedule for up to 14 days in a row (default: 7 days from today), New York dates, the same visits as the Schedule page and Day Board (without cancelled, rescheduled or missing-from-Launch27 visits). For each day: how many cleanings, how many have no team yet, each team's cleanings and first start time, which teams are working that day and which are off (and why: weekly day off, a day override with its note, or marked unavailable), using the Schedule page's own team availability. Also the cleaners' recent call-outs (the same list as team_availability). Compare a team's cleanings with whether it's working to see who has room. Set cleanings to true to list every cleaning too. Read-only.",
   input_schema: { type: "object", properties: {
     from: { type: "string", description: "First day, YYYY-MM-DD New York time. Left out: today." },
     days: { type: "number", description: "How many days, 1 to 14. Left out: 7." },
@@ -145,13 +142,13 @@ export async function scheduleWeek(db: Db, input: { from?: unknown; days?: unkno
       teamsWorking: working, teamsOff: off,
     };
   });
-  const callOuts = (await listTeamAvailabilityNotes(db, nowMs)).slice(0, 20).map((note: any) => ({
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every call-out of the 14 days and every cleaning.
+  const callOuts = (await listTeamAvailabilityNotes(db, nowMs, { all: true })).map((note: any) => ({
     from: note.from, texted: note.at ? easternTime(note.at) : null, said: note.said, items: note.items, staffStillNeedToAct: note.needsStaff }));
   return {
     from, to, ...(asked > SCHEDULE_WEEK_MAX_DAYS ? { note: `Showing ${SCHEDULE_WEEK_MAX_DAYS} days, the most at once.` } : {}),
     days: schedule, callOuts,
-    ...(input.cleanings === true ? { cleaningsList: jobs.slice(0, SCHEDULE_WEEK_MAX_CLEANINGS).map((job) => ({ date: job.jobDate, time: startTime(job),
-      customer: job.customerName, team: hasTeam(job) ? job.teamName : null, service: job.serviceName, jobId: job.jobId })),
-      ...(jobs.length > SCHEDULE_WEEK_MAX_CLEANINGS ? { cleaningsListNote: `Showing the first ${SCHEDULE_WEEK_MAX_CLEANINGS} of ${jobs.length}.` } : {}) } : {}),
+    ...(input.cleanings === true ? { cleaningsList: jobs.map((job) => ({ date: job.jobDate, time: startTime(job),
+      customer: job.customerName, team: hasTeam(job) ? job.teamName : null, service: job.serviceName, jobId: job.jobId })) } : {}),
   };
 }

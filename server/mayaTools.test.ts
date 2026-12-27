@@ -75,7 +75,9 @@ describe("Maya's tools: what she can do", () => {
       // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), read-only.
       "show_money_desk",
       // Today's jobs with the live "Today's jobs" card (owner, 2026-12-26: "proceed and build it"), read-only.
-      "show_todays_jobs"]);
+      "show_todays_jobs",
+      // Direct read access to LeadFlow's data (owner, 2026-12-27), read-only; see maya/dataLookup.test.ts.
+      "look_up_data"]);
     expect(definitions.some((tool) => /charge|refund/i.test(tool.name))).toBe(false);
   });
   it("book_cleaning reuses the salesperson's booking fields, with the phone and without the customer-agreement check", async () => {

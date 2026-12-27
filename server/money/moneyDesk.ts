@@ -358,7 +358,8 @@ export function trimForStorage(snapshot: MoneySnapshot): MoneySnapshot {
   return trimmed;
 }
 
-/** Builds all four lists. A list that fails to read is left empty (the others still show). Reads only. */
+/** Builds all four lists, everyone on them (owner, 2026-12-27: "Remove the caps that hide data"; only the stored copy is
+ * trimmed, to fit its settings column). A list that fails to read is left empty (the others still show). Reads only. */
 export async function buildMoneyDesk(db: Db, nowMs: number): Promise<MoneySnapshot> {
   const safe = async <T>(label: string, read: () => Promise<T>, fallback: T): Promise<T> => {
     try { return await read(); } catch (error) {
@@ -372,7 +373,7 @@ export async function buildMoneyDesk(db: Db, nowMs: number): Promise<MoneySnapsh
     safe("one-time", () => readOneTimeFacts(db, nowMs), [] as OneTimeFact[]),
     safe("at risk", () => readAtRiskVisits(db, nowMs), { today: easternDate(nowMs), visits: [] as VisitFacts[] }),
   ]);
-  return trimForStorage({
+  return ({
     version: 1, day: easternDate(nowMs), builtAtMs: nowMs,
     cards: [quotedCard(quoted, nowMs), regularsCard(regulars), oneTimeCard(oneTime), atRiskCard(atRisk.visits, atRisk.today)],
   });
@@ -405,10 +406,11 @@ export function parseTexted(value: unknown): TextedMarks {
   }
 }
 
-/** Builds today's lists and stores them (the 7 AM job, and the first opening of the day if the job hasn't run). */
+/** Builds today's lists and stores them (the 7 AM job, and the first opening of the day if the job hasn't run). Returns
+ * everyone; the stored copy is trimmed to fit the settings column. */
 export async function refreshMoneyDesk(db: Db, nowMs: number): Promise<MoneySnapshot> {
   const snapshot = await buildMoneyDesk(db, nowMs);
-  await writeSetting(db, SNAPSHOT_SETTING, JSON.stringify(snapshot), "Money Desk: today's lists (internal)",
+  await writeSetting(db, SNAPSHOT_SETTING, JSON.stringify(trimForStorage(snapshot)), "Money Desk: today's lists (internal)",
     "Built every morning at 7 AM for the Money Desk board. Not edited by hand.");
   return snapshot;
 }
@@ -541,8 +543,9 @@ export async function readRecentTexts(db: Db, phone: string): Promise<Array<{ fr
 /** A draft for one row: the AI's, or the plain one if the AI isn't available. Never sends anything. */
 export async function draftMoneyText(db: Db, card: MoneyCardKey, phone: string, nowMs: number, runner: DraftRunner | null):
   Promise<{ text: string; fromAi: boolean }> {
-  const snapshot = await todaysMoneyDesk(db, nowMs);
-  const row = snapshot.cards.find(item => item.key === card)?.rows.find(item => item.phone === phone10(phone));
+  const findRow = (snapshot: MoneySnapshot) => snapshot.cards.find(item => item.key === card)?.rows.find(item => item.phone === phone10(phone));
+  // The board shows everyone; the stored copy keeps the first rows of each list, so anyone past them is found in a fresh build.
+  const row = findRow(await todaysMoneyDesk(db, nowMs)) ?? findRow(await buildMoneyDesk(db, nowMs));
   if (!row) throw new Error("That customer isn't on today's list.");
   const fallback = { text: templateDraft(card, row), fromAi: false };
   if (card === "at_risk" || !runner) return fallback;

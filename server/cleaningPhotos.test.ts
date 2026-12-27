@@ -50,6 +50,12 @@ describe("cleaning_photos: the lookup", () => {
     expect(out.next).toMatch(/attach_photos/);
     expect(db.selects()).toBe(2);
   });
+  it("looks through all of the customer's cleanings and names every other one with photos (owner, 2026-12-27: \"Remove the caps that hide data\")", async () => {
+    const jobs = Array.from({ length: 60 }, (_, i) => job(100 - i, `2026-${String(12 - Math.floor(i / 28)).padStart(2, "0")}-${String(28 - (i % 28)).padStart(2, "0")}`));
+    const out: any = await cleaningPhotosLookup(queuedDb([jobs, jobs.map((one, i) => photo(i + 1, one.id, "before"))]), { phone: "5555550142" }, TODAY);
+    expect(out.cleaning.jobId).toBe(100);
+    expect(out.otherCleaningsWithPhotos).toHaveLength(59);
+  });
   it("says plainly when the team uploaded no photos", async () => {
     const out: any = await cleaningPhotosLookup(queuedDb([[job(30, "2026-12-22")], []]), { phone: "5555550142", date: "2026-12-22" }, TODAY);
     expect(out.cleaning.jobId).toBe(30);

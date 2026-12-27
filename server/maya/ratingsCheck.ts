@@ -14,9 +14,6 @@ import { addDays, easternDate } from "./paymentsCheck";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-/** The newest ratings listed; the count and the averages always count every rating in the dates. */
-export const RATINGS_LIST_LIMIT = 100;
-
 export type Rating = { source: "portal" | "text_or_tracker"; jobId: number; cleaningDate: string; phone10: string | null; customer: string | null;
   stars: number; team: string | null; tags: string | null; comment: string | null };
 
@@ -35,7 +32,7 @@ export function ratingDates(nowMs: number, input: { from?: unknown; to?: unknown
   return from <= to ? { from, to } : { from: to, to: from };
 }
 
-/** Builds the answer: count, average and stars split overall and per team, and the newest ratings. */
+/** Builds the answer: count, average and stars split overall and per team, and every rating. */
 export function buildRatingsReport(input: { from: string; to: string; ratings: Rating[]; team?: string | null }) {
   const team = input.team?.trim() || null;
   const seen = new Set<string>();
@@ -58,7 +55,8 @@ export function buildRatingsReport(input: { from: string; to: string; ratings: R
     const name = rating.team?.trim() || "No team recorded";
     byTeam.set(name, [...(byTeam.get(name) ?? []), rating]);
   }
-  const items = ratings.slice(0, RATINGS_LIST_LIMIT).map((rating) => ({ customer: rating.customer, phone: phoneLabel(rating.phone10), stars: rating.stars,
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row.
+  const items = ratings.map((rating) => ({ customer: rating.customer, phone: phoneLabel(rating.phone10), stars: rating.stars,
     cleaningDate: rating.cleaningDate, team: rating.team, ...(rating.tags ? { tags: rating.tags } : {}), ...(rating.comment ? { comment: rating.comment } : {}) }));
   return {
     covers: input.from === input.to ? `cleanings on ${input.from}` : `cleanings from ${input.from} to ${input.to}`,
@@ -66,7 +64,6 @@ export function buildRatingsReport(input: { from: string; to: string; ratings: R
     overall: split(ratings),
     perTeam: Array.from(byTeam, ([name, list]) => ({ team: name, ...split(list) })).sort((a, b) => b.count - a.count || a.team.localeCompare(b.team)),
     ratings: items,
-    ...(ratings.length > items.length ? { listed: `the newest ${items.length} of ${ratings.length}; the count and averages include all ${ratings.length}` } : {}),
     note: "Every rating customers gave, 1 to 5 stars, by cleaning date. A visit rated both on the portal and by text counts once.",
   };
 }

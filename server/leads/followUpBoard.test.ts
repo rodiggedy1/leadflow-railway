@@ -159,6 +159,9 @@ describe("one line per person", () => {
     const maya = followUpsForMaya(board);
     expect(maya.switches).toEqual({ "Never replied texts": "off (nothing is sent)", "Went-quiet follow-ups": "preview (nothing is sent)" });
     expect(maya.next).toHaveLength(2);
+    // Owner, 2026-12-27: "Remove the caps that hide data": everyone coming up, 60 in, 60 out.
+    const many = summarizeFollowUps(Array.from({ length: 60 }, (_, i) => person({ column: "tomorrow", phone: `21555${String(i).padStart(5, "0")}` })), { texts: "off", conversations: "off" }, now);
+    expect(followUpsForMaya(many).next).toHaveLength(60);
   });
   it("row words", () => {
     expect(rowWords("preview", "preview_mode")).toEqual({ state: "done", note: "Preview only · not sent" });

@@ -76,7 +76,6 @@ type Db = any;
 export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
 /** The source id prefix on tasks and booking changes Maya makes (one per Command Chat message and action). */
 export const MAYA_SOURCE_PREFIX = "maya-chat:";
-const MAX_LIST = 40;
 
 const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
 /** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
@@ -160,7 +159,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["text"] } },
     { name: "team_availability", description: "Cleaners calling out: what our cleaners texted the office in the last 14 days about being off (today or later), available again, or only able to start at a certain time, newest first. It is the same list as the team-availability alert at the top of Command Chat: who, when, what they said, what LeadFlow did or staff still need to do (for example cleanings to move), and whether staff still need to act. Read-only.",
       input_schema: { type: "object", properties: {} } },
-    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 isn't listed and means the whole day wasn't charged), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
+    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 means the whole day wasn't charged; each one is still listed), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["card_holds", "uncharged", "declined", "missing_cards", "discrepancies"] },
         description: "Which checks to run. Empty or left out: all five." } } } },
     { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned, or a customer's saved preferred team isn't the team assigned in the next 7 days), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned, or a team the customer is tagged don't send is assigned in the next 7 days), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
@@ -172,7 +171,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "hr_check", description: "Check hiring and payroll, from LeadFlow's own records (the hiring pipeline: applications, AI interview results, scheduled interviews and the applicant's answers; payroll exactly as the Payroll page works it out, pay adjustments, the pay % history and the team app's completed cleanings). Read-only: it never texts, moves an applicant or changes pay. Applicants' phone numbers, emails and addresses are left out. Hiring checks: new_applications (applications of the last 24 hours, with the AI score and summary and their answers), waiting_on_decision (finished the AI interview but nobody moved them on yet), interviews_scheduled (interviews today and tomorrow), stuck_applicants (applied 3 to 30 days ago and never did the AI interview), missing_requirements (applicants of the last 30 days who said No to bank account, work authorization or background-check consent), hiring_numbers (applications in the last 7 days and how many people are at each step now). Payroll checks (this pay week and last, Sunday to Saturday): unpaid_cleanings (cleanings up to today that won't be paid: no team, unassigned, or no payout profile), zero_pay ($0 or negative pay), pay_adjustments (added yesterday), pay_percent_changes (made yesterday), pay_totals (pay per team, this pay week so far and last pay week), pay_changed_after_done (cleanings the team marked complete that then dropped off payroll, moved to another team, lost their team, or changed on a later day with no staff, customer, AI or team change recorded; the old amount isn't saved, so it can't be shown). Leave checks empty for all twelve.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_applications", "waiting_on_decision", "interviews_scheduled", "stuck_applicants", "missing_requirements", "hiring_numbers", "unpaid_cleanings", "zero_pay", "pay_adjustments", "pay_percent_changes", "pay_totals", "pay_changed_after_done"] },
         description: "Which checks to run. Empty or left out: all twelve." } } } },
-    { name: "ratings", description: "Every star rating customers gave, 1 to 5, on cleanings in the dates you choose (default yesterday), from LeadFlow's own visit records: the customer portal review (stars, the tags they picked and what they wrote) and ratings texted back or given on the tracker page (the same records Metrics counts). Read-only: it never texts or changes anything. Returns the count, the average and how many of each star, overall and per team, and each rating (customer, phone, stars, cleaning date, team, tags, comment), newest first; it lists the newest 100, and the count and averages include all. Dates are cleaning dates. For 1-3 stars nobody followed up on, use quality_check low_ratings.",
+    { name: "ratings", description: "Every star rating customers gave, 1 to 5, on cleanings in the dates you choose (default yesterday), from LeadFlow's own visit records: the customer portal review (stars, the tags they picked and what they wrote) and ratings texted back or given on the tracker page (the same records Metrics counts). Read-only: it never texts or changes anything. Returns the count, the average and how many of each star, overall and per team, and each rating (customer, phone, stars, cleaning date, team, tags, comment), newest first; every rating in the dates is listed. Dates are cleaning dates. For 1-3 stars nobody followed up on, use quality_check low_ratings.",
       input_schema: { type: "object", properties: { from: { type: "string", description: "First cleaning date, YYYY-MM-DD. Left out: yesterday." },
         to: { type: "string", description: "Last cleaning date, YYYY-MM-DD. Left out: the same as from." },
         team: { type: "string", description: "Only this team's ratings. Left out: every team." } } } },
@@ -324,6 +323,11 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   // "Add post on request"): the same lists as the 7 AM board posts, built fresh, with the cards under the reply.
   { name: "show_money_desk", description: "The Money Desk lists, built fresh right now from LeadFlow's records: 1. Quoted, not booked (a price in the last 14 days, never booked), 2. Regulars who stopped (late compared with how often they usually book), 3. One-time → regular (one-time or deep clean in the last 30 days, nothing booked since), 4. Money at risk (this week's cleanings with no card or a failed charge, and finished cleanings not charged). Use it when someone asks for the Money Desk, the money desk report or lists, or the money we can win back. It puts the Money Desk cards under your reply (Maya's totals and the four lists, each person with Text and Open buttons for staff), so start your reply with one short intro line and no numbers, for example \"Here's the Money Desk right now:\". Anything else goes after a blank line and is posted as a second message under the cards. It never texts anyone: staff press Text and Send on the cards.",
     input_schema: { type: "object", properties: {} } },
+  // Direct read access to LeadFlow's data (owner, 2026-12-27: "Give the agents direct read access to LeadFlow's data",
+  // ./dataLookup): one read-only SQL statement at a time.
+  { name: "look_up_data", description: "Read LeadFlow's own database directly with one SQL SELECT (MySQL/TiDB): any question, list, count, total, search, filter or comparison across customers, bookings, cleanings, texts, calls, emails, complaints, ratings, leads, quotes, payments, invoices, payroll, teams and the boards. Use it whenever your other tools don't give exactly what was asked, or to check, widen or dig into what they gave; run as many lookups as you need. It only reads: SELECT, WITH … SELECT, SHOW TABLES, SHOW COLUMNS FROM <table>, DESCRIBE <table>. Passwords, tokens and keys are private. If you're not sure of a table's columns, DESCRIBE it first. Where things are: customers and their bookings in bookings and booking_series (customerName, customerPhone, status, recurrence, prices in cents); every cleaning in leadflow_jobs (jobDate, customerName, customerPhone, teamName, bookingStatus, jobTotalCents, customerRating, reviewFreeText) and schedule_assignments; each cleaner's jobs with ratings and customerComplaint in cleaner_jobs; customer text conversations in conversation_sessions (leadPhone, leadName, messageHistory JSON, quotedPrice, isBooked) and inbound_sms (every text received: fromPhone, message, receivedAt); complaints, low ratings, recleans and refunds in team_quality_incidents (category, severity, evidenceQuote, status, customerPhone, reportedAtMs); leads in quote_leads, lead_call_attempts and lead_followup_texts; calls in voice_calls, call_log and openphone_call_recordings; emails in gmail_thread_meta and gmail_sent_log; payments in payment_authorizations, booking_payment_profiles and stripe_customers; invoices in invoices and payable_invoices; teams in scheduling_teams and cleaner_profiles; board chat in ops_chat_messages; settings in app_settings. Phones are stored in different formats: compare the last 10 digits, e.g. RIGHT(REGEXP_REPLACE(customerPhone, '[^0-9]', ''), 10). Times ending in Ms are milliseconds since 1970; dates are New York dates. If an answer says more rows exist, count/total with GROUP BY or page with LIMIT … OFFSET.",
+    input_schema: { type: "object", properties: { sql: { type: "string", description: "One read-only SQL statement." },
+      why: { type: "string", description: "A few words on what you're looking for (shown to staff while you look)." } }, required: ["sql"] } },
   // "Today's jobs" (owner, 2026-12-26: "show me the status of today's jobs", demo approved: "just proceed and build it",
   // ../todaysJobsCard): read-only, with a live card under the reply.
   { name: "show_todays_jobs", description: "Today's cleanings (New York time) and where each team is right now, from the team-app taps (On the Way, Arrived, In Progress, Completed; there is no GPS): how many are done, cleaning now, on the way and still to start, and which ones need someone (a team running late by its ETA, no check-in 15 minutes after the booked time, an issue, or no team). Use it when someone asks how today's jobs are going, where the teams are, or for the day's status. A live card with every team and job shows under your reply, so keep your reply to a line or two.",
@@ -390,6 +394,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   invoiceSearch?: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>;
   /** Tests only: where a proposal's PDF is stored and its booking link made (../proposals/makeProposal otherwise). */
   proposal?: Pick<import("../proposals/makeProposal").ProposalDeps, "store" | "createLink" | "origin">;
+  /** Tests only: the read-only database lookup (./dataLookup runReadOnlyLookup on the app's pool otherwise). */
+  lookup?: (sql: unknown) => Promise<import("./dataLookup").LookupResult>;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -553,15 +559,18 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       case "find_customer": {
         const query = text(input.query);
         if (!query) return { output: { error: "Say what to search for." } };
-        const [{ searchBookings }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
-        const results = await searchBookings(db, query, getEasternBusinessDate(new Date(now())));
-        return { output: { results: results.slice(0, 10).map(({ visits: _visits, ...result }) => result), total: results.length } };
+        const [{ searchAllBookings, FULL_SEARCH_ROWS }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every match, not the first 10.
+        const { results, capped } = await searchAllBookings(db, query, getEasternBusinessDate(new Date(now())));
+        return { output: { results: results.map(({ visits: _visits, ...result }) => result), total: results.length,
+          ...(capped ? { more: `The search reached its safety bound (${FULL_SEARCH_ROWS} records); some matches may be missing. Search with more words or a phone number.` } : {}) } };
       }
       case "read_customer": {
         const phone = await phoneOf(input.phone);
         if (!phone) return { output: { error: "That isn't a US phone number." } };
         const { readAgentContext, instinctReadingRules } = await import("../boardAgentContext");
-        const context = await readAgentContext(db, { phone, nowMs: now() });
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every message of the conversation, not Instinct's window.
+        const context = await readAgentContext(db, { phone, nowMs: now(), wholeConversation: true });
         if (!context.records) return { output: { customerName: context.customerName, records: context.payload, note: "No conversation or records for this number." } };
         // The reading rules for what this customer's records hold, beyond the ones in your instructions.
         const [base, full] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
@@ -572,7 +581,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const phone = await phoneOf(input.phone);
         if (!phone) return { output: { error: "That isn't a US phone number." } };
         const [{ upcomingVisits }, { getEasternBusinessDate }] = await Promise.all([import("../instinct/claudeBookingActions"), import("../leadflowJobsService")]);
-        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now()))) } };
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every upcoming visit, not the 20 soonest.
+        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now())), { all: true }) } };
       }
       case "schedule_for_day": {
         const date = text(input.date);
@@ -593,7 +603,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
       case "open_tasks": {
         const tasks = (await (await tasksStore()).list()).filter((task) => task.status !== "done");
-        return { output: { tasks: tasks.slice(-MAX_LIST).map((task) => taskSummary(task as never)), total: tasks.length } };
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every open task, not the last 40.
+        return { output: { tasks: tasks.map((task) => taskSummary(task as never)), total: tasks.length } };
       }
       case "text_customer": {
         const phone = await phoneOf(input.phone);
@@ -836,7 +847,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!query) return { output: { error: "Say which name to look for." } };
         const [{ cleanerProfiles }, { and, eq, like }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
         const rows = await db.select({ name: cleanerProfiles.name, phone: cleanerProfiles.phone, language: cleanerProfiles.language })
-          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))).limit(10);
+          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))); // every match (owner, 2026-12-27)
         return { output: { cleaners: rows, total: rows.length } };
       }
       case "call_person": {
@@ -912,7 +923,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       case "team_availability": {
         const { listTeamAvailabilityNotes } = await import("../instinct/cleanerNotices");
         const zone = { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
-        const notes = (await listTeamAvailabilityNotes(db, now())).slice(0, MAX_LIST).map((note) => ({
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every note of the 14 days.
+        const notes = (await listTeamAvailabilityNotes(db, now(), { all: true })).map((note) => ({
           from: note.from, texted: note.at ? new Date(note.at).toLocaleString("en-US", zone) : null, said: note.said,
           items: note.items, staffStillNeedToAct: note.needsStaff, taskId: note.taskId,
         }));
@@ -968,8 +980,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         }
         return { output: { from, to, count: details.length, revenueDollars: details.reduce((sum, row) => sum + dollars(row.totalCents), 0),
           byPerson: Array.from(byPerson.values()).sort((a, b) => b.count - a.count),
-          bookings: details.slice(0, 100).map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })),
-          ...(details.length > 100 ? { note: "Only the first 100 bookings are listed; the count and revenue include all." } : {}) } };
+          // Owner, 2026-12-27: "Remove the caps that hide data" — every booking in the days asked.
+          bookings: details.map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })) } };
       }
       case "metrics_report": {
         const range = ["today", "7d", "30d", "90d", "12m"].includes(text(input.range)) ? text(input.range) : "12m";
@@ -1230,8 +1242,25 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const [{ refreshMoneyDesk, money }, { moneyDeskReplyCard }] = await Promise.all([import("../money/moneyDesk"), import("../money/moneyDeskBoard")]);
         const snapshot = await refreshMoneyDesk(db, now());
         moneyDeskCard = moneyDeskReplyCard(snapshot);
-        return { output: { lists: snapshot.cards.map((card) => ({ list: card.title, people: card.count, total: `${money(card.totalCents)}${card.totalLabel === "a year" ? " a year" : ""}`,
-          first: card.rows.slice(0, 3).map((row) => row.name) })), next: "The Money Desk cards show under your reply. Keep your reply to a line or two." } };
+        // Everyone on every list with their details (owner, 2026-12-27: "Remove the caps that hide data").
+        const { readTextedMarks, textedKey } = await import("../money/moneyDesk");
+        const texted = await readTextedMarks(db).catch(() => ({} as Record<string, { atMs: number; by: string }>));
+        return { output: { lists: snapshot.cards.map((card) => ({ list: card.title, key: card.key, people: card.count, total: `${money(card.totalCents)}${card.totalLabel === "a year" ? " a year" : ""}`,
+          everyone: card.rows.map((row) => {
+            const mark = texted[textedKey(card.key, row.phone)];
+            return { name: row.name, phone: row.phone, why: row.detail, tag: row.tag, amount: row.amountCents == null ? null : `${money(row.amountCents)}${row.amountLabel ? ` (${row.amountLabel})` : ""}`,
+              ...(row.lateVisits ? { missedVisits: row.lateVisits } : {}), ...(row.offerCents ? { regularOffer: money(row.offerCents) } : {}), ...(row.bookingId ? { bookingId: row.bookingId } : {}),
+              textedFromMoneyDesk: mark ? { at: new Date(mark.atMs).toISOString(), by: mark.by } : null };
+          }) })),
+          next: "The Money Desk cards show under your reply. Every person on each list is above, so you can answer questions, filter, sort or trim it yourself; for complaints or anything else about these people, use look_up_data or read_customer. To text a trimmed list, use group_text with who \"customers\" and their phones. Keep your reply to a line or two unless you were asked for an analysis." } };
+      }
+      case "look_up_data": {
+        const result = deps.lookup ? await deps.lookup(input.sql) : await (async () => {
+          const [{ getPool }, { runReadOnlyLookup }] = await Promise.all([import("../db"), import("./dataLookup")]);
+          const pool = getPool();
+          return pool ? runReadOnlyLookup(pool, input.sql) : { ok: false as const, error: "The database isn't connected right now." };
+        })();
+        return { output: result.ok ? result.answer : { error: result.error } };
       }
       case "show_todays_jobs": {
         const { readTodaysJobs, todaysJobsForMaya } = await import("../todaysJobsCard");
@@ -1315,12 +1344,13 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const { personView } = await import("../invoiceSchedules");
         const search = text(input.search).slice(0, 320);
         const list = deps.invoiceSearch ?? (async (value: string) => (await import("../payableInvoiceRoutes")).runtimeInvoiceService().searchExisting({ search: value }));
-        const view = await personView(await invoiceDeps(), search, list);
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every invoice, set-up and run that matches.
+        const view = await personView(await invoiceDeps(), search, list, true);
         invoicePersonCard = search;
         return { output: { search: view.search || "(all running set-ups)", next: "The card under your reply shows these. Keep your reply to the gist.",
           setups: view.setups.map(s => ({ setupId: s.id, customer: s.clientName, email: s.clientEmail, repeat: s.kind, status: s.status, day: s.weekdayName,
             nextInvoice: s.nextRun ? `${s.nextRun.sendDate} (bills ${s.nextRun.from} to ${s.nextRun.to})` : null, reminders: s.remind,
-            recent: s.runs.slice(0, 4).map(r => ({ period: `${r.periodFrom} to ${r.periodTo}`, result: r.state, invoice: r.invoiceNumber, note: r.note })) })),
+            recent: s.runs.map(r => ({ period: `${r.periodFrom} to ${r.periodTo}`, result: r.state, invoice: r.invoiceNumber, note: r.note })) })),
           invoices: view.invoices.map(i => ({ invoiceId: i.id, number: i.number, customer: i.clientName, period: `${i.from} to ${i.to}`, due: i.dueDate, status: i.status,
             amountCents: i.amountCents, paidCents: i.paidCents, balanceCents: i.balanceCents, emailed: i.emailedAtMs ? new Date(i.emailedAtMs).toISOString() : null,
             reminders: i.reminders ? { on: i.reminders.on, sent: i.reminders.sentCount, last: i.reminders.lastSentAtMs ? new Date(i.reminders.lastSentAtMs).toISOString() : null, stopped: i.reminders.stoppedReason } : null })) } };
@@ -1382,7 +1412,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.

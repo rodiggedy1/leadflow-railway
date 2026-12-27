@@ -383,7 +383,8 @@ export function followUpsForMaya(board: FollowUpBoard) {
   return {
     inFollowUps: board.counts.inFollowUps, dueToday: board.counts.dueToday, cameBackLast24h: board.counts.cameBack,
     switches: { "Never replied texts": modeWords(board.modes.texts), "Went-quiet follow-ups": modeWords(board.modes.conversations) },
-    next: board.people.filter(p => p.column !== "back").slice(0, 25).map(p => ({ name: firstName(p.name), plan: PLAN_WORDS[p.plan], next: p.nextLabel, at: time(p.nextAtMs) })),
+    // Owner, 2026-12-27: "Remove the caps that hide data" — every row: everyone coming up, not the first 25.
+    next: board.people.filter(p => p.column !== "back").map(p => ({ name: firstName(p.name), plan: PLAN_WORDS[p.plan], next: p.nextLabel, at: time(p.nextAtMs) })),
     cameBack: board.people.filter(p => p.column === "back").map(p => ({ name: firstName(p.name), what: p.nextLabel })),
     note: "Read-only. With a switch off, the list is who WOULD be texted. Follow-up dates are for staff and are not texted automatically. Past customers are not included.",
   };

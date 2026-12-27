@@ -140,12 +140,13 @@ describe("HR check report", () => {
     expect(report.pay_changed_after_done.about).toMatch(/doesn't save the pay at completion/);
   });
 
-  it("lists at most 25 items and says how many there are", () => {
-    const many = Array.from({ length: 30 }, (_, i) => person({ name: `Many ${i}`, createdAtMs: NOW - HOUR }));
+  it("lists every item and says how many there are (owner, 2026-12-27: \"Remove the caps that hide data\")", () => {
+    const many = Array.from({ length: 60 }, (_, i) => person({ name: `Many ${i}`, createdAtMs: NOW - HOUR }));
     const report = buildHrReport({ nowMs: NOW, facts: { ...facts, applicants: many }, checks: ["new_applications"] }) as any;
-    expect(report.new_applications).toMatchObject({ total: 30, note: "Showing the first 25 of 30." });
-    expect(report.new_applications.items).toHaveLength(25);
-    expect(names(report.new_applications)).toHaveLength(25);
+    expect(report.new_applications.total).toBe(60);
+    expect(report.new_applications.note).toBeUndefined();
+    expect(report.new_applications.items).toHaveLength(60);
+    expect(names(report.new_applications)).toHaveLength(60);
   });
 
   it("is read-only and wired as a lookup for chat and the morning check", () => {

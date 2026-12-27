@@ -168,6 +168,17 @@ describe("the agents get Instinct's context (all 12)", () => {
     expect(payload.earlierMessagesOmitted).toBe(5);
   });
 
+  it("the whole conversation when asked (read_customer; owner, 2026-12-27: \"Remove the caps that hide data\"): 60 messages in, 60 out", async () => {
+    const long = Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `Message ${i}`, ts: NOW - (70 - i) * MIN }));
+    const context = await readAgentContext({}, { phone: PHONE, nowMs: NOW, wholeConversation: true, readers: readers({
+      session: async () => ({ contact: { sessionId: "12", rawPhone: PHONE, phone: PHONE, displayName: "Dana Example", contactGap: null }, messageHistory: long, lastInboundPhoneNumberId: "PN1" }),
+    }) });
+    const payload = context.payload as any;
+    expect(payload.originalConversation).toHaveLength(60);
+    expect(payload.originalConversation[0]).toMatchObject({ turnIndex: 0, content: "Message 0" });
+    expect(payload.earlierMessagesOmitted).toBeUndefined();
+  });
+
   it("a read that fails is left out (and named, as Instinct names it); the rest still arrives", async () => {
     const boom = async () => { throw new Error("unavailable"); };
     const context = await readAgentContext({}, { phone: PHONE, nowMs: NOW, readers: readers({ records: boom, quote: boom, salesMemory: boom, paused: boom, sessionFlags: boom }) });

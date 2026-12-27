@@ -144,6 +144,17 @@ describe("day_texts: a day's customers' texts and complaints", () => {
     expect(result.customers[0].texts[0].text.startsWith("0 0")).toBe(true);
     expect(JSON.stringify(result.customers).length).toBeLessThanOrEqual(DAY_TEXTS_MAX_CHARS);
   });
+  it("every text when the answer fits (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 texts in, 60 out", async () => {
+    const jobs = [job(1, "Dana Reyes", "2025550101"), job(2, "Rosa Diaz", "2025550102")];
+    const sessions = jobs.map((j, i) => ({ id: i, leadPhone: j.customerPhone, messageHistory: Array.from({ length: 60 }, (_, k) => turn("user", `text ${k}`, k * 0.5)) }));
+    const result = await dayTexts(fakeDb(jobs, sessions, []), {}, TODAY, NOW) as any;
+    expect(result.newestTextsShownPerCustomer).toBe("all");
+    for (const customer of result.customers) {
+      expect(customer.texts).toHaveLength(60);
+      expect(customer).toMatchObject({ textsInPeriod: 60 });
+      expect(customer.olderTextsNotShown).toBeUndefined();
+    }
+  });
 });
 
 describe("day_texts is on every board, read-only", () => {

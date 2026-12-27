@@ -32,8 +32,11 @@ export const RECENT_CARDS = 20;
 /** How many cards are looked at to find the ones on a board (newest first). */
 const CARDS_SCANNED = 400;
 const LINE_LENGTH = 280;
-/** board_history: at most this many results. */
-export const HISTORY_LIMIT = 40;
+/** board_history (owner, 2026-12-27: "Remove the caps that hide data"): every match. Safety bounds only: at most this many
+ * messages are read from each source, and the answer stays under HISTORY_MAX_CHARS (the best matches first); either one
+ * reached is said in the answer's note. */
+export const HISTORY_SAFETY_ROWS = 5000;
+export const HISTORY_MAX_CHARS = 150_000;
 const HISTORY_MAX_DAYS = 400;
 
 const FAILED_ACTION = "maya_failed";
@@ -201,7 +204,7 @@ export async function recentBoardActivity(db: Db, input: { channel: string; plac
 
 export const BOARD_HISTORY_TOOL = {
   name: "board_history",
-  description: `Search your board's whole history: its main chat, its threads and the cards that were on it (at most ${HISTORY_LIMIT}). Use it when someone asks what happened, what was said or decided, or who did what on this board (proposals made, texts sent), or when you need more than the recent activity you were given. Give words to look for, a person, dates, or any mix. A message matches on any of the words, in its text or in what was done with it; the ones matching the most words come first, then the newest. With no words it lists the latest. Read-only.`,
+  description: `Search your board's whole history: its main chat, its threads and the cards that were on it (every match; a note says when the answer couldn't hold them all). Use it when someone asks what happened, what was said or decided, or who did what on this board (proposals made, texts sent), or when you need more than the recent activity you were given. Give words to look for, a person, dates, or any mix. A message matches on any of the words, in its text or in what was done with it; the ones matching the most words come first, then the newest. With no words it lists everything in the dates (the last ${HISTORY_MAX_DAYS} days if none are given), newest first. Read-only.`,
   input_schema: { type: "object" as const, properties: {
     query: { type: "string", description: "Words to look for in the messages and cards, e.g. a name and a topic: \"Vinu proposal\" (optional)." },
     person: { type: "string", description: "Only messages by this person or teammate, by name (optional)." },
@@ -263,30 +266,43 @@ export async function searchBoardHistory(db: Db, board: string, input: HistoryIn
   // Lower case on both sides, so "dana" finds "Dana" whatever the column's collation.
   const textMatch = words.length ? or(...words.flatMap((word) => [sql`LOWER(${opsChatMessages.body}) LIKE ${`%${escapeLike(word)}%`}`,
     sql`LOWER(${opsChatMessages.metadata}) LIKE ${`%${escapeLike(word)}%`}`])) : undefined;
-  // With words, more candidates are read so the best matches can be picked (the same number as cards scanned).
-  const candidates = words.length ? CARDS_SCANNED : HISTORY_LIMIT;
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row (up to the safety bound, said in the note).
   const personMatch = person ? like(opsChatMessages.authorName, `%${escapeLike(person)}%`) : undefined;
   const when = and(gte(opsChatMessages.createdAt, new Date(startMs)), lte(opsChatMessages.createdAt, new Date(endMs)));
   // The board's own chat (main chat and threads; never private messages).
   const chat = await db.select(FIELDS).from(opsChatMessages)
     .where(and(eq(opsChatMessages.channel, board), isNull(opsChatMessages.dmThread), isNull(opsChatMessages.cleanerJobId), when,
       or(isNull(opsChatMessages.quickAction), sql`${opsChatMessages.quickAction} <> ${FAILED_ACTION}`), textMatch, personMatch))
-    .orderBy(desc(opsChatMessages.id)).limit(candidates) as MemoryRow[];
+    .orderBy(desc(opsChatMessages.id)).limit(HISTORY_SAFETY_ROWS) as MemoryRow[];
   // The cards that were on this board (Command Chat's feed; Command Chat's own messages are already in `chat`).
   let cards: MemoryRow[] = [];
+  let scannedAll = true;
   if (board !== COMMAND_BOARD) {
     const scanned = await db.select(FIELDS).from(opsChatMessages)
       .where(and(eq(opsChatMessages.channel, COMMAND_BOARD), isNull(opsChatMessages.threadParentId), isNotNull(opsChatMessages.quickAction),
         sql`${opsChatMessages.quickAction} <> ${FAILED_ACTION}`, when, textMatch, personMatch))
-      .orderBy(desc(opsChatMessages.id)).limit(CARDS_SCANNED) as MemoryRow[];
+      .orderBy(desc(opsChatMessages.id)).limit(HISTORY_SAFETY_ROWS) as MemoryRow[];
+    scannedAll = scanned.length < HISTORY_SAFETY_ROWS;
     cards = await cardsOnBoard(db, scanned, board, nowMs);
   }
   const score = new Map([...chat, ...cards].map((row) => [row.id, words.length ? wordsMatched(row, words) : 0]));
   const all = [...chat, ...cards].filter((row) => !words.length || score.get(row.id)! > 0)
     .sort((a, b) => score.get(b.id)! - score.get(a.id)! || msOf(b.createdAt) - msOf(a.createdAt) || b.id - a.id);
-  const shown = all.slice(0, HISTORY_LIMIT);
-  const titles = await threadTitlesFor(db, shown);
-  const results = shown.map((row) => activityLine(row, titles));
-  return { results, total: results.length, board, ...(all.length > HISTORY_LIMIT ? { note: `More than ${HISTORY_LIMIT} found; narrow it down with words, a person or dates.` } : {}) };
+  const titles = await threadTitlesFor(db, all);
+  // Every match, best first, while the answer stays readable in one go (the note says when it doesn't).
+  const results: string[] = [];
+  let size = 0;
+  for (const row of all) {
+    const line = activityLine(row, titles);
+    if (size + line.length > HISTORY_MAX_CHARS) break;
+    results.push(line);
+    size += line.length + 3;
+  }
+  const readAll = chat.length < HISTORY_SAFETY_ROWS && scannedAll;
+  const note = [
+    results.length < all.length ? `Showing the first ${results.length} of ${all.length} found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.` : null,
+    readAll ? null : `Only the newest ${HISTORY_SAFETY_ROWS} messages were searched; narrow it down with dates for older ones.`,
+  ].filter(Boolean).join(" ");
+  return { results, total: all.length, board, ...(note ? { note } : {}) };
 }
 
