@@ -123,6 +123,7 @@ import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, ag
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
 import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
+import { sameDayCardFacts } from "@/baseboard/sameDayCardFacts";
 import { AWAY_MS, awayLabel, confirmationReplyThreads, confirmationThreadKey, coveredByTask, taskRefFromMessage } from "@/baseboard/boardHandled";
 import { readBoardCardState } from "@shared/boardCardState";
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
@@ -3026,12 +3027,12 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     if (intro) {
       const person = intro.persona === "person";
       const who = person ? { name: message.from, photo: photoMap[message.from] ?? null } : poster(BOARD_PERSONAS[intro.persona as "maya" | "felix" | "mabel"]);
-      const card = intro.keepBody ? <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} /> : null;
+      const card = intro.keepBody ? <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} quickAction={message.quickAction ?? null} /> : null;
       const line = person ? intro.line : <AgentLine messageId={message.id} agent={who.name} status={intro.line} />;
       return wrap(who, line, card, person);
     }
     if (boardAlert) return wrap(poster(BOARD_PERSONAS.felix), <AgentLine messageId={message.id} agent={poster(BOARD_PERSONAS.felix).name} status={boardAlert.title} />,
-      <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} />);
+      <BoardAlertCard messageId={message.id} metadata={message.metadata ?? null} alert={boardAlert} body={message.body} quickAction={message.quickAction ?? null} />);
     if (!boardAlert && system) return wrap(poster(BOARD_PERSONAS.felix), renderMessageBody(message.body), null);
   }
   if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return <div id={`ccc-command-message-${message.id}`}{...(boardLook ? { className: "bb-card-host" } : {})}><ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} />{boardLook && <div className="bb-card-host-chat">{cardChat}</div>}</div>;
@@ -3105,16 +3106,20 @@ function BoardLeadMoment({ lead, chip, callable, onTexts, onOpen, onClaim }: { l
 }
 
 /** Card redesign (owner-approved 2026-12-18): an automatic alert in the shared frame, word for word, with Claim / Mark done. */
-function BoardAlertCard({ messageId, metadata, alert, body }: { messageId: number; metadata: string | null; alert: ReturnType<typeof systemAlertView>; body: string }) {
+function BoardAlertCard({ messageId, metadata, alert, body, quickAction = null }: { messageId: number; metadata: string | null; alert: ReturnType<typeof systemAlertView>; body: string; quickAction?: string | null }) {
   const claim = useBoardCardClaim(messageId, metadata);
   const urgent = alert?.tone === "urgent";
   const done = Boolean(claim.state.doneBy);
+  const lines = alert ? alert.lines : [body];
+  // Same-day cards (owner, 2026-12-27): the team, customer and times in the grey box; no grey box when there is nothing to show.
+  const facts = sameDayCardFacts(quickAction, metadata);
   return <BoardCard icon={urgent ? <AlertTriangle aria-hidden="true" /> : <Activity aria-hidden="true" />} title={alert?.title ?? firstLine(body)}
     label={alert?.title ?? "Alert"} tag={urgent && !done ? "Urgent" : undefined} tagTone="warn">
-    <CardPanel>
-      {(alert ? alert.lines : [body]).map((line, index) => <p key={index} className="bcd-alert-line">{renderMessageBody(line)}</p>)}
+    {facts.length || lines.length || alert?.quote ? <CardPanel>
+      {facts.length ? <CardRows facts rows={facts} /> : null}
+      {lines.map((line, index) => <p key={index} className="bcd-alert-line">{renderMessageBody(line)}</p>)}
       {alert?.quote && <p className="bcd-said" title={alert.quote}>{alert.quote}</p>}
-    </CardPanel>
+    </CardPanel> : null}
     <ClaimFoot claim={claim} />
   </BoardCard>;
 }
@@ -4787,7 +4792,7 @@ function ThreadRootCard({ entry }: { entry: ThreadEntryLike }) {
   const callHandoff = callHandoffFromMessage(message);
   if (callHandoff) return <IncomingCallHandoffCard handoff={callHandoff} evidence={null} timestamp={message.ts} claimMessage={boardLook ? { id: message.id, metadata: message.metadata } : undefined} />;
   const alert = message.role === "system" ? systemAlertView(message.body) : null;
-  if (alert) return boardLook ? <BoardAlertCard messageId={message.id} metadata={message.metadata} alert={alert} body={message.body} /> : <SystemAlertCard alert={alert} timestamp={message.ts} />;
+  if (alert) return boardLook ? <BoardAlertCard messageId={message.id} metadata={message.metadata} alert={alert} body={message.body} quickAction={message.quickAction ?? null} /> : <SystemAlertCard alert={alert} timestamp={message.ts} />;
   return null;
 }
 

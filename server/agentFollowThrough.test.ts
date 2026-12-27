@@ -118,19 +118,21 @@ describe("the tools on a card", () => {
     { name: "change_booking", description: "Change a booking.", input_schema: { type: "object" as const, properties: { textCustomer: { type: "boolean", description: "only when asked" } } } },
     { name: "read_customer", description: "Read.", input_schema: { type: "object" as const, properties: {} } },
   ];
-  it("the card counts as the request on the ones that act; read-only ones unchanged; the originals untouched", () => {
+  it("the card counts as the request on the ones that act; texting the customer waits for an OK (owner 2026-12-27); the originals untouched", () => {
     const changed = cardToolDefinitions(definitions);
+    expect(changed.map((tool) => tool.name)).toEqual(["change_booking", "read_customer"]);
     expect(changed[0]!.description).toContain("the card is the request");
-    expect((changed[1]!.input_schema as any).properties.textCustomer.description).toContain("picked up on your own");
-    expect(changed[2]).toBe(definitions[2]);
+    expect((changed[0]!.input_schema as any).properties.textCustomer).toBeUndefined();
+    expect(changed[1]).toBe(definitions[2]);
     expect(definitions[0]!.description).not.toContain("card");
+    expect((definitions[1]!.input_schema as any).properties.textCustomer).toBeDefined();
     expect(FINISH_CARD_TOOL.name).toBe("finish_card");
   });
   it("no prices from a card (owner 2026-12-24): get_price is taken off, and the list never tells an agent to text a price", () => {
     const withPrice = [...definitions, { name: "get_price", description: "Price.", input_schema: { type: "object" as const, properties: {} } }];
     const names = cardToolDefinitions(withPrice).map((tool) => tool.name);
     expect(names).not.toContain("get_price");
-    expect(names).toEqual(["text_customer", "change_booking", "read_customer"]);
+    expect(names).toEqual(["change_booking", "read_customer"]);
     expect(CARD_NOT_ALLOWED.has("get_price")).toBe(true);
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toContain("get_price");
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toMatch(/answer with a price|with the price/);

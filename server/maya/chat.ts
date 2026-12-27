@@ -103,6 +103,26 @@ export function mayaShouldAnswer(message: ChatRow, around: ThreadAround): boolea
   return false;
 }
 
+/**
+ * A reply in a card's thread in Command Chat where another AI teammate worked the card (Felix on a same-day card, Grant,
+ * Elena, …): that teammate answers, the one who spoke there last (owner, 2026-12-27: agents ask before texting, and a
+ * person's yes in the thread is the go-ahead). Only for a message Maya doesn't answer; one that @'s only people is left to
+ * them. `find` gives the teammate for a name.
+ */
+export function cardThreadTeammate(message: ChatRow, threadRows: ChatRow[] | undefined, find: (name: string) => Teammate | null): Teammate | null {
+  if ((message.channel ?? COMMAND) !== COMMAND || !message.threadParentId || !threadRows?.length) return null;
+  if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
+    || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim()) return null;
+  const workers = new Set(threadRows.filter((row) => row.authorRole === "agent" && row.authorName !== MAYA_NAME && String(row.metadata ?? "").includes("agentFollowThrough"))
+    .map((row) => row.authorName));
+  if (!workers.size) return null;
+  const last = [...threadRows].reverse().find((row) => row.authorRole === "agent" && workers.has(row.authorName));
+  const mate = last ? find(last.authorName) : null;
+  if (!mate) return null;
+  if (tagsSomeone(message.body) && !tagsTeammate(message.body, mate.name)) return null;
+  return mate;
+}
+
 /** The AI teammates on a board's chat (none for Command Chat, which has Maya, or an unknown channel). */
 export function boardChatTeammates(channel: string | null | undefined): Teammate[] {
   const board = channel ? BOARD_TEAM_ROSTER[channel] : undefined;
@@ -777,6 +797,11 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
   if (!teammates.length) {
     const planMate = await planFollowUpTeammate(db, message).catch(() => null);
     if (planMate) teammates = [planMate];
+  }
+  if (!teammates.length && message.threadParentId) {
+    const { handoffTeammate } = await import("./handoffs");
+    const cardMate = cardThreadTeammate(message, threadSoFar, handoffTeammate);
+    if (cardMate) teammates = [cardMate];
   }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";

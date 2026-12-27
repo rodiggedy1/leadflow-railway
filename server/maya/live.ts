@@ -104,6 +104,14 @@ export function timerTeammate(row: Pick<TimerRow, "channel" | "authorName">): Te
   return boardChatTeammates(channel).find((mate) => mate.name === row.authorName) ?? null;
 }
 
+/** The card a teammate's message works on (its agentFollowThrough cardId), else null. */
+export function followThroughCardId(metadata: string | null | undefined): number | null {
+  try {
+    const card = metadata ? (JSON.parse(metadata) as { agentFollowThrough?: { cardId?: unknown } })?.agentFollowThrough?.cardId : null;
+    return typeof card === "number" && Number.isInteger(card) && card > 0 ? card : null;
+  } catch { return null; }
+}
+
 /** When a timer is up: the teammate is woken in the conversation that asked for it, with what to check and do. */
 function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: MayaDeps): TimerWake {
   return async (row, timer) => {
@@ -111,6 +119,15 @@ function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: MayaDeps):
     if (!teammate) return "failed";
     const request = await readChatRow(db, timer.requestId) ?? await readChatRow(db, row.id);
     if (!request) return "failed";
+    // A timer set while working a card (owner, 2026-12-27): the same ask-first rule as on the card.
+    const cardId = followThroughCardId(row.metadata);
+    if (cardId) {
+      const [{ askFirstTools, cardPermissionNote }, { staffToAsk }] = await Promise.all([import("./followThrough"), import("./askPeople")]);
+      const kind = (await readChatRow(db, cardId))?.quickAction ?? null;
+      const people = await staffToAsk(db, Date.now());
+      return continueAfterCall(db, request, teammate, { ...deps, tools: async (message, mate) => askFirstTools(await deps.tools(message, mate), kind) },
+        `${timerWakeNote(timer, row.body)}\n\n${cardPermissionNote(kind, people)}`);
+    }
     return continueAfterCall(db, request, teammate, deps, timerWakeNote(timer, row.body));
   };
 }
@@ -138,14 +155,16 @@ export async function followThroughLive(): Promise<number> {
   try {
     const live = await liveMayaDeps();
     if (!live) return 0;
-    const [{ followThroughNewCards }, { createCardTools }, { refreshNativeOperations }] = await Promise.all([
-      import("./followThrough"), import("./followThroughTools"), import("../nativeOperationsRefresh")]);
+    const [{ followThroughNewCards }, { createCardTools }, { refreshNativeOperations }, { staffToAsk }] = await Promise.all([
+      import("./followThrough"), import("./followThroughTools"), import("../nativeOperationsRefresh"), import("./askPeople")]);
     const db = live.db;
     return await followThroughNewCards(db, {
       ...live.deps,
       cardTools: (card, teammate) => createCardTools(db, card, teammate, {
         refreshBooking: async (bookingId) => { await refreshNativeOperations({ bookingIds: [bookingId] }, "booking change", { upcomingOnly: true }); },
       }),
+      // Ask first (owner, 2026-12-27): the staff online now, else the owner.
+      askPeople: () => staffToAsk(db, Date.now()),
     }, Date.now());
   } catch (error) {
     console.error("[After the card] minute check stopped:", error instanceof Error ? error.message : error);
