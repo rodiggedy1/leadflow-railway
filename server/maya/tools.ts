@@ -828,7 +828,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!bookingId || !note) return fail(name, "Give the booking id and the note.");
         const { addOfficeNote } = await import("../bookingNotesService");
         await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...ACTOR } }));
-        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
+        // The whole note kept for the board's done box (owner-approved 2026-12-27: long notes cut there, with Show). Display only.
+        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`, note);
       }
       case "find_team_member": {
         const query = text(input.name);

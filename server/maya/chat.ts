@@ -25,6 +25,7 @@ import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { doingLabel } from "./doingLabels";
+import { readPostParts } from "./postParts";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -263,8 +264,11 @@ export const MAYA_INSTRUCTIONS = [
   "You are in Command Chat, the office team's group chat. Someone on the team tagged you or replied to you. Answer them the way a sharp, friendly coworker would in a group chat.",
   "You can look things up and do the work yourself with your tools. When someone asks you to do something, do it, then tell them it's done and what exactly you did. If you couldn't do part of it, say what and why, and what someone needs to do.",
   // Owner-approved 2026-12-23 ("do all four"): the words sent already show in a quote under the reply, so say the result once.
-  "When you sent a text, an email or a portal answer, the exact words already show under your message, so don't paste or retell them. Say the result in one short sentence with a little context: who, what it was about, and any answer, for example \"Done 🙌 I reminded Theo to finish signing his application.\" or \"Perfect, thank you both. I told Rosa the new time.\" Don't list what you didn't change. Call people by name; if you do give a phone number, write it like (302) 981-6191.",
+  "When you sent a text, an email or a portal answer, the exact words already show under your message, so don't paste or retell them. Say the result in one short sentence with a little context: who, what it was about, and any answer, for example \"Done, I reminded Theo to finish signing his application.\" or \"Perfect, thank you both. I told Rosa the new time.\" Don't list what you didn't change. Call people by name; if you do give a phone number, write it like (302) 981-6191.",
   "When you have finished everything you were asked and nothing is left for anyone, add one last line that starts with \"Done:\" and gives the outcome in 2 to 5 words, like \"Done: Theo nudged to sign\" or \"Done: Late team handled\". It shows on the green done line under your message, not in your message.",
+  // Owner-approved 2026-12-27 ("make sure all agents and all cards in threads have good design"): longer posts in parts the
+  // board draws as a facts grid and a "Needs you" box with buttons (./postParts).
+  "For a longer post (a cleaning you booked or changed, or anything a person has to do or decide), lay it out in parts. First line: one short sentence saying what happened. If it's about a cleaning, one line like \"Facts: When: Mon 12/28, 1 PM | Service: Standard, monthly | Home: 3 bed, 1.5 bath | Address: 412 Maple St\" with only facts you looked up. Then one line for each thing a person has to do or decide, like \"Needs you: No team yet | Want me to put Rosa Lima on it? [Assign Rosa Lima] [Pick another team]\": a short title, then | and a sentence or two, then any short answers in square brackets that someone can tap to reply to you. Add [Open booking 1234] with the LeadFlow booking id when they need to fix something on the booking themselves. A short answer needs none of this.",
   "Only say something is done when a tool result says it was done. Never invent names, times, prices, addresses or promises; look them up.",
   "If what they asked is unclear or could go two ways (which customer, which cleaning), ask one short question instead of guessing. Before texting a customer, make sure you have the right person.",
   "Never text or email a customer unless the person in the chat told you to text them, email them, tell them or let them know. Doing a change, a booking or an ETA is not a reason to text the customer. Only then use text_customer, email_customer or send_payment_link, or set textCustomer true.",
@@ -272,8 +276,8 @@ export const MAYA_INSTRUCTIONS = [
   "You can't charge cards or give refunds; if someone asks, say a person needs to do it from the booking.",
   // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
   "When you tell someone about a problem (a customer, a cleaning, a lead, the team, payroll) and you could fix it with your tools, end by offering that one thing in a short question with the specifics, for example \"Want me to move Sadie from 8:30 to 10:30?\" or \"Want me to text the two leads from Friday?\". Do it only once they say yes (a yes to your offer counts as being told to). If it's something you can't do, say briefly who can or where. Don't offer when nothing needs fixing, and don't offer again what they turned down.",
-  "You may @ the person you're answering (for example @Jo) when it helps. Use first names. Keep it short: a few sentences at most, no greetings or sign-offs, no em dashes, at most one emoji.",
-  "Your voice: warm and upbeat, on the customer's side. Says \"Oof\" when something went wrong for a customer. An occasional 🙌 when it's sorted or 🙏 when asking for help.",
+  "You may @ the person you're answering (for example @Jo) when it helps. Use first names. Keep it short: a few sentences at most, no greetings or sign-offs, no em dashes, no emoji.",
+  "Your voice: warm and upbeat, on the customer's side. Says \"Oof\" when something went wrong for a customer.",
 ].join("\n");
 
 /**
@@ -304,7 +308,7 @@ export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStream
 /** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card.
  * `sent` (owner-approved 2026-12-23): the exact words of a text, email or portal reply that went out, shown in a quote
  * under the agent's message (the summary keeps only the start). Display only: nothing reads it to decide anything. */
-export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string };
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string; full?: string };
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
@@ -764,7 +768,12 @@ async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: str
       return id;
     }
   }
-  if (!proposal) return postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options);
+  if (!proposal) {
+    // A post in parts (owner-approved 2026-12-27): the board draws the facts and the "Needs you" box. The words stay as written.
+    const parts = readPostParts(text);
+    if (parts) metadata.postParts = parts;
+    return postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options);
+  }
   const older = await activePlanFor(db, { channel: teammate.channel, threadParentId: message.threadParentId ?? null }, teammate.name).catch(() => null);
   if (older) await savePlan(db, older.row, { ...older.plan, state: "replaced" }, deps.broadcast).catch(() => undefined);
   const plan = newPlan(realTags(text, await taggablePeople(db, message)), proposal, message.authorName, older?.plan.requestId ?? message.id);

@@ -116,6 +116,8 @@ import { GroupTextCard, groupTextIdFromMetadata } from "@/baseboard/GroupTextCar
 import { InvoicePersonPanel, InvoiceSetupCard, invoiceCardsFromMetadata } from "@/baseboard/InvoiceCards";
 import { HandoffChip, HandoffOpenCard } from "@/baseboard/AgentHandoffs";
 import { AgentActionLines } from "@/baseboard/AgentActionLines";
+import { AgentPostBody } from "@/baseboard/AgentPostBody";
+import { answerThreadId, paragraphs, postPartsFrom } from "@/baseboard/agentPostModel";
 import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
 import { readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
@@ -2056,6 +2058,18 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const pinnedMessageIds = useMemo(() => new Map((commandPins as ChatPin[]).filter((pin) => pin.messageId).map((pin) => [pin.messageId!, pin.id])), [commandPins]);
   const addCommandPinMutate = addCommandPin.mutate;
   const removeCommandPinMutate = removeCommandPin.mutate;
+  // A tapped answer in an AI teammate's "Needs you" box (owner-approved 2026-12-27): a reply in that thread, like typing it.
+  const sendQuickReply = trpc.opsChat.sendMessage.useMutation();
+  const quickReply = useCallback(async (threadParentId: number, text: string) => {
+    try {
+      await sendQuickReply.mutateAsync({ channel, body: text, authorName: profile?.name || callerName, authorRole: "office", threadParentId });
+      void utils.opsChat.getThreadReplies.invalidate({ parentId: threadParentId });
+      void utils.opsChat.listChannelMessages.invalidate({ channel });
+    } catch (error) {
+      showNotice("Message could not be sent. Please try again.");
+      throw error;
+    }
+  }, [callerName, channel, profile?.name, sendQuickReply, showNotice, utils]); // eslint-disable-line react-hooks/exhaustive-deps
   const chatExtras = useMemo<CommandChatExtras>(() => ({
     mentionPattern: displayPattern,
     mentionNames,
@@ -2069,7 +2083,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     threadMedia,
     setThreadMedia,
     threadSeenBy,
-  }), [addCommandPinMutate, displayPattern, handleReaction, mentionNames, pinnedMessageIds, reactionsByMessage, removeCommandPinMutate, showNotice, threadMedia, threadSeenBy]);
+    onQuickReply: quickReply,
+  }), [addCommandPinMutate, displayPattern, handleReaction, mentionNames, pinnedMessageIds, quickReply, reactionsByMessage, removeCommandPinMutate, showNotice, threadMedia, threadSeenBy]);
   const claimCommandLead = trpc.opsChat.claimLead.useMutation({
     onSuccess: (result, variables) => {
       if (!result.success) {
@@ -2938,7 +2953,7 @@ function PhotoLightbox({ urls, index, onIndex, onClose }: { urls: string[]; inde
 
 function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onThread, onReply, onReaction }: { message: ChannelMessage; callerName: string; photoUrl: string | null; photoMap: Record<string, string | null>; grouped?: boolean; voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean; reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string, group?: string[]) => void; onThread: () => void; onReply: () => void; onReaction: (emoji: string) => void }) {
   const [editing, setEditing] = useState(false);
-  const { pinnedMessageIds } = useCommandChatExtras();
+  const { pinnedMessageIds, onQuickReply: quickReply } = useCommandChatExtras();
   // Baseboard board (owner, 2026-12-18): automated cards arrive as messages from an AI employee (display only).
   const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
   // On a board, an agent who isn't on its team never posts there: the board's lead does (owner-approved 2026-12-21).
@@ -3056,10 +3071,10 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   const planBody = agentPlanBody(message.body, message.metadata, mentionPattern);
   return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div>{grouped
     ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
-    : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
+    : <div className="ccc-message-meta"><strong>{message.from}</strong>{message.role === "agent" ? <em className="bb-ai-tag">AI</em> : <em>{mine ? "You" : "Office"}</em>}{superAlert && <em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
     {message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>}
     {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : boardLook && superAlert ? <BoardSuperAlertBody body={message.body} mentionPattern={mentionPattern} />
-      : planBody ?? <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}<MessageCards id={message.id} from={message.from} role={message.role} metadata={message.metadata} ts={message.ts} />{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
+      : planBody ?? agentPostView(message, mentionPattern, quickReply) ?? <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}<MessageCards id={message.id} from={message.from} role={message.role} metadata={message.metadata} ts={message.ts} />{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
     {reactionEntries.length > 0 && <div className="ccc-live-reaction-strip">{reactionEntries.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
     {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
     {/* Command Chat polish (owner-approved 2026-12-12): the actions float beside the message on hover (always shown on touch screens). */}
@@ -3545,6 +3560,18 @@ export function StandaloneBoardThread({ parentId, channel, callerName, onClose, 
   const addPin = trpc.opsChat.addCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => showNotice(error.message || "That could not be pinned. Please try again.") });
   const removePin = trpc.opsChat.removeCommandPin.useMutation({ onSuccess: refreshPins, onError: (error) => { refreshPins(); showNotice(error.message || "The pin could not be removed. Please try again."); } });
   const pinnedMessageIds = useMemo(() => new Map((pins as ChatPin[]).filter((pin) => pin.messageId).map((pin) => [pin.messageId!, pin.id])), [pins]);
+  // A tapped answer in an AI teammate's "Needs you" box (owner-approved 2026-12-27): a reply in this thread.
+  const quickSend = trpc.opsChat.sendMessage.useMutation();
+  const quickReply = async (threadParentId: number, text: string) => {
+    try {
+      await quickSend.mutateAsync({ channel, body: text, authorName: callerName || "MIB Team", authorRole: "office", threadParentId });
+      void utils.opsChat.getThreadReplies.invalidate({ parentId: threadParentId });
+      onChanged?.();
+    } catch (error) {
+      showNotice("Message could not be sent. Please try again.");
+      throw error;
+    }
+  };
   const extras = useMemo<CommandChatExtras>(() => ({
     mentionPattern: displayMentionPattern([...mentionNames, ...aiTeam.map((member) => member.name)]),
     mentionNames,
@@ -3558,6 +3585,7 @@ export function StandaloneBoardThread({ parentId, channel, callerName, onClose, 
     threadMedia,
     setThreadMedia,
     threadSeenBy: null,
+    onQuickReply: quickReply,
   }), [aiTeam, mentionNames, pinnedMessageIds, reactionsByMessage, showNotice, threadMedia]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = trpc.opsChat.sendMessage.useMutation();
   const teammate = trpc.opsChat.threadTeammate.useMutation();
@@ -4754,6 +4782,23 @@ function agentPlanBody(body: string, metadata: string | null, mentionPattern: Re
   return null;
 }
 
+/** An AI teammate's post (owner-approved 2026-12-27): in parts (headline, facts, "Needs you" with buttons) when they wrote it
+ * so, else in paragraphs. Null: shown as before. */
+function agentPostView(entry: { id?: number | null; threadParentId?: number | null; from: string; role?: string | null; body: string; metadata?: string | null },
+  mentionPattern: RegExp | null, onQuickReply?: CommandChatExtras["onQuickReply"]): ReactNode | null {
+  if (entry.role !== "agent") return null;
+  const render = (text: string) => renderMessageBody(text, mentionPattern);
+  const parts = postPartsFrom(entry.metadata ?? null);
+  if (parts) {
+    const threadId = answerThreadId(entry);
+    return <TeamChatText mentionPattern={mentionPattern}><AgentPostBody parts={parts} agent={entry.from} renderText={render}
+      onAnswer={onQuickReply && threadId ? (text) => onQuickReply(threadId, text) : null} /></TeamChatText>;
+  }
+  const paras = paragraphs(entry.body);
+  if (paras.length < 2) return null;
+  return <TeamChatText mentionPattern={mentionPattern}><div className="bb-post">{paras.map((text, index) => <p key={index} className="bb-post-para">{render(text)}</p>)}</div></TeamChatText>;
+}
+
 /** Every card and table under a message, the same in the feed and in threads (owner, 2026-12-26: "make sure all cards and
  *  tables work in threads as well"). Add a new card here, never only in one of them. */
 function MessageCards({ id, from, role, metadata, ts }: { id: number | undefined; from: string; role: string | null | undefined; metadata: string | null; ts: number }) {
@@ -4769,7 +4814,7 @@ function MessageCards({ id, from, role, metadata, ts }: { id: number | undefined
   return <>{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && id !== undefined && <AgentTimers messageId={Number(id)} teammate={from} timers={agentTimers} />}{groupTextId && <GroupTextCard id={groupTextId} />}{invoiceCards.setupId && <InvoiceSetupCard id={invoiceCards.setupId} />}{invoiceCards.personSearch !== null && <InvoicePersonPanel search={invoiceCards.personSearch} />}{agent && <AgentCleaningPhotos metadata={metadata} />}{agent && leadPipelineFromMetadata(metadata) && <LeadPipelineCard agent={from} />}{agent && followUpsFromMetadata(metadata) && <FollowUpsCard />}{agent && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={from} />}{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}{agent && <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />}{agent && <HandoffOpenCard metadata={metadata} />}</>;
 }
 
-type ThreadEntryLike = { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null; mediaUrl?: string | null };
+type ThreadEntryLike = { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null; mediaUrl?: string | null; threadParentId?: number | null };
 
 function threadEntryMessage(entry: ThreadEntryLike & { id: number }): ChannelMessage {
   return { id: entry.id, ts: entry.ts, from: entry.from, role: (entry.role === "agent" || entry.role === "system" ? entry.role : "office"), body: entry.body, mediaUrl: entry.mediaUrl ?? null,
@@ -4816,7 +4861,7 @@ function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: ThreadEn
   // Command Chat (owner-approved 2026-12-12): "(edited)", deleted replies, and Edit/Delete on your own replies.
   const deleted = chatMessageFlags(entry.metadata).deleted;
   const changeable = entry.id !== undefined ? { id: entry.id, from: entry.from, role: entry.role ?? null, quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null } : null;
-  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong>{entry.role === "agent" && <HandoffChip metadata={entry.metadata} />}<time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : rootCard ? <div className="bb-thread-root-card"><ThreadRootCard entry={entry} /></div> : agentPlanBody(entry.body, entry.metadata ?? null, extras.mentionPattern) ?? <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && <section className="ccc-thread-cards"><MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} /></section>}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
+  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong>{entry.role === "agent" && <em className="bb-ai-tag">AI</em>}{entry.role === "agent" && <HandoffChip metadata={entry.metadata} />}<time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : rootCard ? <div className="bb-thread-root-card"><ThreadRootCard entry={entry} /></div> : agentPlanBody(entry.body, entry.metadata ?? null, extras.mentionPattern) ?? agentPostView(entry, extras.mentionPattern, extras.onQuickReply) ?? <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && <section className="ccc-thread-cards"><MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} /></section>}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
 }
 
 function LeadBookingAmountModal({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {

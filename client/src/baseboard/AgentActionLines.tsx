@@ -1,24 +1,45 @@
-// Under an AI teammate's message (owner-approved 2026-12-23): what they actually did, one line each, and the exact words of
-// any text, email or portal answer they sent. Display only (./agentActionLinesModel).
-import React from "react";
+// Under an AI teammate's message (owner-approved 2026-12-23; new look owner-approved 2026-12-27): what they actually did,
+// as its own short message from them ("Here's everything I've done so far:") with a "Done · N steps" box, one line each,
+// and the exact words of any text, email or portal answer they sent. Display only (./agentActionLinesModel).
+import React, { useState } from "react";
 import { AlertCircle, Check } from "lucide-react";
-import { actionLines, chatWrapUp } from "./agentActionLinesModel";
-import { WrapUpLine } from "./CardFold";
+import { actionLines, type ActionLine } from "./agentActionLinesModel";
+import { cutNote } from "./agentPostModel";
+import { teammatePhoto } from "./boardRoom";
 import "./agent-actions.css";
+
+const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+
+/** A note longer than a line or so: cut at a whole word, with Show for the rest. */
+function Detail({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const note = cutNote(text);
+  if (!note.cut || open) return <small>{text}</small>;
+  return <small>{note.short} <button type="button" className="bb-done-show" onClick={() => setOpen(true)}>Show</button></small>;
+}
+
+function Row({ line }: { line: ActionLine }) {
+  return <li className={`bb-done-row${line.failed ? " is-failed" : ""}`}>
+    <i aria-hidden="true">{line.failed ? <AlertCircle /> : <Check />}</i>
+    <div><span>{line.failed ? <b className="bb-done-failed">Didn't work: </b> : null}{line.text.replace(/^Didn't work: /, "")}</span>
+      {line.quote ? <blockquote className="bb-act-quote">{line.quote}</blockquote> : line.detail ? <Detail text={line.detail} /> : null}</div>
+  </li>;
+}
 
 export function AgentActionLines({ metadata, author, repliedAt = null }: { metadata: string | null | undefined; author?: string; repliedAt?: number | null }) {
   const lines = actionLines(metadata);
   if (!lines.length) return null;
-  // Done, nothing left over: the green line closes it, like the demo (owner-approved 2026-12-23).
-  const wrap = author ? chatWrapUp(metadata, author, repliedAt) : null;
-  // A text, email or portal answer shows as the words themselves in a quote, captioned with who it went to (owner's pick,
-  // 2026-12-23); everything else is a soft grey line with a check.
-  return <><div className="bb-act-lines">{lines.map((line, index) => line.quote
-    // The caption is left off when the green line below already says it ("Texted Theo" once, not twice).
-    ? <blockquote key={index} className="bb-act-quote">{line.quote}{wrap?.summary?.startsWith(line.text) ? null : <small>{line.text}</small>}</blockquote>
-    : <div key={index} className={`bb-act${line.failed ? " is-failed" : ""}`}>
-      <div className="bb-act-line">{line.failed ? <AlertCircle aria-hidden="true" /> : <Check aria-hidden="true" />}
-        <span>{line.text}{line.detail ? <small> · {line.detail}</small> : null}</span></div>
-    </div>)}</div>
-    {wrap ? <div className="bb-thread-wrapup bb-chat-wrapup"><WrapUpLine info={wrap} /></div> : null}</>;
+  const name = author || "AI teammate";
+  const photo = author ? teammatePhoto(author) : null;
+  return <div className="bb-done-msg">
+    {author ? <header className="bb-done-msg-head">
+      <span className="bb-done-msg-face">{photo ? <img src={photo} alt="" /> : name.slice(0, 1)}</span>
+      <strong>{name}</strong><em className="bb-ai-tag">AI</em>{repliedAt ? <time>{clock(repliedAt)}</time> : null}
+    </header> : null}
+    {author ? <p className="bb-done-msg-intro">Here's everything I've done so far:</p> : null}
+    <section className="bb-done-box" aria-label="What was done">
+      <header><span>Done · {lines.length} step{lines.length === 1 ? "" : "s"}</span>{author ? <em>by {name}</em> : null}</header>
+      <ol>{lines.map((line, index) => <Row key={index} line={line} />)}</ol>
+    </section>
+  </div>;
 }

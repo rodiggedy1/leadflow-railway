@@ -142,17 +142,18 @@ describe("idea 1: one line per thing they did, under their message", () => {
     expect(savedActions(JSON.stringify({ mayaActions: [null, 3, { tool: "x" }] }))).toEqual([]);
   });
 
-  it("renders grey check lines and a quote box; nothing at all for a message without actions", () => {
+  // New look owner-approved 2026-12-27: one "Done · N steps" box, a row per step, the words sent quoted under their row.
+  it("renders a done box with a row per step and the words sent; nothing at all for a message without actions", () => {
     const html = renderToStaticMarkup(React.createElement(AgentActionLines, {
       metadata: meta([{ tool: "text_customer", ok: true, summary: 'Texted Dana: "See you at 12:30"', sent: "See you at 12:30" },
         { tool: "add_note", ok: false, summary: "Booking not found" }]),
     }));
-    expect(html).toContain("bb-act-lines");
-    expect(html).toContain("See you at 12:30");
+    expect(html).toContain("bb-done-box");
+    expect(html).toContain("Done · 2 steps");
     expect(html).toContain("is-failed");
-    // A sent text shows as the words in a quote, captioned with who it went to, with no grey check line of its own.
-    expect(html).toMatch(/<blockquote class="bb-act-quote">See you at 12:30<small>Texted Dana<\/small><\/blockquote>/);
-    expect(html.match(/class="bb-act-line"/g)?.length).toBe(1);
+    expect(html).toContain("Didn&#x27;t work: </b>Booking not found");
+    expect(html).toContain("<span>Texted Dana</span><blockquote class=\"bb-act-quote\">See you at 12:30</blockquote>");
+    expect(html.match(/class="bb-done-row/g)?.length).toBe(2);
     expect(renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: null }))).toBe("");
   });
 });
@@ -318,16 +319,14 @@ describe("chat replies read like the demo", () => {
     expect(read("server/maya/chat.ts")).toContain("if (actions.length && Number.isFinite(askedAt)) metadata.requestAt = askedAt;");
   });
 
-  it("3: a green done line closes a reply that did something, with who and how long", () => {
+  // Owner-approved 2026-12-27: the repeated green line under chat replies goes; the done box says it once.
+  it("3: a reply that did something shows the done box, and no green line under it", () => {
     const info = chatWrapUp(texted(), "Maya", 1_000_000 + 2 * MIN);
     expect(info).toMatchObject({ summary: "Texted Theo", team: ["Maya"], startedAt: 1_000_000, note: "" });
     const html = renderToStaticMarkup(React.createElement(AgentActionLines, { metadata: texted(), author: "Maya", repliedAt: 1_000_000 + 2 * MIN }));
-    expect(html).toContain("bb-chat-wrapup");
+    expect(html).not.toContain("bb-chat-wrapup");
+    expect(html).not.toContain("bb-thread-wrapup");
     expect(html).toContain("Texted Theo");
-    expect(html).toContain("· Maya · 2 minutes");
-    expect(html).not.toContain("no one needed to step in");
-    expect(html.indexOf("bb-act-quote")).toBeLessThan(html.indexOf("bb-chat-wrapup"));
-    // Said once: the green line names who it went to, so the quote has no caption repeating it.
     expect(html).toContain('<blockquote class="bb-act-quote">Please finish signing your form.</blockquote>');
     expect(html.match(/Texted Theo/g)).toHaveLength(1);
   });
@@ -371,13 +370,12 @@ describe("a bit of context on the green bar", () => {
     expect(read("server/maya/followThrough.ts")).toContain("text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null");
   });
 
-  it("the green bar shows their title, with the quote keeping who it went to", () => {
+  it("the title is still read (the green line under chat replies is gone since 2026-12-27); the row keeps who it went to", () => {
     const metadata = JSON.stringify({ requestAt: 1_000_000, doneTitle: "Theo nudged to sign", mayaActions: [
       { tool: "text_team", ok: true, summary: 'Texted Theo: "Please finish signing"', sent: "Please finish signing your form." }] });
+    expect(chatWrapUp(metadata, "Maya", 1_000_000 + 2 * MIN)?.summary).toBe("Theo nudged to sign");
     const html = renderToStaticMarkup(React.createElement(AgentActionLines, { metadata, author: "Maya", repliedAt: 1_000_000 + 2 * MIN }));
-    expect(html).toContain("Theo nudged to sign");
-    expect(html).toContain("· Maya · 2 minutes");
-    expect(html).toContain("<small>Texted Theo</small>");
+    expect(html).toContain("<span>Texted Theo</span>");
     // Without a title (older replies, or the agent left it out): what they did, as before.
     expect(chatWrapUp(JSON.stringify({ mayaActions: [{ tool: "text_team", ok: true, summary: 'Texted Theo: "Hi"' }] }), "Maya", 1)?.summary).toBe("Texted Theo");
   });

@@ -583,6 +583,8 @@ export type CommandChatExtras = {
   threadMedia: string[];
   setThreadMedia: (update: (current: string[]) => string[]) => void;
   threadSeenBy: { messageId: number; names: string[] } | null;
+  /** Posts a tapped answer from an AI teammate's "Needs you" box as a reply in that thread (owner-approved 2026-12-27). */
+  onQuickReply?: (threadParentId: number, text: string) => Promise<void>;
 };
 
 const noop = () => {};
