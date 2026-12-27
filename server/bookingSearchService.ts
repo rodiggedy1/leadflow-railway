@@ -8,6 +8,10 @@ import { bookings, leadflowJobs } from "../drizzle/schema";
  * Bounded: a few selects per search, at most SEARCH_LIMIT results and VISITS_PER_RESULT visits each. */
 export const SEARCH_LIMIT = 20;
 export const VISITS_PER_RESULT = 60;
+/** The AI teammates' find_customer (owner, 2026-12-27: "Remove the caps that hide data"): every match, with these safety
+ * bounds on what one search reads; `capped` says when one was reached. The Booking CRM search is unchanged. */
+export const FULL_SEARCH_ROWS = 5000;
+const FULL_SEARCH_VISITS = 100_000;
 type Db = NonNullable<Awaited<ReturnType<typeof import("./db").getDb>>>;
 
 export type BookingSearchVisit = {
@@ -55,8 +59,18 @@ function summarize(visits: BookingSearchVisit[], today: string) {
 }
 
 export async function searchBookings(db: Db, raw: string, today: string): Promise<BookingSearchResult[]> {
+  return (await searchBookingsWith(db, raw, today, false)).results;
+}
+
+/** Every match (no SEARCH_LIMIT), for the AI teammates; `capped` when a safety bound was reached. Read-only. */
+export async function searchAllBookings(db: Db, raw: string, today: string): Promise<{ results: BookingSearchResult[]; capped: boolean }> {
+  return searchBookingsWith(db, raw, today, true);
+}
+
+async function searchBookingsWith(db: Db, raw: string, today: string, all: boolean): Promise<{ results: BookingSearchResult[]; capped: boolean }> {
   const { phone, tokens, l27Id } = parseSearch(raw);
-  if (!phone && !tokens.length) return [];
+  if (!phone && !tokens.length) return { results: [], capped: false };
+  const candidates = all ? FULL_SEARCH_ROWS : 100, idLimit = all ? FULL_SEARCH_ROWS : 150, visitLimit = all ? FULL_SEARCH_VISITS : 20000, importedLimit = all ? FULL_SEARCH_ROWS : 2000;
   // Stored phones may be formatted ("(410) 555-0122", "+14105550122"): compare digits only.
   const phoneMatch = (column: AnyColumn) => sql`REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${column}, '(', ''), ')', ''), '-', ''), ' ', ''), '.', ''), '+', '') LIKE ${`%${phone}%`}`;
   // Every word must match somewhere (name, email, address or number): "lisa colum" finds Lisa in Columbia.
@@ -67,14 +81,15 @@ export async function searchBookings(db: Db, raw: string, today: string): Promis
   // LeadFlow bookings: matched on the booking itself, or on any of its visits (a visit can carry the name or phone too).
   const bookingWhere = phone ? phoneMatch(bookings.customerPhone)
     : and(...tokens.map(token => or(contains(bookings.customerName, token), contains(bookings.customerEmail, token), contains(bookings.address, token), contains(bookings.publicBookingNumber, token))!));
-  const byBooking = await db.select({ id: bookings.id }).from(bookings).where(bookingWhere).orderBy(desc(bookings.updatedAt)).limit(100);
-  const byVisit = await db.selectDistinct({ id: leadflowJobs.bookingId }).from(leadflowJobs).where(and(isNotNull(leadflowJobs.bookingId), visitWhere)).limit(100);
-  const ids = Array.from(new Set([...byBooking.map(row => row.id), ...byVisit.map(row => row.id!).filter(Boolean)])).slice(0, 150);
+  const byBooking = await db.select({ id: bookings.id }).from(bookings).where(bookingWhere).orderBy(desc(bookings.updatedAt)).limit(candidates);
+  const byVisit = await db.selectDistinct({ id: leadflowJobs.bookingId }).from(leadflowJobs).where(and(isNotNull(leadflowJobs.bookingId), visitWhere)).limit(candidates);
+  const matched = Array.from(new Set([...byBooking.map(row => row.id), ...byVisit.map(row => row.id!).filter(Boolean)]));
+  const ids = matched.slice(0, idLimit);
   const native = ids.length ? await db.select({ id: bookings.id, number: bookings.publicBookingNumber, customerName: bookings.customerName, customerPhone: bookings.customerPhone,
     customerEmail: bookings.customerEmail, address: bookings.address, status: bookings.status, recurrence: bookings.recurrence, date: bookings.requestedLocalDate })
     .from(bookings).where(inArray(bookings.id, ids)) : [];
   const nativeVisits = native.length ? await db.select({ bookingId: leadflowJobs.bookingId, jobDate: leadflowJobs.jobDate, bookingStatus: leadflowJobs.bookingStatus })
-    .from(leadflowJobs).where(inArray(leadflowJobs.bookingId, native.map(row => row.id))).limit(20000) : [];
+    .from(leadflowJobs).where(inArray(leadflowJobs.bookingId, native.map(row => row.id))).limit(visitLimit) : [];
   const results: Array<BookingSearchResult & { score: number }> = [];
   for (const row of native) {
     const key = `booking:${row.id}`;
@@ -92,7 +107,7 @@ export async function searchBookings(db: Db, raw: string, today: string): Promis
   // Launch27-imported visits (no LeadFlow booking): one result per customer and address, with all their visits.
   const l27 = await db.select({ id: leadflowJobs.id, launch27BookingId: leadflowJobs.launch27BookingId, customerName: leadflowJobs.customerName, customerPhone: leadflowJobs.customerPhone,
     customerEmail: leadflowJobs.customerEmail, address: leadflowJobs.jobAddress, status: leadflowJobs.bookingStatus, frequency: leadflowJobs.frequency, date: leadflowJobs.jobDate })
-    .from(leadflowJobs).where(and(isNull(leadflowJobs.bookingId), visitWhere)).orderBy(desc(leadflowJobs.jobDate)).limit(2000);
+    .from(leadflowJobs).where(and(isNull(leadflowJobs.bookingId), visitWhere)).orderBy(desc(leadflowJobs.jobDate)).limit(importedLimit);
   const groups = new Map<string, typeof l27>();
   for (const row of l27) {
     const id = `${digitsOnly(row.customerPhone).slice(-10) || row.customerName.toLowerCase()}|${(row.address ?? "").toLowerCase()}`;
@@ -108,9 +123,10 @@ export async function searchBookings(db: Db, raw: string, today: string): Promis
       last: summary.last, next: summary.next, visits: summary.visits, visitCount: summary.visitCount, score: score(shown.customerName, number, raw, primary.upcoming) });
   }
   // Best match first: exact number, then names starting with the search, then upcoming visits soonest, then the most recent.
-  return results.sort((a, b) => b.score - a.score || Number(b.upcoming) - Number(a.upcoming)
-    || (a.upcoming ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)))
-    .slice(0, SEARCH_LIMIT).map(({ score: _score, ...result }) => result);
+  const sorted = results.sort((a, b) => b.score - a.score || Number(b.upcoming) - Number(a.upcoming)
+    || (a.upcoming ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
+  const capped = all && (byBooking.length >= candidates || byVisit.length >= candidates || matched.length > idLimit || nativeVisits.length >= visitLimit || l27.length >= importedLimit);
+  return { results: (all ? sorted : sorted.slice(0, SEARCH_LIMIT)).map(({ score: _score, ...result }) => result), capped };
 }
 
 function score(name: string, number: string, raw: string, upcoming: boolean): number {

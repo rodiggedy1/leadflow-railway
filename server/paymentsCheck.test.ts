@@ -13,14 +13,18 @@ const visit = (jobId: number, date: string, extra: Partial<VisitFacts> = {}): Vi
 const report = (visits: VisitFacts[], recentCharges: PaymentRecord[] = [], checks?: any[]) => buildPaymentsReport({ today: "2026-12-20", nowMs: NOW, visits, recentCharges, checks }) as any;
 
 describe("payments check rules", () => {
-  it("uncharged: exactly 3 on a day are listed; 4 means the whole day wasn't charged", () => {
+  it("uncharged: exactly 3 on a day are listed; 4 means the whole day wasn't charged, and all 4 are still listed", () => {
     expect(UNCHARGED_LIST_LIMIT).toBe(3);
     const three = [1, 2, 3].map((id) => visit(id, "2026-12-19", { completed: true }));
     expect(report(three, [], ["uncharged"]).uncharged.days[0]).toMatchObject({ date: "2026-12-19", notCharged: 3, list: [{ customer: "Customer 1" }, { customer: "Customer 2" }, { customer: "Customer 3" }] });
     const four = [1, 2, 3, 4].map((id) => visit(id, "2026-12-18", { completed: true }));
     const day = report(four, [], ["uncharged"]).uncharged.days[1];
     expect(day).toMatchObject({ date: "2026-12-18", notCharged: 4, notChargedTotal: "$720.00", wholeDayNotCharged: true });
-    expect(day.list).toBeUndefined();
+    // Owner, 2026-12-27: "Remove the caps that hide data": the whole-day rule stays, and every cleaning is listed.
+    expect(day.list.map((item: any) => item.customer)).toEqual(["Customer 1", "Customer 2", "Customer 3", "Customer 4"]);
+    const sixty = Array.from({ length: 60 }, (_, i) => visit(i + 1, "2026-12-19", { completed: true }));
+    expect(report(sixty, [], ["uncharged"]).uncharged.days[0]).toMatchObject({ notCharged: 60, wholeDayNotCharged: true });
+    expect(report(sixty, [], ["uncharged"]).uncharged.days[0].list).toHaveLength(60);
   });
 
   it("uncharged skips Launch27-billed, invoice and marked-paid cleanings, and counts the Launch27 ones", () => {

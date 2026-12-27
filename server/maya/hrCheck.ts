@@ -41,7 +41,7 @@ export type HrCheck = typeof HR_CHECKS[number];
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 /** Owner-approved defaults (2026-12-20). */
-export const HR_DEFAULTS = { stuckAfterDays: 3, openApplicantDays: 30, numbersDays: 7, listLimit: 25, completionGraceMinutes: 10 } as const;
+export const HR_DEFAULTS = { stuckAfterDays: 3, openApplicantDays: 30, numbersDays: 7, completionGraceMinutes: 10 } as const;
 
 /** The AI interview step (the link, its two reminders and the interview itself). */
 export const AI_INTERVIEW_STAGES = ["Application Submitted", "AI Interview", "INTERVIEW_LINK_SENT", "INTERVIEW_NUDGE_1", "INTERVIEW_NUDGE_2"] as const;
@@ -80,8 +80,8 @@ const daysAgo = (nowMs: number, ms: number) => Math.max(0, Math.floor((nowMs - m
 const money = (dollars: number) => `${dollars < 0 ? "-" : ""}$${Math.abs(dollars).toFixed(2)}`;
 const cents = (value: number) => money(value / 100);
 const answer = (value: number | null) => value === 1 ? "Yes" : value === 0 ? "No" : "Not answered";
-const limited = <T,>(items: T[]) => ({ total: items.length, items: items.slice(0, HR_DEFAULTS.listLimit),
-  ...(items.length > HR_DEFAULTS.listLimit ? { note: `Showing the first ${HR_DEFAULTS.listLimit} of ${items.length}.` } : {}) });
+// Owner, 2026-12-27: "Remove the caps that hide data" — every row.
+const limited = <T,>(items: T[]) => ({ total: items.length, items });
 const dayStart = (date: string) => { const [y, m, d] = date.split("-").map(Number); return easternToMs(y, m, d); };
 /** The Sunday that starts the pay week of a New York date (as the Payroll page). */
 export const payWeekStart = (date: string) => addDays(date, -new Date(`${date}T12:00:00Z`).getUTCDay());

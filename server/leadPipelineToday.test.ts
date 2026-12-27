@@ -205,6 +205,10 @@ describe("summary", () => {
     expect(view).not.toContain("Reyes");
     expect(view).not.toContain("555");
   });
+  it("Maya reads every lead of the day (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 in, 60 out", () => {
+    const many = Array.from({ length: 60 }, (_, i) => lead({ id: i + 1, phone: `20255501${String(i).padStart(2, "0")}` } as any));
+    expect(pipelineForMaya(summarize(many, "2026-12-24", NOW)).leads).toHaveLength(60);
+  });
   it("today is New York's day", () => {
     const range = todayRange(Date.parse("2026-12-25T03:30:00Z")); // 10:30 PM Dec 24 in New York
     expect(range.date).toBe("2026-12-24");

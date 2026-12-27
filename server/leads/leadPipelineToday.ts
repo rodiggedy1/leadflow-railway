@@ -442,9 +442,10 @@ export function pipelineForMaya(pipeline: LeadPipeline) {
     byStage: Object.fromEntries(pipeline.stages.map((s) => [s.label, s.count])),
     onACallNow: pipeline.leads.filter((lead) => lead.ring === "call").map((lead) => firstName(lead.name)),
     textingNow: pipeline.leads.filter((lead) => lead.ring === "texting").map((lead) => firstName(lead.name)),
-    leads: pipeline.leads.slice(0, 40).map((lead) => ({ name: firstName(lead.name), source: PIPELINE_SOURCE_LABEL[lead.source], stage: PIPELINE_STAGE_LABEL[lead.stage] })),
+    // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every lead and every other booking of the day.
+    leads: pipeline.leads.map((lead) => ({ name: firstName(lead.name), source: PIPELINE_SOURCE_LABEL[lead.source], stage: PIPELINE_STAGE_LABEL[lead.stage] })),
     // Every other booking made today (owner, 2026-12-25): in "booked today" and the card's Booked column, not in the leads.
-    otherBookingsToday: (pipeline.otherBookings ?? []).slice(0, 40).map((booking) => ({ name: firstName(booking.name), via: booking.via,
+    otherBookingsToday: (pipeline.otherBookings ?? []).map((booking) => ({ name: firstName(booking.name), via: booking.via,
       amount: booking.bookedCents ? `$${Math.round(booking.bookedCents / 100).toLocaleString("en-US")}` : null })),
     note: "Today's leads (New York time). Thumbtack counts only leads we bought and connected with; Bark, Follow-ups and Past customers show 0 for now. Booked today counts every booking made today in LeadFlow, also from people who aren't today's leads (otherBookingsToday). Read-only.",
   };

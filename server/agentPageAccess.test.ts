@@ -15,7 +15,7 @@ import { createMayaTools } from "./maya/tools";
 import { answerAsMaya, withRecentActivity, type ChatRow, type MayaDeps } from "./maya/chat";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { allowedHrChecks, boardPages, HIRING_CHECKS, notOnBoard, PAGES, pagesLine, PAYROLL_CHECKS, READ_TOOL_PAGES, toolsForBoard } from "./maya/pageAccess";
-import { cardBoards, easternMidnightMs, recentActivityBlock, recentBoardActivity, searchBoardHistory, searchWords, type MemoryRow } from "./maya/boardMemory";
+import { cardBoards, easternMidnightMs, HISTORY_MAX_CHARS, recentActivityBlock, recentBoardActivity, searchBoardHistory, searchWords, type MemoryRow } from "./maya/boardMemory";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOW = Date.parse("2026-12-21T17:00:00Z"); // Mon Dec 21, 12:00 PM New York
@@ -107,6 +107,13 @@ describe("bookings_report: the Metrics page's own booked count", () => {
     expect(output).toEqual({ from: "2026-12-21", to: "2026-12-21", count: 3, revenueDollars: 190 + 220 + 150,
       byPerson: [{ bookedBy: "Rafael", count: 2, revenue: 340 }, { bookedBy: "Not recorded", count: 1, revenue: 220 }],
       bookings: [{ customer: "Dana Reyes", bookedBy: "Rafael", amountDollars: 190 }, { customer: "Lee Moss", bookedBy: null, amountDollars: 220 }, { customer: "Ana Ruiz", bookedBy: "Rafael", amountDollars: 150 }] });
+  });
+  it("lists every booking (owner, 2026-12-27: \"Remove the caps that hide data\"): 160 in, 160 out", async () => {
+    fakes.unified.mockResolvedValue(Array.from({ length: 160 }, (_, i) => ({ ...rows[0], customerName: `Customer ${i}` })));
+    const { output } = await (await toolsOn("sales")).run("bookings_report", {}) as { output: any };
+    expect(output.count).toBe(160);
+    expect(output.bookings).toHaveLength(160);
+    expect(output.note).toBeUndefined();
   });
   it("a range of days (summer time handled), and bad input is explained", async () => {
     fakes.unified.mockResolvedValue([]);
@@ -299,6 +306,19 @@ describe("board memory: board_history", () => {
     expect(result.results).toHaveLength(2);
     expect(result.results[0]).toContain('Bloom · in the thread "Vinu asked about Friday": Here you go · did: Made a proposal for Vinu Example');
     expect(result.results[1]).toContain("Vinu asked about Friday");
+  });
+  it("gives every match (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 in, 60 out; an answer too long to read says so", async () => {
+    const chat = Array.from({ length: 60 }, (_, i) => row({ id: 100 + i, body: `Message ${i}`, createdAt: new Date(NOW - i * 60_000) }));
+    const result = await searchBoardHistory(queuedDb([chat, []]), "sales", {}, NOW) as { results: string[]; total: number; note?: string };
+    expect(result.results).toHaveLength(60);
+    expect(result.total).toBe(60);
+    expect(result.note).toBeUndefined();
+    const long = Array.from({ length: 2000 }, (_, i) => row({ id: 1000 + i, body: `${i} ${"x".repeat(270)}`, createdAt: new Date(NOW - i * 60_000) }));
+    const capped = await searchBoardHistory(queuedDb([long, []]), "sales", {}, NOW) as { results: string[]; total: number; note?: string };
+    expect(capped.total).toBe(2000);
+    expect(capped.results.length).toBeLessThan(2000);
+    expect(capped.results.join("\n").length).toBeLessThanOrEqual(HISTORY_MAX_CHARS);
+    expect(capped.note).toBe(`Showing the first ${capped.results.length} of 2000 found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.`);
   });
   it("checks dates", async () => {
     expect(await searchBoardHistory(noDb, "sales", { from: "Dec 1" }, NOW)).toEqual({ error: "Give dates as YYYY-MM-DD." });

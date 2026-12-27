@@ -231,13 +231,14 @@ export function nextRunFor(schedule: Pick<InvoiceSchedule, "kind" | "status" | "
   return { sendDate, ...weeklyPeriod(sendDate) };
 }
 
-export async function setupView(deps: InvoiceAutomationDeps, id: number, withPreview = false): Promise<SetupView | null> {
+/** `allRuns`: every run, not the newest 12 (the AI teammates' invoice_status; owner, 2026-12-27: "Remove the caps that hide data"). */
+export async function setupView(deps: InvoiceAutomationDeps, id: number, withPreview = false, allRuns = false): Promise<SetupView | null> {
   const pool = await deps.pool();
   const schedule = await readSchedule(pool, id);
   if (!schedule) return null;
   const [runs] = await pool.execute<RowDataPacket[]>(
     `SELECT r.periodFrom, r.periodTo, r.state, r.invoiceId, r.note, r.updatedAtMs, i.number FROM invoice_schedule_runs r
-      LEFT JOIN payable_invoices i ON i.id = r.invoiceId WHERE r.scheduleId = ? ORDER BY r.periodFrom DESC LIMIT 12`, [id]);
+      LEFT JOIN payable_invoices i ON i.id = r.invoiceId WHERE r.scheduleId = ? ORDER BY r.periodFrom DESC${allRuns ? "" : " LIMIT 12"}`, [id]);
   let shown: Preview | null = null;
   if (withPreview && schedule.status === "draft") {
     const period = schedule.kind === "once" && schedule.periodFrom && schedule.periodTo ? { from: schedule.periodFrom, to: schedule.periodTo }
@@ -516,10 +517,13 @@ export async function runInvoiceMorning(deps: InvoiceAutomationDeps): Promise<Mo
 
 export type PersonInvoice = InvoiceExistingSummary & { emailedAtMs: number | null; reminders: { on: boolean; sentCount: number; lastSentAtMs: number | null; stoppedReason: string | null } | null };
 export type PersonView = { search: string; invoices: PersonInvoice[]; setups: SetupView[] };
-export async function personView(deps: InvoiceAutomationDeps, search: string, list: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>): Promise<PersonView> {
+/** `all`: every invoice, set-up and run that matches, for the AI teammates' invoice_status (owner, 2026-12-27: "Remove the
+ * caps that hide data"); the Invoices page and the board card keep their limits. */
+export async function personView(deps: InvoiceAutomationDeps, search: string, list: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>, all = false): Promise<PersonView> {
   const pool = await deps.pool();
   const text = search.trim().slice(0, 320);
-  const invoices = text ? (await list(text)).invoices.slice(0, 50) : [];
+  const found = text ? (await list(text)).invoices : [];
+  const invoices = all ? found : found.slice(0, 50);
   const ids = invoices.map(row => row.id);
   const emailed = new Map<number, number>();
   const reminders = new Map<number, PersonInvoice["reminders"]>();
@@ -533,10 +537,10 @@ export async function personView(deps: InvoiceAutomationDeps, search: string, li
   const like = `%${text.replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
   const digits = text.replace(/\D/g, "").replace(/^1(\d{10})$/, "$1");
   const [setupRows] = await pool.execute<RowDataPacket[]>(
-    text ? "SELECT id FROM invoice_schedules WHERE status IN ('active', 'paused', 'stopped', 'draft') AND (clientName LIKE ? OR clientEmail = ? OR clientPhone = ?) ORDER BY id DESC LIMIT 20"
-      : "SELECT id FROM invoice_schedules WHERE status IN ('active', 'paused') ORDER BY id DESC LIMIT 50",
+    (text ? "SELECT id FROM invoice_schedules WHERE status IN ('active', 'paused', 'stopped', 'draft') AND (clientName LIKE ? OR clientEmail = ? OR clientPhone = ?) ORDER BY id DESC"
+      : "SELECT id FROM invoice_schedules WHERE status IN ('active', 'paused') ORDER BY id DESC") + (all ? "" : text ? " LIMIT 20" : " LIMIT 50"),
     text ? [like, text.toLowerCase(), digits.length >= 10 ? digits : "-"] : []);
   const setups: SetupView[] = [];
-  for (const row of setupRows) { const view = await setupView(deps, num(row.id)); if (view) setups.push(view); }
+  for (const row of setupRows) { const view = await setupView(deps, num(row.id), false, all); if (view) setups.push(view); }
   return { search: text, setups, invoices: invoices.map(row => ({ ...row, emailedAtMs: emailed.get(row.id) ?? null, reminders: reminders.get(row.id) ?? null })) };
 }

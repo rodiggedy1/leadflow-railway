@@ -367,12 +367,14 @@ async function customerRecords(q: Q, phone: string, forUpdate: boolean, includeC
   const jobRows = forUpdate ? await jobQuery.for("update") : await jobQuery;
   return { bookings: bookingRows, jobs: jobRows };
 }
-export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean } = {}): Promise<BookingActionVisit[]> {
+/** `all`: every upcoming visit, for the AI teammates' upcoming_visits lookup (owner, 2026-12-27: "Remove the caps that hide
+ * data"); everyone else keeps the 20 soonest. */
+export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean; all?: boolean } = {}): Promise<BookingActionVisit[]> {
   const { bookings: bookingRows, jobs } = await customerRecords(q, phone, false, options.includeContinuations === true);
   const byId = new Map(bookingRows.map(row => [row.id, row]));
-  return jobs.filter(job => jobActive(job) && job.jobDate >= today && byId.has(job.bookingId!) && !bookingClosed(byId.get(job.bookingId!)!))
-    .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id)
-    .slice(0, 20).map(job => visitOf(byId.get(job.bookingId!)!, job));
+  const sorted = jobs.filter(job => jobActive(job) && job.jobDate >= today && byId.has(job.bookingId!) && !bookingClosed(byId.get(job.bookingId!)!))
+    .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id);
+  return (options.all ? sorted : sorted.slice(0, 20)).map(job => visitOf(byId.get(job.bookingId!)!, job));
 }
 
 /** Which booking system this customer's visits are in. LeadFlow changes only native bookings; a change to a Launch27

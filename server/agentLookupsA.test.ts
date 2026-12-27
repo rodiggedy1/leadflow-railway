@@ -16,7 +16,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 import { createMayaTools } from "./maya/tools";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { PAGES, READ_TOOL_PAGES } from "./maya/pageAccess";
-import { bookingNotesFor, scheduleWeek, startTime, BOOKING_NOTES_MAX_BOOKINGS } from "./maya/pageReaders";
+import { bookingNotesFor, scheduleWeek, startTime } from "./maya/pageReaders";
 
 const NOW = Date.parse("2026-12-21T17:00:00Z"); // Mon Dec 21, 12:00 PM New York
 const TODAY = "2026-12-21";
@@ -140,11 +140,17 @@ describe("booking_notes: the Booking CRM Notes tab", () => {
     ]);
     expect(result.note).toBeUndefined();
   });
-  it("shows the 5 newest bookings and says so; no booking or no input is answered plainly", async () => {
+  it("shows every booking, newest first (owner, 2026-12-27: \"Remove the caps that hide data\"); no booking or no input is answered plainly", async () => {
     fakes.records.mockResolvedValue([]); fakes.notes.mockResolvedValue(tab);
     const many = await bookingNotesFor(queuedDb([[12, 11, 10, 9, 8, 7].map(booking)]), { phone: "+12025550101" }, TODAY) as any;
-    expect(many.bookings.map((one: any) => one.bookingId)).toEqual([12, 11, 10, 9, 8]);
-    expect(many.note).toBe(`Showing the ${BOOKING_NOTES_MAX_BOOKINGS} newest bookings.`);
+    expect(many.bookings.map((one: any) => one.bookingId)).toEqual([12, 11, 10, 9, 8, 7]);
+    expect(many.note).toBeUndefined();
+    // 60 appointment notes and 60 history entries in, 60 of each out.
+    fakes.notes.mockResolvedValue({ ...tab, appointments: Array.from({ length: 60 }, (_, i) => ({ ...tab.appointments[0], text: `Note ${i}` })) });
+    fakes.records.mockResolvedValue(Array.from({ length: 60 }, (_, i) => ({ ...history[0], bookingId: 7, text: `Entry ${i}` })));
+    const full = (await bookingNotesFor(queuedDb([[booking(7)]]), { phone: "+12025550101" }, TODAY) as any).bookings[0];
+    expect(full.appointmentInstructions).toHaveLength(60);
+    expect(full.history).toHaveLength(60);
     expect(await bookingNotesFor(queuedDb([[]]), { phone: "+12025550199" }, TODAY)).toEqual({ bookings: [],
       note: "No LeadFlow booking for this phone. If the customer is only in Launch27, their notes are in read_customer." });
     expect(await bookingNotesFor(queuedDb([[]]), { bookingId: 404 }, TODAY)).toEqual({ bookings: [], note: "There's no LeadFlow booking with that number." });
@@ -199,6 +205,15 @@ describe("schedule_week: the schedule and team availability for several days", (
     ]);
     expect(startTime({ serviceDateTime: "2026-06-01T13:00:00Z" })).toBe("9:00 AM"); // summer time
     expect(startTime({ serviceDateTime: null })).toBeNull();
+  });
+  it("lists every cleaning and every call-out (owner, 2026-12-27: \"Remove the caps that hide data\")", async () => {
+    const many = Array.from({ length: 160 }, (_, i) => job({ jobId: i + 1 }));
+    fakes.callOuts.mockResolvedValue(Array.from({ length: 60 }, (_, i) => ({ taskId: i, at: at("2026-12-20T13:00:00Z"), from: `Cleaner ${i}`, said: "Off", items: [], needsStaff: false })));
+    const result = await scheduleWeek(queuedDb([many, teams]), { from: "2026-12-21", days: 1, cleanings: true }, TODAY, NOW) as any;
+    expect(result.cleaningsList).toHaveLength(160);
+    expect(result.cleaningsListNote).toBeUndefined();
+    expect(result.callOuts).toHaveLength(60);
+    expect(fakes.callOuts).toHaveBeenLastCalledWith(expect.anything(), NOW, { all: true });
   });
   it("at most 14 days, and bad input is answered plainly", async () => {
     const result = await scheduleWeek(queuedDb([[], teams]), { from: "2026-12-21", days: 30 }, TODAY, NOW) as any;

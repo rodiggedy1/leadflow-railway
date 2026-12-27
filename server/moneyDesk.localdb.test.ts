@@ -174,3 +174,51 @@ run("Money Desk on a real local database", () => {
     expect(Number(after.n)).toBe(Number(before.n) + 2); // the question and Rafael's reply, nothing else
   });
 });
+
+// Owner, 2026-12-27: "Remove the caps that hide data" — the agents and the board get everyone on a list, not the first 40.
+run("Money Desk: everyone on the list, past the stored 40", () => {
+  const MANY = Array.from({ length: 60 }, (_, i) => `55555502${String(i).padStart(2, "0")}`);
+  let pool2: mysql.Pool, db2: any;
+  const clear = async () => {
+    const marks = MANY.map(() => "?").join(",");
+    await pool2.query(`DELETE FROM conversation_sessions WHERE RIGHT(leadPhone, 10) IN (${marks})`, MANY);
+    await pool2.query("DELETE FROM app_settings WHERE `key` IN (?, ?)", [SNAPSHOT_SETTING, TEXTED_SETTING]);
+  };
+  beforeAll(async () => {
+    pool2 = mysql.createPool(url!);
+    db2 = drizzle(pool2);
+    await clear();
+    for (const [i, phone] of MANY.entries()) {
+      const atMs = now - (2 * DAY + i * 60_000);
+      await pool2.query(`INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, quotedPrice, isBooked, messageHistory, createdAt, updatedAt)
+        VALUES (?, ?, 'thumbtack', '$200', 0, ?, ?, ?)`, [`+1${phone}`, `Many Test${i}`,
+        JSON.stringify([{ role: "user", content: "Price?", ts: atMs - 60_000 }, { role: "assistant", content: "It would be $200.", ts: atMs }]), new Date(atMs - 60_000), new Date(atMs)]);
+    }
+  });
+  afterAll(async () => { await clear(); await pool2?.end(); });
+
+  it("refresh returns all 60, the stored copy keeps its size limit, a draft works for someone past it, and the agent's tool lists everyone", async () => {
+    const built = await refreshMoneyDesk(db2, now);
+    const quoted = built.cards.find(card => card.key === "quoted")!;
+    expect(MANY.every(phone => quoted.rows.some(row => row.phone === phone))).toBe(true);
+    expect(quoted.count).toBeGreaterThanOrEqual(60);
+    const [[setting]] = await pool2.query("SELECT value FROM app_settings WHERE `key` = ?", [SNAPSHOT_SETTING]) as any;
+    const stored = JSON.parse(setting.value);
+    const storedPhones = new Set(stored.cards.find((card: any) => card.key === "quoted").rows.map((row: any) => row.phone));
+    expect(storedPhones.size).toBeLessThan(quoted.rows.length);
+    const pastStored = MANY.find(phone => !storedPhones.has(phone))!;
+    const draft = await draftMoneyText(db2, "quoted", pastStored, now, null);
+    expect(draft.text).toMatch(/^Hi Many, it's Maids in Black\./);
+
+    const message = { id: 1, channel: "money-desk", cleanerJobId: null, dmThread: null, authorName: "Jo Park", authorRole: "office", body: "money desk",
+      quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date(now) };
+    const { run: runTool, moneyDesk } = await createMayaTools(db2, message as any, { nowMs: () => now, teammate: { name: "Rafael", channel: "money-desk", place: "the Money Desk board" } } as any);
+    const result = await runTool("show_money_desk", {});
+    const list = (result.output as any).lists.find((one: any) => one.key === "quoted");
+    expect(MANY.every(phone => list.everyone.some((person: any) => person.phone === phone))).toBe(true);
+    expect(list.everyone.find((person: any) => person.phone === MANY[0])).toMatchObject({ name: "Many Test0", amount: expect.stringContaining("$200"), textedFromMoneyDesk: null });
+    expect(result.action).toBeUndefined();
+    const card = moneyDesk() as any;
+    expect(MANY.every(phone => card.cards[0].rows.some((row: any) => row.phone === phone))).toBe(true);
+  });
+});

@@ -42,7 +42,9 @@ export type SalesCheck = typeof SALES_CHECKS[number];
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 /** Owner-approved defaults (2026-12-20). */
-export const SALES_DEFAULTS = { openDays: ACT_NOW_WINDOW_DAYS, lostDays: 7, readLeads: 200, listLimit: 25 } as const;
+export const SALES_DEFAULTS = { openDays: ACT_NOW_WINDOW_DAYS, lostDays: 7, readLeads: 200 } as const;
+/** A safety bound on the leads read at once (more than the window ever holds); the report says so when it's reached. */
+export const SALES_SAFETY_LEADS = 2000;
 
 const SOURCE_LABEL: Record<string, string> = {
   form: "Website quote", quoteform: "Website quote", widget: "Web form", "widget-popup": "Web form", webform: "Web form",
@@ -55,7 +57,9 @@ export const sourceLabel = (source: string | null | undefined) => (source && SOU
 export type SalesLead = { lead: ReviewLeadInput; claimedBy: string | null };
 /** A website quote whose conversation could not be found (only the quote record). */
 export type QuoteOnly = { phone10: string; name: string | null; service: string | null; size: string | null; createdAtMs: number };
-export type SalesFacts = { leads: SalesLead[]; quoteOnly: QuoteOnly[]; bookedYesterday: Array<{ name: string | null; source: string | null; amount: string | null }> };
+export type SalesFacts = { leads: SalesLead[]; quoteOnly: QuoteOnly[]; bookedYesterday: Array<{ name: string | null; source: string | null; amount: string | null }>;
+  /** Lead conversations in the window when there were more than SALES_SAFETY_LEADS (only the newest were read). */
+  leadsInWindowCapped?: number };
 
 const phoneLabel = (phone10: string | null) => phone10 ? `(${phone10.slice(0, 3)}) ${phone10.slice(3, 6)}-${phone10.slice(6)}` : null;
 const when = (ms: number) => new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -63,8 +67,8 @@ const ago = (nowMs: number, ms: number) => {
   const hours = Math.max(0, Math.round((nowMs - ms) / HOUR));
   return hours < 48 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${Math.round(hours / 24)} days`;
 };
-const limited = <T,>(items: T[]) => ({ total: items.length, items: items.slice(0, SALES_DEFAULTS.listLimit),
-  ...(items.length > SALES_DEFAULTS.listLimit ? { note: `Showing the first ${SALES_DEFAULTS.listLimit} of ${items.length}.` } : {}) });
+// Owner, 2026-12-27: "Remove the caps that hide data" — every row.
+const limited = <T,>(items: T[]) => ({ total: items.length, items });
 const dayRange = (date: string) => {
   const [year, month, day] = date.split("-").map(Number);
   const start = easternToMs(year, month, day);
@@ -115,6 +119,7 @@ export function buildSalesReport(input: { nowMs: number; facts: SalesFacts; chec
   });
   const report: Record<string, unknown> = { today, yesterday,
     note: "From LeadFlow's own records (lead conversations, lead calls, follow-ups, booking links, quote records), with the same rules as the Command chat lead list. Read-only: nothing was texted, called, claimed or changed." };
+  if (facts.leadsInWindowCapped) report.more = `Only the newest ${SALES_SAFETY_LEADS} of ${facts.leadsInWindowCapped} lead conversations were read; the oldest leads of the period may be missing.`;
   const reason = (state: LeadBoardState) => state.label;
 
   if (wanted.has("new_not_called")) {
@@ -218,7 +223,7 @@ export function buildSalesReport(input: { nowMs: number; facts: SalesFacts; chec
       bookingRate: total ? `${Math.round((booked / total) * 100)}%` : "no new leads",
       bySource: Array.from(bySource.entries()).sort((a, b) => b[1].new - a[1].new).map(([source, counts]) => ({ source, ...counts })),
       leadBookingsMadeYesterday: { total: facts.bookedYesterday.length,
-        items: facts.bookedYesterday.slice(0, SALES_DEFAULTS.listLimit).map((booking) => ({ customer: booking.name ?? "(no name)", source: sourceLabel(booking.source), ...(booking.amount ? { amount: booking.amount } : {}) })) },
+        items: facts.bookedYesterday.map((booking) => ({ customer: booking.name ?? "(no name)", source: sourceLabel(booking.source), ...(booking.amount ? { amount: booking.amount } : {}) })) },
       note: "bookedSoFar and lostSoFar are yesterday's new leads as they stand now; leadBookingsMadeYesterday is every lead marked booked yesterday, whenever it came in.",
     };
   }
@@ -252,7 +257,12 @@ const phoneVariants = (keys: string[]) => Array.from(new Set(keys.flatMap((key) 
 /** Reads the facts. Reads only. */
 export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts> {
   const since = nowMs - SALES_DEFAULTS.openDays * DAY;
-  const reviewed = await readLeadReviewInput(db, SALES_DEFAULTS.readLeads, nowMs);
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every lead conversation of the window is read (at
+  // least the newest SALES_DEFAULTS.readLeads, as before), up to a safety bound the report mentions.
+  const [counted] = rowsOf(await db.execute(sql`SELECT COUNT(*) AS n FROM conversation_sessions
+    WHERE leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)}) AND createdAt >= ${new Date(since)}`));
+  const inWindow = Number(counted?.n ?? 0) || 0;
+  const reviewed = await readLeadReviewInput(db, Math.min(SALES_SAFETY_LEADS, Math.max(SALES_DEFAULTS.readLeads, inWindow)), nowMs);
   // The last 14 days, plus older leads that still have an open follow-up.
   const leads = reviewed.filter((lead) => lead.createdAtMs >= since || lead.followUp);
   const phones = leads.map((lead) => lead.phoneKey).filter((key): key is string => Boolean(key));
@@ -270,7 +280,7 @@ export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts>
 
   // Website quotes whose phone has no conversation at all.
   const quoteRows = rowsOf(await db.execute(sql`SELECT name, phone, serviceType, bedrooms, bathrooms, createdAt FROM quote_leads
-    WHERE createdAt >= ${new Date(since)} ORDER BY id DESC LIMIT 300`));
+    WHERE createdAt >= ${new Date(since)} ORDER BY id DESC`));
   const quotePhones = Array.from(new Set(quoteRows.map((row) => leadPhoneKey(row.phone)).filter((key): key is string => Boolean(key))));
   const withConversation = new Set<string>();
   if (quotePhones.length) {
@@ -295,7 +305,7 @@ export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts>
   const range = dayRange(yesterday);
   const bookedRows = rowsOf(await db.execute(sql`SELECT leadPhone, leadName, leadSource, bookedAmount FROM conversation_sessions
     WHERE bookedAt >= ${new Date(range.start)} AND bookedAt < ${new Date(range.end)}
-      AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)}) ORDER BY bookedAt ASC LIMIT 200`));
+      AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)}) ORDER BY bookedAt ASC`));
   const bookedPhones = new Set<string>();
   const bookedYesterday: SalesFacts["bookedYesterday"] = [];
   for (const row of bookedRows) {
@@ -305,7 +315,8 @@ export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts>
     const amount = row.bookedAmount === null || row.bookedAmount === undefined || row.bookedAmount === "" ? null : `$${row.bookedAmount}`;
     bookedYesterday.push({ name: text(row.leadName), source: text(row.leadSource), amount });
   }
-  return { leads: leads.map((lead) => ({ lead, claimedBy: lead.phoneKey ? claims.get(lead.phoneKey) ?? null : null })), quoteOnly, bookedYesterday };
+  return { leads: leads.map((lead) => ({ lead, claimedBy: lead.phoneKey ? claims.get(lead.phoneKey) ?? null : null })), quoteOnly, bookedYesterday,
+    ...(inWindow > SALES_SAFETY_LEADS ? { leadsInWindowCapped: inWindow } : {}) };
 }
 
 /** The check for the AI teammates. Reads only. */
