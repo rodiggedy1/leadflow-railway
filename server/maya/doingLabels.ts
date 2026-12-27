@@ -68,6 +68,7 @@ const FIXED: Record<string, string> = {
 /** The words after "Grant is …", or null to keep plain "typing" (an unknown tool). */
 export function doingLabel(tool: string, input: Record<string, unknown> = {}): string | null {
   if (tool === "text_customer") { const who = firstWord(input.customerName); return who ? `texting ${who}` : "texting the customer"; }
+  if (tool === "email_customer") { const who = firstWord(input.customerName); return who ? `emailing ${who}` : "emailing the customer"; }
   if (tool === "text_team") { const team = shortName(input.team); return team ? `texting ${team}` : "texting the team"; }
   if (tool === "call_person") { const who = firstWord(input.personName); return who ? `calling ${who}` : "making a call"; }
   if (tool === "ask_teammate") { const who = firstWord(input.teammate); return who ? `asking ${who}` : "asking a teammate"; }

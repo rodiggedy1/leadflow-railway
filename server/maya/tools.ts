@@ -67,6 +67,7 @@ import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL,
 import { DAY_TEXTS_TOOL } from "./dayTexts";
 import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
+import { EMAIL_CUSTOMER_TOOL, emailCustomer } from "./emailCustomer";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -100,6 +101,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: {} } },
     { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. Before texting anyone, count every customer the person asked you to text: if it's 3 or more (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" for all of them from the start, never text_customer one by one.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
+    EMAIL_CUSTOMER_TOOL,
     { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team switch (reassign_team with the new team's name in teamName, scope visit for that cleaning or future for it and every later one) is made only when a person in the chat asked for it; LeadFlow first checks the team is an active team and isn't marked off that day. Otherwise it's left on the task card for staff. Add preferredTeam true when the customer's preferred team should change too. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
         phone: phoneProp,
@@ -607,6 +609,14 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!sent.ok) return fail(name, sent.error);
         customersTextedThisTurn.set(phoneKey(phone), { phone, name: text(input.customerName) || phone, language: "en", at: now() });
         return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);
+      }
+      case "email_customer": {
+        // Owner-approved 2026-12-27: email a customer the same way as a text (./emailCustomer).
+        const sent = await emailCustomer(db, input, { agentId: ACTOR.id, agentName: ACTOR.name, pdfs: attached });
+        if (!sent.ok) return fail(name, sent.error);
+        const who = text(input.customerName) || sent.to;
+        return done(name, { sent: true, to: sent.to, inTheirEmailConversation: sent.reply, attached: sent.attached },
+          `Emailed ${who}: "${text(input.text).slice(0, 160)}"`, text(input.text));
       }
       case "change_booking": {
         const phone = await phoneOf(input.phone);
@@ -1358,7 +1368,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { attached: made.document.name, proposalLink: made.proposalUrl, bookingLink: made.bookUrl,
           firstCleaning: dollars(plan.firstCleaning.totalCents), ...(plan.regular ? { eachRegularCleaning: dollars(plan.regular.eachCents), how: plan.frequencyLabel } : {}),
           addressGiven: Boolean(plan.customer.address), emailGiven: Boolean(plan.customer.email),
-          next: "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link)." },
+          next: "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link), or email it (email_customer with attachPdfs true)." },
           `Made a proposal for ${plan.customer.name}`);
       }
       default:

@@ -51,7 +51,7 @@ describe("Maya's tools: what she can do", () => {
   it("has exactly the approved tools: lookups, texts, booking changes, bookings, payment link, ETA, tasks, notes, calls, reminders, team texts, group texts, plans; no charges or refunds", async () => {
     const { definitions } = await tools();
     expect(definitions.map((tool) => tool.name)).toEqual(["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks",
-      "text_customer", "change_booking",
+      "text_customer", "email_customer", "change_booking",
       // A customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
       "preferred_team",
       "dont_send_team",
@@ -339,7 +339,7 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     const { definitions } = await tools();
     const byName = Object.fromEntries(definitions.map((tool) => [tool.name, tool]));
     for (const name of ["change_booking", "book_cleaning", "get_eta"]) expect((byName[name].input_schema as { properties: Record<string, unknown> }).properties.textCustomer).toBeDefined();
-    for (const name of ["text_customer", "send_payment_link"]) expect(byName[name].description).toMatch(/only when the person in the chat told you/);
+    for (const name of ["text_customer", "email_customer", "send_payment_link"]) expect(byName[name].description).toMatch(/only when the person in the chat told you/);
   });
   it("creates a task card through Instinct's task function", async () => {
     fakes.instinctTask.mockResolvedValue(901);

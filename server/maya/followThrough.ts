@@ -225,7 +225,7 @@ export function easternTime(ms: number): string {
 }
 
 /** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request. */
-export const CARD_PERMISSION_NOTE = "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.";
+export const CARD_PERMISSION_NOTE = "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), email the customer (email_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.";
 
 /** What the teammate is told when they pick up a card. */
 export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate): string {
@@ -251,7 +251,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
 }
 
 /** The teammate's tools for a card: the "only when the person in the chat asked" limits lifted (the card is the request). */
-const CARD_MAY_ACT = new Set(["text_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
+const CARD_MAY_ACT = new Set(["text_customer", "email_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
 const CARD_PERMISSION = " For a card you picked up on your own (owner-approved): the card is the request, so you may do this when the card's work needs it.";
 /** Not on a card picked up on their own (owner, 2026-12-24: an agent texted a lead a price right away; "kill that"): prices come from the salesperson AI. */
 export const CARD_NOT_ALLOWED = new Set(["get_price"]);

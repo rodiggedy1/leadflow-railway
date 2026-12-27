@@ -17,7 +17,7 @@ export type ActionLine = {
   quote: string | null;
 };
 
-const SENT_TOOLS = new Set(["text_customer", "text_team", "reply_in_portal", "reply_by_email"]);
+const SENT_TOOLS = new Set(["text_customer", "email_customer", "text_team", "reply_in_portal", "reply_by_email"]);
 const MAX_LINES = 8;
 
 const unquote = (value: string | null | undefined) => (value ?? "").replace(/^[“"]|[”"]$/g, "").trim();
