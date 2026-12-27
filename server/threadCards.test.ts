@@ -27,7 +27,7 @@ describe("A: the same cards in the feed and in threads", () => {
   });
   it("the feed and threads both draw the shared piece", () => {
     expect(feedMessage).toContain("<MessageCards id={message.id} from={message.from} role={message.role} metadata={message.metadata} ts={message.ts} />");
-    expect(threadEntry).toContain("<MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} />");
+    expect(threadEntry).toContain("<MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} inThread />");
   });
   it("a plan or morning update shows as its list in threads too", () => {
     expect(feedMessage).toContain("agentPlanBody(message.body, message.metadata, mentionPattern)");

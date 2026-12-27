@@ -1,6 +1,8 @@
-// Owner-approved 2026-12-27 ("Approved both parts" of the agent posts and threads demo): the done list as its own message
-// in a "Done · N steps" box, no repeated green line under chat replies, long notes cut with Show, and agent posts in parts
-// (headline, facts grid, "Needs you" box with buttons). Offline, invented data only. Display only.
+// Owner-approved 2026-12-27, THREADS ONLY ("this was supposed to be for threads"; "I never asked for this: No emoji"): in a
+// thread, the done list as its own message in a "Done · N steps" box, long notes cut with Show, and agent replies in parts
+// (headline, facts grid, "Needs you" box with buttons). The board feed and the agents' emoji lines stay as on main.
+// Offline, invented data only. Display only.
+import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,10 +11,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 
 import { readPostParts } from "./maya/postParts";
-import { MAYA_INSTRUCTIONS, teammateInstructions } from "./maya/chat";
+import { MAYA_INSTRUCTIONS, THREAD_POST_PARTS, teammateInstructions } from "./maya/chat";
 import { AGENT_PERSONAS } from "./boardAgentLines";
 import { actionLines } from "../client/src/baseboard/agentActionLinesModel";
 import { AgentActionLines } from "../client/src/baseboard/AgentActionLines";
+import { AgentDoneMessage } from "../client/src/baseboard/AgentDoneMessage";
 import { AgentPostBody } from "../client/src/baseboard/AgentPostBody";
 import { answerText, answerThreadId, bookingLink, cutNote, paragraphs, postPartsFrom } from "../client/src/baseboard/agentPostModel";
 
@@ -56,49 +59,50 @@ describe("the parts of an agent's post (server)", () => {
     expect(parts?.headline).toBe("Heads up.");
   });
 
-  it("saved on the reply's metadata; the words stay as written", () => {
+  it("saved on a thread reply's metadata only; the words stay as written", () => {
     const chat = read("server/maya/chat.ts");
-    expect(chat).toContain("const parts = readPostParts(text);");
+    expect(chat).toContain("const parts = message.threadParentId ? readPostParts(text) : null;");
     expect(chat).toContain("if (parts) metadata.postParts = parts;");
     expect(chat).toContain("return postMayaMessage(db, message, text, deps, Object.keys(metadata).length ? metadata : null, teammate, options);");
   });
 });
 
-describe("how agents write board posts", () => {
+describe("how agents write: parts only in threads, emoji as before", () => {
   const grant = teammateInstructions({ name: "Grant", role: "Scheduling", channel: "schedule", place: "the Schedule board" } as never, null);
 
-  it("every agent is told how to lay out a longer post in parts", () => {
-    for (const text of [MAYA_INSTRUCTIONS, grant]) {
-      expect(text).toContain("lay it out in parts");
-      expect(text).toContain("\"Facts: When: Mon 12/28, 1 PM | Service: Standard, monthly");
-      expect(text).toContain("[Assign Rosa Lima] [Pick another team]");
-      expect(text).toContain("[Open booking 1234]");
-    }
-    // The other shared lines are still there for board teammates (the shared block is taken by position).
+  it("the parts line is added only when the teammate answers inside a thread", () => {
+    expect(THREAD_POST_PARTS).toContain("In this thread, for a longer reply");
+    expect(THREAD_POST_PARTS).toContain("\"Facts: When: Mon 12/28, 1 PM | Service: Standard, monthly");
+    expect(THREAD_POST_PARTS).toContain("[Assign Rosa Lima] [Pick another team]");
+    expect(THREAD_POST_PARTS).toContain("[Open booking 1234]");
+    for (const text of [MAYA_INSTRUCTIONS, grant]) expect(text).not.toContain("Facts:");
+    const chat = read("server/maya/chat.ts");
+    expect(chat).toContain("if (message.threadParentId) system = `${system}\\n\\n${THREAD_POST_PARTS}`;");
+    // The shared lines for board teammates are unchanged (taken by position).
     expect(grant).toContain("Only say something is done when a tool result says it was done.");
     expect(grant).toContain("don't paste or retell them");
     expect(grant).not.toContain("You are Maya");
   });
 
-  it("no emoji in agents' board posts", () => {
-    const emoji = /\p{Extended_Pictographic}/u;
-    expect(MAYA_INSTRUCTIONS).toContain("no emoji.");
-    expect(MAYA_INSTRUCTIONS).not.toMatch(emoji);
-    expect(grant).not.toMatch(emoji);
-    for (const persona of Object.values(AGENT_PERSONAS)) {
-      expect(persona.voice).not.toMatch(emoji);
-      for (const example of persona.examples) expect(example).not.toMatch(emoji);
-    }
-    expect(read("server/boardAgentLines.ts")).toContain("no hashtags, no emoji.");
+  it("the agents' instructions and voices are exactly as on main (emoji untouched)", () => {
+    expect(MAYA_INSTRUCTIONS).toContain("at most one emoji.");
+    expect(MAYA_INSTRUCTIONS).toContain("\"Done 🙌 I reminded Theo to finish signing his application.\"");
+    expect(MAYA_INSTRUCTIONS).toContain("An occasional 🙌 when it's sorted or 🙏 when asking for help.");
+    expect(grant).toContain("at most one emoji.");
+    const main = execSync("git show 27f93bbd:server/boardAgentLines.ts", { encoding: "utf8" });
+    expect(read("server/boardAgentLines.ts")).toBe(main);
+    const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });
+    const start = (text: string) => text.slice(text.indexOf("export const MAYA_INSTRUCTIONS"), text.indexOf("].join(\"\\n\");", text.indexOf("export const MAYA_INSTRUCTIONS")));
+    expect(start(read("server/maya/chat.ts"))).toBe(start(mainChat));
   });
 });
 
-describe("the done list as its own message", () => {
+describe("in a thread: the done list as its own message", () => {
   const meta = (actions: unknown[]) => JSON.stringify({ mayaActions: actions });
   const longNote = "Customer prefers the side door, the code is on the office sheet, and the dog stays in the back room during every cleaning.";
 
   it("shows the agent, an intro line, and a Done · N steps box by them", () => {
-    const html = renderToStaticMarkup(React.createElement(AgentActionLines, { author: "Maya", repliedAt: Date.UTC(2026, 11, 27, 15, 24),
+    const html = renderToStaticMarkup(React.createElement(AgentDoneMessage, { author: "Maya", repliedAt: Date.UTC(2026, 11, 27, 15, 24),
       metadata: meta([{ tool: "text_team", ok: true, summary: 'Texted Rosa: "See you at 1"', sent: "See you at 1." },
         { tool: "set_reminder", ok: true, summary: 'Reminder: "Check on Dana"' }]) }));
     expect(html).toContain("bb-done-msg");
@@ -113,19 +117,21 @@ describe("the done list as its own message", () => {
   });
 
   it("a long note is cut at a whole word, with Show; the record keeps the whole note", () => {
-    const html = renderToStaticMarkup(React.createElement(AgentActionLines, { author: "Felix",
+    const html = renderToStaticMarkup(React.createElement(AgentDoneMessage, { author: "Felix",
       metadata: meta([{ tool: "add_note", ok: true, summary: `Added a note to booking 7: "${longNote.slice(0, 120)}"`, sent: longNote }]) }));
     expect(html).toContain("Added a note on the booking");
     expect(html).toContain(`${cutNote(longNote).short} <button type="button" class="bb-done-show">Show</button>`);
     expect(html).not.toContain("every cleaning.");
-    expect(actionLines(meta([{ tool: "add_note", ok: true, summary: `Added a note to booking 7: "${longNote.slice(0, 120)}"`, sent: longNote }]))[0]?.detail).toBe(longNote);
+    expect(actionLines(meta([{ tool: "add_note", ok: true, summary: `Added a note to booking 7: "${longNote.slice(0, 120)}"`, sent: longNote }]), { fullNotes: true })[0]?.detail).toBe(longNote);
+    // The board (no option) shows the summary's start, as on main.
+    expect(actionLines(meta([{ tool: "add_note", ok: true, summary: `Added a note to booking 7: "${longNote.slice(0, 120)}"`, sent: longNote }]))[0]?.detail).toBe(longNote.slice(0, 120));
     // An older record (no full note): the summary's start, as before.
     expect(actionLines(meta([{ tool: "add_note", ok: true, summary: 'Added a note to booking 7: "Side door"' }]))[0]?.detail).toBe("Side door");
     expect(read("server/maya/tools.ts")).toContain('`Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`, note);');
   });
 
   it("failed steps still show, marked as not working", () => {
-    const html = renderToStaticMarkup(React.createElement(AgentActionLines, { author: "Maya",
+    const html = renderToStaticMarkup(React.createElement(AgentDoneMessage, { author: "Maya",
       metadata: meta([{ tool: "send_payment_link", ok: false, summary: "No card on file" }]) }));
     expect(html).toContain("bb-done-row is-failed");
     expect(html).toContain("Didn&#x27;t work: </b>No card on file");
@@ -141,7 +147,7 @@ describe("the done list as its own message", () => {
   });
 });
 
-describe("an agent post in parts on the board", () => {
+describe("in a thread: an agent reply in parts", () => {
   const parts = readPostParts(POST)!;
   const renderText = (text: string) => text;
 
@@ -179,20 +185,31 @@ describe("an agent post in parts on the board", () => {
     expect(paragraphs("One.\n\nTwo.\n \nThree.")).toEqual(["One.", "Two.", "Three."]);
   });
 
-  it("wired into the feed and threads, with the AI tag, and the answer goes through the thread", () => {
+  it("threads only: the feed is as on main, the thread gets the new look, and the answer goes through the thread", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("planBody ?? agentPostView(message, mentionPattern, quickReply) ?? <TeamChatText");
+    // The board feed: no post layout, no AI tag, the done lines as on main.
+    expect(page).not.toContain("agentPostView(message");
+    expect(page).toContain('<strong>{message.from}</strong><em>{mine ? "You" : "Office"}</em>');
+    expect(page).not.toContain('message.role === "agent" ? <em className="bb-ai-tag">');
+    expect(page).toContain(": <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />)");
+    // The thread.
     expect(page).toContain("agentPostView(entry, extras.mentionPattern, extras.onQuickReply) ?? <TeamChatText");
-    expect(page).toContain('{message.role === "agent" ? <em className="bb-ai-tag">AI</em> : <em>{mine ? "You" : "Office"}</em>}');
     expect(page).toContain('{entry.role === "agent" && <em className="bb-ai-tag">AI</em>}');
+    expect(page).toContain("metadata={entry.metadata ?? null} ts={entry.ts} inThread /></section>");
+    expect(page).toContain("{agent && (inThread ? <AgentDoneMessage metadata={metadata} author={from} repliedAt={ts} />");
     expect(page.match(/onQuickReply: quickReply,/g)).toHaveLength(2);
     expect(page).toContain('await sendQuickReply.mutateAsync({ channel, body: text, authorName: profile?.name || callerName, authorRole: "office", threadParentId });');
     expect(page).toContain('await quickSend.mutateAsync({ channel, body: text, authorName: callerName || "MIB Team", authorRole: "office", threadParentId });');
+    // The board's done lines and their styles are exactly as on main; the new look lives in its own thread-only file.
+    for (const file of ["client/src/baseboard/AgentActionLines.tsx", "client/src/baseboard/agent-actions.css"]) {
+      expect(read(file)).toBe(execSync(`git show 27f93bbd:${file}`, { encoding: "utf8" }));
+    }
     // Seen in the local check: the board's button reset hid the answer buttons' look, and threads laid a post's paragraphs side by side.
-    const css = read("client/src/baseboard/agent-actions.css");
+    const css = read("client/src/baseboard/thread-posts.css");
     expect(css).toContain(".bb-post-btn, .bb-root .bb-post-btn { display: inline-flex;");
     expect(css).toContain(".bb-done-show, .bb-root .bb-done-show {");
     expect(css).toContain(".ccc-live-thread-entry .bb-post { display: block !important; }");
+    expect(css).not.toContain(".ccc-group-message");
     // The green line closing finished task cards and threads stays.
     expect(page).toContain('<div className="bb-thread-wrapup"><WrapUpLine');
   });

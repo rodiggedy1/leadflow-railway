@@ -1,74 +1,14 @@
-/* What an AI teammate did, under their message (owner-approved 2026-12-23; new look owner-approved 2026-12-27 demo
-   "agent posts and threads"): its own short message from them, then a "Done · N steps" box with small green checks,
-   one line each, details in grey, and the exact words sent in a quote. */
-.bb-done-msg { position: relative; margin-top: 16px; max-width: 640px; }
-.bb-done-msg-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.bb-done-msg-head strong { color: #242522; font-size: 15px; font-weight: 650; }
-.bb-done-msg-head time { color: #77786f; font-size: 12.5px; }
-/* The agent's face, in the same column as the faces of messages (board feed 42px + 12px gap, thread 40px + 13px gap). */
-.bb-done-msg-face { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; overflow: hidden; border-radius: 50%;
-  background: #eeefed; color: #315a49; font-size: 11px; font-weight: 700; }
-.bb-done-msg-face img { width: 100%; height: 100%; object-fit: cover; }
-.bb-root .ccc-group-message .bb-done-msg-face { position: absolute; top: 0; left: -54px; width: 42px; height: 42px; border-radius: 12px; font-size: 12px; }
-.bb-root .ccc-live-thread-entry .bb-done-msg-face { position: absolute; top: 0; left: -53px; width: 40px; height: 40px; border-radius: 50%; font-size: 13px; }
-.bb-done-msg-intro { margin: 2px 0 0 !important; color: #242522; font-size: 15px; line-height: 1.55; }
-.bb-ai-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; background: #f1ecf8; color: #5b3e8f;
-  font-size: 11px; font-style: normal; font-weight: 700; letter-spacing: .02em; }
-
-.bb-done-box { margin-top: 10px; overflow: hidden; border: 1px solid #e4e7ec; border-radius: 12px; background: #ffffff; }
-.bb-done-box > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; background: #f6f8f7;
-  border-bottom: 1px solid #eef0f3; }
-.bb-done-box > header span { color: #1a6b33; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.bb-done-box > header em { color: #59636e; font-size: 12.5px; font-style: normal; }
-.bb-done-box ol { margin: 0; padding: 0; list-style: none; }
-.bb-done-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; }
-.bb-done-row + .bb-done-row { border-top: 1px solid #eef0f3; }
-.bb-done-row > i { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; background: #1a7f37; color: #ffffff; }
-.bb-done-row > i svg { width: 12px; height: 12px; stroke-width: 3; }
-.bb-done-row > div { min-width: 0; flex: 1; }
-.bb-done-row span { display: block; color: #242522; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-.bb-done-row small { display: block; margin-top: 2px; color: #59636e; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
-.bb-done-row.is-failed > i { background: #b5651d; }
-.bb-done-row .bb-done-failed { color: #8a4b12; font-weight: 650; }
-.bb-done-show, .bb-root .bb-done-show { padding: 0; border: 0; background: none; color: #0b5cad; font: inherit; font-weight: 600; cursor: pointer; }
-.bb-done-show:hover { text-decoration: underline; }
-
-/* A sent text: the exact words, quoted. */
+/* What an AI teammate did, under their message (owner-approved 2026-12-23 demo): soft grey lines with a green check,
+   and the exact words sent in a quote. */
+.bb-act-lines { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-width: 640px; }
+.bb-act-line { display: flex; gap: 8px; align-items: flex-start; background: #f6f6f5; border: 1px solid #ecece9; border-radius: 12px;
+  padding: 7px 11px; font-size: 13.5px; line-height: 1.45; color: #55554f; overflow-wrap: anywhere; }
+.bb-act-line svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: #3f7a57; }
+.bb-act-line small { color: #858582; font-size: 13px; }
+.bb-act.is-failed .bb-act-line { background: #f8efe6; border-color: #ecd9c2; color: #7a5220; }
+.bb-act.is-failed .bb-act-line svg { color: #946126; }
+/* A sent text: the exact words, quoted, with a small caption of who it went to. */
 /* As in the demo (owner, 2026-12-23): a touch smaller and softer than the message, with tighter lines, so it reads as a quote. */
 .bb-act-quote { margin: 8px 0 2px; border-left: 3px solid #e1e1dd; padding: 2px 0 2px 11px; color: #55554f; font-size: 14.5px;
   line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bb-act-quote small { display: block; margin-top: 2px; font-size: 12px; color: #858582; white-space: normal; }
-
-/* An AI teammate's post in parts (owner-approved 2026-12-27): headline, facts grid, "Needs you" box. */
-.bb-post { max-width: 640px; }
-/* Threads lay out every block directly under a message as a row (.ccc-live-thread-entry>div>div); a post stays one column. */
-.ccc-live-thread-entry .bb-post { display: block !important; }
-.bb-post .bb-post-para, .bb-post .bb-post-headline { margin: 0; color: #242522; font-size: 15px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
-.bb-post .bb-post-para + .bb-post-para, .bb-post .bb-post-needs + .bb-post-para, .bb-post .bb-post-facts + .bb-post-para { margin-top: 10px !important; }
-.bb-post .bb-post-headline { font-weight: 550; }
-.bb-post .ccc-live-mention { padding: 1px 6px !important; border-radius: 6px !important; background: #e8f1fb !important; color: #0b5cad !important; font-weight: 600; }
-.bb-post-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 18px; margin: 12px 0 0; padding: 12px 14px;
-  border: 1px solid #e4e7ec; border-radius: 12px; }
-.bb-post-facts > div { min-width: 0; }
-.bb-post-facts dt { color: #59636e; font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
-.bb-post-facts dd { margin: 2px 0 0; color: #242522; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
-.bb-post-needs { margin-top: 12px; padding: 12px 14px; border: 1px solid #ecd28c; border-radius: 12px; background: #fff9e8; color: #4d3a12; }
-.bb-post-needs > header { display: flex; align-items: center; gap: 7px; color: #7a4a00; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.bb-post-needs > header svg { width: 15px; height: 15px; }
-.bb-post-needs ol { margin: 0; padding: 0; list-style: none; }
-.bb-post-needs li { padding: 10px 0 0; }
-.bb-post-needs li + li { margin-top: 10px; border-top: 1px solid #f0e2b8; }
-.bb-post-needs strong { display: block; color: #4d3a12; font-size: 15px; font-weight: 650; line-height: 1.4; }
-.bb-post-needs li p { margin: 3px 0 0 !important; color: #4d3a12 !important; font-size: 14px !important; line-height: 1.5 !important; }
-.bb-post-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.bb-post-btn, .bb-root .bb-post-btn { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; gap: 6px; min-height: 44px; padding: 0 16px; border: 1px solid #d7d2c3; border-radius: 10px;
-  background: #ffffff; color: #242522; font-size: 14.5px; font-weight: 600; text-decoration: none; cursor: pointer; }
-.bb-post-btn svg { width: 14px; height: 14px; }
-.bb-post-btn.is-dark, .bb-root .bb-post-btn.is-dark { border-color: #242522; background: #242522; color: #ffffff; }
-.bb-post-btn:disabled, .bb-root .bb-post-btn:disabled { cursor: default; opacity: .55; }
-.bb-post-btn.is-sent, .bb-root .bb-post-btn.is-sent { opacity: 1; outline: 2px solid #1a7f37; outline-offset: 1px; }
-.bb-post-sent { margin: 10px 0 0 !important; color: #1a6b33 !important; font-size: 13.5px !important; }
-@media (max-width: 520px) { .bb-post-btn, .bb-root .bb-post-btn { flex: 1 1 100%; justify-content: center; } }
-
-/* Mentions as chips in threads (owner-approved 2026-12-27). */
-.bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-mention { padding: 1px 6px; border-radius: 6px; background: #e8f1fb; color: #0b5cad; }

@@ -33,7 +33,9 @@ export function savedActions(metadata: unknown): SavedAction[] {
     && typeof (item as SavedAction).tool === "string" && typeof (item as SavedAction).summary === "string") : [];
 }
 
-export function actionLines(metadata: unknown): ActionLine[] {
+/** `fullNotes` (threads only, owner-approved 2026-12-27): a note shows in full when the record kept all of it; the thread
+ *  cuts it at a whole word with Show. The board (no option) is unchanged. */
+export function actionLines(metadata: unknown, options: { fullNotes?: boolean } = {}): ActionLine[] {
   const lines: ActionLine[] = [];
   for (const action of savedActions(metadata)) {
     const step = actionStep(action);
@@ -42,9 +44,8 @@ export function actionLines(metadata: unknown): ActionLine[] {
     const sent = SENT_TOOLS.has(action.tool) && action.ok;
     const fullText = typeof action.sent === "string" && action.sent.trim() ? action.sent.trim() : null;
     const quote = sent ? fullText ?? (unquote(step.detail) || null) : null;
-    // A note shows in full when the record kept all of it (owner-approved 2026-12-27: cut at a whole word, with Show).
-    const detail = sent ? null : action.tool === "add_note" && action.ok && fullText ? fullText : unquote(step.detail) || null;
-    const line: ActionLine = { text: step.text, failed, detail, quote };
+    const fullNote = options.fullNotes && action.tool === "add_note" && action.ok ? fullText : null;
+    const line: ActionLine = { text: step.text, failed, detail: sent ? null : fullNote ?? (unquote(step.detail) || null), quote };
     const last = lines[lines.length - 1];
     if (last && last.text === line.text && last.detail === line.detail && last.quote === line.quote) continue;
     lines.push(line);

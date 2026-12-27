@@ -5,7 +5,7 @@
 import React, { useState, type ReactNode } from "react";
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import { answerText, bookingLink, paragraphs, type PostParts } from "./agentPostModel";
-import "./agent-actions.css";
+import "./thread-posts.css";
 
 type Props = {
   parts: PostParts;
