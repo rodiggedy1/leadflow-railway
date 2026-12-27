@@ -34,6 +34,9 @@
 .bb-root .th-board-pane { position: relative; }
 .bb-root .th-board-pane > .bb-board-side, .bb-root .th-board-pane > .bb-board-side:has(.bb-thread-panel) { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bb-root .th-btn { height: 30px; padding: 0 11px; border: 1px solid var(--bb-border); border-radius: 8px; background: #fff; font: inherit; font-size: 12.5px; color: var(--bb-text); cursor: pointer; display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
+/* Mark all as read (owner-approved 2026-12-27). */
+.bb-root .th-markall { flex: none; }
+.bb-root .th-markall:disabled { opacity: .5; cursor: default; }
 .bb-root .th-btn:hover { background: var(--bb-hover); }
 
 .bb-root .th-more { display: block; margin: 10px auto 4px; }

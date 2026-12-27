@@ -60,7 +60,7 @@ import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as staffCalls from "./staffCalls";
-import { THREADS_MAX_WINDOW_DAYS, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
+import { THREADS_MAX_WINDOW_DAYS, allReadMarks, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
@@ -1495,6 +1495,18 @@ export const opsChatRouter = router({
       if (mark === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
       await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, readKey(input.parentId), mark);
       return { ok: true as const };
+    }),
+
+  /** "Mark all as read" on the Threads page (owner-approved 2026-12-27): this person's own read marks only. */
+  markAllThreadsRead: opsChatProcedure
+    .input(z.object({ days: z.number().int().min(1).max(THREADS_MAX_WINDOW_DAYS).optional() }).optional())
+    .mutation(async ({ ctx, input }) => {
+      const { db, identity } = await slackChatContext(ctx);
+      const viewer = { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] };
+      const { threads } = await loadThreadsInbox(db, viewer, { days: input?.days });
+      const marks = allReadMarks(threads);
+      for (const { parentId, mark } of marks) await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, readKey(parentId), mark);
+      return { marked: marks.length };
     }),
 
   /**

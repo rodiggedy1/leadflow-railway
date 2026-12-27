@@ -2047,7 +2047,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     const marker = `${threadId}:${threadLatestId}`;
     if (threadMarkedRef.current === marker) return;
     threadMarkedRef.current = marker;
-    void markThreadReadAsync({ lastMessageId: threadLatestId, channel: `thread:${threadId}` }).then(() => utils.opsChat.listActiveThreads.invalidate()).catch(() => { threadMarkedRef.current = ""; });
+    // The sidebar's Threads number and the Threads list drop right away too (owner, 2026-12-27), not at the next minute check.
+    void markThreadReadAsync({ lastMessageId: threadLatestId, channel: `thread:${threadId}` }).then(() => Promise.all([utils.opsChat.listActiveThreads.invalidate(), utils.opsChat.threadsUnreadCount.invalidate(), utils.opsChat.threadsInbox.invalidate()])).catch(() => { threadMarkedRef.current = ""; });
   }, [markThreadReadAsync, threadDetail?.parent?.id, threadId, threadLatestId, utils]);
   const myLastThreadReplyId = useMemo(() => {
     if (!threadDetail?.parent || threadDetail.parent.id !== threadId) return 0;

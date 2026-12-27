@@ -127,7 +127,8 @@ export function UtilityNotifications({ myName }: { myName: string }) {
             ))}
           </div>
           {shown.map((notice) => (
-            <a key={notice.key} href={notice.href} className={`bb-noticerow${notice.unread ? " has-unread" : ""}`}>
+            // Opening a notification closes the panel (owner, 2026-12-27).
+            <a key={notice.key} href={notice.href} className={`bb-noticerow${notice.unread ? " has-unread" : ""}`} onClick={() => setOpen(false)}>
               {notice.photoUrl ? <img className="bb-noticeavatar" src={notice.photoUrl} alt="" /> : <span className="bb-noticeavatar" aria-hidden="true">{initialsOf(notice.who)}</span>}
               <span className="bb-noticecopy"><strong>{notice.title}</strong><p>{notice.body}</p><small>{notice.where} · {shortWhen(notice.ts)}</small></span>
             </a>

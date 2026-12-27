@@ -154,6 +154,7 @@ export default function BaseboardThreads() {
   const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
   const follow = trpc.opsChat.setThreadFollow.useMutation();
   const setRead = trpc.opsChat.setThreadRead.useMutation();
+  const markAll = trpc.opsChat.markAllThreadsRead.useMutation();
 
   const threads = useMemo(() => ((list.data?.threads ?? []) as ThreadItem[]).map((thread) => (thread.parentId in unreadOverride
     ? { ...thread, unread: unreadOverride[thread.parentId], newCount: unreadOverride[thread.parentId] ? Math.max(1, thread.newCount) : 0 } : thread)), [list.data, unreadOverride]);
@@ -199,6 +200,13 @@ export default function BaseboardThreads() {
       onSuccess: () => { void Promise.all([utils.opsChat.threadsInbox.invalidate(), utils.opsChat.threadsUnreadCount.invalidate(), utils.opsChat.listActiveThreads.invalidate()]).finally(() => clearOverride(thread.parentId)); },
       onError: () => { clearOverride(thread.parentId); setProblem("That could not be saved. Please try again."); },
     });
+  };
+
+  // Mark all as read (owner-approved 2026-12-27): every unread thread in the list, for you only.
+  const anyUnread = threads.some((thread) => thread.unread);
+  const markAllRead = () => {
+    setProblem(null);
+    markAll.mutate({ days }, { onSuccess: refresh, onError: () => setProblem("That could not be saved. Please try again.") });
   };
 
   // J / K move through the list, U marks the open thread unread, F follows. Not while typing.
@@ -265,6 +273,7 @@ export default function BaseboardThreads() {
                 <option value="all">All boards</option>
                 {boards.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
+              <button type="button" className="th-btn th-markall" disabled={!anyUnread || markAll.isPending} onClick={markAllRead}>{markAll.isPending ? "Marking…" : "Mark all as read"}</button>
             </div>
             <nav className="th-tabs" aria-label="Show">
               {THREADS_TABS.map(({ key, label }) => (

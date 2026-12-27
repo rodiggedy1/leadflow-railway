@@ -274,6 +274,14 @@ export async function latestReplyId(db: Db, parentId: number): Promise<number | 
 }
 
 /**
+ * "Mark all as read" on the Threads page (owner-approved 2026-12-27): every unread thread in the viewer's list, read up to
+ * its newest reply. Only the viewer's own thread:<id> marks move; a thread can still be marked unread one by one.
+ */
+export function allReadMarks(threads: readonly ThreadSummary[]): Array<{ parentId: number; mark: number }> {
+  return threads.filter((thread) => thread.unread && thread.lastReply).map((thread) => ({ parentId: thread.parentId, mark: thread.lastReply!.id }));
+}
+
+/**
  * The viewer's new read mark for Mark read / Mark unread, or null when it is not a thread. Read: up to the newest reply.
  * Unread: just before the newest reply someone else wrote (the thread shows at least one new reply), or 0 when nobody
  * else has replied. Message ids, not times, as the list compares them (server/threadsInbox.ts summarizeThread).
