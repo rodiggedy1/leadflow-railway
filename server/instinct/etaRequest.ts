@@ -97,7 +97,7 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
       if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
       if (options.mergeIntoOpenTask) {
         const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
-        const open = await openTaskForConversation(tx as never, source.sessionId);
+        const open = await openTaskForConversation(tx as never, source.sessionId, now(), source.sourceMessageId);
         if (open) {
           merged = true;
           return addToOpenTask(tx as never, open, { key: dedupKey, sourceMessageId: source.sourceMessageId, text: source.sourceText,

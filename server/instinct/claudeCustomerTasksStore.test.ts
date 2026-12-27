@@ -51,6 +51,7 @@ function port(options: Parameters<typeof createClaudeCustomerTasksStore>[1] = {}
         if (s.includes("FROM madison_sms_drafts WHERE id")) return [state.drafts.filter((row: any) => row.id === p[0])];
         if (s.includes("FROM conversation_sessions WHERE id")) return [state.sessions.filter((row: any) => row.id === p[0])];
         if (s.includes("FROM sms_opt_outs")) return [state.optouts];
+        if (s.includes("FROM cleaner_profiles")) return [[]]; // no cleaner phones in these tests
         if (s.includes("FROM ops_chat_messages WHERE id")) return [state.cards.filter((row: any) => row.id === p[0] && row.quickAction === p[1])];
         if (s.includes("FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ? AND sessionId = ?")) return [state.cards
           .filter((row: any) => row.channel === "command" && row.quickAction === p[0] && row.sessionId === p[1]).sort((a: any, b: any) => b.id - a.id)];

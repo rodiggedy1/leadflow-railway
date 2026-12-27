@@ -101,4 +101,29 @@ run("one task per person — simultaneous texts on a real local TiDB", () => {
     expect(found).toHaveLength(1);
     expect(found[0].items.map((item: any) => item.title).sort()).toEqual(["Off Friday", "Update the gate code"]);
   });
+
+  it("owner, 2026-12-27: a cleaner's two different texts get two cards; the same text's work still joins its card", async () => {
+    const { createInstinctTask } = await import("./etaRequest");
+    const p = await person();
+    // The cleaner's number saved with brackets, spaces and a dash, as staff type it: matched on its last ten digits.
+    const digits = p.phone.slice(-10);
+    const cleaner = await insert("INSERT INTO cleaner_profiles (name) VALUES (?)", ["Team Example"]);
+    await pool.query("UPDATE cleaner_profiles SET phone = ? WHERE id = ?", [`(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`, cleaner]);
+    try {
+      const first = await createInstinctTask(db, source(p, `IN-${p.sessionId}-1`, "We're at the 9am"), { title: "First job", items: [{ title: "First step" }] },
+        `team:${p.sessionId}:1`);
+      const sameText = await createInstinctTask(db, source(p, `IN-${p.sessionId}-1`, "We're at the 9am"), { title: "Handled", items: [{ title: "Noted", done: true }] },
+        `team:${p.sessionId}:1b`, Date.now, { mergeIntoOpenTask: { itemPrefix: "handled" } });
+      const other = await createInstinctTask(db, source(p, `IN-${p.sessionId}-2`, "Other client call I be there 11:30"), { title: "Second job",
+        items: [{ title: "Second step" }] }, `team:${p.sessionId}:2`, Date.now, { mergeIntoOpenTask: { itemPrefix: "added" } });
+      expect(sameText).toBe(first);
+      expect(other).not.toBe(first);
+      const found = await cards(p.sessionId);
+      expect(found).toHaveLength(2);
+      expect(found[0].items.map((item: any) => item.title)).toEqual(["First step", "Noted"]);
+      expect(found[1].items.map((item: any) => item.title)).toEqual(["Second step"]);
+    } finally {
+      await pool.query("DELETE FROM cleaner_profiles WHERE id = ?", [cleaner]);
+    }
+  });
 });

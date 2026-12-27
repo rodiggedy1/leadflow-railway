@@ -169,9 +169,18 @@ export function createClaudeCustomerTaskPersistence() {
  * and team availability (ticked when LeadFlow already did it). The card moves to the bottom of the board and shows their
  * newest text, and keeps its one AI line. These stay their own card and never receive other work: booking changes (their
  * Approve flow), "Changed in Launch27" and "Payment declined" tasks, phone-call and email tasks.
+ * Never into a card made on an earlier day, and a cleaner's text only into the card from that same text (owner, 2026-12-27).
  */
-export async function openTaskForConversation(tx: Tx, sessionId: number | null | undefined): Promise<CustomerTask | null> {
+export async function openTaskForConversation(tx: Tx, sessionId: number | null | undefined, now: number = Date.now(),
+  sourceMessageId?: string): Promise<CustomerTask | null> {
   if (!sessionId) return null;
+  // Owner, 2026-12-27: a team's text about today's customer was added to yesterday's card about another customer, and Maya
+  // mixed the two up. A cleaner or team phone texts about a different customer each job, so a cleaner's text only joins the
+  // card made from that same text (one text, one card: Andrea's case, 2026-12-19); a different text gets its own card.
+  const [session] = rows(await tx.execute(sql`SELECT leadPhone FROM conversation_sessions WHERE id = ${sessionId} LIMIT 1`));
+  const digits = String(session?.leadPhone ?? "").replace(/\D/g, "").slice(-10);
+  const cleanerPhone = digits.length === 10 && rows(await tx.execute(sql`SELECT id FROM cleaner_profiles
+    WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = ${digits} LIMIT 1`)).length > 0;
   const { isLaunch27ChangeTask, isPaymentRecoveryTask } = await import("../../shared/claudeCustomerTasks");
   const { bookingActionKey } = await import("../../shared/claudeBookingActions");
   const { parseTask } = createClaudeCustomerTaskPersistence();
@@ -181,10 +190,24 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
     let task: CustomerTask;
     try { task = parseTask(row); } catch { continue; }
     if (task.status === "done" || "email" in task || "call" in task || isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) continue;
+    // New day, new card (owner, 2026-12-27): a card made on an earlier day (Eastern time) never takes today's texts.
+    if (easternDay(taskCreatedAt(task, row)) !== easternDay(now)) continue;
+    if (cleanerPhone && (!sourceMessageId || task.sourceMessageId !== sourceMessageId)) continue;
     if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1`)).length) continue;
     return task;
   }
   return null;
+}
+
+const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+/** The calendar day in Eastern time, e.g. "2026-12-27". */
+export const easternDay = (at: number): string => EASTERN_DAY.format(new Date(at));
+/** When the card was made: its "created" activity (the row's createdAt moves each time a text is added). */
+function taskCreatedAt(task: CustomerTask, row: Record<string, any>): number {
+  const created = task.activity.find(entry => entry.action === "created")?.at;
+  if (typeof created === "number" && Number.isFinite(created)) return created;
+  const fallback = new Date(row.createdAt).getTime();
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 /** Adds a later text's work to the person's open task (see openTaskForConversation). `key` names this piece of work: the
@@ -381,7 +404,7 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       };
       // One task per person (owner, 2026-12-19): a staff task without a booking change goes into the person's open task.
       // The reply receipt then has no task of its own (taskId null), so the open task's own reply record is never touched.
-      const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId) : null;
+      const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId) : null;
       if (open && plan.task) await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: identity.sourceMessageId,
         text: identity.sourceText, items: plan.task.items.map(item => ({ title: item.title })) });
       // Otherwise the task and its booking changes (one or several), shared with AI phone calls.

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getTableName } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_CUSTOMER_TASK_ACTION as action, customerTaskSchema, latestTaskText, taskLaterMessages } from "../../shared/claudeCustomerTasks";
 import { createInstinctTask, type EtaTaskSource } from "./etaRequest";
 import { listTeamAvailabilityNotes, AVAILABILITY_ITEM_PREFIX, TEAM_AVAILABILITY_TASK_TITLE } from "./cleanerNotices";
@@ -16,7 +16,7 @@ vi.mock("../db", () => ({ getDb: vi.fn(async () => null) }));
 const source = (id: string, text: string, sessionId = 41): EtaTaskSource => ({ sessionId, customerName: "Andrea Test", customerPhone: "+12025550111",
   sourceMessageId: id, sourceText: text, receivedAt: 1_000, receivingPhoneNumberId: "PN-team", receivingPhoneNumber: "+12025550100" });
 
-function fakeDb() {
+function fakeDb(options: { cleanerPhones?: string[] } = {}) {
   const state: { cards: any[]; next: number; order: string[] } = { cards: [], next: 500, order: [] };
   const db: any = {
     async transaction(fn: any) { const before = structuredClone(state.cards); try { return await fn(db); } catch (e) { state.cards = before; throw e; } },
@@ -29,6 +29,8 @@ function fakeDb() {
       const q = new MySqlDialect().sqlToQuery(query), s = q.sql.replace(/\s+/g, " "), p = q.params as any[];
       state.order.push(s.slice(0, 60));
       if (s.startsWith("SELECT id FROM conversation_sessions")) return [[{ id: p[0] }]];
+      if (s.startsWith("SELECT leadPhone FROM conversation_sessions")) return [[{ leadPhone: p[0] === 77 ? "+17035550199" : "+12025550111" }]];
+      if (s.includes("FROM cleaner_profiles")) return [(options.cleanerPhones ?? []).some(phone => phone.endsWith(String(p[0]))) ? [{ id: 9 }] : []];
       if (s.includes("FROM ops_chat_messages WHERE activeDedupKey = ?")) return [state.cards.filter(row => row.activeDedupKey === p[0])];
       if (s.includes("FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ? AND sessionId = ?")) return [state.cards
         .filter(row => row.channel === "command" && row.quickAction === p[0] && row.sessionId === p[1]).sort((a, b) => b.id - a.id)];
@@ -53,6 +55,9 @@ function fakeDb() {
 const merge = (itemPrefix: string) => ({ mergeIntoOpenTask: { itemPrefix } });
 
 describe("Instinct's other cards join the person's open task", () => {
+  // Cards are stamped with the clock; these tests use small made-up times, so the clock sits on the same (Eastern) day.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(1_000); });
+  afterEach(() => { vi.useRealTimers(); });
   it("Andrea's case: the handled card and the availability card from the same texts go into her one open task", async () => {
     const h = fakeDb();
     const first = await createInstinctTask(h.db, source("in-1", "I can't do 2pm today, my car broke down"),
@@ -142,13 +147,54 @@ describe("shared task shape", () => {
   });
 });
 
+describe("new day, new card; a cleaner's different texts get their own cards (owner, 2026-12-27)", () => {
+  // Eastern time: Dec 26 3 PM and Dec 27 7:23 AM.
+  const DEC26 = Date.parse("2026-12-26T20:00:00Z"), DEC27 = Date.parse("2026-12-27T12:23:00Z");
+  const team = (id: string, text: string): EtaTaskSource => ({ ...source(id, text, 77), customerName: "Team Example", customerPhone: "+17035550199" });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  /** The clock at that moment, for both the card's stamp and the merge check (as in the app). */
+  const at = (t: number) => { vi.setSystemTime(t); return () => t; };
+
+  it("today's case: yesterday's open card about one customer never takes the team's text about another customer today", async () => {
+    const h = fakeDb({ cleanerPhones: ["+17035550199"] });
+    const nick = await createInstinctTask(h.db, team("in-dec26", "We're at Nick's"), { title: "Call Nick Example: the team has arrived",
+      items: [{ title: "Call Nick Example" }] }, "k-dec26", at(DEC26));
+    const daria = await createInstinctTask(h.db, team("in-dec27", "Daria Example call I be there 11:30"), { title: "Daria Example: team arriving 11:30",
+      items: [{ title: "Call Daria Example" }] }, "k-dec27", at(DEC27), merge("added"));
+    expect(daria).not.toBe(nick);
+    expect(h.state.cards).toHaveLength(2);
+    expect(h.task(nick!).items.map((item: any) => item.title)).toEqual(["Call Nick Example"]);
+    expect(latestTaskText(h.task(nick!))).toBe("We're at Nick's");
+  });
+  it("a customer's text on a new day gets a new card; on the same day it still joins their open card", async () => {
+    const h = fakeDb();
+    const first = await createInstinctTask(h.db, source("in-1", "Can you bring a ladder?"), { title: "Ladder", items: [{ title: "Bring a ladder" }] }, "k-1", at(DEC26));
+    const sameDay = await createInstinctTask(h.db, source("in-2", "Also the oven"), { title: "Oven", items: [{ title: "Clean the oven" }] }, "k-2", at(DEC26 + 3_600_000), merge("added"));
+    expect(sameDay).toBe(first);
+    const nextDay = await createInstinctTask(h.db, source("in-3", "Running late?"), { title: "Late", items: [{ title: "Check timing" }] }, "k-3", at(DEC27), merge("added"));
+    expect(nextDay).not.toBe(first);
+    expect(h.state.cards).toHaveLength(2);
+  });
+  it("a cleaner: work from the same text still joins that text's card (Andrea's case); a different text the same day gets its own", async () => {
+    const h = fakeDb({ cleanerPhones: ["+17035550199"] });
+    const first = await createInstinctTask(h.db, team("in-1", "I can't do 2pm today"), { title: "Find cover", items: [{ title: "Find cover for the 2pm" }] }, "k-1", at(DEC27));
+    const availability = await createInstinctTask(h.db, team("in-1", "I can't do 2pm today"), { title: TEAM_AVAILABILITY_TASK_TITLE,
+      items: [{ title: "Off this afternoon", done: true }] }, "a-1", at(DEC27 + 1_000), { closeWhenAllDone: true, ...merge(AVAILABILITY_ITEM_PREFIX) });
+    expect(availability).toBe(first);
+    const other = await createInstinctTask(h.db, team("in-2", "Gate code at the 4pm?"), { title: "Gate code", items: [{ title: "Find the gate code" }] }, "k-2", at(DEC27 + 2_000), merge("added"));
+    expect(other).not.toBe(first);
+    expect(h.state.cards).toHaveLength(2);
+  });
+});
+
 describe("which cards stay separate, and where the code is wired", () => {
   const read = (path: string) => readFileSync(resolve(__dirname, "../..", path), "utf8");
   it("calls, emails, Launch27 changes, payment declined and booking-change cards never receive merged work", () => {
     const store = read("server/instinct/claudeCustomerTasksStore.ts");
     expect(store).toContain(`if (task.status === "done" || "email" in task || "call" in task || isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) continue;`);
     expect(store).toContain("WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1");
-    expect(store).toContain("const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId) : null;");
+    expect(store).toContain("const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId) : null;");
   });
   it("only Instinct's handled work and team availability ask to merge; ETA, Maya and staff-created tasks do not", () => {
     const handled = read("server/instinct/instinctHandledWork.ts");
