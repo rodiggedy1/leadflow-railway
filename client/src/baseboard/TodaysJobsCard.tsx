@@ -12,7 +12,7 @@
  * Display only: it reads leadflowJobs.todaysJobsCard (server/todaysJobsCard.ts, the Day Board's permission) every 30
  * seconds and never sends or changes anything.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, CalendarDays, Check, Maximize2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -146,7 +146,15 @@ function Row({ row, view, big, selected, onPick }: { row: RowView; view: CardVie
   }, []);
   const cardWidth = big ? CARD_PX.big : CARD_PX.small;
   const lineHeight = big ? CARD_LINE_PX.big : CARD_LINE_PX.small;
-  const layout = useMemo(() => laneLayout(row.blocks, laneWidth, cardWidth), [row.blocks, laneWidth, cardWidth]);
+  // Full names (owner, 2026-12-26): a card grows to fit a long name, so measure each card and place them again.
+  const cards = useRef(new Map<number, HTMLElement>());
+  const [widths, setWidths] = useState<Record<number, number>>({});
+  useLayoutEffect(() => {
+    const next: Record<number, number> = {};
+    cards.current.forEach((node, id) => { next[id] = Math.ceil(node.offsetWidth); });
+    setWidths((old) => Object.keys(next).length === Object.keys(old).length && Object.entries(next).every(([id, w]) => old[Number(id)] === w) ? old : next);
+  });
+  const layout = useMemo(() => laneLayout(row.blocks.map((block) => ({ id: block.id, leftPct: block.leftPct, width: widths[block.id] })), laneWidth, cardWidth), [row.blocks, widths, laneWidth, cardWidth]);
   const lines = Math.max(1, ...Array.from(layout.values()).map((spot) => spot.line + 1));
   return <div className="tj-row">
     <div className="tj-team-col tj-team">
@@ -158,40 +166,34 @@ function Row({ row, view, big, selected, onPick }: { row: RowView; view: CardVie
       <span className="tj-past" style={{ width: `${view.nowPct}%` }} />
       {view.ticks.map((tick) => <span key={tick.label} className="tj-grid" style={{ left: `${tick.pct}%` }} />)}
       {row.blocks.map((block) => block.ghost && <span key={`g${block.id}`} className="tj-ghost" title="Booked time" style={{ left: `${block.ghost.leftPct}%`, width: `${block.ghost.widthPct}%` }} />)}
-      {row.blocks.map((block) => <Block key={block.id} block={block} big={big} on={selected === block.id} onPick={onPick} width={cardWidth} lineHeight={lineHeight} spot={laneWidth > 0 ? layout.get(block.id) ?? null : null} multi={lines > 1} />)}
+      {row.blocks.map((block) => <Block key={block.id} block={block} big={big} on={selected === block.id} onPick={onPick} width={cardWidth} maxWidth={laneWidth || undefined} lineHeight={lineHeight} cardRef={(node) => { if (node) cards.current.set(block.id, node); else cards.current.delete(block.id); }} spot={laneWidth > 0 ? layout.get(block.id) ?? null : null} multi={lines > 1} />)}
       <span className="tj-nowline" style={{ left: `${view.nowPct}%` }} />
     </div>
   </div>;
 }
 
-function Block({ block, big, on, onPick, width, lineHeight, spot, multi }: { block: BlockView; big: boolean; on: boolean; onPick: (id: number) => void; width: number; lineHeight: number; spot: { x: number; line: number } | null; multi: boolean }) {
+function Block({ block, big, on, onPick, width, maxWidth, lineHeight, cardRef, spot, multi }: { block: BlockView; big: boolean; on: boolean; onPick: (id: number) => void; width: number; maxWidth?: number; lineHeight: number; cardRef: (node: HTMLElement | null) => void; spot: { x: number; line: number } | null; multi: boolean }) {
   const L = LOOKS[block.look];
   // Paper look: a flat tint with no outline (a dashed one only for a job with no team).
   const style: React.CSSProperties = {
-    left: spot ? spot.x : `${block.leftPct}%`, width, background: L.bg,
+    left: spot ? spot.x : `${block.leftPct}%`, width: "max-content", minWidth: width, maxWidth, background: L.bg,
     ...(multi && spot ? { top: 6 + spot.line * lineHeight, bottom: "auto", height: lineHeight - 4 } : {}),
     borderColor: block.look === "unassigned" ? L.color + "99" : "transparent", borderStyle: block.look === "unassigned" ? "dashed" : "solid",
     boxShadow: on ? `0 0 0 2px #fff, 0 0 0 4px ${L.color}, 0 10px 22px -8px rgba(30,30,28,.28)` : undefined,
     zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : 1,
   };
-  return <button type="button" className={`tj-job${block.late ? " has-late" : ""}`} style={style} aria-label={block.title} title={block.title} aria-pressed={on} onClick={() => onPick(block.id)}>
+  return <button ref={cardRef} type="button" className={`tj-job${block.late ? " has-late" : ""}`} style={style} aria-label={block.title} title={block.title} aria-pressed={on} onClick={() => onPick(block.id)}>
     {big && L.fill && <span className="tj-fill" style={{ width: `${block.fillPct}%`, background: L.color + "14" }} />}
     <span className="tj-job-who">
       <span className="tj-job-dot" style={{ background: L.color }} />
       <img src={block.pic} alt="" />
-      <span>{big ? block.who : shortName(block.who)}</span>
+      <span>{block.who}</span>
       {block.look === "completed" && <Check size={big ? 12 : 11} color={L.color} strokeWidth={3} />}
     </span>
     <span className="tj-job-time">{block.time}{big && block.area ? ` · ${block.area}` : ""}</span>
     {big && <span className="tj-job-label" style={{ color: L.ink }}>{block.label}</span>}
     {block.late && <span className="tj-late">{block.late}</span>}
   </button>;
-}
-
-/** "Nora K." as in the Paper demo: first name and last initial (the full name stays in the tooltip and full view). */
-function shortName(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : name;
 }
 
 function FullView({ view, title, host, filter, onFilter, selected, onPick, onClear, onClose }: {

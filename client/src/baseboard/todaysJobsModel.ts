@@ -267,15 +267,17 @@ export const CARD_LINE_PX = { small: 50, big: 62 } as const;
 const CARD_GAP_PX = 4;
 
 /** Where each card sits in a team's row: its left edge in pixels and its line (0 = first). */
-export function laneLayout(blocks: ReadonlyArray<{ id: number; leftPct: number }>, laneWidth: number, cardWidth: number): Map<number, { x: number; line: number }> {
+export function laneLayout(blocks: ReadonlyArray<{ id: number; leftPct: number; width?: number }>, laneWidth: number, cardWidth: number): Map<number, { x: number; line: number }> {
   const placed = new Map<number, { x: number; line: number }>();
   const lineEnds: number[] = [];
   for (const block of [...blocks].sort((a, b) => a.leftPct - b.leftPct || a.id - b.id)) {
     // At its start time, but never hanging past the end of the day's line.
-    const x = Math.max(0, Math.min((block.leftPct / 100) * laneWidth, laneWidth - cardWidth));
+    // A card with a long name is wider (block.width, measured on screen); never narrower than cardWidth.
+    const width = Math.max(cardWidth, block.width ?? 0);
+    const x = Math.max(0, Math.min((block.leftPct / 100) * laneWidth, laneWidth - width));
     let line = lineEnds.findIndex((end) => end <= x);
     if (line === -1) { line = lineEnds.length; lineEnds.push(0); }
-    lineEnds[line] = x + cardWidth + CARD_GAP_PX;
+    lineEnds[line] = x + width + CARD_GAP_PX;
     placed.set(block.id, { x, line });
   }
   return placed;

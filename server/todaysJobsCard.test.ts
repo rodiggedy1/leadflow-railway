@@ -166,9 +166,11 @@ describe("card: pictures, metadata, starting small", () => {
     expect(css).toContain(".tj-team-col { flex: none; width: 184px; }");
     // Job blocks as in the Paper demo: status dot, photo, "Nora K.", tick after the name, 3px gap, hourly marks.
     expect(card).toContain('<span className="tj-job-dot" style={{ background: L.color }} />');
-    expect(card).toContain("{big ? block.who : shortName(block.who)}");
+    // Full first and last name on every card (owner, 2026-12-26), never "Nora K.".
+    expect(card).toContain("<span>{block.who}</span>");
+    expect(card).not.toContain("shortName(");
     // Owner (2026-12-26): every card one width that looks good, not the time the job lasted.
-    expect(card).toContain("left: spot ? spot.x : `${block.leftPct}%`, width, background: L.bg,");
+    expect(card).toContain("left: spot ? spot.x : `${block.leftPct}%`, width: \"max-content\", minWidth: width, maxWidth, background: L.bg,");
     expect(card).not.toContain("width: `calc(${block.widthPct}% - 3px)`");
     expect(css).toContain(".tj-row { display: flex; min-height: 62px;");
     expect(css).toContain("font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #111; }");
@@ -244,5 +246,11 @@ describe("client card width (owner, 2026-12-26: not the time the job lasted)", (
   it("a card near the end of the day never hangs past the line", async () => {
     const { laneLayout } = await import("../client/src/baseboard/todaysJobsModel");
     expect(laneLayout([{ id: 1, leftPct: 98 }], 700, 140).get(1)).toEqual({ x: 560, line: 0 });
+  });
+  it("a card with a long full name is wider, and the next card moves to make room", async () => {
+    const { laneLayout } = await import("../client/src/baseboard/todaysJobsModel");
+    const spots = laneLayout([{ id: 1, leftPct: 10, width: 220 }, { id: 2, leftPct: 40 }], 700, 140);
+    expect(spots.get(1)).toEqual({ x: 70, line: 0 });
+    expect(spots.get(2)).toEqual({ x: 280, line: 1 });
   });
 });
