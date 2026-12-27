@@ -104,7 +104,7 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     expect(SALES_AGENT_POLICY).toMatch(/We hired you for your judgment, so there's no script\./);
     expect(SALES_AGENT_POLICY).toMatch(/\n# What must always be exactly right\n/);
     expect(SALES_AGENT_POLICY).toMatch(/\n# Examples\nThese show the kind of judgment we like, not words to reuse: every customer is different, so say it your own way\./);
-    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(4);
+    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(5); // 5th: price objection (owner, 2026-12-27)
     expect(SALES_AGENT_POLICY).toMatch(/If you'd naturally send two or three separate texts, put a line with only --- between them\./);
   });
   it("sells before it quotes unless they ask the price, and may invite them to book without waiting to be told they're ready", () => {
@@ -147,6 +147,13 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     expect(await price({ service: "standard", bedrooms: 4, bathrooms: 3 })).toBe("$419");
     for (const line of ["standard, 2 bed / 2 bath with get_price: $269", "That would be $269 for your home.", "standard, studio / 1 bath with get_price: $169",
       "our standard cleaning is $169", "$503 for a deep clean", "you look up standard with get_price: $419", "and that's $419"]) expect(SALES_AGENT_POLICY).toContain(line);
+  });
+  it("price objections: not comparable, a real way to pay less, never a price match (owner, 2026-12-27)", () => {
+    for (const line of ["When someone says they can get it cheaper, don't give in.", "no insurance, no bonding if something goes missing, no background checks and no guarantee",
+      "without criticizing anyone", "offer a real way to pay less from get_price", "If they still say no, leave the door open once.",
+      "Every cleaning after the first is 15% off every two weeks.", "No price match and no giving up"]) expect(SALES_AGENT_POLICY).toContain(line);
+    // The example only says what the company knowledge says.
+    for (const fact of ["Fully bonded and insured. Every cleaner is background checked", "15% every two weeks", "full refund"]) expect(salesReference().text).toContain(fact);
   });
   it("the hard rules stay", () => {
     for (const rule of [
