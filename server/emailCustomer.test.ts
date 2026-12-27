@@ -74,9 +74,9 @@ describe("email_customer", () => {
     const names = mayaToolDefinitions({ type: "object", properties: {} }, { type: "object", properties: {} }).map((tool) => tool.name);
     expect(names.indexOf("email_customer")).toBe(names.indexOf("text_customer") + 1);
     expect(EMAIL_CUSTOMER_TOOL.description).toContain("only when the person in the chat told you to");
-    const onCard = cardToolDefinitions([EMAIL_CUSTOMER_TOOL])[0]!;
-    expect(onCard.description).toContain("the card is the request");
-    expect(CARD_PERMISSION_NOTE).toContain("email the customer (email_customer)");
+    // On a card it waits for a person's OK (owner, 2026-12-27: "Email the customer. - this should also require approval").
+    expect(cardToolDefinitions([EMAIL_CUSTOMER_TOOL])).toEqual([]);
+    expect(CARD_PERMISSION_NOTE).toContain("never text or email a customer on your own");
     expect(readFileSync(new URL("./maya/chat.ts", import.meta.url), "utf8")).toContain("Never text or email a customer unless");
     expect(doingLabel("email_customer", { customerName: "Jamie Testperson" })).toBe("emailing Jamie");
   });

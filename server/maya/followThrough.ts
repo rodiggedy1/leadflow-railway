@@ -226,13 +226,13 @@ export function easternTime(ms: number): string {
 
 /**
  * Ask first (owner, 2026-12-27: "for any messages that require texting a customer agents should ask. let's try that for
- * now"; on the same-day board: "mention me or other staff that are online and get approval first"). On a card a teammate
- * picked up on their own, nothing texts a customer: they write the exact text in the card's thread, tag the staff online
+ * now"; "Email the customer. - this should also require approval"; on the same-day board: "mention me or other staff that are online and get approval first"). On a card a teammate
+ * picked up on their own, nothing texts or emails a customer: they write the exact text in the card's thread, tag the staff online
  * (else the owner) and finish the card as "Needs you". A person's yes in the thread is then an ordinary request.
- * On Felix's same-day cards calls wait for an OK too (owner, same day: "i don't think felix needs to ask before texting the team"). Unchanged: emails, Instinct's own texts, and the
+ * On Felix's same-day cards calls wait for an OK too (owner, same day: "i don't think felix needs to ask before texting the team"). Unchanged: team texts, Instinct's own texts, and the
  * automatic same-day texts and calls (the owner said to leave those).
  */
-export const ASK_FIRST_TOOLS: ReadonlySet<string> = new Set(["text_customer", "send_payment_link", "reply_in_portal", "team_emergency"]);
+export const ASK_FIRST_TOOLS: ReadonlySet<string> = new Set(["text_customer", "send_payment_link", "reply_in_portal", "team_emergency", "email_customer", "reply_by_email"]);
 /** These text the customer only with textCustomer true: on a card the option is taken off (the change itself still happens). */
 export const TEXT_CUSTOMER_OPTION_TOOLS: ReadonlySet<string> = new Set(["get_eta", "change_booking", "book_cleaning"]);
 /** Felix's same-day cards, and what else waits for an OK on them (calls; texting the team does not). */
@@ -250,8 +250,8 @@ export function askFirstRefusal(kind: string | null | undefined, name: string, i
     || (TEXT_CUSTOMER_OPTION_TOOLS.has(name) && input?.textCustomer === true);
   if (!blocked) return null;
   return sameDay
-    ? "Not on your own: on a same-day card, texting a customer or calling anyone needs a person's OK first (texting the team is fine). Write in your message exactly what you'd send or say and to whom, tag the people to ask, and finish the card as needs_you."
-    : "Not on your own: texting a customer from a card needs a person's OK first. Write the exact text in your message, tag the people to ask, and finish the card as needs_you.";
+    ? "Not on your own: on a same-day card, texting or emailing a customer or calling anyone needs a person's OK first (texting the team is fine). Write in your message exactly what you'd send or say and to whom, tag the people to ask, and finish the card as needs_you."
+    : "Not on your own: texting or emailing a customer from a card needs a person's OK first. Write the exact text in your message, tag the people to ask, and finish the card as needs_you.";
 }
 
 /** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. */
@@ -279,16 +279,16 @@ export function askWho(people: readonly string[]): string {
 }
 
 /** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request, except for texting a
- * customer (and, on same-day cards, calling anyone), which waits for a person's OK (owner, 2026-12-27). */
+ * customer or emailing them (and, on same-day cards, calling anyone), which waits for a person's OK (owner, 2026-12-27). */
 export function cardPermissionNote(kind: string | null | undefined, people: readonly string[] = []): string {
   const who = askWho(people);
   if (sameDayAskFirst(kind)) return [
     "PERMISSION FOR THIS CARD: the card is the request for looking into it and for texting the team: read the job, the team's and the customer's texts and records, text the team or a cleaner (text_team), get an ETA from the team (get_eta), save notes and instructions, and set a timer, even though no person asked you.",
-    `ASK FIRST ON SAME-DAY CARDS (owner, 2026-12-27): from this card you never text the customer and never call anyone (customer, team or cleaner) on your own. This comes before the list below. Find out what you can, then in your message say what you found and exactly what you'd send or say (to whom, the words, in their language) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you do it then.`,
+    `ASK FIRST ON SAME-DAY CARDS (owner, 2026-12-27): from this card you never text or email the customer and never call anyone (customer, team or cleaner) on your own. This comes before the list below. Find out what you can, then in your message say what you found and exactly what you'd send or say (to whom, the words, in their language) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you do it then.`,
   ].join("\n");
   return [
-    "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may email the customer (email_customer), text the team or a cleaner (text_team), call (call_person), get an ETA from the team (get_eta), make the booking change, book, or answer by email (reply_by_email), even though no person asked you. Do only what this card needs.",
-    `ASK FIRST BEFORE TEXTING A CUSTOMER (owner, 2026-12-27): from a card you never text a customer on your own (no text, payment link, portal answer, confirmation text or emergency mode). This comes before the list below. Do the rest of the card's work, then in your message write the exact text you'd send and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you send it then.`,
+    "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the team or a cleaner (text_team), call (call_person), get an ETA from the team (get_eta), make the booking change or book, even though no person asked you. Do only what this card needs.",
+    `ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER (owner, 2026-12-27): from a card you never text or email a customer on your own (no text, email, email reply, payment link, portal answer, confirmation text or emergency mode). This comes before the list below. Do the rest of the card's work, then in your message write the exact text you'd send (and whether by text or email) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you send it then.`,
   ].join("\n");
 }
 export const CARD_PERMISSION_NOTE = cardPermissionNote(null);

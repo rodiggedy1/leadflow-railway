@@ -18,21 +18,21 @@ const ALL = [
   tool("text_customer"), tool("send_payment_link"), tool("reply_in_portal"), tool("team_emergency"),
   tool("get_eta", { textCustomer: { type: "boolean" }, bookingId: { type: "number" } }, ["bookingId", "textCustomer"]),
   tool("change_booking", { textCustomer: { type: "boolean" } }), tool("book_cleaning", { textCustomer: { type: "boolean" } }),
-  tool("text_team"), tool("call_person"), tool("email_customer"), tool("read_customer"), tool("group_text"), tool("set_timer"),
+  tool("text_team"), tool("call_person"), tool("email_customer"), tool("reply_by_email"), tool("read_customer"), tool("group_text"), tool("set_timer"),
 ];
 const names = (defs: Anthropic.Tool[]) => defs.map((d) => d.name);
 
 describe("what a card's tools offer", () => {
   it("any card: nothing that texts a customer; the textCustomer option is taken off; team texts, calls, emails stay", () => {
     const defs = askFirstDefinitions(ALL, "customer_portal_reschedule_request");
-    expect(names(defs)).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "call_person", "email_customer", "read_customer", "group_text", "set_timer"]);
+    expect(names(defs)).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "call_person", "read_customer", "group_text", "set_timer"]);
     for (const d of defs) expect(Object.keys((d.input_schema as any).properties ?? {})).not.toContain("textCustomer");
     expect((defs[0]!.input_schema as any).required).toEqual(["bookingId"]);
     expect((ALL[4]!.input_schema as any).properties.textCustomer).toBeDefined();
   });
   it("Felix's same-day cards: also no calls; texting the team stays (owner: felix doesn't need to ask before texting the team)", () => {
     for (const kind of SAME_DAY_ASK_FIRST_KINDS) {
-      expect(names(askFirstDefinitions(ALL, kind)), kind).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "email_customer", "read_customer", "group_text", "set_timer"]);
+      expect(names(askFirstDefinitions(ALL, kind)), kind).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "read_customer", "group_text", "set_timer"]);
     }
     expect([...SAME_DAY_ASK_FIRST_KINDS].sort()).toEqual(["eta_call_result", "lockout_case", "noshow_alert", "possible_noshow", "post_start_overdue", "stale_eta"]);
   });
@@ -51,7 +51,8 @@ describe("a tool call that needs an OK is refused (even if the AI tries)", () =>
     expect(askFirstRefusal("payment_recovery", "change_booking", { textCustomer: true })).toMatch(/OK first/);
     expect(askFirstRefusal("payment_recovery", "change_booking", { textCustomer: false })).toBeNull();
     expect(askFirstRefusal("payment_recovery", "text_team", {})).toBeNull();
-    expect(askFirstRefusal("payment_recovery", "email_customer", {})).toBeNull();
+    expect(askFirstRefusal("payment_recovery", "email_customer", {})).toMatch(/OK first/);
+    expect(askFirstRefusal("payment_recovery", "reply_by_email", {})).toMatch(/OK first/);
   });
   it("same-day cards: calls too; team texts and ETA requests go ahead", () => {
     expect(askFirstRefusal("stale_eta", "text_team", {})).toBeNull();
@@ -76,14 +77,15 @@ describe("what the teammate is told", () => {
     expect(askWho(["Pat Lee", "Sam"])).toBe("@Pat Lee @Sam");
     expect(askWho([])).toMatch(/tag no one/);
     expect(cardPermissionNote("stale_eta", ["Pat Lee"])).toMatch(/ASK FIRST ON SAME-DAY CARDS.*@Pat Lee.*needs_you/s);
-    expect(cardPermissionNote("stale_eta", [])).toMatch(/never text the customer and never call anyone/);
+    expect(cardPermissionNote("stale_eta", [])).toMatch(/never text or email the customer and never call anyone/);
     expect(cardPermissionNote("stale_eta", [])).toContain("text the team or a cleaner (text_team)");
-    expect(cardPermissionNote("payment_recovery", ["Sam"])).toMatch(/ASK FIRST BEFORE TEXTING A CUSTOMER.*@Sam.*needs_you/s);
+    expect(cardPermissionNote("payment_recovery", ["Sam"])).toMatch(/ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER.*@Sam.*needs_you/s);
     expect(cardPermissionNote("payment_recovery")).not.toMatch(/text the customer \(text_customer\)/);
   });
-  it("the default note still covers email and keeps its heading", () => {
+  it("the default note keeps its heading; emailing a customer waits for an OK (owner 2026-12-27)", () => {
     expect(CARD_PERMISSION_NOTE).toContain("PERMISSION FOR THIS CARD");
-    expect(CARD_PERMISSION_NOTE).toContain("email the customer (email_customer)");
+    expect(CARD_PERMISSION_NOTE).toContain("never text or email a customer on your own");
+    expect(CARD_PERMISSION_NOTE).not.toContain("may email the customer");
   });
   it("the pick-up note carries the card's own rule and the names", () => {
     const card = { id: 5, quickAction: "possible_noshow", authorName: "System", body: "Team Zed may be a no-show", metadata: null, createdAt: new Date(0) };
