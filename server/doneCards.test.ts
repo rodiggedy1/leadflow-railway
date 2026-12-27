@@ -92,6 +92,7 @@ describe("a teammate's saved actions in plain words", () => {
     expect(actionStep({ tool: "text_team", ok: false, summary: "Team Rose has no phone" })).toEqual(
       { text: "Didn't work: Team Rose has no phone", at: null, kind: "you" });
     expect(actionStep({ tool: "set_timer", ok: true, summary: 'Timer: check at 3:15 PM: "ETA reply"' })!.text).toBe("Set a reminder to check back 3:15 PM");
+    expect(actionStep({ tool: "set_timer", ok: true, summary: 'Timer: check at 9:00 AM: "Check whether Vinu (booking 4, +1555) paid. Use payments_check."' })!.detail).toBe("Check whether Vinu paid.");
     expect(actionStep({ tool: "complete_task", ok: true, summary: "Closed task #4" })!.kind).toBe("closing");
     expect(actionStep({ tool: "create_task", ok: true, summary: 'Created task #9 "Call Dana back"' })).toEqual(
       { text: "Made a task for staff", detail: "Call Dana back", at: null, kind: "you" });

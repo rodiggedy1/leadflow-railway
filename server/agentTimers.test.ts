@@ -22,7 +22,7 @@ import * as timers from "./maya/timers";
 import { createMayaTools, TIMER_TOOLS } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 import { timerTeammate } from "./maya/live";
-import { agentTimersFromMetadata, timerClock, timerLine } from "../client/src/baseboard/AgentTimers";
+import { agentTimersFromMetadata, timerClock, timerGist, timerHeadline, timerLine } from "../client/src/baseboard/AgentTimers";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, path), "utf8");
 // Sunday 2026-12-20, 3:00 PM in New York (EST, UTC-5).
@@ -240,6 +240,18 @@ describe("the timer under the reply (screen)", () => {
     expect(timerLine({ ...base, status: "done", firedAt: base.dueAt }, "Maya", NOW).text).toBe("Checked at 3:05 PM: If Lisa hasn't texted back, call her");
     expect(timerLine({ ...base, status: "cancelled", by: "Jo Park" }, "Maya", NOW).text).toBe("Cancelled by Jo Park: If Lisa hasn't texted back, call her");
     expect(timerLine({ ...base, status: "failed", note: "The AI teammates are switched off" }, "Maya", NOW).text).toMatch(/^The AI teammates are switched off/);
+  });
+  // Owner, 2026-12-27: the raw check "loses all formatting… should be a card".
+  it("the timer card: a plain title and state, the check in a few plain words, the full check under Details", () => {
+    const raw = "Check whether Vinu Example (booking 48213, +15550100) updated the card. Look at upcoming_visits/read_customer and payments_check (card_holds, declined).";
+    expect(timerGist(raw)).toBe("Check whether Vinu Example updated the card.");
+    expect(timerGist("Call her")).toBe("Call her");
+    expect(timerGist("x".repeat(200))).toHaveLength(140);
+    expect(timerHeadline({ ...base, status: "waiting" }, "Maya", NOW)).toEqual({ title: "Maya checks back 3:05 PM", label: "Scheduled", tone: "wait" });
+    expect(timerHeadline({ ...base, status: "failed", note: "The check could not run" }, "Maya", NOW)).toEqual({ title: "The 3:05 PM check couldn't run", label: "Didn't run", tone: "bad" });
+    expect(timerHeadline({ ...base, status: "failed", note: "The AI teammates are switched off" }, "Maya", NOW).title).toBe("The AI teammates are switched off (3:05 PM)");
+    expect(timerHeadline({ ...base, status: "done", firedAt: base.dueAt }, "Maya", NOW).label).toBe("Done");
+    expect(timerHeadline({ ...base, status: "cancelled", by: "Jo Park" }, "Maya", NOW).title).toBe("Check-in cancelled by Jo Park");
     expect(timerClock(Date.parse("2026-12-21T14:00:00Z"), NOW)).toBe("Mon, Dec 21, 9:00 AM");
   });
 });
