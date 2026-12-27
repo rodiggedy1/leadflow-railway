@@ -103,8 +103,8 @@ describe("Money Desk board wiring", () => {
   });
   it("the board shows the card under the morning messages and in threads", () => {
     const feed = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(feed).toContain('moneyDeskCardFromMetadata(message.metadata) && <MoneyDeskCard metadata={message.metadata} />');
-    expect(feed).toContain('moneyDeskCardFromMetadata(entry.metadata) && <MoneyDeskCard metadata={entry.metadata} />');
+    expect(feed).toContain('{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}');
+    expect(feed.match(/<MessageCards id=\{(message|entry)\.id\}/g)).toHaveLength(2); // the feed and threads
   });
   it("the 7 AM job posts the lists into the board after building them", () => {
     const cron = read("server/internalCron.ts");

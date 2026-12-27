@@ -242,7 +242,7 @@ describe("the card", () => {
   });
   it("is shown under the teammate's message, and its styles stay inside the card", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("groupTextIdFromMetadata(message.metadata)");
+    expect(page).toContain("groupTextIdFromMetadata(metadata)");
     expect(page).toContain("{groupTextId && <GroupTextCard id={groupTextId} />}");
     const css = read("client/src/baseboard/group-text-card.css").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const rule of css.split("}").map((part) => part.split("{")[0]!.trim()).filter((selector) => selector && !selector.startsWith("@"))) {

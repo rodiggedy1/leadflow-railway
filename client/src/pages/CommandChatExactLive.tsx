@@ -128,7 +128,7 @@ import { readBoardCardState } from "@shared/boardCardState";
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
 import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
 import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
-import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage } from "@/components/ClaudeCustomerTasks";
+import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage, useHasCustomerTasks } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
 import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, type ClaudeSmsAlternativeGenerateInput, type ClaudeSmsAlternativeResult } from "@shared/claudeSmsAlternative";
@@ -3051,27 +3051,13 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} photoMap={photoMap} grouped={grouped} onThread={onThread} />;
   const reactionEntries = Object.entries(reactions);
   const pinned = pinnedMessageIds.has(message.id);
-  // A teammate's call result (owner-approved 2026-12-19): the recording and transcript under their message.
-  const agentCall = agentCallFromMetadata(message.metadata);
-  // A teammate's plan for a multi-step request (owner-approved 2026-12-19): their words, then the list, ticked off as they go.
-  // A plan, or a morning update (owner-approved 2026-12-19), shows as the same plain list.
-  const agentPlan = agentPlanFromMetadata(message.metadata) ?? agentMorningFromMetadata(message.metadata);
-  // A teammate's "all done" message (owner, 2026-12-19): their words, then the plan's same list with every box ticked.
-  const planDone = agentPlan ? null : agentPlanDoneFromMetadata(message.metadata);
-  // A teammate's timers (owner-approved 2026-12-20): when they will check and what, with Cancel, then how it went.
-  const agentTimers = agentTimersFromMetadata(message.metadata);
-  const todaysJobs = message.role === "agent" ? todaysJobsFromMetadata(message.metadata) : null;
-  // A group text a teammate drafted (owner-approved 2026-12-23): who gets it, Send, then who answered.
-  const groupTextId = groupTextIdFromMetadata(message.metadata);
-  const invoiceCards = message.role === "agent" ? invoiceCardsFromMetadata(message.metadata) : { setupId: null, personSearch: null };
+  const planBody = agentPlanBody(message.body, message.metadata, mentionPattern);
   return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div>{grouped
     ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
     : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
     {message.replyToBody && <button type="button" className="ccc-live-quoted-reply" onClick={onThread} title={`Replying to ${message.replyToAuthor ?? "a message"}: ${message.replyToBody}`}><b>{message.replyToAuthor}</b><span>{message.replyToBody}</span></button>}
     {editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} /> : boardLook && superAlert ? <BoardSuperAlertBody body={message.body} mentionPattern={mentionPattern} />
-      : agentPlan ? <TeamChatText mentionPattern={mentionPattern}>{agentPlan.intro && <p>{renderMessageBody(agentPlan.intro, mentionPattern)}</p>}<AgentPlanSteps plan={agentPlan} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}</TeamChatText>
-      : planDone ? <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p><AgentPlanSteps plan={planDone} /></TeamChatText>
-      : <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && <AgentTimers messageId={Number(message.id)} teammate={message.from} timers={agentTimers} />}{groupTextId && <GroupTextCard id={groupTextId} />}{invoiceCards.setupId && <InvoiceSetupCard id={invoiceCards.setupId} />}{invoiceCards.personSearch !== null && <InvoicePersonPanel search={invoiceCards.personSearch} />}{message.role === "agent" && <AgentCleaningPhotos metadata={message.metadata} />}{message.role === "agent" && leadPipelineFromMetadata(message.metadata) && <LeadPipelineCard agent={message.from} />}{message.role === "agent" && followUpsFromMetadata(message.metadata) && <FollowUpsCard />}{message.role === "agent" && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={message.from} />}{message.role === "agent" && moneyDeskCardFromMetadata(message.metadata) && <MoneyDeskCard metadata={message.metadata} />}{message.role === "agent" && <AgentActionLines metadata={message.metadata} author={message.from} repliedAt={message.ts} />}{message.role === "agent" && <HandoffOpenCard metadata={message.metadata} />}{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
+      : planBody ?? <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(message.body, mentionPattern)}</p></TeamChatText>}<MessageCards id={message.id} from={message.from} role={message.role} metadata={message.metadata} ts={message.ts} />{grouped && (pinned || chatMessageFlags(message.metadata).editedAt) && <div className="ccc-live-grouped-notes">{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<ChatEditedMark metadata={message.metadata} /></div>}{bookedByAgentName && <small>Booked by {bookedByAgentName}</small>}{photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{files.length > 0 && <ChatFileList urls={files} />}
     {reactionEntries.length > 0 && <div className="ccc-live-reaction-strip">{reactionEntries.map(([emoji, value]) => <button type="button" key={emoji} className={value.names.includes(callerName) ? "is-mine" : undefined} onClick={() => onReaction(emoji)} title={value.names.join(", ")}>{emoji} {value.count}</button>)}</div>}
     {message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}
     {/* Command Chat polish (owner-approved 2026-12-12): the actions float beside the message on hover (always shown on touch screens). */}
@@ -4749,8 +4735,73 @@ function AgentCleaningPhotos({ metadata }: { metadata: string | null }) {
   return set ? <CleaningPhotosCard set={set} /> : null;
 }
 
-function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null; mediaUrl?: string | null }; mine: boolean; photo: string | null; root?: boolean }) {
+/** A teammate's plan or morning update as a list, or their "all done" with every box ticked; null for any other message.
+ *  Shared by the feed and threads (owner, 2026-12-26: "make sure all cards and tables work in threads as well"). */
+function agentPlanBody(body: string, metadata: string | null, mentionPattern: RegExp | null): ReactNode | null {
+  // A teammate's plan for a multi-step request (owner-approved 2026-12-19): their words, then the list, ticked off as they go.
+  // A plan, or a morning update (owner-approved 2026-12-19), shows as the same plain list.
+  const agentPlan = agentPlanFromMetadata(metadata) ?? agentMorningFromMetadata(metadata);
+  if (agentPlan) return <TeamChatText mentionPattern={mentionPattern}>{agentPlan.intro && <p>{renderMessageBody(agentPlan.intro, mentionPattern)}</p>}<AgentPlanSteps plan={agentPlan} />{agentPlan.details && <p className="bb-agent-plan-details">{renderMessageBody(agentPlan.details, mentionPattern)}</p>}</TeamChatText>;
+  // A teammate's "all done" message (owner, 2026-12-19): their words, then the plan's same list with every box ticked.
+  const planDone = agentPlanDoneFromMetadata(metadata);
+  if (planDone) return <TeamChatText mentionPattern={mentionPattern}><p>{renderMessageBody(body, mentionPattern)}</p><AgentPlanSteps plan={planDone} /></TeamChatText>;
+  return null;
+}
+
+/** Every card and table under a message, the same in the feed and in threads (owner, 2026-12-26: "make sure all cards and
+ *  tables work in threads as well"). Add a new card here, never only in one of them. */
+function MessageCards({ id, from, role, metadata, ts }: { id: number | undefined; from: string; role: string | null | undefined; metadata: string | null; ts: number }) {
+  const agent = role === "agent";
+  // A teammate's call result (owner-approved 2026-12-19): the recording and transcript under their message.
+  const agentCall = agentCallFromMetadata(metadata);
+  // A teammate's timers (owner-approved 2026-12-20): when they will check and what, with Cancel, then how it went.
+  const agentTimers = agentTimersFromMetadata(metadata);
+  // A group text a teammate drafted (owner-approved 2026-12-23): who gets it, Send, then who answered.
+  const groupTextId = groupTextIdFromMetadata(metadata);
+  const invoiceCards = agent ? invoiceCardsFromMetadata(metadata) : { setupId: null, personSearch: null };
+  const todaysJobs = agent ? todaysJobsFromMetadata(metadata) : null;
+  return <>{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && id !== undefined && <AgentTimers messageId={Number(id)} teammate={from} timers={agentTimers} />}{groupTextId && <GroupTextCard id={groupTextId} />}{invoiceCards.setupId && <InvoiceSetupCard id={invoiceCards.setupId} />}{invoiceCards.personSearch !== null && <InvoicePersonPanel search={invoiceCards.personSearch} />}{agent && <AgentCleaningPhotos metadata={metadata} />}{agent && leadPipelineFromMetadata(metadata) && <LeadPipelineCard agent={from} />}{agent && followUpsFromMetadata(metadata) && <FollowUpsCard />}{agent && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={from} />}{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}{agent && <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />}{agent && <HandoffOpenCard metadata={metadata} />}</>;
+}
+
+type ThreadEntryLike = { from: string; body: string; ts: number; id?: number; role?: string; quickAction?: string | null; metadata?: string | null; mediaUrl?: string | null };
+
+function threadEntryMessage(entry: ThreadEntryLike & { id: number }): ChannelMessage {
+  return { id: entry.id, ts: entry.ts, from: entry.from, role: (entry.role === "agent" || entry.role === "system" ? entry.role : "office"), body: entry.body, mediaUrl: entry.mediaUrl ?? null,
+    quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null, replyToId: null, replyToBody: null, replyToAuthor: null, threadParentId: null, threadParentBody: null,
+    threadParentFrom: null, replyCount: 0 };
+}
+
+/** The card a thread starts from, drawn at the top of the thread as in the feed (owner, 2026-12-26); null when it is a plain message. */
+function ThreadRootCard({ entry }: { entry: ThreadEntryLike }) {
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  const hasTasks = useHasCustomerTasks();
+  if (entry.id === undefined) return null;
+  const message = threadEntryMessage({ ...entry, id: entry.id });
+  if (message.quickAction === CLAUDE_CUSTOMER_TASK_ACTION) return hasTasks ? <ClaudeCustomerTaskStreamCard taskId={customerTaskIdFromMessage(message)} /> : null;
+  if (message.quickAction === "payment_recovery") return boardLook ? <BoardPaymentCard message={message} /> : <LivePaymentRecoveryCard message={message} />;
+  if (message.quickAction === "launch27_change") return boardLook ? <BoardLaunch27Card message={message} /> : <LiveLaunch27ChangeCard message={message} />;
+  if (message.quickAction === "lockout_case") return <LockoutCaseCard messageId={message.id} />;
+  if (message.quickAction === "emergency_case") return <EmergencyCaseCard messageId={message.id} />;
+  const confirmationReply = confirmationReplyFromMessage(message);
+  if (confirmationReply) return boardLook ? <BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata} /> : <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
+  const callHandoff = callHandoffFromMessage(message);
+  if (callHandoff) return <IncomingCallHandoffCard handoff={callHandoff} evidence={null} timestamp={message.ts} claimMessage={boardLook ? { id: message.id, metadata: message.metadata } : undefined} />;
+  const alert = message.role === "system" ? systemAlertView(message.body) : null;
+  if (alert) return boardLook ? <BoardAlertCard messageId={message.id} metadata={message.metadata} alert={alert} body={message.body} /> : <SystemAlertCard alert={alert} timestamp={message.ts} />;
+  return null;
+}
+
+function threadRootHasCard(entry: ThreadEntryLike): boolean {
+  if (entry.id === undefined) return false;
+  const message = threadEntryMessage({ ...entry, id: entry.id });
+  return ["payment_recovery", "launch27_change", "lockout_case", "emergency_case", CLAUDE_CUSTOMER_TASK_ACTION].includes(message.quickAction ?? "")
+    || Boolean(confirmationReplyFromMessage(message) || callHandoffFromMessage(message) || (message.role === "system" && systemAlertView(message.body)));
+}
+
+function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: ThreadEntryLike; mine: boolean; photo: string | null; root?: boolean }) {
   const [editing, setEditing] = useState(false);
+  // A thread that starts from a card shows the card at its top (owner, 2026-12-26).
+  const rootCard = root && threadRootHasCard(entry);
   // Command Chat part 2 (owner-approved 2026-12-12): photos, files, reactions, formatting and "Seen by" in threads.
   const extras = useCommandChatExtras();
   const media = mediaUrls(entry.mediaUrl ?? null);
@@ -4759,7 +4810,7 @@ function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: { from: 
   // Command Chat (owner-approved 2026-12-12): "(edited)", deleted replies, and Edit/Delete on your own replies.
   const deleted = chatMessageFlags(entry.metadata).deleted;
   const changeable = entry.id !== undefined ? { id: entry.id, from: entry.from, role: entry.role ?? null, quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null } : null;
-  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong>{entry.role === "agent" && <HandoffChip metadata={entry.metadata} />}<time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && entry.role === "agent" && <AgentCleaningPhotos metadata={entry.metadata ?? null} />}{!deleted && entry.role === "agent" && leadPipelineFromMetadata(entry.metadata) && <LeadPipelineCard agent={entry.from} />}{!deleted && entry.role === "agent" && followUpsFromMetadata(entry.metadata) && <FollowUpsCard />}{!deleted && entry.role === "agent" && moneyDeskCardFromMetadata(entry.metadata) && <MoneyDeskCard metadata={entry.metadata} />}{!deleted && entry.role === "agent" && <AgentActionLines metadata={entry.metadata} author={entry.from} repliedAt={entry.ts} />}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
+  return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong>{entry.role === "agent" && <HandoffChip metadata={entry.metadata} />}<time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : rootCard ? <div className="bb-thread-root-card"><ThreadRootCard entry={entry} /></div> : agentPlanBody(entry.body, entry.metadata ?? null, extras.mentionPattern) ?? <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && <MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} />}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
 }
 
 function LeadBookingAmountModal({ lead, amount, error, pending, onAmount, onClose, onSubmit }: { lead: CommandLead; amount: string; error: string; pending: boolean; onAmount: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
