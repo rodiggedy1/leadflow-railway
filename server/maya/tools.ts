@@ -323,6 +323,11 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   // "Add post on request"): the same lists as the 7 AM board posts, built fresh, with the cards under the reply.
   { name: "show_money_desk", description: "The Money Desk lists, built fresh right now from LeadFlow's records: 1. Quoted, not booked (a price in the last 14 days, never booked), 2. Regulars who stopped (late compared with how often they usually book), 3. One-time → regular (one-time or deep clean in the last 30 days, nothing booked since), 4. Money at risk (this week's cleanings with no card or a failed charge, and finished cleanings not charged). Use it when someone asks for the Money Desk, the money desk report or lists, or the money we can win back. It puts the Money Desk cards under your reply (Maya's totals and the four lists, each person with Text and Open buttons for staff), so start your reply with one short intro line and no numbers, for example \"Here's the Money Desk right now:\". Anything else goes after a blank line and is posted as a second message under the cards. It never texts anyone: staff press Text and Send on the cards.",
     input_schema: { type: "object", properties: {} } },
+  // Direct read access to LeadFlow's data (owner, 2026-12-27: "Give the agents direct read access to LeadFlow's data",
+  // ./dataLookup): one read-only SQL statement at a time.
+  { name: "look_up_data", description: "Read LeadFlow's own database directly with one SQL SELECT (MySQL/TiDB): any question, list, count, total, search, filter or comparison across customers, bookings, cleanings, texts, calls, emails, complaints, ratings, leads, quotes, payments, invoices, payroll, teams and the boards. Use it whenever your other tools don't give exactly what was asked, or to check, widen or dig into what they gave; run as many lookups as you need. It only reads: SELECT, WITH … SELECT, SHOW TABLES, SHOW COLUMNS FROM <table>, DESCRIBE <table>. Passwords, tokens and keys are private: tables that hold them (staff and cleaner logins, cleaner_jobs, cleaner_profiles, candidates, payable_invoices and a few others) can't be read here at all, so use quality_check, ratings, find_team_member, hr_check and invoice_status for those. If you're not sure of a table's columns, DESCRIBE it first. Where things are: customers and their bookings in bookings and booking_series (customerName, customerPhone, status, recurrence, prices in cents); every cleaning in leadflow_jobs (jobDate, customerName, customerPhone, teamName, bookingStatus, jobTotalCents, customerRating, reviewFreeText) and schedule_assignments; customer text conversations in conversation_sessions (leadPhone, leadName, messageHistory JSON, quotedPrice, isBooked) and inbound_sms (every text received: fromPhone, message, receivedAt); complaints, low ratings, recleans and refunds in team_quality_incidents (category, severity, evidenceQuote, status, customerPhone, reportedAtMs); leads in quote_leads, lead_call_attempts and lead_followup_texts; calls in voice_calls, call_log and openphone_call_recordings; emails in gmail_thread_meta and gmail_sent_log; payments in payment_authorizations, booking_payment_profiles and stripe_customers; invoices in invoices; teams in scheduling_teams; board chat in ops_chat_messages; settings in app_settings. Phones are stored in different formats: compare the last 10 digits, e.g. RIGHT(REGEXP_REPLACE(customerPhone, '[^0-9]', ''), 10). Times ending in Ms are milliseconds since 1970; dates are New York dates. If an answer says more rows exist, count/total with GROUP BY or page with LIMIT … OFFSET.",
+    input_schema: { type: "object", properties: { sql: { type: "string", description: "One read-only SQL statement." },
+      why: { type: "string", description: "A few words on what you're looking for (shown to staff while you look)." } }, required: ["sql"] } },
   // "Today's jobs" (owner, 2026-12-26: "show me the status of today's jobs", demo approved: "just proceed and build it",
   // ../todaysJobsCard): read-only, with a live card under the reply.
   { name: "show_todays_jobs", description: "Today's cleanings (New York time) and where each team is right now, from the team-app taps (On the Way, Arrived, In Progress, Completed; there is no GPS): how many are done, cleaning now, on the way and still to start, and which ones need someone (a team running late by its ETA, no check-in 15 minutes after the booked time, an issue, or no team). Use it when someone asks how today's jobs are going, where the teams are, or for the day's status. A live card with every team and job shows under your reply, so keep your reply to a line or two.",
@@ -389,6 +394,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   invoiceSearch?: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>;
   /** Tests only: where a proposal's PDF is stored and its booking link made (../proposals/makeProposal otherwise). */
   proposal?: Pick<import("../proposals/makeProposal").ProposalDeps, "store" | "createLink" | "origin">;
+  /** Tests only: the read-only database lookup (./dataLookup runReadOnlyLookup on the app's pool otherwise). */
+  lookup?: (sql: unknown) => Promise<import("./dataLookup").LookupResult>;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -417,7 +424,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const canWake = Boolean(deps.continueAfterCall);
   // Pages by board (owner-approved 2026-12-21, ./pageAccess): read tools only for this board's pages; actions unchanged.
   const pages = boardPages(deps.teammate?.channel ?? "command");
-  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])], pages);
+  // look_up_data only when its own read-only database user is set (LOOKUP_DATABASE_URL; owner, 2026-12-27: "Disable the
+  // tool if the credentials are missing").
+  const lookupOn = Boolean(deps.lookup) || (await import("./lookupDatabase")).lookupConfigured();
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])]
+    .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages);
   /** Timers set this turn: saved on the teammate's reply. */
   const timersSet: AgentTimer[] = [];
   const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
@@ -1245,7 +1256,18 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
               ...(row.lateVisits ? { missedVisits: row.lateVisits } : {}), ...(row.offerCents ? { regularOffer: money(row.offerCents) } : {}), ...(row.bookingId ? { bookingId: row.bookingId } : {}),
               textedFromMoneyDesk: mark ? { at: new Date(mark.atMs).toISOString(), by: mark.by } : null };
           }) })),
-          next: "The Money Desk cards show under your reply. Every person on each list is above, so you can answer questions, filter, sort or trim it yourself; for complaints or anything else about one of these people, use read_customer or day_texts. To text a trimmed list, use group_text with who \"customers\" and their phones. Keep your reply to a line or two unless you were asked for an analysis." } };
+          next: "The Money Desk cards show under your reply. Every person on each list is above, so you can answer questions, filter, sort or trim it yourself; for complaints or anything else about these people, use look_up_data (when you have it), read_customer or day_texts. To text a trimmed list, use group_text with who \"customers\" and their phones. Keep your reply to a line or two unless you were asked for an analysis." } };
+      }
+      case "look_up_data": {
+        // Only the lookup's own read-only database user and its own 3-connection pool (./lookupDatabase); never the
+        // app's connection. Missing or unsafe credentials: the lookup is off.
+        const result = deps.lookup ? await deps.lookup(input.sql) : await (async () => {
+          const [{ lookupPool, LOOKUP_OFF }, { runReadOnlyLookup }] = await Promise.all([import("./lookupDatabase"), import("./dataLookup")]);
+          const found = await lookupPool();
+          if ("problem" in found) return { ok: false as const, error: `${LOOKUP_OFF} (${found.problem})` };
+          return runReadOnlyLookup(found.pool, input.sql);
+        })();
+        return { output: result.ok ? result.answer : { error: result.error } };
       }
       case "show_todays_jobs": {
         const { readTodaysJobs, todaysJobsForMaya } = await import("../todaysJobsCard");
@@ -1397,7 +1419,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
