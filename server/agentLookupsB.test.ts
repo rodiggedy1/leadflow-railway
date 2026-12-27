@@ -130,6 +130,17 @@ describe("calls_list: AI calls (the Calls page) and Quo call recordings", () => 
     expect((await callsList(fakeDb([[aiRow]]), { source: "ai", callId: 11 }, TODAY) as any).call).toMatchObject({ source: "ai", outcome: "booked", transcript: "AI: Hello\nUser: Book me", details: { bedrooms: 2 } });
     expect(await callsList(fakeDb([[]]), { source: "ai", callId: 99 }, TODAY)).toEqual({ error: "No AI call 99." });
   });
+  it("one Quo call with Quo's AI transcript: Staff and Customer lines, and Quo's summary read from Quo (owner, 2026-12-27)", async () => {
+    const row = { id: 22, callerPhone: "+12025550102", direction: "incoming", durationSeconds: 184, recordingUrl: "https://example.invalid/r", status: "completed",
+      callStartedAt: new Date(at("2026-12-21T15:00:00Z")), callScore: null, scoreData: null, callDebrief: null, callerName: null, openphoneCallId: "ACabc",
+      transcript: JSON.stringify([{ identifier: "+12025550100", userId: "US1", content: "Maids in Black, hi!" }, { identifier: "+12025550102", userId: null, content: "Can you come Friday?" }]) };
+    const asked: string[] = [];
+    const call = (await callsList(fakeDb([[row]]), { source: "quo", callId: 22 }, TODAY, async (id) => { asked.push(id); return { summary: ["Wants Friday"], nextSteps: ["Send price"] }; }) as any).call;
+    expect(asked).toEqual(["ACabc"]);
+    expect(call).toMatchObject({ minutes: 3.1, transcript: "Staff: Maids in Black, hi!\nCustomer: Can you come Friday?", quoSummary: ["Wants Friday"], nextSteps: ["Send price"] });
+    const failing = (await callsList(fakeDb([[row]]), { source: "quo", callId: 22 }, TODAY, async () => { throw new Error("Quo down"); }) as any).call;
+    expect(failing).toMatchObject({ quoSummary: null, nextSteps: null, transcript: expect.stringContaining("Customer:") });
+  });
 });
 
 describe("emails_list: the Emails page", () => {

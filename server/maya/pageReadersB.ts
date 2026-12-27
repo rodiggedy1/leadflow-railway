@@ -197,7 +197,7 @@ export const CALL_TRANSCRIPT_MAX = 8000;
 
 export const CALLS_LIST_TOOL = {
   name: "calls_list",
-  description: `Phone calls: the Calls page (calls answered by our AI phone agent) and the Quo call recordings (calls on our Quo lines, incoming and outgoing, with recording, transcript, score and coaching debrief), newest first, for the dates you choose (default the last 7 days, New York time, up to ${CALLS_MAX_DAYS} days). Each call: source (ai or quo), id, when, phone, name, minutes, and the outcome and summary (AI calls) or direction and score (Quo calls). Also a summary: calls per source, by outcome and direction, total and average minutes. Filters: source, phone, outcome (AI calls, e.g. booked, callback_requested), direction (Quo calls). Give source and callId for one call's details: its transcript, summary, recording link, score and debrief. Read-only.`,
+  description: `Phone calls: the Calls page (calls answered by our AI phone agent) and the Quo call recordings (calls on our Quo lines, incoming and outgoing, with recording, transcript, score and coaching debrief), newest first, for the dates you choose (default the last 7 days, New York time, up to ${CALLS_MAX_DAYS} days). Each call: source (ai or quo), id, when, phone, name, minutes, and the outcome and summary (AI calls) or direction and score (Quo calls). Also a summary: calls per source, by outcome and direction, total and average minutes. Filters: source, phone, outcome (AI calls, e.g. booked, callback_requested), direction (Quo calls). Give source and callId for one call's details: its transcript (Quo calls: Staff and Customer lines), summary (Quo calls: Quo's AI summary and next steps), recording link, score and debrief. Read-only.`,
   input_schema: { type: "object", properties: {
     source: { type: "string", enum: ["all", "ai", "quo"], description: "Left out: all. With callId: which kind of call it is." },
     callId: { type: "number", description: "One call's id (from the list), with source, for its details." },
@@ -214,11 +214,23 @@ const quoTranscript = (value: unknown) => {
   let turns: any = value;
   if (typeof value === "string") { try { turns = JSON.parse(value); } catch { return clipBlock(value, CALL_TRANSCRIPT_MAX); } }
   if (!Array.isArray(turns)) return null;
-  return clipBlock(turns.map((t: any) => `${text(t?.identifier) || text(t?.speaker) || "Speaker"}: ${text(t?.content)}`).filter(Boolean).join("\n"), CALL_TRANSCRIPT_MAX) || null;
+  // Quo marks our staff's lines with their userId and the other side's with userId null (owner, 2026-12-27).
+  const who = (t: any) => typeof t?.userId === "string" && t.userId ? "Staff"
+    : t && typeof t === "object" && "userId" in t && t.userId == null ? "Customer"
+    : text(t?.identifier) || text(t?.speaker) || "Speaker";
+  return clipBlock(turns.map((t: any) => `${who(t)}: ${text(t?.content)}`).filter(Boolean).join("\n"), CALL_TRANSCRIPT_MAX) || null;
 };
 const jsonOf = (value: unknown) => { if (typeof value !== "string") return value ?? null; try { return JSON.parse(value); } catch { return null; } };
 
-export async function callsList(db: Db, input: Record<string, unknown>, today: string) {
+/** Quo's AI summary of one call, read from Quo when the call is opened (never saved). Null when Quo has none. */
+export type QuoSummaryReader = (openphoneCallId: string) => Promise<{ summary: string[]; nextSteps: string[] } | null>;
+const readQuoSummaryLive: QuoSummaryReader = async (openphoneCallId) => {
+  const { fetchQuoCallText, readQuoSummary } = await import("../quoCallTranscripts");
+  const body = await fetchQuoCallText("summary", openphoneCallId);
+  return body ? readQuoSummary(body, openphoneCallId) : null;
+};
+
+export async function callsList(db: Db, input: Record<string, unknown>, today: string, quoSummary: QuoSummaryReader = readQuoSummaryLive) {
   const { voiceCalls, openphoneCallRecordings, conversationSessions } = await import("../../drizzle/schema");
   const source = input.source === "ai" || input.source === "quo" ? input.source : "all";
   const callId = Math.floor(Number(input.callId));
@@ -236,14 +248,17 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
     }
     const [call] = await db.select({ id: openphoneCallRecordings.id, callerPhone: openphoneCallRecordings.callerPhone, direction: openphoneCallRecordings.direction, durationSeconds: openphoneCallRecordings.durationSeconds,
       recordingUrl: openphoneCallRecordings.recordingUrl, status: openphoneCallRecordings.status, callStartedAt: openphoneCallRecordings.callStartedAt, transcript: openphoneCallRecordings.transcript,
-      callScore: openphoneCallRecordings.callScore, scoreData: openphoneCallRecordings.scoreData, callDebrief: openphoneCallRecordings.callDebrief, callerName: conversationSessions.leadName })
+      callScore: openphoneCallRecordings.callScore, scoreData: openphoneCallRecordings.scoreData, callDebrief: openphoneCallRecordings.callDebrief, callerName: conversationSessions.leadName,
+      openphoneCallId: openphoneCallRecordings.openphoneCallId })
       .from(openphoneCallRecordings).leftJoin(conversationSessions, eq(openphoneCallRecordings.sessionId, conversationSessions.id)).where(eq(openphoneCallRecordings.id, callId)).limit(1);
     if (!call) return { error: `No Quo call ${callId}.` };
     const debrief = jsonOf(call.callDebrief) as any;
+    const quo = typeof call.openphoneCallId === "string" ? await quoSummary(call.openphoneCallId).catch(() => null) : null;
     return { call: { source: "quo", id: call.id, at: when(call.callStartedAt), phone: call.callerPhone ?? null, name: text(call.callerName) || null, direction: call.direction,
       minutes: Math.round((Number(call.durationSeconds) || 0) / 6) / 10, status: call.status ?? null, score: call.callScore ?? null, scoreDetails: jsonOf(call.scoreData),
       debrief: debrief && typeof debrief === "object" ? { grade: debrief.grade ?? null, wentWell: debrief.wentWell ?? null, improve: debrief.improve ?? null, nextLine: debrief.nextLine ?? null } : null,
-      recording: call.recordingUrl ?? null, transcript: quoTranscript(call.transcript) } };
+      recording: call.recordingUrl ?? null, transcript: quoTranscript(call.transcript),
+      quoSummary: quo?.summary.length ? quo.summary : null, nextSteps: quo?.nextSteps.length ? quo.nextSteps : null } };
   }
   const range = dateRange(input, today, { from: addDays(today, -6), to: today }, CALLS_MAX_DAYS);
   if ("error" in range) return range;

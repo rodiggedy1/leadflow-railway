@@ -27,6 +27,7 @@ import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { getDb } from "./db";
 import { conversationSessions, alwaysOnEnrollments, smsOptOuts, jobSmsReplies, cleanerJobs, cleanerProfiles, cleanerRatingSmsLog, openphoneCallRecordings, opsChatMessages, completedJobs, quoteLeads, agents, candidates, nurtureEnrollments, missedCalls, confirmationCalls, smsCampaignRecipients, csMissions, madisonSmsDrafts } from "../drizzle/schema";
 import { sendSms, fetchCallRecordings } from "./openphone";
+import { callLengthSeconds, fetchQuoCallText, scheduleQuoTranscriptPull } from "./quoCallTranscripts";
 import { quoFetch, type QuoPriority } from "./quoGate";
 import { createQuoteLink, updateQuoteAddress } from "./quoteLink";
 import { transcribeAudio } from "./_core/voiceTranscription";
@@ -1879,7 +1880,6 @@ async function handleCallRecordingCompleted(event: any): Promise<void> {
     const callId: string = call.id;
     const direction: string = call.direction ?? "incoming";
     const callStartedAt = call.createdAt ? new Date(call.createdAt) : new Date();
-    const durationSeconds: number = call.duration ?? 0;
 
     // Extract the external (lead) phone number.
     // OpenPhone v3 call.recording.completed may send participants as empty array;
@@ -1915,6 +1915,9 @@ async function handleCallRecordingCompleted(event: any): Promise<void> {
       return;
     }
     const recording = recordings[0]; // take the first (usually only one)
+    // Quo's recording message has no top-level "duration" (every call was saved as 0 minutes): use the recording's
+    // own length, else answered → ended (server/quoCallTranscripts.ts).
+    const durationSeconds: number = callLengthSeconds(call, recording);
 
     const db = await getDb();
     if (!db) {
@@ -1951,10 +1954,13 @@ async function handleCallRecordingCompleted(event: any): Promise<void> {
         callStartedAt,
       })
       .onDuplicateKeyUpdate({
-        set: { recordingUrl: recording.url, status: recording.status ?? "completed" },
+        set: { recordingUrl: recording.url, status: recording.status ?? "completed", ...(durationSeconds > 0 ? { durationSeconds } : {}) },
       });
 
     console.log(`[CallRecording] Stored recording for callId=${callId} sessionId=${session?.id ?? 0}`);
+
+    // Quo's transcript message is dropped when it arrives before this row exists: ask Quo for it (read-only).
+    startQuoTranscriptPull(callId);
 
     // Fire Whisper transcription + debrief in the background (non-blocking).
     if (recording.url) {
@@ -2078,6 +2084,40 @@ async function handleCallTranscriptCompleted(event: any): Promise<void> {
   } catch (err) {
     console.error("[CallTranscript] handleCallTranscriptCompleted error:", err);
   }
+}
+
+/**
+ * After a Quo call is saved: ask Quo for its AI transcript at 1, 3, 10 and 30 minutes until it is ready, and save it only
+ * if the call has none yet. Then the same steps as Quo's transcript message: Instinct's call task and the coaching notes.
+ */
+function startQuoTranscriptPull(callId: string): void {
+  if (process.env.PREVIEW_MODE === "true") return;
+  scheduleQuoTranscriptPull(callId, {
+    read: (id) => fetchQuoCallText("transcript", id),
+    hasTranscript: async (id) => {
+      const db = await getDb();
+      if (!db) return true;
+      const [row] = await db.select({ transcript: openphoneCallRecordings.transcript }).from(openphoneCallRecordings)
+        .where(eq(openphoneCallRecordings.openphoneCallId, id)).limit(1);
+      return !row || !!(row.transcript && String(row.transcript).trim());
+    },
+    save: async (id, dialogueJson, seconds) => {
+      const db = await getDb();
+      if (!db) return false;
+      const result = await db.execute(sql`UPDATE openphone_call_recordings
+        SET transcript = ${dialogueJson},
+            durationSeconds = CASE WHEN COALESCE(durationSeconds, 0) = 0 AND ${seconds ?? 0} > 0 THEN ${seconds ?? 0} ELSE durationSeconds END
+        WHERE openphoneCallId = ${id} AND (transcript IS NULL OR TRIM(transcript) = '')`);
+      return Number((result as any)?.[0]?.affectedRows ?? 0) === 1;
+    },
+    onSaved: (id, dialogue) => {
+      dispatchClaudeStaffCallTranscriptReady(id);
+      setTimeout(() => {
+        generatePostCallDebrief(id, dialogue as any).catch((err) =>
+          console.error(`[CallDebrief] Background job failed for callId=${id}:`, err));
+      }, 60_000);
+    },
+  });
 }
 
 /**
