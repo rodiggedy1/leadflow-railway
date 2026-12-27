@@ -255,6 +255,6 @@ describe("wiring", () => {
     expect(read("routers.ts")).toContain("agentTimer: agentTimerRouter,");
     expect(read("agentTimerRouter.ts")).toContain("cancel: opsChatProcedure");
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && <AgentTimers messageId={Number(message.id)} teammate={message.from} timers={agentTimers} />}");
+    expect(page).toContain("{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && id !== undefined && <AgentTimers messageId={Number(id)} teammate={from} timers={agentTimers} />}");
   });
 });

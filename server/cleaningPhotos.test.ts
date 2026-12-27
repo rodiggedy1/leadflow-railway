@@ -162,7 +162,7 @@ describe("the board card (screen)", async () => {
   });
   it("is shown under agent posts on boards and in threads", () => {
     const page = readFileSync(join(__dirname, "../client/src/pages/CommandChatExactLive.tsx"), "utf8");
-    expect(page).toContain('{message.role === "agent" && <AgentCleaningPhotos metadata={message.metadata} />}');
-    expect(page).toContain('{!deleted && entry.role === "agent" && <AgentCleaningPhotos metadata={entry.metadata ?? null} />}');
+    expect(page).toContain('{agent && <AgentCleaningPhotos metadata={metadata} />}');
+    expect(page.match(/<MessageCards id=\{(message|entry)\.id\}/g)).toHaveLength(2); // the feed and threads
   });
 });

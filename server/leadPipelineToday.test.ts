@@ -498,7 +498,8 @@ describe("the card", () => {
   });
   it("Command Chat shows the card under agent replies (with who built it) and opens the existing text drawer", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page.match(/leadPipelineFromMetadata\((message|entry)\.metadata\) && <LeadPipelineCard agent=\{(message|entry)\.from\} \/>/g)).toHaveLength(2);
+    expect(page).toContain("{agent && leadPipelineFromMetadata(metadata) && <LeadPipelineCard agent={from} />}");
+    expect(page.match(/<MessageCards id=\{(message|entry)\.id\}/g)).toHaveLength(2); // the feed and threads
     expect(page).toMatch(/openSmsDrawerFromLead\(pipelineLeadToCommandLead\(lead\)\)/);
     // Both layouts can open a lead: the full page wraps itself, the board passes it to the board layout.
     expect(page).toContain("<LeadPipelineOpener.Provider value={openPipelineLead}>");

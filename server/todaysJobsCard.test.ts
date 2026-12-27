@@ -131,7 +131,7 @@ describe("card: pictures, metadata, starting small", () => {
     expect(card).toContain('const [host, setHost] = useState<HTMLElement | null>(null);'); // closed at first
     expect(card).toContain('if (!data && query.isLoading) return <BoardBuilding agent={agent} title="Today\'s jobs"');
     const page = readFileSync(join(__dirname, "../client/src/pages/CommandChatExactLive.tsx"), "utf8");
-    expect(page).toContain("<TodaysJobsCard meta={todaysJobs} agent={message.from} />");
+    expect(page).toContain("{agent && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={from} />}");
   });
   it("Paper look (owner 2026-12-26: \"let's go with B. paper\"): hairlines, flat tints, no moving stripes, every element kept", () => {
     const card = readFileSync(join(__dirname, "../client/src/baseboard/TodaysJobsCard.tsx"), "utf8");

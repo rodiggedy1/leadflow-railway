@@ -184,6 +184,6 @@ describe("the chip and the link back to the card", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("readOpenThread(locationSearch)");
     expect(page).toContain("<HandoffChip metadata={entry.metadata} />");
-    expect(page).toContain("<HandoffOpenCard metadata={message.metadata} />");
+    expect(page).toContain("{agent && <HandoffOpenCard metadata={metadata} />}");
   });
 });

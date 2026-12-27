@@ -148,6 +148,11 @@ export function ClaudeCustomerTasksProvider({ callerId, children, onOpenConversa
 }
 
 /** Exported for the Baseboard Tasks page (owner, 2026-12-18), which lists the same tasks with the same actions. */
+/** Whether the task list is available here (the Threads page has none): a thread's top card checks this first. */
+export function useHasCustomerTasks() {
+  return useContext(TaskContext) !== null;
+}
+
 export function useCustomerTasks() {
   const value = useContext(TaskContext);
   if (!value) throw new Error("Customer tasks require the authenticated Command Chat task provider.");

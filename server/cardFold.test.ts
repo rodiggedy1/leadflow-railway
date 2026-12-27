@@ -239,7 +239,7 @@ describe("finished cards fold into one green line", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("<CardFold cardKey={`card:${message.id}`}");
     expect(page).toContain('className="bb-thread-wrapup"');
-    expect(page).toContain("<AgentActionLines metadata={message.metadata} author={message.from} repliedAt={message.ts} />");
+    expect(page).toContain("{agent && <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />}");
     const tasks = read("client/src/components/ClaudeCustomerTasks.tsx");
     expect(tasks).toContain('<CardFold cardKey={`task:${task.id}`} info={receipt ? { state: receipt.state === "closed" ? "closed" : "open"');
   });

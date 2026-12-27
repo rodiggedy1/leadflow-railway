@@ -235,7 +235,7 @@ describe("the chat shows the recording and transcript", () => {
   });
   it("the chat message renders the player and transcript under the teammate's words", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("const agentCall = agentCallFromMetadata(message.metadata);");
+    expect(page).toContain("const agentCall = agentCallFromMetadata(metadata);");
     expect(page).toContain("{agentCall && <AgentCallResult call={agentCall} />}");
     const card = read("../client/src/baseboard/AgentCallResult.tsx");
     expect(card).toContain("className=\"bb-agent-call-play\"");
