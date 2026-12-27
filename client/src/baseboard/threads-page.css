@@ -84,6 +84,13 @@
 .bb-root .th-stack .th-av { box-shadow: 0 0 0 2px #fcfcfa; }
 .bb-root .th-count { font-size: 12px; font-weight: 600; color: var(--bb-text-2); }
 .bb-root .th-row.is-unread .th-count { color: #2f6fd6; }
+/* Cards (owner, 2026-12-27): no board-colour stripe, no dark outline. Read cards plain white; unread cards light blue
+   with the blue dot and "N new"; the board name a small grey label. */
+.bb-root .th-ring, .bb-root .th-stripe { display: none; }
+.bb-root .th-row .th-board { color: #5f625e; background: #f1f1ee; }
+.bb-root .th-row.is-open { background: #fff; border-color: #c9ccc8; }
+.bb-root .th-row.is-unread { background: #eef4fe; border-color: #cddff8; }
+.bb-root .th-row.is-unread .th-row-foot { background: #e7effc; border-top-color: #d6e4f8; }
 .bb-root .th-quick { margin-left: auto; display: inline-flex; gap: 4px; opacity: 0; transition: opacity .15s; }
 .bb-root .th-row:hover .th-quick, .bb-root .th-row.is-open .th-quick, .bb-root .th-row:focus-within .th-quick { opacity: 1; }
 .bb-root .th-quick button { height: 26px; min-width: 28px; padding: 0 8px; border: 1px solid var(--bb-border); border-radius: 7px; background: #fff; font: inherit; font-size: 12px; cursor: pointer; color: var(--bb-text-2); }

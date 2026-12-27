@@ -4,7 +4,7 @@
 // own thread pane ("they use the new thread design"), so replies, Add teammate and AI answers work exactly as on the board.
 // The only things saved by this page are your own read / follow marks (server/threadsInbox.ts).
 // Redesign (owner-approved 2026-12-24 after the demo: "Build it like demo"): the first thread opens by itself, separate
-// cards in each board's colour, a green ring that glides between cards, and the thread sliding in from the direction you moved.
+// plain cards (unread ones light blue; owner, 2026-12-27), and the thread sliding in from the direction you moved.
 // Read / unread like Slack (owner, 2026-12-24: "let's go to slack read/unread"): opening a thread marks it read and takes it
 // out of the count; Mark unread (U) brings it back, like Slack (owner: "do it the slack way"). No Done, no Mark read.
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -57,16 +57,14 @@ function ThreadRow({ thread, open, enterDelay, photoFor, onOpen, onFollow, onUnr
 }) {
   const unread = thread.following && thread.unread;
   const last = thread.lastReply;
-  const tone = boardTone(thread.channel);
   const style = (enterDelay === null ? {} : { animationDelay: `${enterDelay}ms` }) as CSSProperties;
   return (
     <div className={`th-row${open ? " is-open" : ""}${unread ? " is-unread" : ""}${enterDelay === null ? "" : " is-entering"}`}
       role="button" tabIndex={0} style={style}
       aria-label={`Open thread: ${thread.title}`} aria-current={open ? "true" : undefined} onClick={onOpen} onKeyDown={(event) => { if (event.key === "Enter") onOpen(); }} data-thread={thread.parentId}>
-      <span className="th-stripe" style={{ background: tone.color }} aria-hidden="true" />
       <div className="th-row-main">
         <div className="th-row-top">
-          <span className="th-board" style={{ color: tone.color, background: tone.bg }}># {thread.boardLabel}</span>
+          <span className="th-board"># {thread.boardLabel}</span>
           {thread.mentioned ? <span className="th-at">@you</span> : null}
           <span className="th-when">{shortAgo(thread.lastActivityTs)}</span>
           <span className="th-unreaddot" aria-hidden="true" />
@@ -142,6 +140,8 @@ export default function BaseboardThreads() {
   const [board, setBoard] = useState("all");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<number | null>(() => threadFromUrl());
+  // Read means you clicked the card (owner, 2026-12-27): a thread opened by itself is not marked read.
+  const [clickedId, setClickedId] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [direction, setDirection] = useState<Direction>("down");
   // Mark unread shows straight away, before the server answers (cleared once the list has the server's answer).
@@ -220,8 +220,8 @@ export default function BaseboardThreads() {
       const { ordered: rows, openId: current, open: thread, markUnread: unreadIt, toggleFollow: follow } = keys.current;
       const index = rows.findIndex((row) => row.parentId === current);
       const key = event.key.toLowerCase();
-      if (key === "j" && rows[index + 1]) { event.preventDefault(); openThread(rows[index + 1].parentId, "down"); }
-      else if (key === "k" && index > 0) { event.preventDefault(); openThread(rows[index - 1].parentId, "up"); }
+      if (key === "j" && rows[index + 1]) { event.preventDefault(); setClickedId(rows[index + 1].parentId); openThread(rows[index + 1].parentId, "down"); }
+      else if (key === "k" && index > 0) { event.preventDefault(); setClickedId(rows[index - 1].parentId); openThread(rows[index - 1].parentId, "up"); }
       else if (key === "u" && thread) { event.preventDefault(); unreadIt(thread); }
       else if (key === "f" && thread) { event.preventDefault(); follow(thread); }
     };
@@ -297,7 +297,7 @@ export default function BaseboardThreads() {
                 {group.items.map((thread) => (
                   <ThreadRow key={thread.parentId} thread={thread} open={thread.parentId === openId} photoFor={photoFor}
                     enterDelay={entering.current ? Math.min(400, 40 * enterIndex++) : null}
-                    onOpen={() => { autoOpen.current = true; openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onUnread={() => markUnread(thread)} />
+                    onOpen={() => { autoOpen.current = true; setClickedId(thread.parentId); openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onUnread={() => markUnread(thread)} />
                 ))}
               </div>
             ))}
@@ -311,7 +311,7 @@ export default function BaseboardThreads() {
         </div>
         {open ? (
           <div className={`th-pane th-board-pane th-in-${direction}`} key={open.parentId}>
-            <ReadMarker parentId={open.parentId} onChanged={refresh} />
+            {clickedId === open.parentId ? <ReadMarker parentId={open.parentId} onChanged={refresh} /> : null}
             <ThreadBar thread={open} onFollow={() => toggleFollow(open)} onUnread={() => markUnread(open)} />
             <Suspense fallback={<div className="th-empty"><span>Loading the thread…</span></div>}>
               <StandaloneBoardThread parentId={open.parentId} channel={open.channel} callerName={myName || "MIB Team"} onClose={() => { autoOpen.current = false; openThread(null); }} onChanged={refresh} />

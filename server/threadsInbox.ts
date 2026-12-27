@@ -78,6 +78,8 @@ export type ThreadSummary = {
   mentioned: boolean;
   mine: boolean;
   waitingOnMe: boolean;
+  /** The highest reply number in the thread: "read" saves this, as unread compares numbers, not times. */
+  readUpTo: number;
   working: ThreadWorking;
   /** Every word of the thread (first message and all replies, with names), lower case, for the page's search. */
   searchText: string;
@@ -131,6 +133,7 @@ export function summarizeThread(parent: ThreadRow, replies: readonly ThreadRow[]
   const inIt = mine || mentioned;
   const following = marks.follow === null ? inIt : marks.follow === 1;
   const fromOthers = replies.filter((row) => row.id > marks.lastRead && !isMe(row.authorName, viewer) && !deleted(row));
+  const unread = fromOthers.length > 0;
   const participants: string[] = [];
   for (const row of [...all].reverse()) {
     if (row.authorRole === "system") continue;
@@ -150,13 +153,15 @@ export function summarizeThread(parent: ThreadRow, replies: readonly ThreadRow[]
     lastReply: last ? { id: last.id, from: last.authorName, ai: isAiPost(last), body: firstLine(last.body), ts: last.createdAt.getTime() } : null,
     lastActivityTs: last ? last.createdAt.getTime() : parent.createdAt.getTime(),
     participants: participants.slice(0, 6),
-    unread: fromOthers.length > 0,
+    unread,
     newCount: fromOthers.length,
     inIt,
     following,
     mentioned,
     mine,
-    waitingOnMe: isWaitingOnMe(parent, replies, viewer),
+    // Read means you clicked the card (owner, 2026-12-27): a read thread is not "waiting on you" until a new reply comes.
+    waitingOnMe: unread && isWaitingOnMe(parent, replies, viewer),
+    readUpTo: replies.reduce((max, row) => Math.max(max, row.id), 0),
     working,
     searchText: threadSearchText(parent, replies),
   };
@@ -278,7 +283,7 @@ export async function latestReplyId(db: Db, parentId: number): Promise<number | 
  * its newest reply. Only the viewer's own thread:<id> marks move; a thread can still be marked unread one by one.
  */
 export function allReadMarks(threads: readonly ThreadSummary[]): Array<{ parentId: number; mark: number }> {
-  return threads.filter((thread) => thread.unread && thread.lastReply).map((thread) => ({ parentId: thread.parentId, mark: thread.lastReply!.id }));
+  return threads.filter((thread) => thread.unread && thread.readUpTo > 0).map((thread) => ({ parentId: thread.parentId, mark: thread.readUpTo }));
 }
 
 /**

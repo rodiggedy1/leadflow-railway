@@ -2041,7 +2041,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const markThreadRead = trpc.opsChat.markRead.useMutation();
   const markThreadReadAsync = markThreadRead.mutateAsync;
   const threadMarkedRef = useRef("");
-  const threadLatestId = threadDetail?.replies.at(-1)?.id ?? threadDetail?.parent?.id ?? 0;
+  // The highest reply number, not the newest by time: unread compares numbers (owner, 2026-12-27).
+  const threadLatestId = (threadDetail?.replies ?? []).reduce((max, reply) => Math.max(max, reply.id), 0) || (threadDetail?.parent?.id ?? 0);
   useEffect(() => {
     if (threadId === null || threadDetail?.parent?.id !== threadId || !threadLatestId || document.visibilityState !== "visible") return;
     const marker = `${threadId}:${threadLatestId}`;
