@@ -167,7 +167,9 @@ describe("card: pictures, metadata, starting small", () => {
     // Job blocks as in the Paper demo: status dot, photo, "Nora K.", tick after the name, 3px gap, hourly marks.
     expect(card).toContain('<span className="tj-job-dot" style={{ background: L.color }} />');
     expect(card).toContain("{big ? block.who : shortName(block.who)}");
-    expect(card).toContain("width: `calc(${block.widthPct}% - 3px)`");
+    // Owner (2026-12-26): every card one width that looks good, not the time the job lasted.
+    expect(card).toContain("left: spot ? spot.x : `${block.leftPct}%`, width, background: L.bg,");
+    expect(card).not.toContain("width: `calc(${block.widthPct}% - 3px)`");
     expect(css).toContain(".tj-row { display: flex; min-height: 62px;");
     expect(css).toContain("font-size: 12.5px; font-weight: 600; line-height: 1.3; color: #111; }");
   });
@@ -227,5 +229,20 @@ describe("card view: rows, blocks, needs you, details", () => {
     expect(lookOf(done)).toBe("completed");
     expect(blockTimes(done, "completed")!.toMs).toBe(Date.parse(at("10:50")));
     expect(lookOf({ ...day.jobs[1], teamName: null })).toBe("unassigned");
+  });
+});
+
+describe("client card width (owner, 2026-12-26: not the time the job lasted)", () => {
+  it("every card is the same width at its start time; an overlapping one goes on the next line", async () => {
+    const { laneLayout } = await import("../client/src/baseboard/todaysJobsModel");
+    // A 700px day line, 140px cards: 9:00 (10%), 9:30 (15%, would overlap) and 1 PM (60%).
+    const spots = laneLayout([{ id: 1, leftPct: 10 }, { id: 2, leftPct: 15 }, { id: 3, leftPct: 60 }], 700, 140);
+    expect(spots.get(1)).toEqual({ x: 70, line: 0 });
+    expect(spots.get(2)).toEqual({ x: 105, line: 1 });
+    expect(spots.get(3)).toEqual({ x: 420, line: 0 });
+  });
+  it("a card near the end of the day never hangs past the line", async () => {
+    const { laneLayout } = await import("../client/src/baseboard/todaysJobsModel");
+    expect(laneLayout([{ id: 1, leftPct: 98 }], 700, 140).get(1)).toEqual({ x: 560, line: 0 });
   });
 });

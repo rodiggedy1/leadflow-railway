@@ -258,3 +258,25 @@ function selectedView(job: CardJob, look: Look, when: { fromMs: number; toMs: nu
     expect, expectInk, taps,
   };
 }
+
+// Client card size (owner, 2026-12-26: "give each card a minimum width that looks good, it should not be based on the
+// time the job lasted"): every card is the same width, placed at its start time. A card that would overlap the one
+// before it in the same team's row goes on the next line of that row, so nothing covers anything.
+export const CARD_PX = { small: 140, big: 196 } as const;
+export const CARD_LINE_PX = { small: 50, big: 62 } as const;
+const CARD_GAP_PX = 4;
+
+/** Where each card sits in a team's row: its left edge in pixels and its line (0 = first). */
+export function laneLayout(blocks: ReadonlyArray<{ id: number; leftPct: number }>, laneWidth: number, cardWidth: number): Map<number, { x: number; line: number }> {
+  const placed = new Map<number, { x: number; line: number }>();
+  const lineEnds: number[] = [];
+  for (const block of [...blocks].sort((a, b) => a.leftPct - b.leftPct || a.id - b.id)) {
+    // At its start time, but never hanging past the end of the day's line.
+    const x = Math.max(0, Math.min((block.leftPct / 100) * laneWidth, laneWidth - cardWidth));
+    let line = lineEnds.findIndex((end) => end <= x);
+    if (line === -1) { line = lineEnds.length; lineEnds.push(0); }
+    lineEnds[line] = x + cardWidth + CARD_GAP_PX;
+    placed.set(block.id, { x, line });
+  }
+  return placed;
+}

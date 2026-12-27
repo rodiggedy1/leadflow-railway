@@ -16,7 +16,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import { ArrowLeft, CalendarDays, Check, Maximize2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { buildCardView, LEGEND, LOOKS, type BlockView, type CardData, type CardView, type Filter, type RowView } from "./todaysJobsModel";
+import { buildCardView, CARD_LINE_PX, CARD_PX, laneLayout, LEGEND, LOOKS, type BlockView, type CardData, type CardView, type Filter, type RowView } from "./todaysJobsModel";
 import "./todays-jobs.css";
 import { BoardBuilding } from "./BoardBuilding";
 
@@ -131,27 +131,45 @@ function Timeline({ view, big, selected, onPick }: { view: CardView; big: boolea
 }
 
 function Row({ row, view, big, selected, onPick }: { row: RowView; view: CardView; big: boolean; selected: number | null; onPick: (id: number) => void }) {
+  // Every card the same width at its start time; one that would overlap goes on the next line (./todaysJobsModel laneLayout).
+  const lane = useRef<HTMLDivElement>(null);
+  const [laneWidth, setLaneWidth] = useState(0);
+  useEffect(() => {
+    const node = lane.current;
+    if (!node) return;
+    const measure = () => setLaneWidth(node.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  const cardWidth = big ? CARD_PX.big : CARD_PX.small;
+  const lineHeight = big ? CARD_LINE_PX.big : CARD_LINE_PX.small;
+  const layout = useMemo(() => laneLayout(row.blocks, laneWidth, cardWidth), [row.blocks, laneWidth, cardWidth]);
+  const lines = Math.max(1, ...Array.from(layout.values()).map((spot) => spot.line + 1));
   return <div className="tj-row">
     <div className="tj-team-col tj-team">
       {/* Paper look (owner, 2026-12-26: "let's go with B. paper"): dark initials, the ring still shows where the team is. */}
       <span className="tj-avatar" style={{ background: row.key === "__unassigned" ? row.color : "#2b2b2b", boxShadow: `0 0 0 2px #fff, 0 0 0 ${big ? 4 : 3.5}px ${row.ring}` }}>{row.initials}</span>
       <span className="tj-team-text"><span>{row.name}</span><small style={{ color: row.stateInk }}>{big ? row.state : row.short}</small></span>
     </div>
-    <div className="tj-lane">
+    <div className="tj-lane" ref={lane} style={lines > 1 ? { minHeight: lines * lineHeight + 12 } : undefined}>
       <span className="tj-past" style={{ width: `${view.nowPct}%` }} />
       {view.ticks.map((tick) => <span key={tick.label} className="tj-grid" style={{ left: `${tick.pct}%` }} />)}
       {row.blocks.map((block) => block.ghost && <span key={`g${block.id}`} className="tj-ghost" title="Booked time" style={{ left: `${block.ghost.leftPct}%`, width: `${block.ghost.widthPct}%` }} />)}
-      {row.blocks.map((block) => <Block key={block.id} block={block} big={big} on={selected === block.id} onPick={onPick} />)}
+      {row.blocks.map((block) => <Block key={block.id} block={block} big={big} on={selected === block.id} onPick={onPick} width={cardWidth} lineHeight={lineHeight} spot={laneWidth > 0 ? layout.get(block.id) ?? null : null} multi={lines > 1} />)}
       <span className="tj-nowline" style={{ left: `${view.nowPct}%` }} />
     </div>
   </div>;
 }
 
-function Block({ block, big, on, onPick }: { block: BlockView; big: boolean; on: boolean; onPick: (id: number) => void }) {
+function Block({ block, big, on, onPick, width, lineHeight, spot, multi }: { block: BlockView; big: boolean; on: boolean; onPick: (id: number) => void; width: number; lineHeight: number; spot: { x: number; line: number } | null; multi: boolean }) {
   const L = LOOKS[block.look];
   // Paper look: a flat tint with no outline (a dashed one only for a job with no team).
   const style: React.CSSProperties = {
-    left: `${block.leftPct}%`, width: `calc(${block.widthPct}% - 3px)`, background: L.bg,
+    left: spot ? spot.x : `${block.leftPct}%`, width, background: L.bg,
+    ...(multi && spot ? { top: 6 + spot.line * lineHeight, bottom: "auto", height: lineHeight - 4 } : {}),
     borderColor: block.look === "unassigned" ? L.color + "99" : "transparent", borderStyle: block.look === "unassigned" ? "dashed" : "solid",
     boxShadow: on ? `0 0 0 2px #fff, 0 0 0 4px ${L.color}, 0 10px 22px -8px rgba(30,30,28,.28)` : undefined,
     zIndex: on ? 3 : 1, opacity: block.dim ? 0.25 : 1,
