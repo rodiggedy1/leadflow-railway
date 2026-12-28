@@ -407,6 +407,31 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(((await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE activeDedupKey LIKE 'claude-task-secondary:%'")) as any)[0][0].n).toBe(1);
   });
 
+  // One card per person per day (owner, 2026-12-27): when the person already has an open card today, the other requests
+  // go on that card instead of a second one.
+  it("several requests, and the person already has an open card today: the other requests are added to it, no second card", async () => {
+    const c = await customer(), quote = "Can we skip that cleaning?";
+    const { id, sessionId } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time", "Send me last month's receipt"]);
+    const persistence = createClaudeCustomerTaskPersistence();
+    const openId = await db.transaction(async tx => persistence.createTask(tx, { sessionId, customerName: "Nora Fictional", customerPhone: c.phone,
+      sourceMessageId: `AU-open-${sessionId}`, sourceText: "Can you bring a ladder?", receivedAt: Date.now(), receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" },
+      { replyText: "Sure.", task: { title: "Ladder", items: [{ title: "Bring a ladder", evidenceQuote: "Can you bring a ladder?" }] } }, `au-open:${sessionId}`));
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    const run = (await view(id)).record.autopilot!;
+    expect(run.done.join(" ")).toContain(`added to their open task (#${openId}): Add fridge cleaning next time; Send me last month's receipt`);
+    expect(((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0]).toHaveLength(0);
+    const open = await taskOf(openId!), main = await taskOf(id);
+    expect(open.items.map(item => [item.title, item.completedBy])).toEqual([["Bring a ladder", null], ["Add fridge cleaning next time", null], ["Send me last month's receipt", null]]);
+    expect(open.items.slice(1).every(item => item.id.startsWith("leftover-"))).toBe(true);
+    expect(main.status).toBe("done");
+    expect(main.items.slice(1).every(item => item.completedBy?.name === "LeadFlow AI")).toBe(true);
+    expect(f.texts).toHaveLength(1);
+    // Once only.
+    expect(await actions.moveLeftoverItemsToNewTask(db as any, id, { id: "leadflow-ai", name: "LeadFlow AI" })).toBeNull();
+    expect((await taskOf(openId!)).items).toHaveLength(3);
+  });
+
   it("failures stop and stay open: confirmation refused (staff can send it), confirmation uncertain (never resent), staff already edited it (AI stays out)", async () => {
     const quote = "Can we skip that cleaning?";
     const c1 = await customer();

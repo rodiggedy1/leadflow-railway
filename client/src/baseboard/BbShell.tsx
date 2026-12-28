@@ -28,6 +28,7 @@ import {
 import { forgetBoardFeeds } from "./boardFeedStore";
 import { BoardReminderPopup } from "./BoardReminderPopup";
 import { StaffCallLayer } from "@/components/StaffCalls";
+import { MentionAlertLayer } from "@/components/MentionAlerts";
 import { inAppPath, preloadAppPage, preloadBoardPage, showBoard } from "./boardNav";
 import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -73,7 +74,7 @@ function WorkspaceSwitcher({ active }: { active: BbNavKey | null }) {
   return (
     <div className="bb-workspace-wrap" ref={ref}>
       <button type="button" className={`bb-workspace${current ? " is-active" : ""}${open ? " is-open" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="bb-workspace-initial">{WORKSPACE_NAME[0]}</span>
+        <img className="bb-workspace-logo" src="/mib-logo-96.png" alt="" width="34" height="34" />{/* owner, 2026-12-26: the Maids in Black logo, flat on the sidebar */}
         <span className="bb-workspace-text"><span className="bb-workspace-name">{WORKSPACE_NAME}</span><small>{current ? current.label : "Workspace"}</small></span>
         <BbIcon name="chevrons" />
       </button>
@@ -263,7 +264,12 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
   useOpsStream({
-    onNewMessage: (channel, _jobId, threadParentId) => { if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request(); },
+    onNewMessage: (channel, _jobId, threadParentId) => {
+      if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request();
+      // Mention cards (owner-approved 2026-12-26) show within seconds on every page (same refresh as Command Chat's own).
+      if (channel === "command") liveRefresh.request("feed:command", () => utils.opsChat.listChannelMessages.invalidate({ channel: "command" }));
+    },
+    onSuperAlert: () => { void utils.opsChat.getPendingSuperAlerts.invalidate(); },
     onConnected: () => refreshBoardNumbers.current?.request(),
   }, { enabled: signedIn, label: "BoardNumbers" });
   // Opening a board clears its number at once (it is saved as seen on the board itself).
@@ -292,7 +298,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}${!shownAside && leadsOpen ? " bb-has-aside" : ""}`} onClick={onShellClick}>
       <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
-          <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">✣</span> Baseboard</a>
+          <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">{/* Logo B, "Rooms" (owner picked it 2026-12-26): four boards, the one you're in lit up. Ink colours, no tile (owner picked option 1, 2026-12-26). */}<svg width="26" height="26" viewBox="0 0 24 24"><defs><linearGradient id="bb-logo-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#3a3633" /><stop offset="1" stopColor="#1c1a19" /></linearGradient></defs><rect x="2" y="2" width="9" height="9" rx="2.5" fill="url(#bb-logo-ink)" /><rect x="13" y="2" width="9" height="9" rx="2.5" fill="#dcd8d2" /><rect x="2" y="13" width="9" height="9" rx="2.5" fill="#dcd8d2" /><rect x="13" y="13" width="9" height="9" rx="2.5" fill="#dcd8d2" /></svg></span> Baseboard</a>
           <button type="button" className="bb-brand-toggle" onClick={toggleNarrow} aria-label={narrow ? "Widen sidebar" : "Narrow sidebar"} title={narrow ? "Widen sidebar" : "Narrow sidebar"}>◫</button>
         </div>
         <WorkspaceSwitcher active={active} />
@@ -359,11 +365,15 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
               notifications and your account menu. Every button opens what it opened before. */}
           <CommandSearch texts={searchTexts} onSearchMessages={onSearchMessages} shortcut={shortcutOnPage(active)} />
           <div className="bb-utility-end">
+            {/* Waiting on reply was taken out of the top bar (owner, 2026-12-26: mostly Thumbtack's system emails). */}
             {/* Owner-approved 2026-12-24: "N new texts", whose list opens by itself when a text comes in (boards only). */}
+            {/* Owner, 2026-12-26 (idea D): Texts, Leads and Tasks sit together in one soft grouped control. */}
+            <span className="bb-utility-group">
             {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
             {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
             <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
+            </span>
             <span className="bb-utility-divider" aria-hidden="true" />
             <UtilityCallsAndAvailability />
             <UtilityNotifications myName={myName} />
@@ -381,6 +391,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
       <BoardReminderPopup />
       {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
       {signedIn && queryClient ? <StaffCallLayer /> : null}
+      {/* Mention cards, the mention sound and the super-alert alarm (owner-approved 2026-12-26), on every Baseboard page. */}
+      {signedIn && queryClient ? <MentionAlertLayer /> : null}
     </div>
     </TaskPopupLookContext.Provider>
   );

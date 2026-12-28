@@ -26,7 +26,12 @@ export function createCustomerPortalHandoffHandler(dependencies: PortalHandoffDe
     const requestedView = typeof req.query.view === "string" ? req.query.view : "";
     const requestedMessageId = typeof req.query.message === "string" ? req.query.message : "";
     const isMessageDeepLink = requestedView === "messages" && /^\d+$/.test(requestedMessageId);
-    const destination = isMessageDeepLink ? `/my-home?view=messages&message=${requestedMessageId}` : requestedView === "review" ? "/my-home?view=review" : "/my-home";
+    // Reminder emails (owner-approved 2026-12-26): the email's buttons open one cleaning's Reschedule, Skip/Cancel or Add to
+    // calendar, or Stop email reminders.
+    const requestedVisit = typeof req.query.visit === "string" && /^\d{1,10}$/.test(req.query.visit) ? req.query.visit : "";
+    const visitAction = ["reschedule", "cancel", "calendar"].includes(requestedView) && requestedVisit ? `/my-home?view=${requestedView}&visit=${requestedVisit}`
+      : requestedView === "reminders" ? "/my-home?view=reminders" : null;
+    const destination = isMessageDeepLink ? `/my-home?view=messages&message=${requestedMessageId}` : requestedView === "review" ? "/my-home?view=review" : visitAction ?? "/my-home";
     if (!HANDOFF_CODE_PATTERN.test(code)) return res.redirect(303, destination);
 
     try {

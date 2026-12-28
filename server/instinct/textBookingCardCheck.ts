@@ -56,7 +56,7 @@ export async function runTextBookingCardChecks(db: Db, nowMs = Date.now()): Prom
       const { createInstinctTask } = await import("./etaRequest");
       const id = await createInstinctTask(db, source, { title: TEXT_BOOKING_NO_CARD_TITLE, items: [{
         title: `Booked by text for ${dayLabel(String(booking.requestedLocalDate))}, booking ${booking.publicBookingNumber}, but no card was added 3 hours later. Check with the customer.` }] },
-        dedupKey, () => nowMs);
+        dedupKey, () => nowMs, { mergeIntoOpenTask: { itemPrefix: "nocard" } }); // joins today's open card (owner, 2026-12-27)
       if (id !== null) { tasks++; console.log(`[TextBookingCheck] booking ${booking.publicBookingNumber}: no card after 3 hours — task #${id}`); }
     } catch (error) {
       console.error(`[TextBookingCheck] booking ${booking.id}: check failed:`, (error instanceof Error ? error.message : String(error)).slice(0, 200));

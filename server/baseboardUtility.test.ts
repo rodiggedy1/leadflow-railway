@@ -48,6 +48,8 @@ describe("Notifications rules", () => {
     expect(filterNotices(notices, "mentions").map((notice) => notice.key)).toEqual(["mention-11", "mention-9"]);
     expect(notices[0]).toMatchObject({ title: "Message from Jordan Lee", where: "Direct message" });
     expect(notices[1]).toMatchObject({ title: "Avery Stone replied in a thread", where: "Command Chat" });
+    // Owner, 2026-12-27: clicking a thread reply opens that thread on the board, not just the board.
+    expect(notices[1].href).toBe("/admin/boards/mib-command?thread=2");
   });
 });
 

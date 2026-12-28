@@ -16,7 +16,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 vi.mock("./teamPhones", () => ({ listTeamPhones: fakes.teams }));
 vi.mock("./groupTexts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./groupTexts")>()),
   createGroupTextDraft: vi.fn(async (_db: unknown, input: any) => { fakes.drafts.push(input); return { id: 77, people: input.people.length }; }),
-  setCardMessage: vi.fn(async () => undefined) }));
+  setCardMessage: vi.fn(async () => undefined), sendGroupText: vi.fn(async () => ({ ok: true })) }));
 vi.mock("./maya/chat", async (importOriginal) => ({ ...(await importOriginal<typeof import("./maya/chat")>()),
   postMayaMessage: vi.fn(async (_db: unknown, _message: unknown, body: string, _deps: unknown, metadata: unknown, teammate: any) => { fakes.posts.push({ body, metadata, teammate }); return 501; }) }));
 
@@ -25,7 +25,8 @@ import { sendOutcome } from "./groupTextLive";
 import { createMayaTools } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 import { cleanerProfiles, leadflowJobs } from "../drizzle/schema";
-import { groupTextIdFromMetadata, personStatus } from "../client/src/baseboard/GroupTextCard";
+import { avatarColor, filterPeople, FIRST_PEOPLE_SHOWN, groupTextIdFromMetadata, initialsOf, personStatus } from "../client/src/baseboard/GroupTextCard";
+import { askFirstTools } from "./maya/followThrough";
 import { doingLabel } from "./maya/doingLabels";
 
 const read = (path: string) => readFileSync(resolve(import.meta.dirname, "..", path), "utf8");
@@ -48,7 +49,8 @@ function fakeDb() {
     : table === leadflowJobs ? JOBS : [];
   return { select: () => ({ from: (table: unknown) => ({ where: () => { const rows = rowsFor(table); return Object.assign(Promise.resolve(rows), { limit: async () => rows.slice(0, 1) }); } }) }) };
 }
-const tools = (withPost = true) => createMayaTools(fakeDb(), message, { nowMs: () => NOW, teammate: grant,
+const sendDeps = { send: vi.fn() } as any;
+const tools = (withPost = true, asked: ChatRow = message) => createMayaTools(fakeDb(), asked, { nowMs: () => NOW, teammate: grant, groupTexts: sendDeps,
   ...(withPost ? { post: { broadcast: vi.fn(), push: vi.fn(async () => undefined) } } : {}) });
 
 beforeEach(() => {
@@ -112,7 +114,7 @@ describe("a send's outcome", () => {
   });
 });
 
-describe("group_text (the teammate only drafts; a person presses Send)", () => {
+describe("group_text (sends once the reply is posted when a person asked; otherwise a draft for Send)", () => {
   it("everyone with a cleaning that day: one row per team with a phone, Spanish where they speak it, the rest listed as not reachable", async () => {
     const { run } = await tools();
     const result = await run("group_text", { title: "Working tomorrow?", text: "Hi {name}, are you working tomorrow?", text_es: "Hola {name}, ¿trabajas mañana?", date: "2026-12-24" });
@@ -126,7 +128,7 @@ describe("group_text (the teammate only drafts; a person presses Send)", () => {
     expect(draft.notReachable).toEqual(["Team Bruno (no phone saved)", "Team Gone (not an active team)"]);
     // The card goes under the teammate's reply (owner-approved 2026-12-23): no separate message while the turn runs.
     expect(fakes.posts).toHaveLength(0);
-    expect(result.action).toMatchObject({ tool: "group_text", ok: true, summary: expect.stringContaining("Drafted a group text to 2 people") });
+    expect(result.action).toMatchObject({ tool: "group_text", ok: true, summary: expect.stringContaining("Group text to 2 people") });
     expect(result.output).toMatchObject({ drafted: true, people: 2, unassignedCleanings: 1 });
   });
   it("named teams or all of them; asks when a name could be two; refuses past the limit", async () => {
@@ -150,19 +152,46 @@ describe("group_text (the teammate only drafts; a person presses Send)", () => {
     expect(result.output).toMatchObject({ alreadyTexted: ["Team Alba"], people: 3 });
     expect(fakes.sendSms).toHaveBeenCalledTimes(1);
   });
-  it("Grant's case: 2 texted one by one, the 3rd refused, then group_text for the rest: one card with all 5, the 2 marked already texted", async () => {
+  it("2 texted one by one, then group_text for the rest: one card with all 4, the 2 marked already texted, never texted twice", async () => {
     const { run } = await tools();
     await run("text_team", { team: "Alba", text: "Hola" });
     await run("text_team", { team: "Theo", text: "Hi" });
-    expect((await run("text_team", { team: "Dana", text: "Hi" })).output).toMatchObject({ error: expect.stringMatching(/go on its card as already texted/) });
     // The teammate only names the ones still to text: the two already texted are added on their own.
     const result = await run("group_text", { title: "Working tomorrow?", text: "Hi {name}", teams: ["Dana", "Ana"] });
     const people = fakes.drafts[0].people;
     expect(people.map((person: any) => [person.name, person.included, person.sentAtMs])).toEqual([
       ["Team Dana", true, null], ["Team Ana", true, null], ["Team Alba", false, NOW], ["Team Theo", false, NOW]]);
     expect(people.find((person: any) => person.name === "Team Alba")).toMatchObject({ language: "es", phone: "+12025550111" });
-    expect(result.output).toMatchObject({ people: 2, alreadyTexted: ["Team Alba", "Team Theo"], next: expect.stringContaining("shows under your reply") });
+    expect(result.output).toMatchObject({ people: 2, alreadyTexted: ["Team Alba", "Team Theo"], next: expect.stringContaining("goes out to 2 people as soon as your reply is posted") });
     expect(fakes.sendSms).toHaveBeenCalledTimes(2);
+  });
+  it("owner, 2026-12-28: the group text a person asked for starts sending once the reply is posted, sent by that person; no second press", async () => {
+    const groupTexts = await import("./groupTexts");
+    const first = await tools();
+    await first.run("group_text", { title: "Saturday", text: "Hi {name}, can you work Saturday?", teams: ["all"] });
+    await first.placeGroupTexts(640, { send: true });
+    expect(groupTexts.setCardMessage).toHaveBeenCalledWith(expect.anything(), 77, 640);
+    expect(groupTexts.sendGroupText).toHaveBeenCalledTimes(1);
+    expect(groupTexts.sendGroupText).toHaveBeenCalledWith(expect.anything(), 77, "Robin Vale", sendDeps);
+    expect(fakes.posts).toHaveLength(0);
+  });
+  it("stays a draft (Send on the card) when the turn failed, when a card or a teammate asked, and on a card's work", async () => {
+    const groupTexts = await import("./groupTexts");
+    const failed = await tools();
+    await failed.run("group_text", { title: "x", text: "Hi", teams: ["all"] });
+    await failed.placeGroupTexts(null, { send: true });
+    expect(fakes.posts[0]).toMatchObject({ body: expect.stringContaining("Nothing is sent until someone presses Send") });
+    for (const authorRole of ["agent", "system"]) {
+      const card = await tools(true, { ...message, authorName: "Felix", authorRole });
+      const drafted = await card.run("group_text", { title: "x", text: "Hi", teams: ["all"] });
+      expect(drafted.output).toMatchObject({ next: expect.stringContaining("Nothing is sent yet") });
+      expect(drafted.action).toMatchObject({ summary: expect.stringContaining("Drafted a group text") });
+      await card.placeGroupTexts(640, { send: true });
+    }
+    const onCard = await tools();
+    await onCard.run("group_text", { title: "x", text: "Hi", teams: ["all"] });
+    await askFirstTools(onCard as any, "payment_recovery").placeGroupTexts!(640, { send: true });
+    expect(groupTexts.sendGroupText).not.toHaveBeenCalled();
   });
   it("the card is the teammate's reply: placeGroupTexts links it; with no reply (failure note) it gets its own card message, as before", async () => {
     const groupTexts = await import("./groupTexts");
@@ -184,37 +213,46 @@ describe("group_text (the teammate only drafts; a person presses Send)", () => {
     const chat = read("server/maya/chat.ts");
     expect(chat).toContain("if (options.groupText) metadata.groupText = { id: options.groupText };");
     expect(chat.match(/groupText: tools\.groupText\?\.\(\) \?\? null/g)).toHaveLength(2);
-    expect(chat.match(/await tools\.placeGroupTexts\?\.\(replyId\);/g)).toHaveLength(2);
+    expect(chat.match(/await tools\.placeGroupTexts\?\.\(replyId, \{ send: true \}\);/g)).toHaveLength(2);
     expect(chat.match(/await tools\.placeGroupTexts\?\.\(null\);/g)).toHaveLength(2);
     expect(read("server/maya/followThrough.ts")).toContain("await base.placeGroupTexts?.(null);");
   });
   it("its working label", () => { expect(doingLabel("group_text", {})).toBe("drafting a group text"); });
+  it("a card's work never sends one: askFirstTools drops the send", () => {
+    expect(read("server/maya/followThrough.ts")).toContain("placeGroupTexts: (replyId: number | null) => tools.placeGroupTexts!(replyId)");
+  });
 });
 
-describe("Rule A: 3 or more teams means group_text", () => {
-  it("texts 2 one by one, refuses a 3rd different team (pointing to group_text), and may text the same team again", async () => {
+describe("no limit on texting one by one (owner, 2026-12-28: \"i can only text 2\")", () => {
+  it("texts every team asked, one by one, with no cap (and the same team again)", async () => {
     const { run } = await tools();
-    expect((await run("text_team", { team: "Alba", text: "Hi" })).action).toMatchObject({ ok: true });
-    expect((await run("text_team", { team: "Theo", text: "Hi" })).action).toMatchObject({ ok: true });
-    const third = await run("text_team", { team: "Dana", text: "Hi" });
-    expect(third.output).toMatchObject({ error: expect.stringMatching(/use group_text/) });
-    expect((await run("text_team", { team: "Alba", text: "One more thing" })).action).toMatchObject({ ok: true });
-    expect(fakes.sendSms).toHaveBeenCalledTimes(3);
-    expect(fakes.sendSms.mock.calls.map((call: any) => call[0].to)).toEqual(["+12025550111", "+12025550133", "+12025550111"]);
+    for (const team of ["Alba", "Theo", "Dana", "Ana", "Alba"]) expect((await run("text_team", { team, text: `Hi, your jobs tomorrow` })).action).toMatchObject({ ok: true });
+    expect(fakes.sendSms).toHaveBeenCalledTimes(5);
   });
-  it("a failed text doesn't count toward the 2", async () => {
-    fakes.sendSms.mockResolvedValueOnce({ success: false, error: "OpenPhone API returned 400" });
+  it("texts 3 or more customers one by one too", async () => {
     const { run } = await tools();
-    await run("text_team", { team: "Alba", text: "Hi" });
-    await run("text_team", { team: "Theo", text: "Hi" });
-    expect((await run("text_team", { team: "Dana", text: "Hi" })).action).toMatchObject({ ok: true });
+    for (const phone of ["202-555-0161", "202-555-0162", "202-555-0163", "202-555-0164"]) {
+      expect((await run("text_customer", { phone, customerName: "Invented Person", text: "Your cleaning moved to 10 AM." })).action).toMatchObject({ ok: true });
+    }
+    expect(fakes.sendSms).toHaveBeenCalledTimes(4);
   });
-  it("the tool descriptions tell the teammate", async () => {
+  it("the tool descriptions: same message to many is a group text that goes out without asking; a personal message per person goes one by one", async () => {
     const { definitions } = await tools();
     const byName = Object.fromEntries(definitions.map((tool) => [tool.name, tool.description]));
-    expect(byName.text_team).toContain("count everyone the person asked you to text: if it's 3 or more, use group_text for all of them from the start");
-    expect(byName.group_text).toContain("count them first and use this from the start for all of them");
-    expect(byName.group_text).toMatch(/doesn't send anything/);
+    for (const name of ["text_team", "text_customer"]) {
+      expect(byName[name]).not.toMatch(/3 or more/);
+      expect(byName[name]).toMatch(/same message goes to several .* use group_text/);
+      expect(byName[name]).toMatch(/one by one with this tool, as many/);
+    }
+    expect(byName.group_text).toContain("whenever the same message goes to several of them, however many");
+    expect(byName.group_text).toContain("it goes out as soon as your reply is posted: don't ask for an OK first");
+    expect(byName.group_text).toContain("On a card you picked up on your own, it stays a draft");
+    expect(byName.group_text).not.toMatch(/doesn't send anything|3 or more/);
+  });
+  it("the caps are gone from the code", () => {
+    const code = read("server/maya/tools.ts");
+    expect(code).not.toContain("customersTextedThisTurn.size >= 2");
+    expect(code).not.toContain("textedThisTurn.size >= 2");
   });
 });
 
@@ -242,9 +280,12 @@ describe("the card", () => {
   });
   it("is shown under the teammate's message, and its styles stay inside the card", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("groupTextIdFromMetadata(message.metadata)");
+    expect(page).toContain("groupTextIdFromMetadata(metadata)");
     expect(page).toContain("{groupTextId && <GroupTextCard id={groupTextId} />}");
-    const css = read("client/src/baseboard/group-text-card.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const raw = read("client/src/baseboard/group-text-card.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    // Animations are named bb-gt-… so they can't clash with the page's own.
+    for (const name of raw.match(/@keyframes\s+[\w-]+/g) ?? []) expect(name.replace(/@keyframes\s+/, "")).toMatch(/^bb-gt-/);
+    const css = raw.replace(/@keyframes\s+[\w-]+\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, "");
     for (const rule of css.split("}").map((part) => part.split("{")[0]!.trim()).filter((selector) => selector && !selector.startsWith("@"))) {
       for (const selector of rule.split(",")) expect(selector.trim().startsWith(".bb-group-text")).toBe(true);
     }
@@ -265,6 +306,25 @@ describe("the card", () => {
     const routerFile = read("server/groupTextRouter.ts");
     expect(routerFile).toContain("resume: opsChatProcedure");
     expect(routerFile).toContain("confirmUncertain: input.confirmUncertain === true");
+  });
+  it("the new look (owner, 2026-12-28: \"Build this design\"): the first 8 of a long list, filters from the number tiles, Minimize, less motion when asked", () => {
+    const people = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, name: `Invented Person ${index}`, language: "en", included: true, note: null,
+      status: "sent", error: null, sentAtMs: NOW, reminder: null, reply: index % 3 === 0 ? { kind: "yes" as const, text: "Yes", at: NOW } : index === 4 ? { kind: "no" as const, text: "No", at: NOW } : null }));
+    expect(filterPeople(people, "yes").map((person) => person.id)).toEqual([1, 4, 7, 10]);
+    expect(filterPeople(people, "no").map((person) => person.id)).toEqual([5]);
+    expect(filterPeople(people, "none")).toHaveLength(7);
+    expect(filterPeople(people, "all")).toHaveLength(12);
+    expect(FIRST_PEOPLE_SHOWN).toBe(8);
+    expect(initialsOf("Team Alba")).toBe("AL");
+    expect(initialsOf("Dana Whitfield")).toBe("DW");
+    expect(avatarColor("Dana Whitfield")).toBe(avatarColor("Dana Whitfield"));
+    const card = read("client/src/baseboard/GroupTextCard.tsx");
+    expect(card).toContain("`Show all ${people.length} people`");
+    expect(card).toContain('{isFolded ? "Open" : "Minimize"}');
+    expect(card).toContain("Each person sees their own first name");
+    const css = read("client/src/baseboard/group-text-card.css");
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(css).toContain(".bb-group-text .bb-gt-row { display: grid; grid-template-columns: 24px 36px minmax(0, 1fr) 40px 182px;");
   });
 });
 

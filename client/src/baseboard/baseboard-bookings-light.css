@@ -804,3 +804,43 @@
 .bb-root .bb-book .bcr-photo-lightbox header .bcr-photo-remove-confirm button.bcr-portal-danger { border-color: rgba(196, 80, 64, 0.84); background: rgba(196, 80, 64, 0.28); color: #353b34; }
 .bb-root .bb-book .bcr-photo-remove-confirm { border: 1px solid rgba(196, 80, 64, 0.7); background: rgba(30, 40, 34, 0.46); }
 .bb-root .bb-book .bcr-photo-remove-error { color: #b0463b; }
+/* Preferred / Don't send, light (owner's demo, 2026-12-27). */
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-row { border-top-color: #e6e8e5; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-none { color: #a3aba1; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-face { border: 1px solid rgba(36, 52, 42, 0.276); color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip { border-color: #d3e5d9; background: #eef5f0; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip strong { color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-icon { color: #2f7a55; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button { color: #8d968b; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip button:hover:not(:disabled) { background: rgba(36, 52, 42, 0.08); color: #20231f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] { border-color: #f0d3cc; background: #fbefec; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] strong { color: #7d2c1f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-chip[data-kind="avoid"] .bcr-wish-icon { color: #b3412f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why { color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why b, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-why q { color: #4b5349; opacity: 1; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add { border-color: #e0e3df; color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-add:hover:not(:disabled) { border-color: #48785c; color: #30573d; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu { border-color: #e6e8e5; background: #fff; box-shadow: 0 12px 32px rgba(28, 40, 32, 0.14); }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu input { background: #f5f6f4; color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button { color: #272b26; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button:hover:not(:disabled) { background: #f5f6f4; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu button small, .bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-menu p { color: #6e7a6c; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="good"] { border-color: #d3e5d9; background: #eef5f0; color: #2f7a55; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-tag[data-tone="bad"] { border-color: #f0d3cc; background: #fbefec; color: #b3412f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="bad"] { border-color: #f0d3cc; background: #fbefec; color: #7d2c1f; }
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-team .bcr-wish-alert[data-tone="warn"] { border-color: #efdfc6; background: #fbf4ea; color: #6f4a1c; }
+
+/* Payment section, light (owner's demo v2, 2026-12-27): the same parts as the dark drawer, in the demo's colours. */
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .vpp,
+.bb-root .bb-book aside.ocr-detail-drawer.bcr-workspace-detail .bcr-v10-content .bpl-panel {
+  --pay-card: #ffffff; --pay-foot: #f6f7f5; --pay-line: #e4e7e2; --pay-line-2: #d6dad4;
+  --pay-ink: #1d211c; --pay-ink-2: #30352f; --pay-muted: #6b7569; --pay-faint: #8f988d;
+  --pay-primary: #2d5a40; --pay-primary-line: #244b35; --pay-primary-ink: #ffffff;
+  --pay-ghost: #ffffff; --pay-ghost-line: #d6dad4; --pay-ghost-ink: #30352f;
+  --pay-done: #3f7356; --pay-done-ink: #ffffff; --pay-amber: #a2661a; --pay-amber-bg: #fbf3e6; --pay-amber-line: #d9a85c;
+  --pay-green: #2c7550; --pay-green-bg: #e9f2ec; --pay-red: #a83a29; --pay-red-bg: #fbefec;
+  --pay-neutral: #586257; --pay-neutral-bg: #f6f7f5;
+  --pay-mini-a: #3a6e50; --pay-mini-b: #1f3d2c; --pay-icon-bg: #f6f7f5; --pay-icon-ink: #2d5a40;
+  --pay-lead-bg: #f5faf6; --pay-lead-line: #cfe0d5; --pay-lead-icon: #e9f2ec;
+  --pay-input: #ffffff; --pay-shadow: 0 1px 2px rgba(25, 35, 25, .05), 0 6px 18px -10px rgba(25, 35, 25, .12);
+}

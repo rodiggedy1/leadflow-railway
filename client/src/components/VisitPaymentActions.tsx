@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { CreditCard, Loader2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 
@@ -15,6 +15,35 @@ const walletLabel = (paymentMethod?: string | null) => paymentMethod === "apple_
 // "!" on the text colour: the Booking CRM page sets every button to the drawer's near-white text (.operations-crm-review button).
 const solid = "rounded-lg bg-[#168d61] px-3 py-2 text-[10px] font-bold text-white! disabled:opacity-50";
 const outline = "rounded-lg border border-[#a5d8c3] bg-white px-3 py-2 text-[10px] font-bold text-[#276b53]! disabled:opacity-50";
+
+/*
+ * Look of the drawer's Payment card (owner-approved demo v2, 2026-12-27; look only, every button and confirm unchanged):
+ * a small card picture, the amount with a status tag, the existing status line, and Card saved → Pre-authorized → Charged.
+ * Styles: booking-drawer-v10.css (dark) and baseboard-bookings-light.css (light), under .vpp.
+ */
+type Tone = "hold" | "pending" | "paid" | "saved" | "failed" | "released";
+const TAG: Record<Tone, string> = { hold: "On hold", pending: "Pending", paid: "Charged", saved: "Not held yet", failed: "Failed", released: "Released" };
+type Step = "done" | "now" | "bad" | "";
+const STEPS = ["Card saved", "Pre-authorized", "Charged"];
+const BRAND: Record<string, string> = { visa: "VISA", mastercard: "Mastercard", amex: "AMEX", american_express: "AMEX", discover: "Discover" };
+const brandMark = (brand: string | null) => brand ? BRAND[brand.toLowerCase()] ?? brand.charAt(0).toUpperCase() + brand.slice(1) : "Card";
+const primaryButton = "vpp-btn is-primary";
+const plainButton = "vpp-btn";
+function PaySteps({ steps }: { steps: Step[] }) {
+  return <ol className="vpp-steps" aria-label="Payment progress">
+    {STEPS.map((name, index) => <li key={name} data-step={steps[index] || undefined}>
+      <span className="vpp-dot">{steps[index] === "done" && <Check aria-hidden="true" />}</span>{name}</li>)}
+  </ol>;
+}
+function EmptyCard({ title, line, busy }: { title: string; line: string; busy?: boolean }) {
+  return <div className="vpp" data-tone={busy ? undefined : "none"} aria-busy={busy || undefined}>
+    <div className="vpp-top">
+      <div className="vpp-cardline"><span className="vpp-mini is-empty">{busy && <Loader2 className="animate-spin" />}</span>
+        <div><strong className="vpp-name">{title}</strong><p className="vpp-sub">{line}</p></div></div>
+      {!busy && <PaySteps steps={["", "", ""]} />}
+    </div>
+  </div>;
+}
 
 export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMethod }: { bookingId: number; jobId: number; priceCents?: number | null; paymentMethod?: string | null }) {
   const utils = trpc.useUtils();
@@ -41,43 +70,48 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
   const charge = trpc.bookingPaymentAdmin.visits.charge.useMutation(options);
   const release = trpc.bookingPaymentAdmin.visits.release.useMutation(options);
   const busy = preauthorize.isPending || checkAgain.isPending || charge.isPending || release.isPending;
-  if (state.isLoading) return <div className="bookings-card-panel missing"><Loader2 className="animate-spin" /><div><strong>Loading payment</strong><p>Checking saved card status…</p></div></div>;
+  if (state.isLoading) return <EmptyCard busy title="Loading payment" line="Checking saved card status…" />;
   const data = state.data;
   const visit = data?.visits.find(item => item.jobId === jobId);
   if (!data || !visit) return null;
   const payment = visit.payment;
   // A hold or a pending payment always stays visible (with Release), even if the booking's card later changed.
   const open = payment?.status === "pending_card" || payment?.status === "authorized";
-  if (!data.card && !open) return <div className="bookings-card-panel missing"><CreditCard /><div><strong>Payment not started</strong><p>Customer has not saved a card yet.</p></div></div>;
+  if (!data.card && !open) return <EmptyCard title="No card on file" line="Customer has not saved a card yet." />;
   const wallet = walletLabel(paymentMethod);
-  const title = data.card
-    ? wallet ? `${wallet} card on file •••• ${data.card.last4}` : `${data.card.brand ?? "Card"} •••• ${data.card.last4}`
-    : "Saved card";
+  // The brand capitalised for display ("visa" → "Visa"), as in the demo.
+  const name = data.card ? wallet ? `${wallet} card on file` : data.card.brand ? data.card.brand.charAt(0).toUpperCase() + data.card.brand.slice(1) : "Card" : "Saved card";
   const card = data.card ? `${data.card.brand ?? "card"} ending ${data.card.last4}` : "saved card";
   const canStart = !data.billedThroughLaunch27 && !visit.inactive && visit.amountCents >= 50;
 
   let status: ReactNode;
   let buttons: ReactNode = null;
+  let tone: Tone | null = null;
+  let steps: Step[] | null = null;
+  let shownAmount = visit.amountCents;
   if (payment?.status === "pending_card") {
     status = `Pre-authorization pending${payment.error ? `: ${payment.error}` : ""}.`;
+    [tone, steps, shownAmount] = ["pending", ["done", "now", ""], payment.amountCents];
     buttons = <>
-      <button type="button" className={solid} disabled={busy} onClick={() => checkAgain.mutate({ bookingId, paymentId: payment.id })}>Check again</button>
-      {payment.releasable && <button type="button" className={outline} disabled={busy}
+      <button type="button" className={primaryButton} disabled={busy} onClick={() => checkAgain.mutate({ bookingId, paymentId: payment.id })}>Check again</button>
+      {payment.releasable && <button type="button" className={plainButton} disabled={busy}
         onClick={() => { if (window.confirm("Cancel this pending payment in Stripe? The customer is not charged.")) release.mutate({ bookingId, paymentId: payment.id, confirmed: true }); }}>
         Release</button>}
     </>;
   } else if (payment?.status === "authorized") {
     const chargeAmount = visit.amountCents;
+    [tone, steps, shownAmount] = ["hold", ["done", "now", ""], payment.amountCents];
     status = `Pre-authorized ${money(payment.amountCents)}${payment.captureBefore ? ` · charge before ${when(payment.captureBefore)}` : ""}.${payment.error ? ` Last try: ${payment.error}` : ""}`;
     buttons = <>
-      <button type="button" className={solid} disabled={busy || data.billedThroughLaunch27 || visit.inactive || chargeAmount > payment.amountCents}
+      <button type="button" className={primaryButton} disabled={busy || data.billedThroughLaunch27 || visit.inactive || chargeAmount > payment.amountCents}
         onClick={() => { if (window.confirm(`Charge ${money(chargeAmount)} to the ${card} for this appointment?`)) charge.mutate({ bookingId, paymentId: payment.id, expectedAmountCents: chargeAmount, confirmed: true }); }}>
         Charge {money(chargeAmount)}</button>
-      <button type="button" className={outline} disabled={busy}
+      <button type="button" className={plainButton} disabled={busy}
         onClick={() => { if (window.confirm(`Release the ${money(payment.amountCents)} pre-authorization? The customer is not charged.`)) release.mutate({ bookingId, paymentId: payment.id, confirmed: true }); }}>
         Release</button>
     </>;
   } else if (payment?.status === "captured") {
+    [tone, steps, shownAmount] = ["paid", ["done", "done", "done"], payment.amountCents];
     status = `Charged ${money(payment.amountCents)}${payment.capturedAt ? ` · ${when(payment.capturedAt)}` : ""}${payment.by ? ` · ${payment.by}` : ""}.`;
   } else {
     const before = payment?.status === "failed" ? `Last pre-authorization failed${payment.error ? `: ${payment.error}` : ""}. `
@@ -85,18 +119,26 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
     if (data.billedThroughLaunch27) status = `${before}Billed through Launch27.`;
     else if (visit.paidFromBooking) status = `${before}${visit.paidFromBooking}`;
     else {
+      [tone, steps] = payment?.status === "failed" ? ["failed", ["done", "bad", ""]] : payment?.status === "cancelled" ? ["released", ["done", "", ""]] : ["saved", ["done", "", ""]];
       status = `${before}${wallet ? `${wallet} was securely saved.` : "Card is securely on file."} No charge has been made.`;
-      buttons = <button type="button" className={solid} disabled={busy || !canStart}
+      buttons = <button type="button" className={primaryButton} disabled={busy || !canStart}
         onClick={() => { if (window.confirm(`Pre-authorize ${money(visit.amountCents)} on the ${card} for this appointment?\n\nThis places a hold; nothing is charged until you press Charge.`)) preauthorize.mutate({ bookingId, jobId, expectedAmountCents: visit.amountCents, confirmed: true }); }}>
         Pre-authorize {money(visit.amountCents)}</button>;
     }
   }
   // No "bcr-visit-payment" class here: visit-payment-actions.css would turn these buttons into purple outlines.
-  return <div className="space-y-3 rounded-xl border border-[#cfe9df] bg-[#f3fbf7] p-3.5">
-    <div className="flex items-start gap-3"><CreditCard className="mt-0.5 h-5 w-5 shrink-0 text-[#168d61]" />
-      <div><strong className="text-[12px] text-[#2a4539]">{title}</strong><p className="mt-1 text-[10px] leading-5 text-[#41695a]">{status}</p></div></div>
-    {payment?.status === "failed" && <RemovedCardNotice bookingId={bookingId} busy={busy} onChanged={refresh} />}
-    {buttons && <div className="grid grid-cols-2 gap-2">{buttons}</div>}
+  return <div className="vpp" data-tone={tone ?? undefined}>
+    <div className="vpp-top">
+      <div className="vpp-cardline">
+        <span className="vpp-mini" data-brand={wallet ? undefined : data.card?.brand?.toLowerCase()}><em>{wallet ?? brandMark(data.card?.brand ?? null)}</em></span>
+        <strong className="vpp-name">{name}{data.card && <span className="vpp-last4"> •••• {data.card.last4}</span>}</strong>
+      </div>
+      <div className="vpp-amount"><strong>{money(shownAmount)}</strong>{tone && <span className="vpp-tag" data-tone={tone}><i aria-hidden="true" />{TAG[tone]}</span>}</div>
+      <p className="vpp-status">{status}</p>
+      {payment?.status === "failed" && <RemovedCardNotice bookingId={bookingId} busy={busy} onChanged={refresh} />}
+      {steps && <PaySteps steps={steps} />}
+    </div>
+    {buttons && <div className="vpp-foot">{buttons}</div>}
   </div>;
 }
 

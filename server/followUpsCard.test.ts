@@ -135,7 +135,8 @@ describe("Follow-ups card: picture", () => {
 describe("Follow-ups card: where it shows", () => {
   it("Command Chat shows it under Maya's replies, in the main chat and in threads", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page.match(/followUpsFromMetadata\((message|entry)\.metadata\) && <FollowUpsCard \/>/g)).toHaveLength(2);
+    expect(page).toContain("{agent && followUpsFromMetadata(metadata) && <FollowUpsCard />}");
+    expect(page.match(/<MessageCards id=\{(message|entry)\.id\}/g)).toHaveLength(2); // the feed and threads
     expect(read("client/src/baseboard/FollowUpsCard.tsx")).toMatch(/refetchInterval: onScreen \? FOLLOW_UPS_REFRESH_MS : false/);
   });
   it("Maya's reply carries the card, and splits like the leads card", () => {

@@ -130,6 +130,17 @@ describe("calls_list: AI calls (the Calls page) and Quo call recordings", () => 
     expect((await callsList(fakeDb([[aiRow]]), { source: "ai", callId: 11 }, TODAY) as any).call).toMatchObject({ source: "ai", outcome: "booked", transcript: "AI: Hello\nUser: Book me", details: { bedrooms: 2 } });
     expect(await callsList(fakeDb([[]]), { source: "ai", callId: 99 }, TODAY)).toEqual({ error: "No AI call 99." });
   });
+  it("one Quo call with Quo's AI transcript: Staff and Customer lines, and Quo's summary read from Quo (owner, 2026-12-27)", async () => {
+    const row = { id: 22, callerPhone: "+12025550102", direction: "incoming", durationSeconds: 184, recordingUrl: "https://example.invalid/r", status: "completed",
+      callStartedAt: new Date(at("2026-12-21T15:00:00Z")), callScore: null, scoreData: null, callDebrief: null, callerName: null, openphoneCallId: "ACabc",
+      transcript: JSON.stringify([{ identifier: "+12025550100", userId: "US1", content: "Maids in Black, hi!" }, { identifier: "+12025550102", userId: null, content: "Can you come Friday?" }]) };
+    const asked: string[] = [];
+    const call = (await callsList(fakeDb([[row]]), { source: "quo", callId: 22 }, TODAY, async (id) => { asked.push(id); return { summary: ["Wants Friday"], nextSteps: ["Send price"] }; }) as any).call;
+    expect(asked).toEqual(["ACabc"]);
+    expect(call).toMatchObject({ minutes: 3.1, transcript: "Staff: Maids in Black, hi!\nCustomer: Can you come Friday?", quoSummary: ["Wants Friday"], nextSteps: ["Send price"] });
+    const failing = (await callsList(fakeDb([[row]]), { source: "quo", callId: 22 }, TODAY, async () => { throw new Error("Quo down"); }) as any).call;
+    expect(failing).toMatchObject({ quoSummary: null, nextSteps: null, transcript: expect.stringContaining("Customer:") });
+  });
 });
 
 describe("emails_list: the Emails page", () => {
@@ -223,6 +234,48 @@ describe("payroll_report: the Payroll page", () => {
     for (const field of ["jobRevenue", "operationalCost", "netJobAmount", "basePay", "manualAdj", "finalPay"]) {
       expect(router).toContain(`${field}: Math.round(jobs.reduce((sum, job) => sum + job.${field}, 0) * 100) / 100,`);
     }
+  });
+});
+
+describe("every row (owner, 2026-12-27: \"Remove the caps that hide data\")", () => {
+  it("the lists give every match by default: 60 in, 60 out, with no 'more' note", async () => {
+    const sessions = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, leadPhone: `+1202555${String(i + 1).padStart(4, "0")}`, leadName: `Person ${i + 1}`, lastMessageText: "hello",
+      lastMessageTs: at("2026-12-21T15:00:00Z") - i * 60_000, lastMessageRole: "user", csResolvedAt: null, csQueue: null, csStatusTier: null, csPriorityTag: null, assignedAgentName: null,
+      leadSource: "sms", updatedAt: new Date(at("2026-12-21T15:00:00Z")) }));
+    const inbox = await inboxList(fakeDb([sessions], [[], []]), {}, TODAY, NOW) as any;
+    expect(inbox.conversations).toHaveLength(60);
+    expect(inbox.shown).toBe(60);
+    expect(inbox.more).toBeUndefined();
+    expect((await inboxList(fakeDb([sessions], [[], []]), { limit: 5 }, TODAY, NOW) as any)).toMatchObject({ shown: 5, more: "Showing 5 of 60; ask with a narrower date range or filter for the rest." });
+
+    const aiCalls = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, callerPhone: "+12025550101", durationSeconds: 60, summary: "s", outcome: "booked", hasTranscript: 0,
+      createdAt: new Date(at("2026-12-21T14:00:00Z") - i * 60_000), callerName: null }));
+    const calls = await callsList(fakeDb([aiCalls, []]), {}, TODAY) as any;
+    expect(calls.calls).toHaveLength(60);
+    expect(calls.summary.calls).toBe(60);
+
+    gmail.getInboxEmailAddress.mockResolvedValue("office@example.com");
+    const threads = Array.from({ length: 60 }, (_, i) => ({ threadId: `t${i}`, senderName: `Sender ${i}`, senderEmail: `s${i}@example.com`, subject: "Hi", snippet: "Hi",
+      lastMessageAt: at("2026-12-21T13:00:00Z") - i * 60_000, messageCount: 1, isUnread: 0 }));
+    expect((await emailsList(fakeDb([threads]), {}, TODAY) as any).threads).toHaveLength(60);
+    gmail.getThreadDetail.mockResolvedValue({ subject: "Long", from: "Kim", fromEmail: "kim@example.com", messages: Array.from({ length: 15 }, (_, i) => ({ id: `m${i}`, from: "Kim",
+      fromEmail: "kim@example.com", to: "office@example.com", date: at("2026-12-21T13:00:00Z") + i * 60_000, bodyText: `Message ${i}`, attachments: [] })) });
+    const thread = (await emailsList(fakeDb([[{ refreshToken: "set" }], [], []]), { threadId: "abc123def" }, TODAY) as any).thread;
+    expect(thread.messages).toHaveLength(15);
+    expect(thread.note).toBeUndefined();
+
+    const invoice = (id: number) => ({ id, number: `INV-${id}`, clientName: "Acme", from: "2026-11-01", to: "2026-11-30", dueDate: "2026-12-15", status: "open", amountCents: 100, paidCents: 0, balanceCents: 100 });
+    const reader = { searchExisting: vi.fn().mockResolvedValue({ invoices: Array.from({ length: 60 }, (_, i) => invoice(60 - i)), nextBeforeId: null }),
+      existingInvoice: vi.fn().mockResolvedValue({ client: { name: "Acme" }, invoice: { ...invoice(1), receipts: [],
+        lines: Array.from({ length: 250 }, (_, i) => ({ id: i, date: "2026-11-03", description: "Office cleaning", address: "1 Main St", amountCents: 100, paidCents: 0 })) } }) };
+    expect((await invoicesList({}, TODAY, reader) as any).invoices).toHaveLength(60);
+    expect((await invoicesList({ invoiceId: 1 }, TODAY, reader) as any).invoice.lines).toHaveLength(250);
+
+    const payJob = (id: number) => ({ id, teamId: 7, teamName: "Team Rosa", jobDate: "2026-12-21", time: "9:00 AM", customer: `Customer ${id}`, address: "1 Main St",
+      service: "Standard Cleaning", status: "confirmed", payrollMode: "percent", jobRevenue: 200, operationalCost: 10, netJobAmount: 190, payoutPct: 50, basePay: 95, manualAdj: 0, finalPay: 95 });
+    const payroll = await payrollReport({}, { team: "rosa" }, TODAY, async (_db, weekStart) => ({ jobs: Array.from({ length: 160 }, (_, i) => payJob(i + 1)), weekStart, weekEnd: "2026-12-26" })) as any;
+    expect(payroll.cleanings).toHaveLength(160);
+    expect(payroll.note).toBeUndefined();
   });
 });
 

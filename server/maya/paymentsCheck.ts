@@ -2,8 +2,9 @@
  * Payments check for the AI teammates (owner-approved 2026-12-20): a read-only lookup over LeadFlow's own payment records,
  * for chat and the morning check. It never calls Stripe and never writes anything. Five checks:
  * - card_holds: today's appointments billed by card in LeadFlow that have no successful hold (or charge);
- * - uncharged: completed cleanings of the two days before today with no charge. More than 3 on one day are not listed:
- *   that day is reported as not charged at all (owner: "greater than 3 not charged means the entire day is not charged");
+ * - uncharged: completed cleanings of the two days before today with no charge. More than 3 on one day: that day is
+ *   reported as not charged at all (owner: "greater than 3 not charged means the entire day is not charged"), and the
+ *   cleanings are still listed (owner, 2026-12-27: "Remove the caps that hide data");
  * - declined: today's and tomorrow's appointments whose latest payment attempt was declined, with how long it's been;
  * - missing_cards: tomorrow's card appointments with no card on file, or a card that expires before the cleaning;
  * - discrepancies (charges of the last 3 days): two charges for one appointment, the same customer charged the same
@@ -21,7 +22,7 @@ export const PAYMENT_CHECKS = ["card_holds", "uncharged", "declined", "missing_c
 export type PaymentCheck = typeof PAYMENT_CHECKS[number];
 
 const DAY = 24 * 60 * 60 * 1000;
-/** Uncharged: more than this many on one day means the whole day wasn't charged (listed as a day, not one by one). */
+/** Uncharged: more than this many on one day means the whole day wasn't charged (said for the day; each is still listed). */
 export const UNCHARGED_LIST_LIMIT = 3;
 const INACTIVE = new Set(["cancelled", "canceled", "rescheduled", "missing_from_launch27", "skipped"]);
 
@@ -53,10 +54,10 @@ export const cardExpiresBefore = (card: CardOnFile, date: string) => {
 const who = (visit: VisitFacts) => ({ customer: visit.customer, phone: visit.phone, bookingNumber: visit.bookingNumber, date: visit.date,
   ...(visit.time ? { time: visit.time } : {}), price: money(visit.priceCents) });
 const latest = (visit: VisitFacts) => visit.payments[0] ?? null;
-const isCharged = (visit: VisitFacts) => visit.payments.some((payment) => payment.status === "captured");
-const paidOtherwise = (visit: VisitFacts) => visit.coveredBy === "invoice_paid" || visit.coveredBy === "marked_paid" || visit.coveredBy === "booking_paid" || visit.coveredBy === "cash_app";
+export const isCharged = (visit: VisitFacts) => visit.payments.some((payment) => payment.status === "captured");
+export const paidOtherwise = (visit: VisitFacts) => visit.coveredBy === "invoice_paid" || visit.coveredBy === "marked_paid" || visit.coveredBy === "booking_paid" || visit.coveredBy === "cash_app";
 /** Billed by card in LeadFlow and not paid another way: the appointments a hold, a charge and a card are expected for. */
-const cardBilled = (visit: VisitFacts) => visit.active && !visit.launch27Billed && visit.paymentMethod === "card" && !visit.coveredBy;
+export const cardBilled = (visit: VisitFacts) => visit.active && !visit.launch27Billed && visit.paymentMethod === "card" && !visit.coveredBy;
 
 function skipped(visits: VisitFacts[]) {
   const active = visits.filter((visit) => visit.active);
@@ -99,9 +100,11 @@ export function buildPaymentsReport(input: { today: string; nowMs: number; visit
       const notCharged = counted.filter((visit) => !isCharged(visit) && !paidOtherwise(visit));
       const totalCents = notCharged.reduce((sum, visit) => sum + visit.priceCents, 0);
       const base = { date, completed: done.length, notCharged: notCharged.length, notChargedTotal: money(totalCents), skipped: skipped(done) };
+      // Owner, 2026-12-27: "Remove the caps that hide data" — every row: a whole-day miss lists its cleanings too.
+      const list = notCharged.map((visit) => ({ ...who(visit), ...(latest(visit)?.status === "authorized" ? { note: "hold placed, not charged yet" } : {}) }));
       if (notCharged.length > UNCHARGED_LIST_LIMIT) return { ...base, wholeDayNotCharged: true,
-        note: `More than ${UNCHARGED_LIST_LIMIT} cleanings weren't charged, so treat the whole day as not charged.` };
-      return { ...base, list: notCharged.map((visit) => ({ ...who(visit), ...(latest(visit)?.status === "authorized" ? { note: "hold placed, not charged yet" } : {}) })) };
+        note: `More than ${UNCHARGED_LIST_LIMIT} cleanings weren't charged, so treat the whole day as not charged.`, list };
+      return { ...base, list };
     });
     report.uncharged = { days };
   }
@@ -286,7 +289,7 @@ export async function paymentsCheck(db: Db, nowMs: number, checks?: PaymentCheck
   const extraJobIds: number[] = [];
   if (wanted.has("discrepancies")) {
     const rows = await db.select().from(paymentAuthorizations)
-      .where(and(eq(paymentAuthorizations.status, "captured"), gte(paymentAuthorizations.capturedAt, nowMs - 3 * DAY))).orderBy(desc(paymentAuthorizations.id)).limit(500);
+      .where(and(eq(paymentAuthorizations.status, "captured"), gte(paymentAuthorizations.capturedAt, nowMs - 3 * DAY))).orderBy(desc(paymentAuthorizations.id));
     const mirrorIds = (rows as Array<typeof paymentAuthorizations.$inferSelect>).flatMap((row) => (!parseVisitNotes(row.notes) && row.cleanerJobId ? [row.cleanerJobId] : []));
     const mirrors = mirrorIds.length ? await db.select({ id: cleanerJobs.id, bookingId: cleanerJobs.bookingId }).from(cleanerJobs).where(inArray(cleanerJobs.id, mirrorIds)) : [];
     const mirrorJob = new Map((mirrors as Array<{ id: number; bookingId: number | null }>).flatMap((row) => (row.bookingId && row.bookingId < 0 ? [[row.id, -row.bookingId] as [number, number]] : [])));

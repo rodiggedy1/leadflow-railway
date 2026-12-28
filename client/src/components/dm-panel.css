@@ -1,0 +1,137 @@
+/*
+ * Private messages, new look (owner-approved 2026-12-25): reactions, replies, day dividers, "New" line, status.
+ * Layout rules work on both Command Chat pages (they use see-through greys); the light MIB Command board's colours
+ * are under .bb-root .bb-board-side. Every selector starts at the private panel, so nothing else on a page changes.
+ */
+.ccc-live-dm-panel.dmx-panel{--dmx-bg:#1b1b1e;--dmx-accent:#3d8a68;display:flex;flex-direction:column;min-height:0}
+
+/* Header: name, status and the privacy line */
+.dmx-panel>header .dmx-title{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;min-width:0}
+.dmx-panel>header .dmx-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dmx-panel>header .dmx-status{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-style:normal;font-weight:500;opacity:.85;white-space:nowrap}
+.dmx-panel>header .dmx-status i{width:8px;height:8px;border-radius:50%;background:#9a9a94}
+.dmx-panel>header .dmx-status.is-online i{background:#1f9d5c;box-shadow:0 0 0 3px rgba(31,157,92,.16)}
+.dmx-panel>header .dmx-status.is-away i{background:#d99a12}
+.dmx-panel>header .dmx-status.is-on-call i{background:#d64545}
+.dmx-panel>header small{display:inline-flex;align-items:center;gap:5px}
+.dmx-panel>header small svg{width:12px;height:12px}
+
+/* The conversation */
+.dmx-panel .dmx-list{position:relative;display:flex;flex:1;flex-direction:column;min-height:0;padding:4px 0 18px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.dmx-panel .dmx-intro{display:grid;justify-items:start;gap:6px;padding:28px 24px 14px}
+.dmx-panel .dmx-intro-avatar>img,.dmx-panel .dmx-intro-avatar>span{display:grid;place-items:center;width:64px;height:64px;overflow:hidden;border-radius:16px;background:rgba(127,127,127,.18);font-size:20px;font-weight:700;object-fit:cover}
+.dmx-panel .dmx-intro strong{margin-top:4px;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.dmx-panel .dmx-intro p{display:flex;align-items:center;gap:6px;margin:0;font-size:14px;line-height:1.5;opacity:.72}
+.dmx-panel .dmx-intro p svg{width:16px;height:16px}
+
+.dmx-panel .dmx-day{position:relative;display:flex;justify-content:center;margin:16px 0 6px;pointer-events:none}
+.dmx-panel .dmx-day::before{content:"";position:absolute;top:50%;right:0;left:0;height:1px;background:rgba(127,127,127,.22)}
+.dmx-panel .dmx-day span{position:relative;padding:4px 14px;border:1px solid rgba(127,127,127,.28);border-radius:999px;background:var(--dmx-bg);font-size:12px;font-weight:650;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+
+.dmx-panel .dmx-unread{display:flex;align-items:center;gap:8px;margin:8px 20px 2px;color:#d93f35;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
+.dmx-panel .dmx-unread::before{content:"";flex:1;height:1px;background:#e0574d}
+
+/* One message */
+.dmx-panel .dmx-msg{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;margin-top:4px;padding:7px 20px;transition:background-color .1s}
+.dmx-panel .dmx-msg.is-grouped{margin-top:0;padding-top:2px;padding-bottom:2px}
+.dmx-panel .dmx-msg:hover,.dmx-panel .dmx-msg:focus-within{background:rgba(127,127,127,.07)}
+.dmx-panel .dmx-gutter{display:flex;justify-content:center}
+.dmx-panel .dmx-avatar>img,.dmx-panel .dmx-avatar>span{display:grid;place-items:center;width:40px;height:40px;overflow:hidden;border-radius:10px;background:rgba(127,127,127,.18);font-size:13px;font-weight:700;object-fit:cover}
+.dmx-panel .dmx-side-time{padding-top:5px;font-size:10.5px;white-space:nowrap;opacity:0}
+.dmx-panel .dmx-msg:hover .dmx-side-time,.dmx-panel .dmx-msg:focus-within .dmx-side-time{opacity:.55}
+.dmx-panel .dmx-main{min-width:0}
+.dmx-panel .dmx-meta{display:flex;align-items:baseline;gap:8px;line-height:1.3}
+.dmx-panel .dmx-meta strong{font-size:15px;font-weight:700}
+.dmx-panel .dmx-meta time{font-size:12px;opacity:.6}
+.dmx-panel .dmx-body{margin:2px 0 0;font-size:15px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.dmx-panel .dmx-body .ccc-live-edited{margin-left:6px;font-size:11.5px;opacity:.6}
+.dmx-panel .dmx-quote{display:grid;gap:1px;max-width:min(520px,100%);margin:4px 0;padding:6px 10px;border:0;border-left:3px solid var(--dmx-accent);border-radius:6px;background:rgba(127,127,127,.1);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dmx-panel .dmx-quote:hover{background:rgba(127,127,127,.16)}
+.dmx-panel .dmx-quote strong{font-size:12.5px;font-weight:700}
+.dmx-panel .dmx-quote span{overflow:hidden;font-size:13px;white-space:nowrap;text-overflow:ellipsis;opacity:.8}
+.dmx-panel .dmx-media{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.dmx-panel .dmx-media button{padding:0;overflow:hidden;border:1px solid rgba(127,127,127,.25);border-radius:12px;background:none;cursor:zoom-in}
+.dmx-panel .dmx-media img{display:block;width:auto;min-width:120px;max-width:280px;height:180px;object-fit:cover}
+.dmx-panel .ccc-live-file-input{display:none}
+.dmx-panel .dmx-msg .ccc-live-seen-by{margin:4px 0 0;color:inherit;font-size:11px;text-align:left;opacity:.6}
+
+/* Reactions under a message */
+.dmx-panel .dmx-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.dmx-panel .dmx-reaction{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:1px solid rgba(127,127,127,.3);border-radius:999px;background:transparent;color:inherit;font-size:14px;line-height:1;cursor:pointer}
+.dmx-panel .dmx-reaction b{font-size:12px;font-weight:650}
+.dmx-panel .dmx-reaction:hover{border-color:rgba(127,127,127,.55)}
+.dmx-panel .dmx-reaction.is-mine{border-color:var(--dmx-accent);background:rgba(61,138,104,.16)}
+.dmx-panel .dmx-reactions .ccc-live-reaction-picker>button{display:inline-grid;place-items:center;width:30px;height:26px;padding:0;border:1px dashed rgba(127,127,127,.4);border-radius:999px;background:transparent;color:inherit;cursor:pointer;opacity:0;transition:opacity .1s}
+.dmx-panel .dmx-msg:hover .dmx-reactions .ccc-live-reaction-picker>button,.dmx-panel .dmx-reactions .ccc-live-reaction-picker>button:focus-visible,.dmx-panel .dmx-reactions .ccc-live-reaction-picker>button[aria-expanded="true"]{opacity:.8}
+.dmx-panel .dmx-reactions .ccc-live-reaction-picker>button svg{width:14px;height:14px}
+
+/* Hover toolbar: quick reactions, more reactions, reply, edit, delete */
+.dmx-panel .dmx-tools{position:absolute;z-index:4;top:-14px;right:16px;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid rgba(127,127,127,.3);border-radius:10px;background:var(--dmx-bg);box-shadow:0 4px 14px rgba(0,0,0,.12);opacity:0;pointer-events:none;transition:opacity .12s}
+.dmx-panel .dmx-msg:hover .dmx-tools,.dmx-panel .dmx-msg:focus-within .dmx-tools,.dmx-panel .dmx-tools:has(.ccc-live-reaction-grid),.dmx-panel .dmx-tools:has(.ccc-live-delete-confirm){opacity:1;pointer-events:auto}
+.dmx-panel .dmx-tools button{display:inline-grid;place-items:center;min-width:30px;height:30px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:inherit;font-size:15px;line-height:1;cursor:pointer}
+.dmx-panel .dmx-tools button:hover,.dmx-panel .dmx-tools button:focus-visible{background:rgba(127,127,127,.14)}
+.dmx-panel .dmx-tools svg{width:16px;height:16px}
+.dmx-panel .dmx-tools .ccc-live-edit-action,.dmx-panel .dmx-tools .ccc-live-delete-action{font-size:0}
+.dmx-panel .dmx-tools .ccc-live-delete-action:hover{color:#c43c3c}
+.dmx-panel .dmx-tools .ccc-live-delete-confirm{display:inline-flex;align-items:center;gap:6px;padding:0 4px 0 8px;font-size:12.5px;white-space:nowrap}
+.dmx-panel .dmx-tools .ccc-live-delete-confirm button{display:inline-flex;gap:4px;font-size:12.5px}
+.dmx-panel .dmx-tools .ccc-live-delete-confirm button svg{width:13px;height:13px}
+.dmx-panel .dmx-tools .ccc-live-delete-confirm .is-danger{color:#c43c3c;font-weight:650}
+
+/* The emoji picker (opens below the toolbar, above the reactions row) */
+.dmx-panel .ccc-live-reaction-picker{position:relative;display:inline-flex}
+.dmx-panel .ccc-live-reaction-grid{position:absolute;z-index:30;display:grid;grid-template-columns:repeat(8,30px);gap:2px;padding:6px;border:1px solid rgba(127,127,127,.3);border-radius:12px;background:var(--dmx-bg);box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.dmx-panel .dmx-tools .ccc-live-reaction-grid{top:calc(100% + 6px);right:0;bottom:auto;left:auto}
+.dmx-panel .dmx-reactions .ccc-live-reaction-grid{top:auto;right:auto;bottom:calc(100% + 6px);left:0}
+.dmx-panel .ccc-live-reaction-grid button{display:grid;place-items:center;width:30px;min-width:30px;height:30px;padding:0;border:0;border-radius:7px;background:transparent;font-size:17px;line-height:1;cursor:pointer}
+.dmx-panel .ccc-live-reaction-grid button:hover,.dmx-panel .ccc-live-reaction-grid button:focus-visible{background:rgba(127,127,127,.16)}
+
+@media (hover:none){
+  .dmx-panel .dmx-tools{position:static;grid-column:2;justify-self:start;margin-top:2px;padding:0;border:0;background:none;box-shadow:none;opacity:1;pointer-events:auto}
+  .dmx-panel .dmx-side-time{opacity:.55}
+  .dmx-panel .dmx-reactions .ccc-live-reaction-picker>button{opacity:.8}
+}
+
+/* Composer: reply banner, attachments, one rounded box with the buttons inside */
+.ccc-live-thread-panel.dmx-panel>footer.dmx-composer{display:flex;flex-direction:column;gap:8px;padding:10px 16px 14px;grid-template-columns:none}
+.dmx-panel .dmx-replying{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 10px;border-left:3px solid var(--dmx-accent);border-radius:8px;background:rgba(127,127,127,.1);font-size:13px}
+.dmx-panel .dmx-replying>svg{flex:0 0 auto;width:15px;height:15px;opacity:.7}
+.dmx-panel .dmx-replying>span{display:flex;flex:1;gap:6px;min-width:0;overflow:hidden;white-space:nowrap}
+.dmx-panel .dmx-replying em{overflow:hidden;font-style:normal;text-overflow:ellipsis;opacity:.75}
+.dmx-panel .dmx-replying>button{display:grid;flex:0 0 auto;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.dmx-panel .dmx-replying>button:hover{background:rgba(127,127,127,.16)}
+.dmx-panel .dmx-replying>button svg{width:14px;height:14px}
+.dmx-panel .dmx-box{border:1px solid rgba(127,127,127,.35);border-radius:12px;background:var(--dmx-bg);transition:border-color .12s,box-shadow .12s}
+.dmx-panel .dmx-box:focus-within{border-color:var(--dmx-accent);box-shadow:0 0 0 3px rgba(61,138,104,.14)}
+.ccc-live-thread-panel.dmx-panel .dmx-box textarea{display:block;width:100%;min-height:44px;max-height:180px;padding:12px 14px 2px;border:0;border-radius:12px 12px 0 0;outline:0;background:transparent;color:inherit;font:inherit;font-size:15px;line-height:1.45;resize:none;box-shadow:none}
+.dmx-panel .dmx-box-row{display:flex;align-items:center;gap:8px;padding:2px 6px 6px}
+.dmx-panel .dmx-icon{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer;opacity:.75}
+.dmx-panel .dmx-icon:hover:not(:disabled){background:rgba(127,127,127,.14);opacity:1}
+.dmx-panel .dmx-icon svg,.dmx-panel .dmx-send svg{width:17px;height:17px}
+.dmx-panel .dmx-hint{flex:1;font-size:11.5px;text-align:right;opacity:.5}
+.dmx-panel .dmx-send{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:9px;background:var(--dmx-accent);color:#ffffff;cursor:pointer}
+.dmx-panel .dmx-send:disabled{background:rgba(127,127,127,.22);color:rgba(127,127,127,.9);cursor:default}
+@media (max-width:640px){.dmx-panel .dmx-hint{visibility:hidden}}
+
+/* Light colours on the MIB Command board */
+.bb-root .bb-board-side .ccc-live-dm-panel.dmx-panel{--dmx-bg:#ffffff;--dmx-accent:#315a49;color:#242522}
+.bb-root .bb-board-side .dmx-panel .dmx-msg:hover,.bb-root .bb-board-side .dmx-panel .dmx-msg:focus-within{background:#f7f7f5}
+.bb-root .bb-board-side .dmx-panel .dmx-day::before{background:#ecece9}
+.bb-root .bb-board-side .dmx-panel .dmx-day span{border-color:#e3e3de;color:#4b4c46}
+.bb-root .bb-board-side .dmx-panel .dmx-avatar>span,.bb-root .bb-board-side .dmx-panel .dmx-intro-avatar>span{background:#eef2ef;color:#315a49}
+.bb-root .bb-board-side .dmx-panel .dmx-meta time,.bb-root .bb-board-side .dmx-panel .dmx-side-time{color:#6f706a}
+.bb-root .bb-board-side .dmx-panel .dmx-quote{background:#f3f5f3}
+.bb-root .bb-board-side .dmx-panel .dmx-quote:hover{background:#ebefec}
+.bb-root .bb-board-side .dmx-panel .dmx-reaction{border-color:#e3e3de;background:#fafaf9}
+.bb-root .bb-board-side .dmx-panel .dmx-reaction.is-mine{border-color:#9cc0ad;background:#eaf3ee;color:#1f4535}
+.bb-root .bb-board-side .dmx-panel .dmx-tools{border-color:#e3e3de;box-shadow:0 6px 18px rgba(36,37,34,.10)}
+.bb-root .bb-board-side .dmx-panel .dmx-tools button{color:#44453f}
+.bb-root .bb-board-side .dmx-panel .dmx-tools button:hover{background:#f1f1ee}
+.bb-root .bb-board-side .dmx-panel .ccc-live-reaction-grid{border-color:#e3e3de;box-shadow:0 10px 30px rgba(36,37,34,.14)}
+.bb-root .bb-board-side .dmx-panel .ccc-live-reaction-grid button:hover{background:#f1f1ee}
+.bb-root .bb-board-side .dmx-panel .dmx-replying{background:#f3f5f3}
+.bb-root .bb-board-side .dmx-panel .dmx-box{border-color:#d9d9d4}
+.bb-root .bb-board-side .dmx-panel .dmx-box:focus-within{border-color:#315a49;box-shadow:0 0 0 3px rgba(49,90,73,.12)}
+.bb-root .bb-board-side .ccc-live-thread-panel.dmx-panel .dmx-box textarea{border:0;background:transparent;color:#242522;font-size:15px}
+.bb-root .bb-board-side .dmx-panel .dmx-send:disabled{background:#e9e9e5;color:#a3a39d}
+.bb-root .bb-board-side .dmx-panel>header .dmx-status{color:#55564f}

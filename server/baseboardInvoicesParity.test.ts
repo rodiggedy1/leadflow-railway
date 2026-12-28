@@ -103,4 +103,9 @@ describe("Baseboard Invoices — no lost functions (PARITY.md)", () => {
     expect(PAGE).not.toMatch(/trpc\./);
     expect(PAGE).not.toMatch(/\/checkout|\/resume|stripe-webhook/);
   });
+  it("adds only the repeat-invoices panel after a search (owner-approved 2026-12-25), nothing else on the page", () => {
+    expect(PAGE).toContain('import { InvoicePersonPanel } from "@/baseboard/InvoiceCards";');
+    expect(PAGE.match(/<InvoicePersonPanel /g)).toHaveLength(1);
+    expect(PAGE).toContain("{matchedSearch ? <InvoicePersonPanel key={matchedSearch} search={matchedSearch}");
+  });
 });

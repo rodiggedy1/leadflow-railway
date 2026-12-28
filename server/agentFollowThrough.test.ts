@@ -23,7 +23,7 @@ describe("which teammate picks up which card (the approved list)", () => {
     }
     expect(followThroughTeammate("possible_noshow")).toMatchObject({ name: "Felix", channel: "same-day-operations" });
     expect(followThroughTeammate("customer_portal_reschedule_request")).toMatchObject({ name: "Grant", channel: "schedule" });
-    expect(followThroughTeammate("payment_recovery")).toMatchObject({ name: "Elena", channel: "payments" });
+    expect(followThroughTeammate("low_rating")).toMatchObject({ name: "Marcus", channel: "renewals" });
     expect(followThroughTeammate("claude_customer_task")).toMatchObject({ name: "Maya", channel: "command" });
     expect(followThroughTeammate("madison_sms_draft")).toBeNull();
     expect(followThroughTeammate(null)).toBeNull();
@@ -43,6 +43,21 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("possible_noshow", { boardCard: { doneBy: "Jo Park", doneAt: 1, v: 1 } }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "claimed" }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "done" }))).toBe(false);
+    // Owner-approved 2026-12-28: a new lead no longer wakes Bloom (the salesperson AI texts the lead; nothing for him to do).
+    expect(needsFollowThrough(card("new_lead"))).toBe(false);
+    expect(followThroughTeammate("new_lead")).toBeNull();
+    expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("new_lead");
+    // Every other kind still wakes its teammate, as before.
+    expect(needsFollowThrough(card("new_application"))).toBe(true);
+    expect(needsFollowThrough(card("low_rating"))).toBe(true);
+  });
+  it("Payment declined cards no longer wake Elena (owner-approved 2026-12-28): Mabel asks and the card's button sends", () => {
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "visit", bookingId: 3, jobId: 4 }, newCard: null }))).toBe(false);
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "payments_page", customerPhone: "+15550100" } }))).toBe(false);
+    expect(followThroughTeammate("payment_recovery")).toBeNull();
+    expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("payment_recovery");
+    // Elena stays on the payments board for people to ask.
+    expect(boardChatTeammates("payments").map((m) => m.name)).toContain("Elena");
   });
   it("task cards in their real format ({ taskId, task }): only unclaimed ones Instinct hasn't already handled", () => {
     const task = (status: string, items: unknown[]) => ({ taskId: 5, task: { id: 5, status, items } });
@@ -62,9 +77,9 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("claude_customer_task", withSource("launch27-change:812")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("payment-recovery:44")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("MSG-from-quo-123")))).toBe(true);
-    // The cards themselves are still picked up by Grant and Elena.
+    // The Launch27 card itself is still picked up by Grant; the payment card by nobody (owner, 2026-12-28).
     expect(needsFollowThrough(card("launch27_change"))).toBe(true);
-    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
+    expect(needsFollowThrough(card("payment_recovery"))).toBe(false);
   });
   it("one card at a time per server", () => {
     expect(FOLLOW_THROUGH_BATCH).toBe(1);
@@ -118,19 +133,21 @@ describe("the tools on a card", () => {
     { name: "change_booking", description: "Change a booking.", input_schema: { type: "object" as const, properties: { textCustomer: { type: "boolean", description: "only when asked" } } } },
     { name: "read_customer", description: "Read.", input_schema: { type: "object" as const, properties: {} } },
   ];
-  it("the card counts as the request on the ones that act; read-only ones unchanged; the originals untouched", () => {
+  it("the card counts as the request on the ones that act; texting the customer waits for an OK (owner 2026-12-27); the originals untouched", () => {
     const changed = cardToolDefinitions(definitions);
+    expect(changed.map((tool) => tool.name)).toEqual(["change_booking", "read_customer"]);
     expect(changed[0]!.description).toContain("the card is the request");
-    expect((changed[1]!.input_schema as any).properties.textCustomer.description).toContain("picked up on your own");
-    expect(changed[2]).toBe(definitions[2]);
+    expect((changed[0]!.input_schema as any).properties.textCustomer).toBeUndefined();
+    expect(changed[1]).toBe(definitions[2]);
     expect(definitions[0]!.description).not.toContain("card");
+    expect((definitions[1]!.input_schema as any).properties.textCustomer).toBeDefined();
     expect(FINISH_CARD_TOOL.name).toBe("finish_card");
   });
   it("no prices from a card (owner 2026-12-24): get_price is taken off, and the list never tells an agent to text a price", () => {
     const withPrice = [...definitions, { name: "get_price", description: "Price.", input_schema: { type: "object" as const, properties: {} } }];
     const names = cardToolDefinitions(withPrice).map((tool) => tool.name);
     expect(names).not.toContain("get_price");
-    expect(names).toEqual(["text_customer", "change_booking", "read_customer"]);
+    expect(names).toEqual(["change_booking", "read_customer"]);
     expect(CARD_NOT_ALLOWED.has("get_price")).toBe(true);
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toContain("get_price");
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toMatch(/answer with a price|with the price/);

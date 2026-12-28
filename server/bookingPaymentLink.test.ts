@@ -107,7 +107,7 @@ describe("safety in the code", () => {
   });
   it("the customer page is a public route and the CRM shows the new actions for LeadFlow bookings", () => {
     expect(read("client/src/App.tsx")).toContain('<Route path={"/add-payment/:token"} component={BookingPaymentLink} />');
-    expect(read("client/src/pages/BookingsCRMExactLive.tsx")).toContain('{active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} />}');
+    expect(read("client/src/pages/BookingsCRMExactLive.tsx")).toContain('{active.source === "booking" && <BookingPaymentLinkActions bookingId={active.id} look="panel" />}');
     expect(read("client/src/pages/BookingsCRMExactLive.tsx")).not.toContain("BookingCardLinkButton");
   });
 });
@@ -121,7 +121,9 @@ function actions(state: unknown, navigator: unknown = undefined) {
   const trpc = { bookingPaymentLink: { state: { useQuery: () => ({ data: state }) }, create: mutation("create", link),
     send: mutation("send", { success: true, message: "accepted" }) } };
   const hooks: { setters: Array<(value: unknown) => void> } = { setters: [] };
-  const fakeReact = { useState: (initial: unknown) => { const box = { value: initial }; const set = (value: unknown) => { box.value = value; }; hooks.setters.push(set); return [box.value, set]; } };
+  const fakeReact = { useState: (initial: unknown) => { const box = { value: initial }; const set = (value: unknown) => { box.value = value; }; hooks.setters.push(set); return [box.value, set]; },
+    // The Payment declined card's "Yes, text … the link" (owner, 2026-12-28) adds these; the Booking CRM buttons never use them.
+    useRef: (initial: unknown) => ({ current: initial }), useEffect: () => undefined };
   const module = { exports: {} as any };
   runInNewContext(transpile(read("client/src/components/BookingPaymentLinkActions.tsx")), { module, exports: module.exports, navigator,
     require(id: string) {

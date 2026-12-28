@@ -104,7 +104,7 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     expect(SALES_AGENT_POLICY).toMatch(/We hired you for your judgment, so there's no script\./);
     expect(SALES_AGENT_POLICY).toMatch(/\n# What must always be exactly right\n/);
     expect(SALES_AGENT_POLICY).toMatch(/\n# Examples\nThese show the kind of judgment we like, not words to reuse: every customer is different, so say it your own way\./);
-    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(4);
+    expect(SALES_AGENT_POLICY.match(/<example>/g)).toHaveLength(5); // 5th: price objection (owner, 2026-12-27)
     expect(SALES_AGENT_POLICY).toMatch(/If you'd naturally send two or three separate texts, put a line with only --- between them\./);
   });
   it("sells before it quotes unless they ask the price, and may invite them to book without waiting to be told they're ready", () => {
@@ -148,6 +148,13 @@ describe("the instructions: judgment, not a script (owner, 2026-12-15: the funda
     for (const line of ["standard, 2 bed / 2 bath with get_price: $269", "That would be $269 for your home.", "standard, studio / 1 bath with get_price: $169",
       "our standard cleaning is $169", "$503 for a deep clean", "you look up standard with get_price: $419", "and that's $419"]) expect(SALES_AGENT_POLICY).toContain(line);
   });
+  it("price objections: not comparable, a real way to pay less, never a price match (owner, 2026-12-27)", () => {
+    for (const line of ["When someone says they can get it cheaper, don't give in.", "no insurance, no bonding if something goes missing, no background checks and no guarantee",
+      "without criticizing anyone", "offer a real way to pay less from get_price", "If they still say no, leave the door open once.",
+      "Every cleaning after the first is 15% off every two weeks.", "No price match and no giving up"]) expect(SALES_AGENT_POLICY).toContain(line);
+    // The example only says what the company knowledge says.
+    for (const fact of ["Fully bonded and insured. Every cleaner is background checked", "15% every two weeks", "full refund"]) expect(salesReference().text).toContain(fact);
+  });
   it("the hard rules stay", () => {
     for (const rule of [
       "the only exact prices are the ones get_price returns. Look one up before you state a price, quote it exactly, and look again if anything changes",
@@ -173,9 +180,15 @@ describe("the company knowledge (owner-approved 2026-12-15): established facts o
     expect(knowledge).toMatch(/Deep cleaning is a total reset: everything in a standard cleaning plus hard-to-reach spots and hidden grime, baseboards, window sills and light fixtures/);
   });
   it("services we don't book by text go to the office; hourly and every 3 or 4 weeks only on request", () => {
-    expect(knowledge).toMatch(/office, Airbnb, event and post-renovation cleaning, but those aren't booked by text: give the office number/);
+    expect(knowledge).toMatch(/office, Airbnb and event cleaning, but those aren't booked by text: give the office number/);
     expect(knowledge).toMatch(/Hourly cleaning only if they ask for it: \$70 per cleaner per hour/);
     expect(knowledge).toMatch(/Every 3 or 4 weeks only if they ask \(priced like monthly\)/);
+  });
+  it("post-renovation is booked by text as a deep cleaning, never sent to the office (owner, 2026-12-26)", () => {
+    expect(knowledge).toMatch(/Post-renovation cleaning is booked by text as a deep cleaning: price the rooms being cleaned as deep with get_price, add any paid extras they need, put which areas were renovated in the booking notes, and book it like any other cleaning\./);
+    const officeLine = knowledge.split("\n").find(line => /aren't booked by text/.test(line))!;
+    expect(officeLine).not.toMatch(/renovat/i);
+    expect(knowledge.match(/aren't booked by text/g)).toHaveLength(1);
   });
   it("every company fact is one the existing knowledge base states (no new claims)", async () => {
     const { MAIDS_IN_BLACK_KNOWLEDGE_BASE: kb } = await import("../../knowledgeBase");

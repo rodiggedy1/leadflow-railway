@@ -255,17 +255,27 @@ export async function chainOutcome(db: Db, cardId: number): Promise<"going" | "h
 
 /**
  * When the asks on a task card ended with nothing left for a person: closes the Instinct task in the name of the AI teammate
- * who claimed it (the teammate who took it never comes back to it). A task a person claimed, or nobody claimed, is left as it is.
+ * who claimed it (the teammate who took it never comes back to it). A task a person claimed is left as it is.
+ * A task nobody claimed (owner, 2026-12-26: "the things the agent does they just close them") is claimed and closed in the
+ * name of the teammate who did the work (`names[0]`, the card's own teammate).
  */
 export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quickAction">, names: string[]): Promise<"closed" | "left"> {
   if (card.quickAction !== "claude_customer_task") return "left";
   try {
     const store = (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never);
     const task = await store.get(card.id);
-    if (!task || task.status !== "claimed" || !task.owner || !/^[a-z]+-ai$/.test(task.owner.id)) return "left";
-    const others = names.filter((name) => name !== task.owner!.name);
+    if (!task) return "left";
+    let owner = task.status === "claimed" ? task.owner : null;
+    if (task.status === "unclaimed" && !task.owner && names[0]) {
+      owner = (await import("./tools")).teammateIdentity({ name: names[0], channel: "" }).actor;
+      // A person who claims it at the same moment wins: the claim then fails and the task is left open.
+      await store.claimTask(card.id, owner);
+    }
+    if (!owner || !/^[a-z]+-ai$/.test(owner.id)) return "left";
+    const closer = owner;
+    const others = names.filter((name) => name !== closer.name);
     const note = others.length ? `Closed after ${listNames(others)} finished ${others.length > 1 ? "their parts" : "their part"}.` : undefined;
-    await store.completeTask(card.id, note, { id: task.owner.id, name: task.owner.name });
+    await store.completeTask(card.id, note, { id: closer.id, name: closer.name });
     return "closed";
   } catch (error) {
     console.error("[Hand-off] task left open:", error instanceof Error ? error.message : error);

@@ -68,6 +68,10 @@ export type PublicBookingPricingInput = {
   recurrence: BookingWidgetRecurringFrequency;
   /** Optional agent-entered first-cleaning total, in cents. */
   customPriceCents?: number;
+  /** Optional agreed price for every regular cleaning after the first, in cents (proposals, owner-approved 2026-12-25).
+   * It applies only while the booking's frequency is customFutureVisitRecurrence, the frequency it was agreed for. */
+  customFutureVisitPriceCents?: number;
+  customFutureVisitRecurrence?: Exclude<BookingWidgetRecurringFrequency, "one-time">;
   /** Explicit public /book preference only; absent for legacy/internal quotes. */
   arrivalPreference?: BookingArrivalPreference;
 };
@@ -260,10 +264,17 @@ export function calculatePublicBookingPrice(
       : Math.round(homeServiceBaseDollars) * 100;
   const discountPercent =
     input.recurrence === "one-time" ? 0 : RECURRING_DISCOUNTS[input.recurrence];
+  if (input.customFutureVisitPriceCents !== undefined) {
+    assertIntegerRange(input.customFutureVisitPriceCents, "Custom regular-cleaning price", 1, 1_000_000);
+  }
+  const agreedFutureVisitCents =
+    input.customFutureVisitPriceCents !== undefined && input.customFutureVisitRecurrence === input.recurrence
+      ? input.customFutureVisitPriceCents
+      : undefined;
   const futureVisitTotalCents =
     input.recurrence === "one-time"
       ? null
-      : Math.round(
+      : agreedFutureVisitCents ?? Math.round(
           (input.pricingMode === "hourly"
             ? hourlyServiceTotalCents / 100
             : homeServiceBaseDollars) *

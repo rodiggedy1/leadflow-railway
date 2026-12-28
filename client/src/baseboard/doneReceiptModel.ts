@@ -117,6 +117,15 @@ export function closingStep(task: { status: string; completedAt: number | null; 
 export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null; sent?: string | null };
 
 const HIDDEN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
+/** An AI teammate's check in a few plain words (owner, 2026-12-27: the raw check "loses all formatting… should be a
+ * card"): the first sentence of what the teammate wrote for themselves, without the bracketed ids, numbers and tool
+ * names. The full check stays one click away under Details on the timer card. */
+export function timerGist(check: string): string {
+  const plain = check.replace(/\s*\([^()]*\)/g, "").replace(/\s+/g, " ").trim();
+  const first = /^(.+?[.!?])(?=\s+[A-Z]|$)/.exec(plain)?.[1] ?? plain;
+  return first.length > 140 ? `${first.slice(0, 139).trimEnd()}…` : first;
+}
+
 const QUOTED = /^(.*?):\s*"([\s\S]*)"$/;
 const firstWords = (text: string, words = 2) => text.split(/\s+/).slice(0, words).join(" ");
 
@@ -139,14 +148,14 @@ function actionWords(action: SavedAction): DoneStep | null {
   const quoted = QUOTED.exec(summary);
   switch (action.tool) {
     case "complete_task": return { text: "Closed the task", at: null, kind: "closing" };
-    case "text_customer": case "text_team":
+    case "text_customer": case "email_customer": case "text_team":
       return quoted ? { text: quoted[1]!, detail: `“${quoted[2]}”`, at: null, kind: "done" } : { text: summary, at: null, kind: "done" };
     case "add_note": return { text: "Added a note on the booking", detail: quoted ? `“${quoted[2]}”` : null, at: null, kind: "done" };
     case "reply_in_portal": return { text: "Answered in the portal", detail: quoted ? `“${quoted[2]}”` : null, at: null, kind: "done" };
     case "reply_by_email": return { text: quoted ? quoted[1]! : "Answered by email", detail: quoted ? `“${quoted[2]}”` : null, at: null, kind: "done" };
     case "set_timer": {
       const timer = /^Timer: check at (.*?): "([\s\S]*)"$/.exec(summary);
-      return { text: timer ? `Set a reminder to check back ${timer[1]}` : "Set a reminder to check back", detail: timer ? timer[2] : null, at: null, kind: "wait" };
+      return { text: timer ? `Set a reminder to check back ${timer[1]}` : "Set a reminder to check back", detail: timer ? timerGist(timer[2]!) : null, at: null, kind: "wait" };
     }
     case "set_reminder": return { text: "Set a reminder", detail: quoted ? quoted[2] : null, at: null, kind: "done" };
     case "send_payment_link": return { text: summary.replace(/ for booking \d+/, ""), at: null, kind: "done" };

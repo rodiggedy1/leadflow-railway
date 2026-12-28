@@ -377,8 +377,9 @@ describe("sidebar numbers", () => {
       select: () => {
         selects += 1;
         if (selects === 1) return { from: () => ({ where: async () => reads }) };
-        if (selects <= 10) return { from: () => ({ where: () => ({ limit: async () => [] }) }) };
-        if (selects === 11) return { from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => recent }) }) }) };
+        // One read per counted channel: Command Chat and the boards (ten since Money Desk, 2026-12-25).
+        if (selects <= 11) return { from: () => ({ where: () => ({ limit: async () => [] }) }) };
+        if (selects === 12) return { from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => recent }) }) }) };
         return routing.select();
       },
     };

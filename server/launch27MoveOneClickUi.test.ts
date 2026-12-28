@@ -1,5 +1,6 @@
 // "Move to LeadFlow" is one question, Yes, done (owner, 2026-12-09): the popup always moves the customer's Launch27 schedule
-// to its own LeadFlow booking (never adds to or deletes anything), and shows a plain reason when it can't.
+// to its own LeadFlow booking (never adds to or deletes anything); when that schedule can't move, this job moves as it is
+// (owner, 2026-12-27: any Launch27 job can become a LeadFlow job).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -9,9 +10,10 @@ import { describe, expect, it } from "vitest";
 
 const source = readFileSync(resolve(import.meta.dirname, "../client/src/components/Launch27MoveDialog.tsx"), "utf8");
 
-type Calls = { preview: unknown[]; migrate: unknown[]; invalidated: number };
-function harness(previewResult: unknown, migrateResult: unknown = { result: "migrated", publicBookingNumber: "MIB-1234" }) {
-  const calls: Calls = { preview: [], migrate: [], invalidated: 0 };
+type Calls = { preview: unknown[]; migrate: unknown[]; moveJob: unknown[]; invalidated: number };
+function harness(previewResult: unknown, migrateResult: unknown = { result: "migrated", publicBookingNumber: "MIB-1234" },
+  moveJobResult: unknown = { result: "migrated", publicBookingNumber: "MIB-JOB1" }) {
+  const calls: Calls = { preview: [], migrate: [], moveJob: [], invalidated: 0 };
   const states: unknown[] = [];
   let hook = 0;
   const react = { useState: (initial: unknown) => { const index = hook++; if (!(index in states)) states[index] = initial; return [states[index], (value: unknown) => { states[index] = value; }]; } };
@@ -19,6 +21,7 @@ function harness(previewResult: unknown, migrateResult: unknown = { result: "mig
   const trpc = { useUtils: () => ({ invalidate: async () => { calls.invalidated++; } }), launch27Migration: {
     movePreview: { useMutation: mutation(calls.preview, previewResult) },
     moveMigrate: { useMutation: mutation(calls.migrate, migrateResult) },
+    moveJob: { useMutation: mutation(calls.moveJob, moveJobResult) },
     moveState: { useQuery: () => { throw new Error("no extra lookups"); } },
     moveVisit: { useMutation: () => { throw new Error("never adds to a booking"); } },
     removeCopy: { useMutation: () => { throw new Error("never deletes a copy"); } },
@@ -59,22 +62,41 @@ describe("Move to LeadFlow: one question, Yes, done", () => {
     expect(h.calls.migrate).toEqual([{ jobId: 77, scheduleKey: "0123456789abcdef" }]);
     expect(h.calls.invalidated).toBe(1);
     expect(h.done).toEqual(["Anna Marie moved to LeadFlow as MIB-1234."]);
+    expect(h.calls.moveJob).toEqual([]);
   });
 
-  it("shows one plain reason and moves nothing when it can't be moved", async () => {
-    const cases: Array<[unknown, RegExp]> = [
-      [{ schedule: null, recurringVisitsOn: true }, /doesn't list this job/],
-      [{ schedule: schedule({ status: "migrated", flags: [] }), recurringVisitsOn: true }, /already in LeadFlow/],
-      [{ schedule: schedule({ status: "blocked", flags: [{ code: "home", severity: "blocking", message: "Bedrooms or bathrooms are missing in Launch27." }] }), recurringVisitsOn: true }, /Bedrooms or bathrooms are missing/],
-      [{ schedule: schedule(), recurringVisitsOn: false }, /Turn on Recurring visits/],
-      [new Error("The team has already started this visit, so it stays in Launch27."), /already started/],
+  it("moves this job as it is whenever the whole schedule can't move (no more refusals)", async () => {
+    const cases: unknown[] = [
+      { schedule: null, recurringVisitsOn: true },
+      { schedule: schedule({ status: "migrated", flags: [] }), recurringVisitsOn: true },
+      { schedule: schedule({ status: "blocked", flags: [{ code: "home", severity: "blocking", message: "Bedrooms or bathrooms are missing in Launch27." }] }), recurringVisitsOn: true },
+      { schedule: schedule(), recurringVisitsOn: false },
+      new Error("Launch27 could not be read."),
     ];
-    for (const [preview, reason] of cases) {
+    for (const preview of cases) {
       const h = harness(preview);
       await press(h.render());
       expect(h.calls.migrate).toEqual([]);
-      expect(h.done).toEqual([]);
-      expect(text(h.render())).toMatch(reason);
+      expect(h.calls.moveJob).toEqual([{ jobId: 77 }]);
+      expect(h.done).toEqual(["Anna Marie moved to LeadFlow as MIB-JOB1."]);
+      expect(text(h.render())).not.toMatch(/doesn't list this job|can't be moved|Turn on Recurring visits/);
     }
+  });
+
+  it("moves this job as it is when the schedule migration doesn't go through", async () => {
+    for (const migrateResult of [{ result: "skipped", reason: "Possible duplicate: confirm it first." }, new Error("A visit changed during migration; try again.")]) {
+      const h = harness({ schedule: schedule(), recurringVisitsOn: true }, migrateResult);
+      await press(h.render());
+      expect(h.calls.migrate).toHaveLength(1);
+      expect(h.calls.moveJob).toEqual([{ jobId: 77 }]);
+      expect(h.done).toEqual(["Anna Marie moved to LeadFlow as MIB-JOB1."]);
+    }
+  });
+
+  it("shows the reason only when even this job can't move (already a LeadFlow appointment)", async () => {
+    const h = harness({ schedule: null, recurringVisitsOn: true }, undefined, new Error("This job is already an appointment of a LeadFlow booking."));
+    await press(h.render());
+    expect(h.done).toEqual([]);
+    expect(text(h.render())).toMatch(/already an appointment/);
   });
 });

@@ -15,6 +15,18 @@ const currentSource = readFileSync(resolve("server/routers.ts"), "utf8");
 const baselineSource = execFileSync("git", ["show", "f4e9b8e8179e97e2a91fc1368ffc6a00126ab89d:server/routers.ts"], { encoding: "utf8" });
 const parse = (source: string) => ts.createSourceFile("routers.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const currentAst = parse(currentSource), baselineAst = parse(baselineSource);
+// Owner, 2026-12-26: every staff send from the workspace now saves the logged-in sender's name (a missing or failed
+// login still sends, without a name). The ordinary-send comparisons below run against the old copy with only that change.
+const workspaceNameLine = "        history.push({ role: 'assistant', content: input.message, ts });";
+const workspaceStart = baselineSource.indexOf("sendWorkspaceMessage: publicProcedure");
+const workspaceHandler = "      .mutation(async ({ input }) => {";
+const workspaceHandlerAt = baselineSource.indexOf(workspaceHandler, workspaceStart), workspaceNameAt = baselineSource.indexOf(workspaceNameLine);
+if (baselineSource.split(workspaceNameLine).length !== 2 || workspaceStart < 0 || workspaceHandlerAt < 0 || workspaceHandlerAt > workspaceNameAt
+  || workspaceNameAt < workspaceStart) throw new Error("Old workspace send not found as expected");
+const baselineWorkspaceAst = parse(baselineSource.slice(0, workspaceStart) + baselineSource.slice(workspaceStart)
+  .replace(workspaceHandler, "      .mutation(async ({ input, ctx }) => {").replace(workspaceNameLine, `        let senderName: string | undefined;
+        try { senderName = (await getAgentSessionFromCtx(ctx)).agentName?.trim() || undefined; } catch { /* no name, still sends */ }
+        history.push({ role: 'assistant', content: input.message, ts, ...(senderName ? { senderName } : {}) });`));
 const NOW = 1_800_000_000_000;
 const draft = { requestId: "5c3ad1fa-07ac-4a11-94a9-8a6f56422312", kind: "sms_reply" as const };
 const existingHistory = [
@@ -165,7 +177,7 @@ function harness(ast: ts.SourceFile, name: ProcedureName, options: Options = {})
   };
 }
 async function compare(name: ProcedureName, raw: any, options: Options = {}) {
-  const control = harness(baselineAst, name, options), candidate = harness(currentAst, name, options);
+  const control = harness(name === "sendWorkspaceMessage" ? baselineWorkspaceAst : baselineAst, name, options), candidate = harness(currentAst, name, options);
   const before = await control.call(raw), after = await candidate.call(raw);
   expect(after).toEqual(before);
   expect(JSON.stringify(candidate.snapshot())).toBe(JSON.stringify(control.snapshot()));
@@ -210,7 +222,7 @@ for (const name of ["sendMessage", "sendWorkspaceMessage"] as const) {
       expect((await test.call({ ...input, senderName: "Claude AI", smsProvenance: { version: 1, generator: "claude", mode: "automatic", receiptId: 9, providerMessageId: "spoof" } })).output).toBeTruthy();
       expect(lastMessage(test)).not.toHaveProperty("smsProvenance");
       expect(smsSenderLabel(lastMessage(test), "Existing fallback")).not.toContain("Claude draft");
-      expect(lastMessage(test).senderName).toBe(name === "sendMessage" ? "Actual staff" : undefined);
+      expect(lastMessage(test).senderName).toBe("Actual staff"); // the logged-in staff member, never the client-sent name
     });
     it.each(["initial_lead", "sms_reply"] as const)("reviewed %s preserves actual staff, exact customer text and existing provider line", async kind => {
       const ordinary = harness(currentAst, name), reviewed = harness(currentAst, name);
@@ -290,7 +302,7 @@ describe("sendMessage: byte-exact ordinary baseline and protected side effects",
 
 describe("sendWorkspaceMessage: ordinary byte-shape, authority and protected errors/order", () => {
   it.each([
-    ["ordinary customer, no new auth", {}],
+    ["ordinary customer", {}],
     ["public unauthenticated ordinary send unchanged", { cookie: "" }],
     ["new customer existing creation path", { sessions: [] }],
     ["malformed history", { sessions: [{ id: 71, leadPhone: "+12025550123", stage: "OPEN", messageHistory: "broken" }] }],
@@ -306,12 +318,12 @@ describe("sendWorkspaceMessage: ordinary byte-shape, authority and protected err
       { id: 71, stage: "OPEN", leadPhone: "+12025550123", messageHistory: JSON.stringify(existingHistory) },
     ] }],
     ["canonical existing fallback", { sessions: [{ id: 91, stage: "REVIEW_DONE", leadPhone: "+12025550123", messageHistory: "[]" }] }],
-  ] as [string, Options][])("%s", async (_title, options) => { const { candidate } = await compare("sendWorkspaceMessage", workspaceInput, options); expect(events(candidate)).not.toContain("auth"); });
+  ] as [string, Options][])("%s", async (_title, options) => { await compare("sendWorkspaceMessage", workspaceInput, options); });
   it("ordinary workspace stores exact old history shape after fixed-line provider acceptance", async () => {
     const { candidate, result } = await compare("sendWorkspaceMessage", workspaceInput);
     expect(result.output).toEqual({ success: true, ts: NOW, sessionId: 71 });
-    expect(events(candidate)).toEqual(["getDb", "normalizePhone", "select", "from", "select.where", "orderBy", "limit", "provider", "update", "summary", "set", "update.where", "update", "set", "update.where", "SSE.import", "SSE.broadcast"]);
-    expect(lastMessage(candidate)).toEqual({ role: "assistant", content: workspaceInput.message, ts: NOW });
+    expect(events(candidate)).toEqual(["getDb", "normalizePhone", "select", "from", "select.where", "orderBy", "limit", "provider", "auth", "verifyAgentSession", "getAgentById", "update", "summary", "set", "update.where", "update", "set", "update.where", "SSE.import", "SSE.broadcast"]);
+    expect(lastMessage(candidate)).toEqual({ role: "assistant", content: workspaceInput.message, ts: NOW, senderName: "Actual staff" });
     expect(candidate.trace.find(event => event[0] === "provider")).toEqual(["provider", { to: workspaceInput.phone, content: workspaceInput.message, fromNumberId: "PN0wVLcpCq" }]);
     expect(candidate.writes[0].lastReadAt).toBe(NOW);
   });

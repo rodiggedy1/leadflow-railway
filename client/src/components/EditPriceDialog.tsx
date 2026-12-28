@@ -13,14 +13,16 @@ export function EditPriceDialog({ active, appointment, onClose, onSaved }: { act
   const date: string | null = appointment?.date ?? active.requestedLocalDate ?? null;
   const current: number | null = appointment ? appointment.amountCents ?? null : active.firstCleaningTotalCents ?? null;
   const [amount, setAmount] = useState(current === null ? "" : formatNativeBookingAmount(current));
-  const [scope, setScope] = useState<"visit" | "subsequent">("visit");
-  const [error, setError] = useState<string | null>(null);
   const recurring = RECURRING.has(active.recurrence);
+  // Owner, 2026-12-27: a recurring booking always asks "this appointment only" or "this and all future" (nothing pre-picked).
+  const [scope, setScope] = useState<"visit" | "subsequent" | null>(recurring ? null : "visit");
+  const [error, setError] = useState<string | null>(null);
   const cents = parseNativeBookingAmount(amount);
   const unavailable = !date || current === null;
-  const unchanged = cents === current && scope === "visit";
+  const unchanged = cents === current && scope !== "subsequent";
+  const needsScope = scope === null;
   const save = async () => {
-    if (cents === null || unavailable || mutation.isPending) return;
+    if (cents === null || unavailable || mutation.isPending || scope === null) return;
     setError(null);
     try {
       const result = await mutation.mutateAsync({ bookingId: active.id, expectedDate: date!, expectedAmountCents: current!,
@@ -51,13 +53,14 @@ export function EditPriceDialog({ active, appointment, onClose, onSaved }: { act
             <span><strong>This and all future appointments</strong><small>From this appointment on.</small></span></label>
         </div>
       )}
+      {needsScope && !unchanged && <p className="bcx-muted" role="status">Choose this appointment only, or this and all future appointments.</p>}
       <p className="bcx-muted">No payment is charged or refunded.</p>
       {cents === null && <p className="bcx-error" role="alert">Enter an amount from $0.00 to $100,000.00 using no more than two decimal places.</p>}
       {unavailable && <p className="bcx-error" role="alert">This booking has no price or date to change yet.</p>}
       {error && <p className="bcx-error" role="alert">{error}</p>}
       <footer className="bcx-actions">
         <button type="button" disabled={mutation.isPending} onClick={onClose}>Keep price</button>
-        <button type="button" className="primary" disabled={mutation.isPending || cents === null || unavailable || unchanged} onClick={save}>{mutation.isPending ? "Saving…" : "Save price"}</button>
+        <button type="button" className="primary" disabled={mutation.isPending || cents === null || unavailable || unchanged || needsScope} onClick={save}>{mutation.isPending ? "Saving…" : "Save price"}</button>
       </footer>
     </Modal>
   );

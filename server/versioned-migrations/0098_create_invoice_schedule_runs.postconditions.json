@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "table": "invoice_schedule_runs",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "int unsigned",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "scheduleId",
+      "columnType": "int unsigned",
+      "nullable": false
+    },
+    {
+      "name": "periodFrom",
+      "columnType": "varchar(10)",
+      "nullable": false
+    },
+    {
+      "name": "periodTo",
+      "columnType": "varchar(10)",
+      "nullable": false
+    },
+    {
+      "name": "state",
+      "columnType": "varchar(16)",
+      "nullable": false
+    },
+    {
+      "name": "invoiceId",
+      "columnType": "int unsigned",
+      "nullable": true
+    },
+    {
+      "name": "note",
+      "columnType": "varchar(500)",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "updatedAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "uq_invoice_run_period",
+      "columns": [
+        "scheduleId",
+        "periodFrom"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_invoice_run_invoice",
+      "columns": [
+        "invoiceId"
+      ],
+      "unique": false
+    }
+  ]
+}

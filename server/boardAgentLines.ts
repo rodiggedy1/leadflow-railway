@@ -90,7 +90,7 @@ export const AGENT_PERSONAS: Record<string, { role: string; voice: string; examp
       "New customer just booked in Launch27: Priya, Saturday morning. Nothing to fix, just so you know."] },
   Mabel: { role: "payments and invoicing",
     voice: "Careful and exact: amounts and cards exactly as given. A 😕 when a payment fails. Short and reassuring once it's fixed.",
-    examples: ["Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.", "Angela's new card went through. All set."] },
+    examples: ["Angela's card was declined 😕 Want me to text her a link to update her card?", "Angela's new card went through. All set."] },
   Rafael: { role: "sales lead: new leads, quotes and bookings",
     voice: "Upbeat and quick. Adds urgency when a lead is waiting on us. Celebrates bookings and the person who closed them.",
     examples: ["Nina from Thumbtack texted back about a deep clean next week and she's waiting on us. Can someone jump in? 🙏",
@@ -281,10 +281,21 @@ export function cardFacts(row: CardRow, status: string): string {
     `Details: ${JSON.stringify(plainDetails(rest))}`,
     `On the board: ${board?.doneBy ? `marked done by ${board.doneBy.split(/\s+/)[0]}${board.note ? ` (note: ${plain(board.note)})` : ""}`
       : board?.claimedBy ? `${board.claimedBy.split(/\s+/)[0]} is on it` : "nobody has taken it yet"}`,
+    ...paymentLinkQuestion(row, details),
     "",
     `What LeadFlow shows right now: ${plain(status)}`,
   ];
   return facts.join("\n");
+}
+
+/** Owner, 2026-12-28: on a declined Booking CRM hold or charge that is still waiting for a new card, Mabel asks whether to
+ * text the customer the card link (the card's "Yes, text the link" button answers her). Payments-page holds, cards with a
+ * new card added and closed cards are unchanged. */
+export function paymentLinkQuestion(row: Pick<CardRow, "quickAction">, details: Record<string, unknown>): string[] {
+  if (row.quickAction !== "payment_recovery") return [];
+  const target = details.target as { kind?: unknown } | undefined;
+  if (target?.kind !== "visit" || details.resolution || details.newCard) return [];
+  return ["", "Your question: end the line by asking whether we should text the customer a link to update their card (a person answers with the card's button). Do not ask whether someone can reach or call them."];
 }
 
 async function readTask(db: any, taskId: number): Promise<CustomerTask | null> {

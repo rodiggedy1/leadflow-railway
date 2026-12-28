@@ -21,6 +21,16 @@ describe("quality check report", () => {
     expect(all.tomorrow).toBe("2026-12-21");
   });
 
+  it("lists every item (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 in, 60 out; a capped read says so", () => {
+    const many = Array.from({ length: 60 }, (_, i) => complaint({ id: i + 1, reportedAtMs: NOW - HOUR - i * 1000, phone10: `55500${String(i).padStart(5, "0")}` }));
+    const report = run({ complaints: many }, ["new_complaints"]);
+    expect(report.new_complaints.total).toBe(60);
+    expect(report.new_complaints.items).toHaveLength(60);
+    expect(report.new_complaints.note).toBeUndefined();
+    expect(report.more).toBeUndefined();
+    expect(run({ complaints: many, complaintsCapped: true }, ["new_complaints"]).more).toMatch(/^Only the newest 5000 complaint records were read/);
+  });
+
   it("new complaints: last 24 hours, newest first, with texted-back and reclean/refund", () => {
     const report = run({ complaints: [complaint({ id: 1, reportedAtMs: NOW - 2 * HOUR }), complaint({ id: 2, reportedAtMs: NOW - HOUR, phone10: "5550002222", customer: "Max Cole", reclean: "requested" }),
       complaint({ id: 3, reportedAtMs: NOW - 30 * HOUR, customer: "Old One" })], lastTextedAt: new Map([["5550001111", NOW - HOUR]]) });

@@ -30,6 +30,7 @@ const snapshot = async () => {
 };
 
 let command = 0; let schedule = 0; let sales = 0; let old = 0; let lastScheduleReply = 0; let aiStarted = 0; let cardStarted = 0;
+let booking = 0; let note = 0; let alert = 0;
 
 run("Threads page on a local database", () => {
   beforeAll(async () => {
@@ -59,23 +60,26 @@ run("Threads page on a local database", () => {
     await post({ channel: null, author: "Jo Park", body: "job reply", parent: job, minutesAgo: 49, job: 9 });
     const other = await post({ channel: "urgent", author: "Ops", body: "old channel", minutesAgo: 50 });
     await post({ channel: "urgent", author: "Jo Park", body: "reply", parent: other, minutesAgo: 49 });
-    // Not on the list either: threads a bot started, even with people replying in them.
+    // On the list too since 2026-12-27 (owner: "add cards"): threads under an AI teammate's post or the app's cards.
     aiStarted = await post({ channel: "schedule", author: "Grant", role: "agent", body: "Route for Monday is ready.", minutesAgo: 60 });
     await post({ channel: "schedule", author: "Jo Park", body: "@Grant thanks", parent: aiStarted, minutesAgo: 59 });
     cardStarted = await post({ channel: "command", author: "New Widget Lead", body: "New lead: Ana Ruiz", quickAction: "new_lead", cardStatus: "active", minutesAgo: 40 });
     await post({ channel: "command", author: "Jo Park", body: "I'll call her", parent: cardStarted, minutesAgo: 39 });
-    const booking = await post({ channel: "command", author: "New Booking", body: "New booking! Lee Ortiz", quickAction: "announce_booking", minutesAgo: 35 });
+    booking = await post({ channel: "command", author: "New Booking", body: "New booking! Lee Ortiz", quickAction: "announce_booking", minutesAgo: 35 });
     await post({ channel: "command", author: "Jo Park", body: "Nice", parent: booking, minutesAgo: 34 });
-    const note = await post({ channel: "payments", author: "Sam Lee", body: "Office note saved", quickAction: "booking_note", cardStatus: "resolved", minutesAgo: 33 });
+    note = await post({ channel: "payments", author: "Sam Lee", body: "Office note saved", quickAction: "booking_note", cardStatus: "resolved", minutesAgo: 33 });
     await post({ channel: "payments", author: "Jo Park", body: "ok", parent: note, minutesAgo: 32 });
-    const alert = await post({ channel: "command", author: "System", role: "system", body: "Sync is behind", minutesAgo: 31 });
-    await post({ channel: "command", author: "Jo Park", body: "looking", parent: alert, minutesAgo: 30 });
+    alert = await post({ channel: "command", author: "System", role: "system", body: "Sync is behind", minutesAgo: 31 });
+    await post({ channel: "command", author: "Jo Park", body: "looking", parent: alert, minutesAgo: 29 });
   }, 120_000);
   afterAll(async () => { await pool?.end(); });
 
-  it("lists threads people started on Command Chat and the boards, newest first, and nothing else", async () => {
+  it("lists threads on Command Chat and the boards, cards included, newest reply first, and nothing else", async () => {
     const { threads, counts } = await loadThreadsInbox(db, JO, { now: NOW });
-    expect(threads.map((t) => t.parentId)).toEqual([old, sales, schedule, command]);
+    expect(threads.map((t) => t.parentId)).toEqual([alert, old, note, booking, cardStarted, aiStarted, sales, schedule, command]);
+    // Search reads the whole thread: the card's own words and every reply.
+    expect(threads.find((t) => t.parentId === cardStarted)?.searchText).toContain("new lead: ana ruiz");
+    expect(threads.find((t) => t.parentId === cardStarted)?.searchText).toContain("i'll call her");
     const byId = new Map(threads.map((t) => [t.parentId, t]));
     expect(byId.get(old)).toMatchObject({ replyCount: 2, boardLabel: "Payments", mine: true, following: true, unread: true });
     expect(byId.get(sales)).toMatchObject({ inIt: false, following: false, unread: true });
@@ -157,9 +161,9 @@ run("Threads page on a local database", () => {
     expect(await latestReplyId(db, reply.id)).toBeNull();
     expect(await latestReplyId(db, urgent.id)).toBeNull();
     expect(await latestReplyId(db, 99_999_999)).toBeNull();
-    // threads a bot or the app started are not on the page, so they take no marks either
-    expect(await latestReplyId(db, aiStarted)).toBeNull();
-    expect(await latestReplyId(db, cardStarted)).toBeNull();
+    // threads under an AI teammate's post or a card are on the page now, so they take marks too (2026-12-27)
+    expect(await latestReplyId(db, aiStarted)).toBeGreaterThan(aiStarted);
+    expect(await latestReplyId(db, cardStarted)).toBeGreaterThan(cardStarted);
   });
 
   it("Show older reaches threads whose last reply is older than 30 days", async () => {

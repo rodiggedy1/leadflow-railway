@@ -38,6 +38,10 @@ const ms = (value: unknown): number | null => {
 };
 const when = (value: unknown) => { const n = ms(value); return n == null ? null : easternTime(n); };
 const limitOf = (value: unknown, fallback: number, max: number) => { const n = Math.floor(Number(value)); return n >= 1 ? Math.min(n, max) : fallback; };
+/** Owner, 2026-12-27: "Remove the caps that hide data" — every row. The lists give every match; this is only a safety bound
+ * (far above a normal list), and an answer that reaches it says so in `more`. */
+export const LIST_SAFETY_ROWS = 5000;
+const moreNote = (shown: number, total: number) => total > shown ? { more: `Showing ${shown} of ${total}; ask with a narrower date range or filter for the rest.` } : {};
 /** Midnight in New York at the start of a YYYY-MM-DD day. */
 export const nyDayStart = (day: string) => { const [y, m, d] = day.split("-").map(Number); return easternToMs(y!, m!, d!); };
 /** How long ago, in words ("3h 20m", "2 days"). */
@@ -62,7 +66,7 @@ const inRange = (atMs: number | null, range: { from: string | null; to: string |
 
 // ───────────── inbox_list ─────────────
 
-export const INBOX_MAX = 100;
+export const INBOX_MAX = LIST_SAFETY_ROWS;
 
 export const INBOX_LIST_TOOL = {
   name: "inbox_list",
@@ -74,7 +78,7 @@ export const INBOX_LIST_TOOL = {
     search: { type: "string", description: "A name, phone number or words from the last message." },
     from: { type: "string", description: "Last activity on or after this New York date (YYYY-MM-DD)." },
     to: { type: "string", description: "Last activity on or before this New York date (YYYY-MM-DD)." },
-    limit: { type: "number", description: `How many to list, 1 to ${INBOX_MAX}. Left out: 30. The counts include all.` },
+    limit: { type: "number", description: "Optional: list only this many. Left out: every one. The counts include all." },
   } },
 } as const;
 
@@ -139,9 +143,9 @@ export async function inboxList(db: Db, input: Record<string, unknown>, today: s
     if (search.length >= 2) {
       const pattern = `%${search.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       try {
-        const [profiles] = await db.execute(sql`SELECT phone FROM cleaner_profiles WHERE LOWER(name) LIKE ${pattern} LIMIT 500`);
+        const [profiles] = await db.execute(sql`SELECT phone FROM cleaner_profiles WHERE LOWER(name) LIKE ${pattern} LIMIT ${LIST_SAFETY_ROWS}`);
         for (const row of profiles as any[]) { const p = phone10(row.phone); if (p) named.add(p); }
-        const [jobs] = await db.execute(sql`SELECT DISTINCT customerPhone FROM leadflow_jobs WHERE LOWER(customerName) LIKE ${pattern} LIMIT 500`);
+        const [jobs] = await db.execute(sql`SELECT DISTINCT customerPhone FROM leadflow_jobs WHERE LOWER(customerName) LIKE ${pattern} LIMIT ${LIST_SAFETY_ROWS}`);
         for (const row of jobs as any[]) { const p = phone10(row.customerPhone); if (p) named.add(p); }
       } catch { /* searches the conversation fields only */ }
     }
@@ -152,7 +156,7 @@ export async function inboxList(db: Db, input: Record<string, unknown>, today: s
   list = list.filter((r) => (who === "all" || (who === "team") === isTeam(r))
     && (input.waiting !== true || waitingOnUs(r))
     && (!range.from && !range.to || inRange(lastAt(r), range)));
-  const limit = limitOf(input.limit, 30, INBOX_MAX);
+  const limit = limitOf(input.limit, INBOX_MAX, INBOX_MAX);
   const latestCalls = new Map<number, any>();
   const shown = list.slice(0, limit);
   const shownIds = shown.map((r) => Number(r.id)).filter((id) => callTs.has(id));
@@ -170,7 +174,7 @@ export async function inboxList(db: Db, input: Record<string, unknown>, today: s
       customers: list.filter((r) => !isTeam(r)).length,
       teamMembers: list.filter(isTeam).length,
     },
-    shown: shown.length,
+    shown: shown.length, ...moreNote(shown.length, list.length),
     conversations: shown.map((r) => {
       const call = latestCalls.get(Number(r.id));
       return {
@@ -191,13 +195,13 @@ export async function inboxList(db: Db, input: Record<string, unknown>, today: s
 
 // ───────────── calls_list ─────────────
 
-export const CALLS_MAX = 100;
+export const CALLS_MAX = LIST_SAFETY_ROWS;
 export const CALLS_MAX_DAYS = 92;
 export const CALL_TRANSCRIPT_MAX = 8000;
 
 export const CALLS_LIST_TOOL = {
   name: "calls_list",
-  description: `Phone calls: the Calls page (calls answered by our AI phone agent) and the Quo call recordings (calls on our Quo lines, incoming and outgoing, with recording, transcript, score and coaching debrief), newest first, for the dates you choose (default the last 7 days, New York time, up to ${CALLS_MAX_DAYS} days). Each call: source (ai or quo), id, when, phone, name, minutes, and the outcome and summary (AI calls) or direction and score (Quo calls). Also a summary: calls per source, by outcome and direction, total and average minutes. Filters: source, phone, outcome (AI calls, e.g. booked, callback_requested), direction (Quo calls). Give source and callId for one call's details: its transcript, summary, recording link, score and debrief. Read-only.`,
+  description: `Phone calls: the Calls page (calls answered by our AI phone agent) and the Quo call recordings (calls on our Quo lines, incoming and outgoing, with recording, transcript, score and coaching debrief), newest first, for the dates you choose (default the last 7 days, New York time, up to ${CALLS_MAX_DAYS} days). Each call: source (ai or quo), id, when, phone, name, minutes, and the outcome and summary (AI calls) or direction and score (Quo calls). Also a summary: calls per source, by outcome and direction, total and average minutes. Filters: source, phone, outcome (AI calls, e.g. booked, callback_requested), direction (Quo calls). Give source and callId for one call's details: its transcript (Quo calls: Staff and Customer lines), summary (Quo calls: Quo's AI summary and next steps), recording link, score and debrief. Read-only.`,
   input_schema: { type: "object", properties: {
     source: { type: "string", enum: ["all", "ai", "quo"], description: "Left out: all. With callId: which kind of call it is." },
     callId: { type: "number", description: "One call's id (from the list), with source, for its details." },
@@ -206,7 +210,7 @@ export const CALLS_LIST_TOOL = {
     phone: { type: "string", description: "Only calls with this phone number." },
     outcome: { type: "string", description: "AI calls only: this outcome." },
     direction: { type: "string", enum: ["incoming", "outgoing"], description: "Quo calls only: this direction." },
-    limit: { type: "number", description: `How many calls to list, 1 to ${CALLS_MAX}. Left out: 30. The summary counts all.` },
+    limit: { type: "number", description: "Optional: list only this many calls. Left out: every one. The summary counts all." },
   } },
 } as const;
 
@@ -214,11 +218,23 @@ const quoTranscript = (value: unknown) => {
   let turns: any = value;
   if (typeof value === "string") { try { turns = JSON.parse(value); } catch { return clipBlock(value, CALL_TRANSCRIPT_MAX); } }
   if (!Array.isArray(turns)) return null;
-  return clipBlock(turns.map((t: any) => `${text(t?.identifier) || text(t?.speaker) || "Speaker"}: ${text(t?.content)}`).filter(Boolean).join("\n"), CALL_TRANSCRIPT_MAX) || null;
+  // Quo marks our staff's lines with their userId and the other side's with userId null (owner, 2026-12-27).
+  const who = (t: any) => typeof t?.userId === "string" && t.userId ? "Staff"
+    : t && typeof t === "object" && "userId" in t && t.userId == null ? "Customer"
+    : text(t?.identifier) || text(t?.speaker) || "Speaker";
+  return clipBlock(turns.map((t: any) => `${who(t)}: ${text(t?.content)}`).filter(Boolean).join("\n"), CALL_TRANSCRIPT_MAX) || null;
 };
 const jsonOf = (value: unknown) => { if (typeof value !== "string") return value ?? null; try { return JSON.parse(value); } catch { return null; } };
 
-export async function callsList(db: Db, input: Record<string, unknown>, today: string) {
+/** Quo's AI summary of one call, read from Quo when the call is opened (never saved). Null when Quo has none. */
+export type QuoSummaryReader = (openphoneCallId: string) => Promise<{ summary: string[]; nextSteps: string[] } | null>;
+const readQuoSummaryLive: QuoSummaryReader = async (openphoneCallId) => {
+  const { fetchQuoCallText, readQuoSummary } = await import("../quoCallTranscripts");
+  const body = await fetchQuoCallText("summary", openphoneCallId);
+  return body ? readQuoSummary(body, openphoneCallId) : null;
+};
+
+export async function callsList(db: Db, input: Record<string, unknown>, today: string, quoSummary: QuoSummaryReader = readQuoSummaryLive) {
   const { voiceCalls, openphoneCallRecordings, conversationSessions } = await import("../../drizzle/schema");
   const source = input.source === "ai" || input.source === "quo" ? input.source : "all";
   const callId = Math.floor(Number(input.callId));
@@ -236,14 +252,17 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
     }
     const [call] = await db.select({ id: openphoneCallRecordings.id, callerPhone: openphoneCallRecordings.callerPhone, direction: openphoneCallRecordings.direction, durationSeconds: openphoneCallRecordings.durationSeconds,
       recordingUrl: openphoneCallRecordings.recordingUrl, status: openphoneCallRecordings.status, callStartedAt: openphoneCallRecordings.callStartedAt, transcript: openphoneCallRecordings.transcript,
-      callScore: openphoneCallRecordings.callScore, scoreData: openphoneCallRecordings.scoreData, callDebrief: openphoneCallRecordings.callDebrief, callerName: conversationSessions.leadName })
+      callScore: openphoneCallRecordings.callScore, scoreData: openphoneCallRecordings.scoreData, callDebrief: openphoneCallRecordings.callDebrief, callerName: conversationSessions.leadName,
+      openphoneCallId: openphoneCallRecordings.openphoneCallId })
       .from(openphoneCallRecordings).leftJoin(conversationSessions, eq(openphoneCallRecordings.sessionId, conversationSessions.id)).where(eq(openphoneCallRecordings.id, callId)).limit(1);
     if (!call) return { error: `No Quo call ${callId}.` };
     const debrief = jsonOf(call.callDebrief) as any;
+    const quo = typeof call.openphoneCallId === "string" ? await quoSummary(call.openphoneCallId).catch(() => null) : null;
     return { call: { source: "quo", id: call.id, at: when(call.callStartedAt), phone: call.callerPhone ?? null, name: text(call.callerName) || null, direction: call.direction,
       minutes: Math.round((Number(call.durationSeconds) || 0) / 6) / 10, status: call.status ?? null, score: call.callScore ?? null, scoreDetails: jsonOf(call.scoreData),
       debrief: debrief && typeof debrief === "object" ? { grade: debrief.grade ?? null, wentWell: debrief.wentWell ?? null, improve: debrief.improve ?? null, nextLine: debrief.nextLine ?? null } : null,
-      recording: call.recordingUrl ?? null, transcript: quoTranscript(call.transcript) } };
+      recording: call.recordingUrl ?? null, transcript: quoTranscript(call.transcript),
+      quoSummary: quo?.summary.length ? quo.summary : null, nextSteps: quo?.nextSteps.length ? quo.nextSteps : null } };
   }
   const range = dateRange(input, today, { from: addDays(today, -6), to: today }, CALLS_MAX_DAYS);
   if ("error" in range) return range;
@@ -259,7 +278,7 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
     if (phone) conditions.push(sql`RIGHT(REGEXP_REPLACE(${voiceCalls.callerPhone}, '[^0-9]', ''), 10) = ${phone}` as any);
     const rows: any[] = await db.select({ id: voiceCalls.id, callerPhone: voiceCalls.callerPhone, durationSeconds: voiceCalls.durationSeconds, summary: voiceCalls.summary, outcome: voiceCalls.outcome,
       hasTranscript: sql<number>`(${voiceCalls.transcript} IS NOT NULL AND TRIM(${voiceCalls.transcript}) <> '')`, createdAt: voiceCalls.createdAt, callerName: conversationSessions.leadName })
-      .from(voiceCalls).leftJoin(conversationSessions, eq(voiceCalls.sessionId, conversationSessions.id)).where(and(...conditions)).orderBy(desc(voiceCalls.createdAt)).limit(2000);
+      .from(voiceCalls).leftJoin(conversationSessions, eq(voiceCalls.sessionId, conversationSessions.id)).where(and(...conditions)).orderBy(desc(voiceCalls.createdAt)).limit(LIST_SAFETY_ROWS);
     for (const r of rows) calls.push({ source: "ai", id: r.id, atMs: ms(r.createdAt) ?? 0, phone: r.callerPhone ?? null, name: text(r.callerName) || null, seconds: Number(r.durationSeconds) || 0,
       outcome: r.outcome ?? null, summary: clip(r.summary, 240) || null, hasTranscript: Number(r.hasTranscript) === 1 });
   }
@@ -269,7 +288,7 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
     if (phone) conditions.push(sql`RIGHT(REGEXP_REPLACE(${openphoneCallRecordings.callerPhone}, '[^0-9]', ''), 10) = ${phone}` as any);
     const rows: any[] = await db.select({ id: openphoneCallRecordings.id, callerPhone: openphoneCallRecordings.callerPhone, direction: openphoneCallRecordings.direction, durationSeconds: openphoneCallRecordings.durationSeconds,
       callScore: openphoneCallRecordings.callScore, hasTranscript: sql<number>`(${openphoneCallRecordings.transcript} IS NOT NULL)`, callStartedAt: openphoneCallRecordings.callStartedAt, callerName: conversationSessions.leadName })
-      .from(openphoneCallRecordings).leftJoin(conversationSessions, eq(openphoneCallRecordings.sessionId, conversationSessions.id)).where(and(...conditions)).orderBy(desc(openphoneCallRecordings.callStartedAt)).limit(2000);
+      .from(openphoneCallRecordings).leftJoin(conversationSessions, eq(openphoneCallRecordings.sessionId, conversationSessions.id)).where(and(...conditions)).orderBy(desc(openphoneCallRecordings.callStartedAt)).limit(LIST_SAFETY_ROWS);
     for (const r of rows) calls.push({ source: "quo", id: r.id, atMs: ms(r.callStartedAt) ?? 0, phone: r.callerPhone ?? null, name: text(r.callerName) || null, seconds: Number(r.durationSeconds) || 0,
       direction: r.direction, score: r.callScore ?? null, hasTranscript: Number(r.hasTranscript) === 1 });
   }
@@ -277,7 +296,7 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
   const minutes = (rows: Row[]) => Math.round(rows.reduce((sum, r) => sum + r.seconds, 0) / 6) / 10;
   const countBy = (rows: Row[], key: (r: Row) => string | null | undefined) => rows.reduce<Record<string, number>>((acc, r) => { const k = key(r) || "none"; acc[k] = (acc[k] ?? 0) + 1; return acc; }, {});
   const ai = calls.filter((c) => c.source === "ai"), quo = calls.filter((c) => c.source === "quo");
-  const limit = limitOf(input.limit, 30, CALLS_MAX);
+  const limit = limitOf(input.limit, CALLS_MAX, CALLS_MAX);
   return {
     from: range.from, to: range.to,
     summary: {
@@ -285,29 +304,28 @@ export async function callsList(db: Db, input: Record<string, unknown>, today: s
       aiCalls: { count: ai.length, minutes: minutes(ai), byOutcome: countBy(ai, (r) => r.outcome) },
       quoCalls: { count: quo.length, minutes: minutes(quo), byDirection: countBy(quo, (r) => r.direction), scored: quo.filter((r) => r.score != null).length,
         averageScore: quo.some((r) => r.score != null) ? Math.round(quo.filter((r) => r.score != null).reduce((s, r) => s + Number(r.score), 0) / quo.filter((r) => r.score != null).length) : null },
-      ...(calls.length >= 2000 ? { note: "Very many calls: the counts may be incomplete. Choose fewer days." } : {}),
+      ...(ai.length >= LIST_SAFETY_ROWS || quo.length >= LIST_SAFETY_ROWS ? { note: `Very many calls: only the newest ${LIST_SAFETY_ROWS} of a kind were read, so the counts may be incomplete. Choose fewer days.` } : {}),
     },
-    shown: Math.min(limit, calls.length),
+    shown: Math.min(limit, calls.length), ...moreNote(Math.min(limit, calls.length), calls.length),
     calls: calls.slice(0, limit).map(({ atMs, seconds, ...r }) => ({ ...r, at: when(atMs), minutes: Math.round(seconds / 6) / 10 })),
   };
 }
 
 // ───────────── emails_list ─────────────
 
-export const EMAILS_MAX = 100;
-export const EMAIL_MESSAGES_MAX = 10;
+export const EMAILS_MAX = LIST_SAFETY_ROWS;
 export const EMAIL_BODY_MAX = 2000;
 
 export const EMAILS_LIST_TOOL = {
   name: "emails_list",
-  description: "The Emails page: the customer email threads it lists (threads our AI email assistant drafted for and nobody resolved, newest first, the latest thread per sender), with sender, subject, preview, when, how many messages, unread, and whether it needs our reply or we answered last (waiting on the customer). Also counts. Filters like the page's: show (needs_reply, sent, unread or all), search (sender, email, subject or preview), from/to (last message, New York dates). Give threadId for one thread's messages (newest 10: from, to, when, text, attachment names, which staff member sent it) and the AI's draft reply if one is waiting. Read-only: it never sends, drafts or resolves.",
+  description: "The Emails page: the customer email threads it lists (threads our AI email assistant drafted for and nobody resolved, newest first, the latest thread per sender), with sender, subject, preview, when, how many messages, unread, and whether it needs our reply or we answered last (waiting on the customer). Also counts. Filters like the page's: show (needs_reply, sent, unread or all), search (sender, email, subject or preview), from/to (last message, New York dates). Give threadId for one thread's messages (every one: from, to, when, text, attachment names, which staff member sent it) and the AI's draft reply if one is waiting. Read-only: it never sends, drafts or resolves.",
   input_schema: { type: "object", properties: {
     show: { type: "string", enum: ["needs_reply", "sent", "unread", "all"], description: "Left out: all (the page's default)." },
     threadId: { type: "string", description: "One thread's id (from the list), for its messages." },
     search: { type: "string", description: "Sender name, email address, subject or words from the preview." },
     from: { type: "string", description: "Last message on or after this New York date (YYYY-MM-DD)." },
     to: { type: "string", description: "Last message on or before this New York date (YYYY-MM-DD)." },
-    limit: { type: "number", description: `How many threads to list, 1 to ${EMAILS_MAX}. Left out: 30. The counts include all.` },
+    limit: { type: "number", description: "Optional: list only this many threads. Left out: every one. The counts include all." },
   } },
 } as const;
 
@@ -337,8 +355,7 @@ export async function emailsList(db: Db, input: Record<string, unknown>, today: 
     const messages: any[] = Array.isArray(thread?.messages) ? thread.messages : [];
     return { thread: {
       threadId, subject: thread?.subject ?? null, contact: thread?.from ?? null, contactEmail: thread?.fromEmail ?? null, messageCount: messages.length,
-      ...(messages.length > EMAIL_MESSAGES_MAX ? { note: `Showing the newest ${EMAIL_MESSAGES_MAX} of ${messages.length} messages.` } : {}),
-      messages: messages.slice(-EMAIL_MESSAGES_MAX).map((m) => ({
+      messages: messages.map((m) => ({
         from: m.from ?? null, fromEmail: m.fromEmail ?? null, to: m.to ?? null, at: when(m.date),
         ...(sentBy.get(m.id) ? { sentByStaff: sentBy.get(m.id) } : {}),
         text: clipBlock(m.bodyText || m.snippet, EMAIL_BODY_MAX) || null,
@@ -368,10 +385,10 @@ export async function emailsList(db: Db, input: Record<string, unknown>, today: 
     if (search && !`${t.senderName ?? ""} ${t.senderEmail ?? ""} ${t.subject ?? ""} ${t.snippet ?? ""}`.toLowerCase().includes(search)) return false;
     return !range.from && !range.to || inRange(ms(t.lastMessageAt), range);
   });
-  const limit = limitOf(input.limit, 30, EMAILS_MAX);
+  const limit = limitOf(input.limit, EMAILS_MAX, EMAILS_MAX);
   return {
     show, counts: { threads: list.length, needsReply: list.filter((t) => !emailWaitingOnCustomer(t, inboxEmail)).length, unread: list.filter((t) => t.isUnread).length },
-    shown: Math.min(limit, list.length),
+    shown: Math.min(limit, list.length), ...moreNote(Math.min(limit, list.length), list.length),
     threads: list.slice(0, limit).map((t) => ({
       threadId: t.threadId, from: text(t.senderName) || null, email: t.senderEmail ?? null, subject: text(t.subject) || "(no subject)", preview: clip(t.snippet, 200) || null,
       lastAt: when(t.lastMessageAt), messages: Number(t.messageCount) || 0, unread: t.isUnread, waitingOn: emailWaitingOnCustomer(t, inboxEmail) ? "customer" : "us",
@@ -381,8 +398,9 @@ export async function emailsList(db: Db, input: Record<string, unknown>, today: 
 
 // ───────────── invoices_list ─────────────
 
-export const INVOICES_MAX = 50;
-export const INVOICE_PAGES_MAX = 10;
+export const INVOICES_MAX = LIST_SAFETY_ROWS;
+/** Pages of 50 read from the Invoices page's search (100 pages: the newest 5000 matches; said in the totals when there are more). */
+export const INVOICE_PAGES_MAX = 100;
 const INVOICE_STATUSES = ["open", "partially_paid", "paid", "void", "payment_review"] as const;
 
 export const INVOICES_LIST_TOOL = {
@@ -394,7 +412,7 @@ export const INVOICES_LIST_TOOL = {
     status: { type: "string", enum: [...INVOICE_STATUSES, "unpaid"], description: "Only invoices with this status. unpaid: open or partially paid." },
     from: { type: "string", description: "Due on or after this date (YYYY-MM-DD)." },
     to: { type: "string", description: "Due on or before this date (YYYY-MM-DD)." },
-    limit: { type: "number", description: `How many invoices to list, 1 to ${INVOICES_MAX}. Left out: 30. The totals include all.` },
+    limit: { type: "number", description: "Optional: list only this many invoices. Left out: every one. The totals include all." },
   } },
 } as const;
 
@@ -414,7 +432,7 @@ export async function invoicesList(input: Record<string, unknown>, today: string
         id: invoice.id, number: invoice.number, status: invoice.status, period: `${invoice.from} to ${invoice.to}`, dueDate: invoice.dueDate,
         client: { name: client?.name ?? invoice.clientName ?? null, phone: client?.phone ?? null, email: client?.email ?? null },
         amount: dollars(billed), paid: dollars(paid), balance: dollars(billed - paid),
-        lines: lines.slice(0, 200).map((l) => ({ date: l.date, service: l.description, address: l.address, amount: dollars(l.amountCents), paid: dollars(l.paidCents) })),
+        lines: lines.map((l) => ({ date: l.date, service: l.description, address: l.address, amount: dollars(l.amountCents), paid: dollars(l.paidCents) })),
         payments: (Array.isArray(invoice.receipts) ? invoice.receipts : []).map((r: any) => ({ amount: dollars(r.amountCents), at: when(r.paidAt), ...(r.refundedCents ? { refunded: dollars(r.refundedCents) } : {}) })),
       } };
     }
@@ -433,12 +451,12 @@ export async function invoicesList(input: Record<string, unknown>, today: string
     const list = all.filter((i) => (!status || (status === "unpaid" ? i.status === "open" || i.status === "partially_paid" : i.status === status))
       && (!range.from || i.dueDate >= range.from) && (!range.to || i.dueDate <= range.to));
     const sum = (key: string) => dollars(list.reduce((s, i) => s + (Number(i[key]) || 0), 0));
-    const limit = limitOf(input.limit, 30, INVOICES_MAX);
+    const limit = limitOf(input.limit, INVOICES_MAX, INVOICES_MAX);
     return {
       totals: { invoices: list.length, byStatus: list.reduce<Record<string, number>>((acc, i) => { acc[i.status] = (acc[i.status] ?? 0) + 1; return acc; }, {}),
         billed: sum("amountCents"), paid: sum("paidCents"), outstanding: sum("balanceCents"),
         ...(more ? { note: `Only the newest ${all.length} invoices were counted; there are more. Search or filter to narrow it.` } : {}) },
-      shown: Math.min(limit, list.length),
+      shown: Math.min(limit, list.length), ...moreNote(Math.min(limit, list.length), list.length),
       invoices: list.slice(0, limit).map((i) => ({ id: i.id, number: i.number, client: i.clientName, period: `${i.from} to ${i.to}`, dueDate: i.dueDate, status: i.status,
         amount: dollars(i.amountCents), paid: dollars(i.paidCents), balance: dollars(i.balanceCents) })),
     };
@@ -449,8 +467,6 @@ export async function invoicesList(input: Record<string, unknown>, today: string
 }
 
 // ───────────── payroll_report ─────────────
-
-export const PAYROLL_JOBS_MAX = 150;
 
 export const PAYROLL_REPORT_TOOL = {
   name: "payroll_report",
@@ -495,9 +511,9 @@ export async function payrollReport(db: Db, input: Record<string, unknown>, toda
     if (found.length > 1) return { ...base, error: `"${team}" could be ${found.map((r) => r.teamName).join(" or ")}. Which one?` };
     const row = found[0]!;
     const jobs = result.jobs.filter((job) => job.teamId === row.teamId);
+    // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every cleaning of the team's pay week.
     return { ...base, team: row,
-      ...(jobs.length > PAYROLL_JOBS_MAX ? { note: `Showing the first ${PAYROLL_JOBS_MAX} of ${jobs.length} cleanings.` } : {}),
-      cleanings: jobs.slice(0, PAYROLL_JOBS_MAX).map((job) => ({ date: job.jobDate, time: job.time ?? null, customer: job.customer, address: job.address, service: job.service, status: job.status,
+      cleanings: jobs.map((job) => ({ date: job.jobDate, time: job.time ?? null, customer: job.customer, address: job.address, service: job.service, status: job.status,
         payrollMode: job.payrollMode, jobRevenue: job.jobRevenue, operationalCost: job.operationalCost, netJobAmount: job.netJobAmount, payoutPct: job.payoutPct, basePay: job.basePay, manualAdj: job.manualAdj, finalPay: job.finalPay })),
       totalFinalPay: round2(jobs.reduce((sum, job) => sum + job.finalPay, 0)) };
   }

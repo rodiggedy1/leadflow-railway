@@ -53,3 +53,202 @@ button.bb-ledger-more{background:none;border:0;margin:0;font-family:inherit;curs
 @keyframes bb-ledger-blink{0%,100%{opacity:1}50%{opacity:.3}}
 @keyframes bb-ledger-ring{from{transform:translate(-50%,-50%) scale(.7);opacity:.9}to{transform:translate(-50%,-50%) scale(1.8);opacity:0}}
 @media (prefers-reduced-motion:reduce){.bb-ledger-ring,.bb-ledger-live i{animation:none}}
+
+/* "Leads right now" in the "Today's jobs" style (LeadPipelineCard.tsx, 2026-12-26). Frame, header, tiles and the full view
+   come from todays-jobs.css (tj-*); these are the leads' own pieces. The bb-ledger styles above stay for the Follow-ups card. */
+.bb-lp{container-type:inline-size;max-width:640px}
+.bb-lp-face{position:relative;flex:none;display:inline-block;border-radius:50%;background:#e3e7e2}
+.bb-lp-face img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.bb-lp-face.is-lost img{filter:grayscale(1);opacity:.7}
+.bb-lp-initial{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#315a49}
+.bb-lp-ring{position:absolute;inset:-3px;border-radius:50%;border:2px solid;pointer-events:none}
+.bb-lp-src{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;border:2px solid #fff}
+.bb-lp-chip{padding-left:5px !important}
+.bb-lp-cols{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.bb-lp-col{border-radius:12px;padding:9px 8px 8px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.bb-lp-col.is-empty{opacity:.6}
+.bb-lp-col h4{margin:0 0 2px;font-size:11px;font-weight:650;letter-spacing:.04em;white-space:nowrap}
+.bb-lp-col h4 b{font-size:17px;letter-spacing:0;margin-right:2px;font-variant-numeric:tabular-nums}
+.bb-lp-card .bb-lp-mini{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 4px;margin:0 -2px;border:0;border-radius:8px;background:rgba(255,255,255,.75);font:inherit;font-size:12.5px;color:#2e2e2c;cursor:pointer;text-align:left}
+.bb-lp-card .bb-lp-mini:hover{background:#fff}
+.bb-lp-mini span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.bb-lp-card,.bb-lp-full) .bb-lp-more{align-self:flex-start;border:0;background:none;padding:2px 2px;font:inherit;font-size:12px;font-weight:600;color:#55554f;cursor:pointer;text-decoration:none}
+:is(.bb-lp-card,.bb-lp-full) .bb-lp-more:hover{text-decoration:underline}
+.bb-lp-sources{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:#55554f}
+.bb-lp-sources span{display:inline-flex;align-items:center;gap:5px}
+.bb-lp-sources span.is-zero{color:#a3a39e}
+.bb-lp-sources i{width:7px;height:7px;border-radius:50%}
+/* Full view. */
+.bb-lp-full .tj-tile > b.bb-lp-money{color:#7a5a06}
+.bb-lp-sub{font-size:12.5px;color:#858582}
+.bb-lp-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.bb-lp-box{background:#fff;border:1px solid #e4e4e1;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.bb-lp-box-label{display:flex;align-items:center;gap:7px;font-size:13px;color:#6f6f6c}
+.bb-lp-box-label i{width:8px;height:8px;border-radius:50%}
+.bb-lp-quiet{margin:0;font-size:13.5px;color:#858582}
+.bb-lp-needs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.bb-lp-full .bb-lp-need{display:flex;gap:10px;align-items:flex-start;text-align:left;padding:10px 12px;border:1px solid #f2dfbd;border-radius:11px;background:#fffaf2;cursor:pointer;font:inherit}
+.bb-lp-full .bb-lp-need:hover{background:#fdf3e3}
+.bb-lp-need > span:last-child,.bb-lp-pill > span:last-child{display:flex;flex-direction:column;min-width:0}
+.bb-lp-need b{font-size:14px;font-weight:500;color:#80520f}
+.bb-lp-need small{font-size:13px;color:#6a6a65}
+.bb-lp-pills{display:flex;flex-wrap:wrap;gap:8px}
+.bb-lp-full .bb-lp-pill{display:flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border:1px solid #ececE8;border-radius:99px;background:#fff;cursor:pointer;font:inherit;text-align:left}
+.bb-lp-full .bb-lp-pill:hover{background:#f6f6f4}
+.bb-lp-pill b{font-size:13.5px;font-weight:500;color:#2e2e2c;white-space:nowrap}
+.bb-lp-pill small{font-size:12.5px;white-space:nowrap}
+.bb-lp-legend{margin:auto 0 0;font-size:12px;color:#77776f}
+.bb-lp-kanban{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:start}
+.bb-lp-lane{border-radius:14px;padding:12px 10px 10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bb-lp-lane h4{display:flex;align-items:baseline;gap:5px;margin:0;font-size:12px;font-weight:650;letter-spacing:.05em}
+.bb-lp-lane h4 b{font-size:20px;letter-spacing:0;font-variant-numeric:tabular-nums}
+.bb-lp-lane h4 em{margin-left:auto;font-style:normal;font-size:12.5px;letter-spacing:0}
+.bb-lp-lane-sub{margin-top:-8px;font-size:12px;color:#77776f}
+.bb-lp-full .bb-lp-lead{display:flex;flex-direction:column;gap:3px;width:100%;min-width:0;text-align:left;padding:10px 11px;border:1px solid rgba(0,0,0,.04);border-radius:11px;background:#fff;cursor:pointer;font:inherit;box-shadow:0 1px 2px rgba(30,30,28,.05);transition:box-shadow .15s ease,transform .15s ease,opacity .2s ease}
+.bb-lp-full .bb-lp-lead:hover{transform:translateY(-1px);box-shadow:0 6px 14px -4px rgba(30,30,28,.18)}
+.bb-lp-full .bb-lp-lead.is-dim{opacity:.35}
+.bb-lp-lead-top{display:flex;align-items:center;gap:9px;min-width:0;margin-bottom:2px}
+.bb-lp-lead-top > span:last-child{display:flex;flex-direction:column;min-width:0}
+.bb-lp-lead-top b{font-size:13.5px;font-weight:600;color:#2e2e2c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb-lp-lead-top small{font-size:12px;color:#77776f}
+.bb-lp-job{font-size:12.5px;color:#55554f}
+.bb-lp-status{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.35}
+.bb-lp-status i{width:6px;height:6px;flex:none;border-radius:50%;animation:tj-live 1.8s ease-in-out infinite}
+:is(.bb-lp-card,.bb-lp-full) :is(.bb-lp-mini,.bb-lp-more,.bb-lp-need,.bb-lp-pill,.bb-lp-lead):focus-visible{outline:2px solid #2f6bd8;outline-offset:2px}
+/* Narrow chat: the stage boxes become rows; a narrow board puts the two boxes and the lanes under each other. */
+@container (max-width:560px){
+  .bb-lp-cols{grid-template-columns:1fr;gap:4px}
+  .bb-lp-col{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px}
+  .bb-lp-col h4{width:92px;margin:0}
+}
+@media (max-width:900px){
+  .bb-lp-pair{grid-template-columns:1fr}
+  .bb-lp-kanban{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){.bb-lp-status i{animation:none}.bb-lp-full .bb-lp-lead{transition:none}}
+/* "D · Pipeline strip" in the jobs card's Paper look (owner, 2026-12-26: "apply the styling to the existing leads card (keeping
+   all lead card elements in place)", then "add a little background texture and add the client photos"). The small card only;
+   the full view keeps its look. */
+.tj-card.bb-lp-strip{padding:0;gap:0;border:1px solid #e2e2de;border-radius:8px;box-shadow:none;overflow:hidden;color:#111;background:#fff}
+.bb-lp-top{background:#fff repeating-linear-gradient(135deg,rgba(0,0,0,.022) 0 6px,transparent 6px 12px);color:#111;padding:18px 22px 14px;border-bottom:1px solid #e8e8e4;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px 16px}
+.bb-lp-top-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.bb-lp-top-text .bb-lp-kicker{margin:0;font-size:12.5px;color:#5f5f5a;display:flex;align-items:center;gap:6px}
+.bb-lp-top-text .bb-lp-kicker .tj-live{width:6px;height:6px;background:#3f9a62}
+.bb-lp-top-text b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25;color:#111}
+.bb-lp-top-text b span{color:#5f5f5a;font-weight:400}
+.bb-lp-top-side{display:contents}
+.bb-lp-flag{justify-self:end;white-space:nowrap;font-size:12px;font-weight:500;padding:5px 11px;border:1px solid #cfe0d4;border-radius:999px;color:#2f6b45;background:#fff}
+.bb-lp-flag.is-warn{border-color:#ecd9b8;color:#8a5a1e}
+.bb-lp-strip .bb-lp-sources{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4px 18px;font-size:13px;color:#5f5f5a;font-variant-numeric:tabular-nums}
+.bb-lp-strip .bb-lp-sources b{color:#111;font-weight:600}
+.bb-lp-strip .bb-lp-sources .is-zero,.bb-lp-strip .bb-lp-sources .is-zero b{color:#a3a39e;font-weight:400}
+.bb-lp-stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0 22px;border-bottom:1px solid #e8e8e4}
+.tj-card.bb-lp-strip .bb-lp-stage{font:inherit;text-align:left;background:#fff;border:0;border-right:1px solid #e8e8e4;padding:12px 16px;display:flex;flex-direction:column;gap:2px;cursor:pointer;color:#111}
+.tj-card.bb-lp-strip .bb-lp-stage:last-child{border-right:0}
+.tj-card.bb-lp-strip .bb-lp-stage:hover{background:#fafaf8}
+.tj-card.bb-lp-strip .bb-lp-stage b{font-size:28px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums;color:#111}
+.tj-card.bb-lp-strip .bb-lp-stage span{font-size:12.5px;color:#5f5f5a}
+.tj-card.bb-lp-strip .bb-lp-stage.is-zero b{color:#a3a39e}
+.tj-card.bb-lp-strip .bb-lp-stage.is-on{background:#fafaf8;box-shadow:inset 0 -2px 0 #2b2b2b}
+.tj-card.bb-lp-strip .bb-lp-stage.is-on span{color:#111;font-weight:600}
+.bb-lp-strip .bb-lp-needs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 22px 0}
+.tj-card.bb-lp-strip .tj-chip{border-radius:999px;background:#fff;min-height:28px;font-size:12.5px;font-weight:500}
+.tj-card.bb-lp-strip .tj-chip.look-late{color:#8a5a1e;border-color:#ecd9b8;background:#fff}
+.bb-lp-strip .bb-lp-chip{padding-left:9px !important}
+.tj-card.bb-lp-strip .bb-lp-rows{padding:6px 22px 4px;display:flex;flex-direction:column}
+.tj-card.bb-lp-strip .bb-lp-row{font:inherit;background:none;border:0;border-bottom:1px solid #e8e8e4;padding:0;height:42px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;text-align:left;color:#111;font-size:14px}
+.tj-card.bb-lp-strip .bb-lp-row:last-of-type{border-bottom:0}
+.tj-card.bb-lp-strip .bb-lp-row:hover b{text-decoration:underline}
+.bb-lp-row-who{display:flex;align-items:center;gap:10px;min-width:0}
+.bb-lp-row-who b{font-weight:500;flex:none;color:#111}
+.bb-lp-row-who small{font-size:12.5px;color:#5f5f5a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb-lp-row-end{flex:none;font-variant-numeric:tabular-nums;color:#111}
+.bb-lp-live{flex:none;width:6px;height:6px;border-radius:50%}
+.bb-lp-strip .bb-lp-none{margin:0;height:42px;display:flex;align-items:center;font-size:13px;color:#5f5f5a}
+.tj-card.bb-lp-strip .bb-lp-blank{visibility:hidden;border:0;pointer-events:none}
+.bb-lp-strip .bb-lp-more{align-self:flex-start;margin:6px 0 4px;color:#5f5f5a}
+/* On the board the new-lead popup's "more" style (white on its dark card) hid this link: keep it readable (owner, 2026-12-26). */
+.bb-root :is(.bb-lp-card,.bb-lp-full) .bb-lp-more{background:none;color:#55554f;padding:2px 2px;border-radius:0;font-size:12px}
+.bb-root .bb-lp-strip .bb-lp-more{color:#5f5f5a}
+.bb-lp-bottom{display:flex;align-items:center;gap:8px;margin-top:2px;padding:14px 22px;border-top:1px solid #e8e8e4}
+.bb-lp-bottom>span{flex:1;font-size:12px;color:#5f5f5a}
+.tj-card.bb-lp-strip .tj-btn{border-radius:6px;border-color:#d6d6d2;font-size:13px;font-weight:500;min-height:34px;color:#111;background:#fff}
+.tj-card.bb-lp-strip .tj-btn:hover{background:#f6f6f3}
+.tj-card.bb-lp-strip .tj-btn.tj-main{background:#2b2b2b;border-color:#2b2b2b;color:#fff}
+.tj-card.bb-lp-strip .tj-btn.tj-main:hover{background:#111}
+@container (max-width:560px){
+  .bb-lp-top{padding:14px 16px 12px}
+  .bb-lp-stages{margin:0 16px}
+  .tj-card.bb-lp-strip .bb-lp-stage{padding:10px 6px}
+  .tj-card.bb-lp-strip .bb-lp-stage b{font-size:22px}
+  .tj-card.bb-lp-strip .bb-lp-stage span{font-size:11px}
+  .tj-card.bb-lp-strip .bb-lp-rows,.bb-lp-bottom{padding-left:16px;padding-right:16px}
+  .bb-lp-strip .bb-lp-needs{padding:12px 16px 0}
+  .bb-lp-bottom>span{display:none}
+}
+/* Refined Paper + lead cost (owner, 2026-12-26: "include lead cost for the day and cost per lead ... make it absolutely
+   worldclass", approved from the design demo). Overrides the Paper rules above; small card only. */
+.tj-card.bb-lp-strip{border:1px solid #e6e6e1;border-radius:12px;box-shadow:0 1px 2px rgba(20,20,18,.04),0 12px 32px -16px rgba(20,20,18,.14)}
+/* Header: fine paper grain instead of stripes */
+.bb-lp-top{background:#fcfcfa radial-gradient(rgba(0,0,0,.045) .6px,transparent .8px) 0 0/5px 5px;padding:20px 24px 16px;border-bottom:1px solid #ecece7;gap:8px 16px}
+.bb-lp-top-text{gap:6px}
+.bb-lp-top-text .bb-lp-kicker{font-size:12px;color:#77776f;letter-spacing:.01em}
+.bb-lp-top-text .bb-lp-kicker .tj-live{width:7px;height:7px;background:#3f9a62;box-shadow:0 0 0 3px rgba(63,154,98,.15)}
+.bb-lp-top-text b.bb-lp-done{font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
+.bb-lp-top-text b.bb-lp-done span{color:#c4c4bd;font-weight:400;margin:0 2px}
+/* Lead cost line (asked) */
+.bb-lp-cost{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;font-size:13px;color:#77776f;font-variant-numeric:tabular-nums}
+.bb-lp-cost>span{white-space:nowrap}
+.bb-lp-cost b{font-size:13px;font-weight:600;color:#111;letter-spacing:0}
+.bb-lp-cost i{width:3px;height:3px;border-radius:50%;background:#c4c4bd;margin:0 6px;align-self:center}
+/* Status pill with a dot */
+.bb-lp-flag{display:inline-flex;align-items:center;gap:6px;padding:5px 12px 5px 10px;background:#f3f8f4;border-color:#d8e8dc}
+.bb-lp-flag::before{content:"";width:6px;height:6px;border-radius:50%;background:#3f9a62}
+.bb-lp-flag.is-warn{background:#fdf7ec;border-color:#efdcb9}
+.bb-lp-flag.is-warn::before{background:#c2821a}
+.bb-lp-strip .bb-lp-sources{gap:4px 16px;font-size:12.5px;color:#77776f;margin-top:2px}
+/* Stages: open columns, no boxes; tapped stage = ink underline, no grey fill or green ring */
+.bb-lp-stages{margin:0 24px;border-bottom:1px solid #ecece7}
+.tj-card.bb-lp-strip .bb-lp-stage{border-right:0;padding:14px 4px 12px;background:transparent;position:relative;border-radius:0}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage{padding-left:18px}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:1px;background:#ecece7}
+.tj-card.bb-lp-strip .bb-lp-stage:hover{background:transparent}
+.tj-card.bb-lp-strip .bb-lp-stage:hover b{color:#000}
+.tj-card.bb-lp-strip .bb-lp-stage b{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1.1}
+.tj-card.bb-lp-strip .bb-lp-stage span{font-size:12.5px;color:#77776f}
+.tj-card.bb-lp-strip .bb-lp-stage.is-zero b{color:#cfcfc8}
+.tj-card.bb-lp-strip .bb-lp-stage.is-zero span{color:#a3a39e}
+.tj-card.bb-lp-strip .bb-lp-stage.is-on{background:transparent;box-shadow:inset 0 -2px 0 #111}
+.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage.is-on{box-shadow:inset 0 -2px 0 #111}
+.tj-card.bb-lp-strip .bb-lp-stage:focus:not(:focus-visible){outline:none}
+.tj-card.bb-lp-strip .bb-lp-stage:focus-visible{outline:2px solid #111;outline-offset:-2px;border-radius:4px}
+/* Rows: more air, bigger photos, firm money column */
+.bb-lp-strip .bb-lp-needs{padding:14px 24px 2px}
+.tj-card.bb-lp-strip .bb-lp-rows{padding:4px 24px}
+.tj-card.bb-lp-strip .bb-lp-row{height:52px;padding:0;border-bottom:1px solid #f0f0ec}
+.tj-card.bb-lp-strip .bb-lp-row:hover{background:linear-gradient(90deg,transparent,#f7f7f4 12%,#f7f7f4 88%,transparent)}
+.tj-card.bb-lp-strip .bb-lp-row:hover b{text-decoration:none}
+.bb-lp-row-who{gap:12px}
+.bb-lp-row-who b{font-size:14.5px;font-weight:600;letter-spacing:-.005em}
+.bb-lp-row-who small{font-size:12.5px;color:#8a8a83}
+.bb-lp-row-end{font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.bb-lp-strip .bb-lp-face{box-shadow:0 0 0 1px rgba(0,0,0,.06)}
+/* Photo badge: always a small round dot (another page's style had stretched it) */
+.bb-lp-strip .bb-lp-face .bb-lp-src{padding:0;border-radius:50%;width:10px;height:10px;right:-1px;bottom:-1px;border:2px solid #fff;font-size:0}
+/* Footer */
+.bb-lp-bottom{padding:14px 24px;border-top:1px solid #ecece7;background:#fcfcfa;margin-top:0}
+.bb-lp-bottom>span{color:#8a8a83}
+.tj-card.bb-lp-strip .tj-btn{border-radius:8px;min-height:36px;padding:0 16px;border-color:#dcdcd6;box-shadow:0 1px 1px rgba(0,0,0,.03)}
+.tj-card.bb-lp-strip .tj-btn.tj-main{background:#161616;border-color:#161616}
+.tj-card.bb-lp-strip .tj-btn.tj-main::after{content:"→";margin-left:8px;opacity:.7}
+@container (max-width:560px){
+  .bb-lp-top{padding:16px 16px 14px}
+  .bb-lp-stages{margin:0 16px}
+  .tj-card.bb-lp-strip .bb-lp-stage,.tj-card.bb-lp-strip .bb-lp-stage + .bb-lp-stage{padding:12px 2px 10px 8px}
+  .tj-card.bb-lp-strip .bb-lp-stage:first-child{padding-left:2px}
+  .tj-card.bb-lp-strip .bb-lp-stage b{font-size:24px}
+  .tj-card.bb-lp-strip .bb-lp-rows{padding:4px 16px}
+  .bb-lp-strip .bb-lp-needs{padding:12px 16px 2px}
+  .bb-lp-bottom{padding:12px 16px}
+}
+@container (max-width:560px){.bb-lp-cost i{display:none}.bb-lp-cost{gap:2px 12px}}

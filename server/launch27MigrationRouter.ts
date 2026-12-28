@@ -7,7 +7,7 @@ import { z } from "zod";
 import { adminAgentProcedure, bookingsAgentProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import {
-  launch27MigrationReader, Launch27MigrationConflict, LAUNCH27_MIGRATION_DEFAULT_DAYS, LAUNCH27_MIGRATION_MAX_DAYS, migrateLaunch27Schedules,
+  launch27MigrationReader, Launch27MigrationConflict, LAUNCH27_MIGRATION_DEFAULT_DAYS, LAUNCH27_MIGRATION_MAX_DAYS, migrateLaunch27JobAsIs, migrateLaunch27Schedules,
   migrationBatches, migrationWindow, previewLaunch27Migration, readLaunch27MigrationWindow, undoLaunch27Migration, withoutStartedVisits,
 } from "./launch27MigrationService";
 import { addLaunch27VisitToBooking, ALREADY_IN_LEADFLOW, launch27MoveState, listLaunch27MoveRecords, NOT_A_LAUNCH27_JOB, removeLaunch27Copy, undoLaunch27Move } from "./launch27MoveToLeadflow";
@@ -141,6 +141,15 @@ export const launch27MigrationRouter = router({
         await refreshNativeOperations({ bookingIds: result.outcomes.flatMap(outcome => outcome.bookingId ? [outcome.bookingId] : []) }, "Launch27 move to LeadFlow", { assignmentText: false });
       }
       return result.outcomes[0];
+    }),
+  /** Any Launch27 job, as it is: its own LeadFlow booking (owner, 2026-12-27). A past job's operations stay as they are. */
+  moveJob: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive() }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const db = await dbRequired();
+      const result = await migrateLaunch27JobAsIs(db, { jobId: input.jobId, actor: actorOf(ctx as never) }).catch(conflictToTrpc);
+      broadcastCleanerPortalJobsChanged();
+      if (result.date >= getEasternBusinessDate()) await reconcileNativeFieldJobs([result.date], "Launch27 job moved to LeadFlow");
+      return result;
     }),
   /** B1. The job becomes an appointment of the customer's LeadFlow booking. */
   moveVisit: adminAgentProcedure.input(z.object({ jobId: z.number().int().positive(), bookingId: z.number().int().positive() }).strict())

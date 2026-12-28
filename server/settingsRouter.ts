@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { adminAgentProcedure, protectedProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { appSettings, customPayRules } from "../drizzle/schema";
@@ -13,6 +14,7 @@ import { eq, inArray } from "drizzle-orm";
 import { BOOKING_WIDGET_DRAFT_SETTING } from "../shared/bookingWidgetConfig";
 import { AUTOPILOT_SWITCH_KEYS } from "../shared/claudeBookingActions";
 import { NATIVE_RECURRENCE_LAST_RUN_SETTING, NATIVE_RECURRENCE_SETTING, runNativeRecurrenceIfEnabled } from "./nativeRecurrenceHorizon";
+import { REMINDER_EMAILS_LAST_RUN_SETTING, REMINDER_EMAILS_SETTING } from "./customerReminderEmails";
 
 // ── Default settings seeded on first access ──────────────────────────────────
 
@@ -399,6 +401,21 @@ const DEFAULT_SETTINGS = [
     description: "Written by LeadFlow after each run.",
     fieldType: "text",
   },
+  // Cleaning reminder emails (owner-approved 2026-12-26): off until the owner turns it on.
+  {
+    key: REMINDER_EMAILS_SETTING,
+    value: "false",
+    label: "Reminder emails: 3 days and 1 day before each cleaning",
+    description: "When on, every morning at 9 AM LeadFlow emails each customer whose cleaning is 3 days away or tomorrow, with buttons to reschedule, skip or cancel, and add it to their calendar in My Home. Each cleaning gets each email once.",
+    fieldType: "toggle",
+  },
+  {
+    key: REMINDER_EMAILS_LAST_RUN_SETTING,
+    value: "",
+    label: "Reminder emails: last run",
+    description: "Written by LeadFlow after each run.",
+    fieldType: "text",
+  },
   BOOKING_WIDGET_DRAFT_SETTING,
 ] as const;
 
@@ -604,6 +621,34 @@ export const settingsRouter = router({
     let lastRun: unknown = null;
     try { lastRun = lastRaw ? JSON.parse(lastRaw) : null; } catch { lastRun = null; }
     return { enabled: rows.find(row => row.key === NATIVE_RECURRENCE_SETTING)?.value === "true", lastRun };
+  }),
+  /** Cleaning reminder emails (owner-approved 2026-12-26): the switch (off by default) and the last run. Admin staff only. */
+  reminderEmails: adminAgentProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    const rows = await db.select().from(appSettings).where(inArray(appSettings.key, [REMINDER_EMAILS_SETTING, REMINDER_EMAILS_LAST_RUN_SETTING]));
+    const lastRaw = rows.find(row => row.key === REMINDER_EMAILS_LAST_RUN_SETTING)?.value ?? "";
+    let lastRun: unknown = null;
+    try { lastRun = lastRaw ? JSON.parse(lastRaw) : null; } catch { lastRun = null; }
+    return { enabled: rows.find(row => row.key === REMINDER_EMAILS_SETTING)?.value === "true", lastRun };
+  }),
+  setReminderEmails: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    await seedDefaultSettings();
+    await db.update(appSettings).set({ value: input.enabled ? "true" : "false" }).where(eq(appSettings.key, REMINDER_EMAILS_SETTING));
+    return { enabled: input.enabled };
+  }),
+  /** "Send me a test email" (owner-approved 2026-12-26): the real reminder email to one address, now, switch on or off. */
+  sendTestReminderEmail: adminAgentProcedure.input(z.object({ to: z.string().max(320), kind: z.enum(["3day", "1day"]) })).mutation(async ({ input }) => {
+    const { sendTestReminderEmail } = await import("./customerReminderEmails");
+    const { liveReminderDeps } = await import("./customerReminderEmailsLive");
+    try {
+      return await sendTestReminderEmail(liveReminderDeps(), input);
+    } catch (error) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `Test email not sent: ${String((error as Error)?.message ?? error).slice(0, 200)}` });
+    }
   }),
   setNativeRecurrence: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
     const db = await getDb();

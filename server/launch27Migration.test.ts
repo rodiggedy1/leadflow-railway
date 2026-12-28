@@ -169,12 +169,13 @@ describe("Launch27 migration: safety (source checks)", () => {
   const registry = read("./launch27MigrationRegistry.ts");
   it("every migration endpoint is admin-only", () => {
     // 4 booking-migration endpoints + 5 card/billing endpoints (owner-approved 2026-12-02) + 7 "Move to LeadFlow" endpoints
-    // (owner-approved 2026-12-09) + 3 Launch27-change settings endpoints (owner-approved 2026-12-15), all admin-only.
+    // (owner-approved 2026-12-09) + 3 Launch27-change settings endpoints (owner-approved 2026-12-15) + moving one job as it is
+    // (owner, 2026-12-27), all admin-only.
     // The one exception: closing a "Changed in Launch27" Command Chat card, which every office staff member can do (it only
     // marks the card done; the visit itself is moved or cancelled by the existing Booking CRM actions), and reading the
     // customer name and booking number a card is about (owner, 2026-12-16; read only, the same staff who use Booking CRM).
     const levels = router.match(/: (adminAgentProcedure|bookingsAgentProcedure|agentProcedure|publicProcedure|protectedProcedure)\b/g);
-    expect(levels).toEqual([...Array(19).fill(": adminAgentProcedure"), ": bookingsAgentProcedure", ": bookingsAgentProcedure"]);
+    expect(levels).toEqual([...Array(20).fill(": adminAgentProcedure"), ": bookingsAgentProcedure", ": bookingsAgentProcedure"]);
     expect(router).toMatch(/changeCardBookings: bookingsAgentProcedure\.input\([^\n]*\)\n\s*\.query\(/);
     expect(router).toMatch(/resolveChangeCard: bookingsAgentProcedure\.input/);
     expect(router.match(/bookingsAgentProcedure\./g)).toHaveLength(2);

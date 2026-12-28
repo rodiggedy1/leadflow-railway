@@ -15,7 +15,7 @@ import { createMayaTools } from "./maya/tools";
 import { answerAsMaya, withRecentActivity, type ChatRow, type MayaDeps } from "./maya/chat";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { allowedHrChecks, boardPages, HIRING_CHECKS, notOnBoard, PAGES, pagesLine, PAYROLL_CHECKS, READ_TOOL_PAGES, toolsForBoard } from "./maya/pageAccess";
-import { cardBoards, easternMidnightMs, recentActivityBlock, recentBoardActivity, searchBoardHistory, type MemoryRow } from "./maya/boardMemory";
+import { cardBoards, easternMidnightMs, HISTORY_MAX_CHARS, recentActivityBlock, recentBoardActivity, searchBoardHistory, searchWords, type MemoryRow } from "./maya/boardMemory";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOW = Date.parse("2026-12-21T17:00:00Z"); // Mon Dec 21, 12:00 PM New York
@@ -108,6 +108,13 @@ describe("bookings_report: the Metrics page's own booked count", () => {
       byPerson: [{ bookedBy: "Rafael", count: 2, revenue: 340 }, { bookedBy: "Not recorded", count: 1, revenue: 220 }],
       bookings: [{ customer: "Dana Reyes", bookedBy: "Rafael", amountDollars: 190 }, { customer: "Lee Moss", bookedBy: null, amountDollars: 220 }, { customer: "Ana Ruiz", bookedBy: "Rafael", amountDollars: 150 }] });
   });
+  it("lists every booking (owner, 2026-12-27: \"Remove the caps that hide data\"): 160 in, 160 out", async () => {
+    fakes.unified.mockResolvedValue(Array.from({ length: 160 }, (_, i) => ({ ...rows[0], customerName: `Customer ${i}` })));
+    const { output } = await (await toolsOn("sales")).run("bookings_report", {}) as { output: any };
+    expect(output.count).toBe(160);
+    expect(output.bookings).toHaveLength(160);
+    expect(output.note).toBeUndefined();
+  });
   it("a range of days (summer time handled), and bad input is explained", async () => {
     fakes.unified.mockResolvedValue([]);
     const { run } = await toolsOn("schedule");
@@ -199,13 +206,26 @@ describe("board memory: recent activity before every answer", () => {
       row({ id: 21, channel: "command", quickAction: "low_rating", authorName: "Ops Bot", body: "2 stars from Ana", metadata: JSON.stringify({ customerPhone: "2025550103" }) })];
     const db = queuedDb([chat, cards], (text) => text.includes("conversation_boards") ? [{ conversationKey: "phone:+12025550102", board: "sales", decidedBy: "ai", lastItemAtMs: 1 }] : []);
     const block = await recentBoardActivity(db, { channel: "sales", place: "the Sales board", beforeId: 500, skipIds: [12], nowMs: NOW });
-    expect(block).toContain("[Recent activity on the Sales board (its main chat and cards from the last 3 days");
+    expect(block).toContain("[Recent activity on the Sales board (its main chat, its threads and its cards from the last 3 days");
     expect(block).toContain("Jo Park: Who's calling Dana back?");
     expect(block).toContain("Rafael: I did, she's booked for Friday.");
     expect(block).toContain("Ops Bot · new lead card: New lead: Lee Moss");
     expect(block).not.toContain("2 stars from Ana"); // a never-sorted low rating is a Renewals card
     expect(block).not.toContain("already in the convo");
-    expect(db.calls).toEqual(["select", "select", "boards", "today"]);
+    expect(db.calls).toEqual(["select", "select", "boards", "today", "select"]);
+  });
+  // Owner, 2026-12-27: "agent memory where threads aren't read".
+  it("also reads the board's thread replies, says which thread, and what an AI teammate did", async () => {
+    const chat = [row({ id: 10, body: "Card declined for Vinu Example" })];
+    const replies = [row({ id: 40, threadParentId: 10, authorName: "Bloom", authorRole: "agent", body: "Here's the proposal.",
+      metadata: JSON.stringify({ mayaActions: [{ tool: "make_proposal", ok: true, summary: "Made a proposal for Vinu Example" }, { tool: "text_customer", ok: false, summary: "Text failed" }] }) }),
+      row({ id: 41, threadParentId: 7, body: "Done, thanks" })];
+    const db = queuedDb([chat, [], replies, [{ id: 7, body: "Lee Moss wants a deep clean" }]]);
+    const block = (await recentBoardActivity(db, { channel: "sales", place: "the Sales board", beforeId: 500, skipIds: [], nowMs: NOW }))!;
+    expect(block).toContain('Bloom · in the thread "Card declined for Vinu Example": Here\'s the proposal. · did: Made a proposal for Vinu Example');
+    expect(block).not.toContain("Text failed");
+    expect(block).toContain('Jo Park · in the thread "Lee Moss wants a deep clean": Done, thanks');
+    expect(db.calls).toEqual(["select", "select", "select", "select"]);
   });
   it("nothing recent: no block, and the conversation is unchanged", async () => {
     expect(await recentBoardActivity(queuedDb([[], []]), { channel: "sales", place: "the Sales board", beforeId: 500, skipIds: [], nowMs: NOW })).toBeNull();
@@ -270,6 +290,35 @@ describe("board memory: board_history", () => {
     expect(result.total).toBe(2);
     expect(result.results[0]).toContain("New lead: Dana Reyes");
     expect(result.results[1]).toContain("Dana's deep clean moved to Friday");
+  });
+  // Owner, 2026-12-27: "search is too literal".
+  it("is not literal: any of the words, endings and small words ignored, in the text or what was done, best matches first", async () => {
+    expect(searchWords("What proposals did Bloom make for Vinu's cleaning?")).toEqual(["proposal", "bloom", "make", "vinu", "clean"]);
+    expect(searchWords("texted declined cards")).toEqual(["text", "declin", "card"]);
+    const chat = [
+      row({ id: 50, body: "Vinu asked about Friday", createdAt: new Date(NOW - 1000) }),
+      row({ id: 51, authorName: "Bloom", body: "Here you go", threadParentId: 50, createdAt: new Date(NOW - 5000),
+        metadata: JSON.stringify({ mayaActions: [{ tool: "make_proposal", ok: true, summary: "Made a proposal for Vinu Example" }] }) }),
+      row({ id: 52, body: "Nothing to do with it", createdAt: new Date(NOW - 500) }),
+    ];
+    const db = queuedDb([chat, []]);
+    const result = await searchBoardHistory(db, "sales", { query: "Vinu proposals" }, NOW) as { results: string[] };
+    expect(result.results).toHaveLength(2);
+    expect(result.results[0]).toContain('Bloom · in the thread "Vinu asked about Friday": Here you go · did: Made a proposal for Vinu Example');
+    expect(result.results[1]).toContain("Vinu asked about Friday");
+  });
+  it("gives every match (owner, 2026-12-27: \"Remove the caps that hide data\"): 60 in, 60 out; an answer too long to read says so", async () => {
+    const chat = Array.from({ length: 60 }, (_, i) => row({ id: 100 + i, body: `Message ${i}`, createdAt: new Date(NOW - i * 60_000) }));
+    const result = await searchBoardHistory(queuedDb([chat, []]), "sales", {}, NOW) as { results: string[]; total: number; note?: string };
+    expect(result.results).toHaveLength(60);
+    expect(result.total).toBe(60);
+    expect(result.note).toBeUndefined();
+    const long = Array.from({ length: 2000 }, (_, i) => row({ id: 1000 + i, body: `${i} ${"x".repeat(270)}`, createdAt: new Date(NOW - i * 60_000) }));
+    const capped = await searchBoardHistory(queuedDb([long, []]), "sales", {}, NOW) as { results: string[]; total: number; note?: string };
+    expect(capped.total).toBe(2000);
+    expect(capped.results.length).toBeLessThan(2000);
+    expect(capped.results.join("\n").length).toBeLessThanOrEqual(HISTORY_MAX_CHARS);
+    expect(capped.note).toBe(`Showing the first ${capped.results.length} of 2000 found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.`);
   });
   it("checks dates", async () => {
     expect(await searchBoardHistory(noDb, "sales", { from: "Dec 1" }, NOW)).toEqual({ error: "Give dates as YYYY-MM-DD." });

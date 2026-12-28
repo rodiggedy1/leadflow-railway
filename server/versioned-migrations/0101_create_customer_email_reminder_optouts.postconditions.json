@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "table": "customer_email_reminder_optouts",
+  "columns": [
+    {
+      "name": "email",
+      "columnType": "varchar(320)",
+      "nullable": false
+    },
+    {
+      "name": "source",
+      "columnType": "varchar(32)",
+      "nullable": false
+    },
+    {
+      "name": "accountId",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "email"
+      ],
+      "unique": true
+    }
+  ]
+}

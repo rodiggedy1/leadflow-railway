@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "table": "ai_usage",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "bigint",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "source",
+      "columnType": "varchar(32)",
+      "nullable": false
+    },
+    {
+      "name": "kind",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "agent",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "model",
+      "columnType": "varchar(64)",
+      "nullable": false
+    },
+    {
+      "name": "ok",
+      "columnType": "tinyint",
+      "nullable": false
+    },
+    {
+      "name": "aiCalls",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputFresh",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputReused",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputCached",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "outputWritten",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "refId",
+      "columnType": "bigint",
+      "nullable": true
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_ai_usage_created",
+      "columns": [
+        "createdAtMs"
+      ],
+      "unique": false
+    }
+  ]
+}

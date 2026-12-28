@@ -4,6 +4,7 @@
  * Layout: 3 columns — left sidebar (queue + jobs), center (timeline + thread), right (job details + actions).
  */
 
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useOsNotification } from "@/hooks/useOsNotification";
@@ -1399,6 +1400,7 @@ export default function OpsChat({ onMinimize, onClose, initialTab: initialTabPro
   const playLeadSound = () => {
     console.log("[Lead Sound] attempting playback... muted=" + notifMuted + " url=" + LEAD_ALERT_URL);
     if (notifMuted) { console.log("[Lead Sound] BLOCKED reason=muted"); return; }
+    if (ALERT_SOUNDS_OFF) return;
     try {
       const audio = new Audio(LEAD_ALERT_URL);
       audio.volume = 0.75;

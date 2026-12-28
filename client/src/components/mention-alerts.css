@@ -1,0 +1,40 @@
+/* Mention cards (owner-approved 2026-12-26, the "Mention alerts" demo): LeadFlow's own colours, font and buttons. */
+.ma-stack{position:fixed;top:60px;right:20px;z-index:89;width:min(380px,calc(100vw - 32px));display:flex;flex-direction:column;gap:10px;padding:2px;box-sizing:border-box;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;color:#292a28;text-align:left}
+.ma-stack>*{pointer-events:auto}
+.ma-stack.is-open{max-height:calc(100vh - 80px);overflow-y:auto}
+.ma-stack button{font:inherit;color:inherit;cursor:pointer}
+.ma-stack button:focus-visible{outline:2px solid #315a49;outline-offset:2px}
+@keyframes ma-in{from{opacity:0;transform:translateY(-6px)}}
+.ma-card{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:#fff;border:1px solid #ddd;border-radius:14px;box-shadow:0 12px 45px rgba(0,0,0,.13);animation:ma-in .2s ease-out}
+.ma-head{display:flex;gap:12px;align-items:flex-start}
+.ma-face{position:relative;flex:none;width:40px;height:40px}
+.ma-face-pic{width:40px;height:40px;border-radius:10px;object-fit:cover;display:grid;place-items:center;background:#e9efe9;color:#315a49;font-size:14px;font-weight:650}
+.ma-face-pic.is-small{flex:none;width:30px;height:30px;font-size:11px}
+.ma-at{position:absolute;right:-5px;bottom:-5px;box-sizing:content-box;width:17px;height:17px;border-radius:50%;background:#315a49;color:#fff;border:2px solid #fff;font-size:9px;font-weight:700;display:grid;place-items:center}
+.ma-head-text{flex:1;min-width:0}
+.ma-title{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.ma-title strong{font-size:13px;font-weight:650;min-width:0;overflow-wrap:anywhere}
+.ma-title small,.ma-row-top small{flex:none;font-size:12px;color:#777}
+.ma-where{margin-top:2px;font-size:12px;color:#777;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ma-body{margin:0;font-size:13px;line-height:1.45;color:#292a28;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ma-actions{display:flex;gap:8px}
+.ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0 14px}
+.ma-stack .ma-open:hover{background:#3b6a56}
+.ma-stack .ma-ghost{height:36px;padding:0 12px;border:1px solid #deded9;border-radius:8px;background:#fff;color:#242522}
+.ma-stack .ma-ghost:hover,.ma-stack .ma-more:hover,.ma-stack .ma-x:hover,.ma-stack .ma-row-open:hover,.ma-stack .ma-away-row:hover{background:#f6f6f3}
+.ma-row{display:flex;align-items:center;background:#fff;border:1px solid #ddd;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.09);animation:ma-in .2s ease-out}
+.ma-stack .ma-row-open{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:10px 4px 10px 12px;border:0;border-radius:12px 0 0 12px;background:transparent;text-align:left}
+.ma-row-text{flex:1;min-width:0;display:block}
+.ma-row-top{display:flex;justify-content:space-between;gap:8px}
+.ma-row-top strong{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ma-row-body{display:block;font-size:13px;color:#292a28;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ma-stack .ma-x{flex:none;width:44px;height:44px;margin-right:4px;border:0;border-radius:10px;background:transparent;color:#777;display:grid;place-items:center}
+.ma-stack .ma-more{align-self:flex-end;height:36px;padding:0 14px;border:1px solid #ddd;border-radius:8px;background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.09);font-size:13px;font-weight:500}
+.ma-away{gap:0;padding:0;overflow:hidden}
+.ma-away-head{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}
+.ma-away-head strong{display:block;font-weight:700}
+.ma-away-head small{display:block;font-size:12px;color:#777}
+.ma-away-icon{flex:none;width:28px;height:28px;border-radius:10px;background:#e9efe9;color:#315a49;font-weight:700;display:grid;place-items:center}
+.ma-stack .ma-away-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 16px;border:0;border-top:1px solid #eee;background:#fff;text-align:left}
+.ma-away-foot{padding:12px 16px;border-top:1px solid #eee}
+@media (prefers-reduced-motion:reduce){.ma-card,.ma-row{animation:none}}

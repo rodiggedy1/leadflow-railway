@@ -45,7 +45,7 @@ export const bookingChangeRecordSchema = z.object({
   kind: z.literal("booking_change"),
   bookingId: z.number().int().positive(),
   /** Where the change was made. */
-  source: z.enum(["booking_crm", "booking_crm_extras", "booking_crm_cancel", "day_board", "day_board_cancel", "customer_upsell", "customer_portal_note"]),
+  source: z.enum(["booking_crm", "booking_crm_extras", "booking_crm_cancel", "day_board", "day_board_cancel", "customer_upsell", "customer_portal_note", "customer_portal"]),
   actor: z.object({ type: z.enum(["staff", "customer"]), id: z.string(), name: z.string() }).strict(),
   at: z.number().finite(),
   scope: z.enum(["visit", "schedule", "booking"]).nullable(),
@@ -170,7 +170,7 @@ const show = (field: string, value: string | number | null) => value === null ||
   : field === "requestedLocalDate" ? dateLabel(String(value)) : field === "requestedLocalTime" ? timeLabel(String(value)) : String(value);
 const SCOPE = { visit: "This appointment only", schedule: "This and future appointments", booking: "Whole booking" } as const;
 const SOURCE: Record<BookingChangeRecord["source"], string> = { booking_crm: "Booking CRM", booking_crm_extras: "Booking CRM", booking_crm_cancel: "Booking CRM",
-  day_board: "Day Board", day_board_cancel: "Day Board", customer_upsell: "Customer (after booking)", customer_portal_note: "Customer portal" };
+  day_board: "Day Board", day_board_cancel: "Day Board", customer_upsell: "Customer (after booking)", customer_portal_note: "Customer portal", customer_portal: "My Home (customer)" };
 const FUNNEL_SOURCE: Record<string, string> = { "book-page": "Website", "customer-booking-link": "Booking link from staff", "madison-quote": "Quote link", internal: "Staff" };
 const NOTIFY: Record<string, string> = { purchaser_sms: "Customer booking confirmation (text)", cs_sms: "Office alert (text)", owner_sms: "Owner alert (text)", command_chat: "Command chat alert" };
 

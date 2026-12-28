@@ -26,7 +26,7 @@ import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
-import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type Teammate } from "./chat";
+import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import { answerKey, askTeammateTool, chainOutcome, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -61,11 +61,13 @@ export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; boar
   post_start_overdue: { name: "Felix", board: "same-day-operations" },
   eta_call_result: { name: "Felix", board: "same-day-operations" },
   lockout_case: { name: "Felix", board: "same-day-operations" },
-  // Payments (Elena), ratings (Marcus), sales (Bloom), hiring (Amara).
-  payment_recovery: { name: "Elena", board: "payments" },
+  // Ratings (Marcus), hiring (Amara).
+  // Not payment_recovery (owner-approved 2026-12-28): Elena could only draft the card-link text and ask for an OK, a second
+  // AI session on a card Mabel already posts. Mabel's line now asks "text them the link?" and the card's button sends it.
+  // Not new_lead (owner-approved 2026-12-28): the salesperson AI texts every new lead and Bloom's instructions for it
+  // were "nothing to do", so each new lead cost a full AI turn for nothing. The card still shows on the Sales board.
   low_rating: { name: "Marcus", board: "renewals" },
   review_confirmed: { name: "Marcus", board: "renewals" },
-  new_lead: { name: "Bloom", board: "sales" },
   new_application: { name: "Amara", board: "outbound-sales" },
 };
 
@@ -126,12 +128,38 @@ export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata"
 export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
   const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown; sourceMessageId?: unknown };
   if (task.status !== "unclaimed") return false;
-  // The task copy of a "Changed in Launch27" or "Payment declined" card: the card's own agent (Grant, Elena) works it.
+  // The task copy of a "Changed in Launch27" or "Payment declined" card: Grant works the Launch27 card; the payment card is
+  // answered by its own button (no AI follow-through, owner 2026-12-28).
   // Owner, 2026-12-22: one Launch27 change got Grant on the card, Maya on its task and a third card Maya made.
   if (isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) return false;
   const items = Array.isArray(task.items) ? task.items as Array<{ completedBy?: { id?: unknown } | null; completedAt?: unknown }> : [];
   if (items.length && items.every((item) => item?.completedBy?.id === LEADFLOW_AI_ACTOR.id && item.completedAt != null)) return false;
   return true;
+}
+
+/** Bookkeeping actions the done card doesn't show (client/src/baseboard/doneReceiptModel.ts HIDDEN_TOOLS). */
+const UNSHOWN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
+
+/**
+ * Whether a teammate's finished card still shows something for a person, the orange or waiting lines of the done card
+ * (client/src/baseboard/doneReceiptModel.ts actionWords): an action that didn't work, a task made for staff, a booking
+ * change left for staff, a booking whose text wasn't sent, or a reminder to check back. The task then stays open (owner,
+ * 2026-12-26: "legitimate ones like this can stay open"); otherwise a finished task is closed.
+ */
+export function leftForPerson(actions: readonly unknown[] | null | undefined): boolean {
+  return (Array.isArray(actions) ? actions : []).some((raw) => {
+    const action = raw as { tool?: unknown; ok?: unknown; summary?: unknown } | null;
+    if (!action || typeof action.tool !== "string" || typeof action.summary !== "string" || UNSHOWN_TOOLS.has(action.tool)) return false;
+    if (action.tool === "ask_teammate") return false;
+    if (!action.ok) return true;
+    const summary = action.summary.trim();
+    switch (action.tool) {
+      case "create_task": case "set_timer": return true;
+      case "change_booking": { const change = /^Task #\d+ "[\s\S]*": (.*)$/.exec(summary); return Boolean(change && change[1] !== "resolved"); }
+      case "book_cleaning": return summary.includes("NOT sent");
+      default: return false;
+    }
+  });
 }
 
 /** What the card holds, for the teammate to read (the big or private parts left out). */
@@ -167,7 +195,7 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
   "17. Portal add-extras request: add the extras (change_booking, extras) with textCustomer true so they get the new price.",
   "18. Skip a week, pause, or change how often: do it (change_booking) and confirm. Stopping service for good stays with a person.",
   "19. \"An extra cleaning before my party\": book it (book_cleaning with textCustomer true: confirmation and payment link).",
-  "20. Same cleaner as last time / not that cleaner: save it as a team request (change_booking, team request). Switching the team on the schedule stays with a person.",
+  "20. Same cleaner as last time / not that cleaner: save it as their preferred team (preferred_team) or a don't-send team (dont_send_team). Switching the team on the schedule stays with a person.",
   "21. Arrival time change: do it (change_booking) and confirm.",
   "22. Launch27 change cards: compare with LeadFlow (upcoming_visits, read_customer). If they match, say so; if not, say exactly what's different.",
   "23. A cleaner is off on some dates: list the cleanings affected, find free teams (team_availability), and leave the moves for a person to approve.",
@@ -199,11 +227,79 @@ export function easternTime(ms: number): string {
   return new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-/** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request. */
-export const CARD_PERMISSION_NOTE = "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the customer (text_customer), text the team or a cleaner (text_team), call (call_person), send a payment link, get an ETA with textCustomer true, make the booking change with textCustomer true, book with textCustomer true, answer in the portal (reply_in_portal) or by email (reply_by_email), even though no person asked you. Do only what this card needs.";
+/**
+ * Ask first (owner, 2026-12-27: "for any messages that require texting a customer agents should ask. let's try that for
+ * now"; "Email the customer. - this should also require approval"; on the same-day board: "mention me or other staff that are online and get approval first"). On a card a teammate
+ * picked up on their own, nothing texts or emails a customer: they write the exact text in the card's thread, tag the staff online
+ * (else the owner) and finish the card as "Needs you". A person's yes in the thread is then an ordinary request.
+ * On Felix's same-day cards calls wait for an OK too (owner, same day: "i don't think felix needs to ask before texting the team"). Unchanged: team texts, Instinct's own texts, and the
+ * automatic same-day texts and calls (the owner said to leave those).
+ */
+export const ASK_FIRST_TOOLS: ReadonlySet<string> = new Set(["text_customer", "send_payment_link", "reply_in_portal", "team_emergency", "email_customer", "reply_by_email"]);
+/** These text the customer only with textCustomer true: on a card the option is taken off (the change itself still happens). */
+export const TEXT_CUSTOMER_OPTION_TOOLS: ReadonlySet<string> = new Set(["get_eta", "change_booking", "book_cleaning"]);
+/** Felix's same-day cards, and what else waits for an OK on them (calls; texting the team does not). */
+export const SAME_DAY_ASK_FIRST_KINDS: ReadonlySet<string> = new Set(["possible_noshow", "noshow_alert", "stale_eta", "post_start_overdue", "eta_call_result", "lockout_case"]);
+export const SAME_DAY_ASK_FIRST_TOOLS: ReadonlySet<string> = new Set(["call_person"]);
 
-/** What the teammate is told when they pick up a card. */
-export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate): string {
+function sameDayAskFirst(kind: string | null | undefined): boolean {
+  return Boolean(kind && SAME_DAY_ASK_FIRST_KINDS.has(kind));
+}
+
+/** Why a tool can't run on its own from this kind of card (null when it can). */
+export function askFirstRefusal(kind: string | null | undefined, name: string, input: Record<string, unknown> | null | undefined): string | null {
+  const sameDay = sameDayAskFirst(kind);
+  const blocked = ASK_FIRST_TOOLS.has(name) || (sameDay && SAME_DAY_ASK_FIRST_TOOLS.has(name))
+    || (TEXT_CUSTOMER_OPTION_TOOLS.has(name) && input?.textCustomer === true);
+  if (!blocked) return null;
+  return sameDay
+    ? "Not on your own: on a same-day card, texting or emailing a customer or calling anyone needs a person's OK first (texting the team is fine). Write in your message exactly what you'd send or say and to whom, tag the people to ask, and finish the card as needs_you."
+    : "Not on your own: texting or emailing a customer from a card needs a person's OK first. Write the exact text in your message, tag the people to ask, and finish the card as needs_you.";
+}
+
+/** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. */
+export function askFirstDefinitions(definitions: Anthropic.Tool[], kind: string | null | undefined): Anthropic.Tool[] {
+  const sameDay = sameDayAskFirst(kind);
+  return definitions.filter((tool) => !ASK_FIRST_TOOLS.has(tool.name) && !(sameDay && SAME_DAY_ASK_FIRST_TOOLS.has(tool.name))).map((tool) => {
+    if (!TEXT_CUSTOMER_OPTION_TOOLS.has(tool.name)) return tool;
+    const schema = tool.input_schema as { properties?: Record<string, unknown>; required?: string[] };
+    if (!schema.properties || !("textCustomer" in schema.properties)) return tool;
+    const { textCustomer: _dropped, ...properties } = schema.properties;
+    return { ...tool, input_schema: { ...tool.input_schema, properties, ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== "textCustomer") } : {}) } as Anthropic.Tool["input_schema"] };
+  });
+}
+
+/** A teammate's tools with the ask-first rule (a timer that wakes them for a card's work, ./live). */
+export function askFirstTools(tools: MayaTools, kind: string | null | undefined): MayaTools {
+  // A group text from a card's work stays a draft for a person to send (owner, 2026-12-28: only a person's request sends it).
+  return { ...tools, definitions: askFirstDefinitions(tools.definitions, kind),
+    ...(tools.placeGroupTexts ? { placeGroupTexts: (replyId: number | null) => tools.placeGroupTexts!(replyId) } : {}),
+    run: async (name, input) => { const refusal = askFirstRefusal(kind, name, input); return refusal ? { output: { error: refusal } } : tools.run(name, input); } };
+}
+
+/** Who to ask, as written in the note: the staff online now (else the owner), by @name. */
+export function askWho(people: readonly string[]): string {
+  const names = people.map((name) => name.trim()).filter(Boolean);
+  return names.length ? names.map((name) => `@${name}`).join(" ") : "the office (nobody is online right now, so tag no one)";
+}
+
+/** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request, except for texting a
+ * customer or emailing them (and, on same-day cards, calling anyone), which waits for a person's OK (owner, 2026-12-27). */
+export function cardPermissionNote(kind: string | null | undefined, people: readonly string[] = []): string {
+  const who = askWho(people);
+  if (sameDayAskFirst(kind)) return [
+    "PERMISSION FOR THIS CARD: the card is the request for looking into it and for texting the team: read the job, the team's and the customer's texts and records, text the team or a cleaner (text_team), get an ETA from the team (get_eta), save notes and instructions, and set a timer, even though no person asked you.",
+    `ASK FIRST ON SAME-DAY CARDS (owner, 2026-12-27): from this card you never text or email the customer and never call anyone (customer, team or cleaner) on your own. This comes before the list below. Find out what you can, then in your message say what you found and exactly what you'd send or say (to whom, the words, in their language) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you do it then.`,
+  ].join("\n");
+  return [
+    "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the team or a cleaner (text_team), call (call_person), get an ETA from the team (get_eta), make the booking change or book, even though no person asked you. Do only what this card needs.",
+    `ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER (owner, 2026-12-27): from a card you never text or email a customer on your own (no text, email, email reply, payment link, portal answer, confirmation text or emergency mode). This comes before the list below. Do the rest of the card's work, then in your message write the exact text you'd send (and whether by text or email) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you send it then.`,
+  ].join("\n");
+}
+export const CARD_PERMISSION_NOTE = cardPermissionNote(null);
+
+/** What the teammate is told when they pick up a card. `people`: who to ask (./askPeople). */
+export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = []): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
   return [
     `[A new card came in. Nobody asked you: you're picking it up on your own, as ${teammate.name}, the way a great office teammate would. The card and its blurb stay as they are; your job is what happens next.]`,
@@ -212,7 +308,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     `Card details: ${cardDetails(card.metadata)}`,
     ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
-    CARD_PERMISSION_NOTE,
+    cardPermissionNote(card.quickAction, people),
     "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act. Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
     "",
     FOLLOW_THROUGH_PLAYBOOK,
@@ -226,19 +322,15 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
 }
 
 /** The teammate's tools for a card: the "only when the person in the chat asked" limits lifted (the card is the request). */
-const CARD_MAY_ACT = new Set(["text_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
+const CARD_MAY_ACT = new Set(["text_customer", "email_customer", "text_team", "call_person", "send_payment_link", "get_eta", "change_booking", "book_cleaning", "set_timer"]);
 const CARD_PERMISSION = " For a card you picked up on your own (owner-approved): the card is the request, so you may do this when the card's work needs it.";
 /** Not on a card picked up on their own (owner, 2026-12-24: an agent texted a lead a price right away; "kill that"): prices come from the salesperson AI. */
 export const CARD_NOT_ALLOWED = new Set(["get_price"]);
-export function cardToolDefinitions(definitions: Anthropic.Tool[]): Anthropic.Tool[] {
-  return definitions.filter((tool) => !CARD_NOT_ALLOWED.has(tool.name)).map((tool) => {
+/** `kind`: the card's kind (what waits for a person's OK on it, owner 2026-12-27: askFirstDefinitions). */
+export function cardToolDefinitions(definitions: Anthropic.Tool[], kind: string | null = null): Anthropic.Tool[] {
+  return askFirstDefinitions(definitions.filter((tool) => !CARD_NOT_ALLOWED.has(tool.name)), kind).map((tool) => {
     if (!CARD_MAY_ACT.has(tool.name)) return tool;
-    const schema = tool.input_schema as { properties?: Record<string, { description?: string }> };
-    const properties = schema.properties ? Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => [key,
-      key === "textCustomer" && value && typeof value === "object"
-        ? { ...value, description: "true to text the customer (for a card you picked up on your own, when the card's work needs the customer told). Otherwise leave it out." }
-        : value])) : undefined;
-    return { ...tool, description: `${tool.description ?? ""}${CARD_PERMISSION}`, input_schema: { ...tool.input_schema, ...(properties ? { properties } : {}) } as Anthropic.Tool["input_schema"] };
+    return { ...tool, description: `${tool.description ?? ""}${CARD_PERMISSION}` };
   });
 }
 
@@ -255,7 +347,14 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
 export type FollowThroughDeps = MayaDeps & {
   /** The card-only tools (portal reply, email reply, customer details) for this card. */
   cardTools?(card: ChatRow, teammate: Teammate): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }>;
+  /** Who a teammate asks before texting (./askPeople: the staff online now, else the owner). */
+  askPeople?(): Promise<string[]>;
 };
+
+/** Who to ask, never throwing (nobody when the list can't be read). */
+async function peopleToTag(deps: FollowThroughDeps): Promise<string[]> {
+  try { return deps.askPeople ? await deps.askPeople() : []; } catch { return []; }
+}
 
 const ROW = {
   id: opsChatMessages.id, channel: opsChatMessages.channel, cleanerJobId: opsChatMessages.cleanerJobId, dmThread: opsChatMessages.dmThread,
@@ -387,12 +486,16 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       }
       if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
       if (CARD_NOT_ALLOWED.has(name)) return { output: { error: "Prices come from the salesperson AI, not from a card." }, action: { tool: name, ok: false, summary: "No prices from a card" } };
+      // Ask first (owner, 2026-12-27): what texts a customer (or, on a same-day card, anyone) waits for a person's OK.
+      const refusal = askFirstRefusal(root.quickAction, name, input);
+      if (refusal) return { output: { error: refusal } };
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${work.note}` : work.note }];
-    const tools = [...cardToolDefinitions(base.definitions), ...extra.definitions, ...(canAsk ? [askTeammateTool(teammate.name)] : []), FINISH_CARD_TOOL];
-    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}) });
+    const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...askFirstDefinitions(extra.definitions, root.quickAction), ...(canAsk ? [askTeammateTool(teammate.name)] : []), FINISH_CARD_TOOL];
+    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}),
+      usageTag: { source: "card", kind: handoff ? "handoff" : root.quickAction ?? "ask", agent: teammate.name, refId: root.id } });
     // A group text drafted on a card keeps its own card message, as before (owner-approved 2026-12-23).
     const after = async () => { try { await base.placeGroupTexts?.(null); await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
@@ -403,6 +506,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
     await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
+    // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
+    // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
+    if (state === "handled" && !handoff && !leftForPerson(result.actions)) await closeHandledTask(db, root, [teammate.name]);
     refresh();
     await after();
     console.info(`[After the card] ${teammate.name} ${state} card ${root.id} (${root.quickAction ?? "ask"}) with ${result.actions.length} actions${asks.length ? `, asked ${asks.length}` : ""}`);
@@ -422,9 +528,10 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   const root = card.threadParentId ? (await readCard(db, card.threadParentId).catch(() => null)) ?? card : card;
   // Their photo at the top of the board shows them working on it (owner-approved 2026-12-23); display only.
   const working = (() => { try { return deps.working?.(teammate.channel, teammate.name) ?? null; } catch { return null; } })();
+  const people = await peopleToTag(deps);
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate), handoff: null, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate, people), handoff: null, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   const { state, asks } = worked;
   if (asks.length) await runHandoffs(db, deps, root.id, asks);
@@ -467,7 +574,7 @@ async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promis
     try {
       const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
       const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
-      const note = handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, CARD_PERMISSION_NOTE, FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk);
+      const note = handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, cardPermissionNote(root.quickAction, await peopleToTag(deps)), FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk);
       const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId }, typing: stopTyping });
       return asks;
     } finally { stopTyping(); }
@@ -494,9 +601,12 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
     if (outcome !== "handled") return outcome;
     const card = await readCard(db, cardId);
     if (!card) return outcome;
-    const names = await db.select({ authorName: opsChatMessages.authorName }).from(opsChatMessages)
-      .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ authorName: string }>;
-    const closed = await closeHandledTask(db, card, Array.from(new Set((Array.isArray(names) ? names : []).map((row) => row.authorName))));
+    const found = await db.select({ authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+      .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ authorName: string; metadata: string | null }>;
+    const names = Array.isArray(found) ? found : [];
+    // Something still for a person on any teammate's part keeps the task open (owner, 2026-12-26).
+    if (leftForPerson(names.flatMap((row) => { const actions = parse(row.metadata).mayaActions; return Array.isArray(actions) ? actions : []; }))) return outcome;
+    const closed = await closeHandledTask(db, card, Array.from(new Set(names.map((row) => row.authorName))));
     if (closed === "closed") { try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ } }
     return outcome;
   } catch (error) {
@@ -507,11 +617,56 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
 
 /** Cards this server is working on now (a teammate can take a minute or two; the next check doesn't wait for them). */
 const inFlight = new Set<number>();
+
+/**
+ * Stuck "On it…" (owner-approved 2026-12-28): a teammate's message still "working" 15 minutes after it was saved was cut off
+ * (the app restarted mid-card, e.g. a release), so its spinner would turn forever. It is finished as "couldn't finish" and
+ * left for a person; the work is never started again (that could text a customer twice). Cards this server is still working
+ * on are left alone. Only these messages' own text and status change. Returns how many it finished. Never throws.
+ */
+export const FOLLOW_THROUGH_STUCK_MS = 15 * 60_000;
+export const FOLLOW_THROUGH_STUCK_TEXT = "I stopped partway, so it's waiting for a person.";
+const STUCK_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
+export async function finishStuckClaims(db: Db, nowMs: number, deps: Pick<FollowThroughDeps, "broadcast">, busy: ReadonlySet<number> = inFlight): Promise<number> {
+  try {
+    const rows = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, threadParentId: opsChatMessages.threadParentId, metadata: opsChatMessages.metadata })
+      .from(opsChatMessages).where(and(
+        eq(opsChatMessages.authorRole, "agent"),
+        like(opsChatMessages.metadata, "%\"agentFollowThrough\"%\"state\":\"working\"%"),
+        gte(opsChatMessages.createdAt, new Date(nowMs - STUCK_LOOKBACK_MS)),
+        lte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_STUCK_MS)),
+      )).orderBy(asc(opsChatMessages.id)).limit(20) as Array<{ id: number; channel: string | null; threadParentId: number | null; metadata: string | null }>;
+    let finished = 0;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const value = parse(row.metadata).agentFollowThrough as { cardId?: unknown; triggerId?: unknown; state?: unknown; at?: unknown; handoff?: unknown } | undefined;
+      if (!value || value.state !== "working") continue;
+      const cardId = typeof value.cardId === "number" ? value.cardId : null;
+      const triggerId = typeof value.triggerId === "number" ? value.triggerId : null;
+      if ((cardId !== null && busy.has(cardId)) || (triggerId !== null && busy.has(triggerId))) continue;
+      if (typeof value.at === "number" && nowMs - value.at < FOLLOW_THROUGH_STUCK_MS) continue;
+      const metadata = { agentFollowThrough: { ...value, state: "failed", summary: "Stopped partway (the app restarted)", at: nowMs } };
+      // Only while it still says "working" (a teammate finishing at this moment wins).
+      const result = await db.update(opsChatMessages).set({ body: FOLLOW_THROUGH_STUCK_TEXT, metadata: JSON.stringify(metadata) })
+        .where(and(eq(opsChatMessages.id, row.id), like(opsChatMessages.metadata, "%\"state\":\"working\"%")));
+      const changed = Number((Array.isArray(result) ? result[0] : result as { affectedRows?: number })?.affectedRows ?? 1);
+      if (changed < 1) continue;
+      finished += 1;
+      console.warn(`[After the card] finished a stuck "On it…" (message ${row.id}, card ${cardId ?? "?"})`);
+      try { deps.broadcast("new_message", { channel: row.channel ?? COMMAND, threadParentId: row.threadParentId ?? cardId }); } catch { /* screen refresh only */ }
+    }
+    return finished;
+  } catch (error) {
+    console.error("[After the card] stuck check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
 /** The every-minute check: asks past their 10 minutes become "Needs you"; asks waiting (after a restart) are picked up;
  * then the new cards, a few at a time. Returns how many it started. The work runs in the background (each card and each ask
  * is claimed first, so nothing is picked up twice). Never throws. */
 export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, nowMs: number): Promise<number> {
   try {
+    // Stuck "On it…" spinners are finished even while the switch is off (they're left from earlier work).
+    await finishStuckClaims(db, nowMs, deps);
     if (!await deps.switchOn()) return 0;
     const { pickUp, overdue } = await waitingAsks(db, nowMs).catch(() => ({ pickUp: [], overdue: [] }));
     for (const ask of overdue) {

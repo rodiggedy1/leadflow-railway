@@ -6,7 +6,10 @@
  */
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { timerGist } from "./doneReceiptModel";
 import "./agent-timers.css";
+
+export { timerGist };
 
 export type AgentTimerView = { id: string; dueAt: number; check: string; status: "waiting" | "checking" | "done" | "cancelled" | "failed";
   note: string | null; by: string | null; firedAt: number | null };
@@ -52,26 +55,54 @@ export function timerLine(timer: AgentTimerView, teammate: string, nowMs: number
   }
 }
 
+/** The card's title and status label for a timer in each state. */
+export function timerHeadline(timer: AgentTimerView, teammate: string, nowMs: number = Date.now()): { title: string; label: string; tone: "wait" | "busy" | "ok" | "off" | "bad" } {
+  const at = timerClock(timer.dueAt, nowMs);
+  switch (timer.status) {
+    case "waiting": return { title: `${teammate} checks back ${at}`, label: "Scheduled", tone: "wait" };
+    case "checking": return timer.firedAt && nowMs - timer.firedAt > CHECK_STALE_MS
+      ? { title: `The ${at} check didn't finish`, label: "Didn't finish", tone: "bad" }
+      : { title: `${teammate} is checking now`, label: "Checking", tone: "busy" };
+    case "done": return { title: `${teammate} checked at ${timerClock(timer.firedAt ?? timer.dueAt, nowMs)}`, label: "Done", tone: "ok" };
+    case "cancelled": return { title: `Check-in cancelled${timer.by ? ` by ${timer.by}` : ""}`, label: "Cancelled", tone: "off" };
+    default: return { title: timer.note && timer.note !== "The check could not run" ? `${timer.note} (${at})` : `The ${at} check couldn't run`, label: "Didn't run", tone: "bad" };
+  }
+}
+
 export function AgentTimers({ messageId, teammate, timers }: { messageId: number; teammate: string; timers: AgentTimerView[] }) {
   const cancel = trpc.agentTimer.cancel.useMutation();
   const [cancelled, setCancelled] = useState<Record<string, true>>({});
+  const [open, setOpen] = useState<Record<string, true>>({});
   const [error, setError] = useState<string | null>(null);
   if (!timers.length) return null;
   return <ul className="bb-agent-timers" aria-label={`${teammate}'s timers`}>
     {timers.map((timer) => {
       const shown = cancelled[timer.id] && timer.status === "waiting" ? { ...timer, status: "cancelled" as const, by: "you" } : timer;
-      const line = timerLine(shown, teammate);
-      return <li key={timer.id} className={`is-${shown.status}`}>
-        <span className="bb-agent-timers-mark" aria-hidden="true">{line.mark}</span>
-        <span className="bb-agent-timers-text">{line.text}</span>
-        {shown.status === "waiting" && <button type="button" className="bb-agent-timers-cancel" disabled={cancel.isPending}
-          onClick={() => {
-            setError(null);
-            cancel.mutate({ messageId, timerId: timer.id }, {
-              onSuccess: (result) => { if (result.cancelled) setCancelled((current) => ({ ...current, [timer.id]: true })); else setError(result.reason); },
-              onError: () => setError("The timer could not be cancelled. Try again."),
-            });
-          }}>Cancel</button>}
+      const head = timerHeadline(shown, teammate);
+      const gist = timerGist(shown.check);
+      const more = gist !== shown.check.trim();
+      return <li key={timer.id} className={`bb-agent-timer-card is-${shown.status}`} data-tone={head.tone}>
+        <div className="bb-agent-timer-head">
+          <span className="bb-agent-timer-icon" aria-hidden="true">{head.tone === "bad" ? "!" : "⏱"}</span>
+          <strong>{head.title}</strong>
+          <em>{head.label}</em>
+        </div>
+        <p className="bb-agent-timer-gist">{gist}</p>
+        {head.tone === "bad" && <p className="bb-agent-timer-help">Nobody checked this. A person needs to look.</p>}
+        {(more || shown.status === "waiting") && <div className="bb-agent-timer-foot">
+          {more && <button type="button" className="bb-agent-timer-more" aria-expanded={Boolean(open[timer.id])}
+            onClick={() => setOpen((current) => { const next = { ...current }; if (next[timer.id]) delete next[timer.id]; else next[timer.id] = true; return next; })}>
+            {open[timer.id] ? "Hide details" : "Details"}</button>}
+          {shown.status === "waiting" && <button type="button" className="bb-agent-timers-cancel" disabled={cancel.isPending}
+            onClick={() => {
+              setError(null);
+              cancel.mutate({ messageId, timerId: timer.id }, {
+                onSuccess: (result) => { if (result.cancelled) setCancelled((current) => ({ ...current, [timer.id]: true })); else setError(result.reason); },
+                onError: () => setError("The timer could not be cancelled. Try again."),
+              });
+            }}>Cancel</button>}
+        </div>}
+        {more && open[timer.id] && <p className="bb-agent-timer-full">{shown.check}</p>}
       </li>;
     })}
     {error && <li className="bb-agent-timers-error" role="alert">{error}</li>}

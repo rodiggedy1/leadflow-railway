@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 import { LedgerEnteredProvider, RollingNumber } from "../client/src/baseboard/ledgerMotion";
 import { FollowUpsView, type FollowUpPersonView } from "../client/src/baseboard/FollowUpsCard";
-import { LeadPipelineView } from "../client/src/baseboard/LeadPipelineCard";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const NOW = Date.UTC(2026, 11, 9, 18);
@@ -24,21 +23,13 @@ describe("card movement", () => {
   it("numbers show their real value before anything moves (and in dollars where they are money)", () => {
     expect(words(html(React.createElement(RollingNumber, { value: 38 })))).toBe(" 38 ");
     expect(words(html(React.createElement(LedgerEnteredProvider, { value: 1 }, React.createElement(RollingNumber, { value: 64800, format: (c: number) => `$${Math.round(c / 100)}` }))))).toBe(" $648 ");
-    const leads = words(html(React.createElement(LeadPipelineView, { data: { date: "2026-12-09", generatedAtMs: NOW, sources: [], leads: [
-      { key: "a", sessionId: 1, name: "Nova Test", phone: "2155550101", source: "website", stage: "booked", ring: null, receivedAtMs: NOW - 60_000, lastTextAtMs: null,
-        serviceType: null, bedrooms: null, bathrooms: null, address: null, bookedCents: 21400, costCents: 1100 }] } })));
-    expect(leads).toContain("1 lead today");
-    expect(leads).toContain("$214 booked today");
-    expect(leads).toContain("$11 per lead");
   });
   it("every person row carries a steady key (who + column) so only real arrivals glow; Booked and Came back glow green", () => {
     const fuHtml = html(React.createElement(FollowUpsView, { data: board([fu({ key: "x1", column: "hour" }), fu({ key: "x2", column: "back", nextLabel: "Replied", nextAtMs: NOW })]) }));
     expect(fuHtml).toContain('data-motion-key="x1:hour"');
     expect(fuHtml).toMatch(/data-motion-key="x2:back" data-motion-good="1"/);
     expect(fuHtml).not.toMatch(/data-motion-key="x1:hour" data-motion-good/);
-    const leadHtml = html(React.createElement(LeadPipelineView, { data: { date: "2026-12-09", generatedAtMs: NOW, sources: [], leads: [
-      { key: "L1", sessionId: 1, name: "Pat Sample", phone: "2155550102", source: "website", stage: "booked", ring: null, receivedAtMs: NOW, lastTextAtMs: null, serviceType: null, bedrooms: null, bathrooms: null, address: null, bookedCents: 100 }] } }));
-    expect(leadHtml).toMatch(/data-motion-key="L1:booked" data-motion-good="1"/);
+
   });
   it("with four or more full columns the dots step aside so names keep room", () => {
     const four = html(React.createElement(FollowUpsView, { data: board(["hour", "today", "tomorrow", "back"].map((column) => fu({ column: column as FollowUpPersonView["column"] }))) }));
@@ -48,7 +39,7 @@ describe("card movement", () => {
     expect(read("client/src/baseboard/follow-ups.css")).toContain(".bb-fu .is-tight .bb-fu-pips{display:none}");
   });
   it("both cards play it: entrance once, arrivals after a refresh; nothing moves with reduced motion", () => {
-    for (const file of ["client/src/baseboard/FollowUpsCard.tsx", "client/src/baseboard/LeadPipelineCard.tsx"]) {
+    for (const file of ["client/src/baseboard/FollowUpsCard.tsx"]) { // the Leads card has the Today's jobs look since 2026-12-26
       const source = read(file);
       expect(source).toContain("useLedgerEntrance(ref, Boolean(");
       expect(source).toContain("useLedgerArrivals(ref, ");

@@ -126,25 +126,33 @@ describe("SMS-only additive quote generation", () => {
     expect(JSON.stringify(input)).toBe(before);
   });
 
-  it("supplies the approved possible-price-match guidance without overriding existing task or quote authority", () => {
+  it("supplies the price-objection guidance (owner, 2026-12-27: not comparable, never a price match) without overriding existing task or quote authority", () => {
     for (const rule of [
       "received a better or lower price from another service",
-      "will consult with our team to see if we can match their quote and get back to them",
-      "possible price match pending team review, never a promise",
-      "Do not change our price, offer an unapproved discount",
+      "or that other people pay less",
+      "don't give in or close the conversation",
+      "no insurance, no bonding if something goes missing, no background checks and no guarantee",
+      "We're fully bonded and insured, every cleaner is background checked, and our 200% Happy Clean Guarantee covers every cleaning.",
+      "without criticizing other cleaners",
+      "our standard cleaning instead of a deep cleaning or a regular plan's lower price",
+      "leave the door open once, graciously",
+      "Never offer, promise or suggest a price match or discount, and don't say the team will review one.",
+      "Do not change our price or claim the team has reviewed or approved anything.",
       "A competing quote alone is not a cancellation request",
       "do not suggest cancelling, assume cancellation or simply say goodbye",
       "For this price objection alone, use bookingQuote:null",
       "preserve the existing task rules and current-inbound evidence",
       "explicitly requests cancellation or other staff work as well",
       "in the customer's language, not as a fixed script",
-    ]) expect(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toContain(rule);
+    ]) for (const instructions of [SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS]) expect(instructions).toContain(rule);
+    for (const instructions of [SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS, PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS])
+      expect(instructions).not.toMatch(/consult with our team to see if we can match|possible price match pending team review/);
   });
 
   it.each([
-    { incoming: "I received another quote for $320 so I will go with that service", replyText: "Thanks for letting me know, Maya. I'll check with our team to see whether we can match their quote and get back to you." },
-    { incoming: "Another cleaning company gave me a better price.", replyText: "Thanks for letting me know, Maya. We'll consult with our team to see if we can match their price and get back to you." },
-    { incoming: "Otra empresa me dio una cotización más baja y voy a elegirla.", replyText: "Gracias por avisarnos, Maya. Consultaremos con nuestro equipo para ver si podemos igualar su cotización y te avisaremos." },
+    { incoming: "I received another quote for $320 so I will go with that service", replyText: "Totally fair, Maya. The difference is what's behind the price: we're fully bonded and insured, and every cleaner is background checked." },
+    { incoming: "Another cleaning company gave me a better price.", replyText: "I understand, Maya. Much lower prices usually mean no insurance or guarantee. Would a regular plan help? It brings the price down." },
+    { incoming: "Otra empresa me dio una cotización más baja y voy a elegirla.", replyText: "Entiendo, Maya. La diferencia está en lo que incluye el precio: estamos asegurados y cada limpiador tiene verificación de antecedentes." },
   ])("passes price-objection instructions and preserves the natural reply with and without a saved quote: $incoming", async ({ incoming, replyText }) => {
     const priorInput = fixture();
     const previous = advanceSmsBookingQuote(null, update(priorInput), {
@@ -161,7 +169,7 @@ describe("SMS-only additive quote generation", () => {
       const plan = await createClaudeCustomerSmsGeneratorWithReply(h.generate)(binding, session);
       expect(plan).toEqual({ replyText, task: null });
       expect(plan).not.toHaveProperty("smsBookingQuote");
-      expect(h.runner.mock.calls[0][0].systemPrompt).toContain("will consult with our team to see if we can match their quote");
+      expect(h.runner.mock.calls[0][0].systemPrompt).toContain("Never offer, promise or suggest a price match or discount");
       const payload = JSON.parse(h.runner.mock.calls[0][0].userPrompt);
       expect(payload.incomingMessage).toBe(incoming);
       expect(payload.context.smsBookingQuote.state).toEqual(state);
@@ -176,7 +184,7 @@ describe("SMS-only additive quote generation", () => {
   it("preserves a separately requested cancellation task alongside a competing quote without converting it to a new quote", async () => {
     const input = fixture("I got a lower quote. Please cancel my existing cleaning.");
     const task = { title: "Review cancellation", items: [{ title: "Review requested cancellation", evidenceQuote: "cancel my existing cleaning" }] };
-    const replyText = "Thanks, Maya. We'll consult with our team about matching their quote and review your cancellation request.";
+    const replyText = "Thanks, Maya. Our price includes insured, background-checked cleaners, and I've passed your cancellation request to the team.";
     const h = harness({ replyText, task, bookingQuote: null });
     expect(await h.generate(input)).toEqual({ replyText, task });
     expect(h.runner).toHaveBeenCalledTimes(1);
@@ -1369,11 +1377,11 @@ describe("existing customers keep the production instructions (owner, 2026-12-08
     return { system: runner.mock.calls[0][0].systemPrompt, context: JSON.parse(runner.mock.calls[0][0].userPrompt).context };
   };
 
-  it("the production copy is word for word today's production instructions (main 1d1bb07c)", () => {
-    // Fingerprint of SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS on main 1d1bb07c (15,745 characters).
+  it("the production copy is main 1d1bb07c's instructions plus the 2026-12-27 price-objection paragraph", () => {
+    // Fingerprint after the owner's price-objection change (2026-12-27; was b3dd41ff..., 15,745 characters, on main 1d1bb07c).
     expect(createHash("sha256").update(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).digest("hex"))
-      .toBe("b3dd41ff452466dfaf28f522dfd9a3d52384799a44558b60a4044bef59849a98");
-    expect(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toHaveLength(15745);
+      .toBe("ccfc7b4b377b8aa5461a22d9d735a98f0cb53749065ef35f6ba0e2003dc1556b");
+    expect(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toHaveLength(16386);
     expect(PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).not.toMatch(/SALES JUDGMENT|bookingIntent|conversationSoFar|leadflowFeedback/);
     expect(SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS).toContain("SALES JUDGMENT");
   });

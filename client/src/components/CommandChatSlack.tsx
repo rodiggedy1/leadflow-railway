@@ -7,16 +7,20 @@
  * The server (server/commandChatSlack.ts) enforces every rule; this file only shows what the server allows.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { inferRouterOutputs } from "@trpc/server";
-import { Loader2, Lock, MessageSquare, Paperclip, Pencil, Search, Send, Trash2, X } from "lucide-react";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
+import { Loader2, Lock, MessageSquare, Paperclip, Pencil, Reply, Search, Send, Trash2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
+import { BOARD_TEAM_ROSTER } from "@shared/boardTeams";
 import { StaffCallButton } from "./StaffCalls";
-import { CHAT_ATTACH_ACCEPT, ChatFileList, FormattedChatBody, PendingAttachment, TypingLine, isChatFileUrl, useChatAttachmentUpload, useTypers, useTypingSender } from "./CommandChatSlackExtras";
+import { CHAT_ATTACH_ACCEPT, CHAT_GROUP_WINDOW_MS, ChatFileList, FormattedChatBody, PendingAttachment, ReactionPicker, TypingLine, firstUnreadMessageId, isChatFileUrl, useChatAttachmentUpload, useTypers, useTypingSender } from "./CommandChatSlackExtras";
+import "./dm-panel.css";
 
 type Outputs = inferRouterOutputs<AppRouter>["opsChat"];
 export type ChatIdentityView = Outputs["chatIdentity"];
 export type TeamChatSearchResult = Outputs["searchTeamChat"][number];
+/** A department board's room key (server/boardRooms.ts BOARD_ROOM_KEYS). */
+type BoardRoomKey = NonNullable<inferRouterInputs<AppRouter>["opsChat"]["searchTeamChat"]["board"]>;
 export type DirectInboxPerson = Outputs["directMessageInbox"][number];
 type DirectConversation = Outputs["directMessageConversation"];
 type DirectMessageRow = DirectConversation["messages"][number];
@@ -226,7 +230,7 @@ export function useDesktopAlerts(onNotice: (message: string) => void) {
     if (!enabled) return false;
     if (document.visibilityState === "visible" && document.hasFocus()) return false;
     try {
-      const popup = new Notification(alert.title, { body: alert.body.slice(0, 180), tag: alert.tag });
+      const popup = new Notification(alert.title, { body: alert.body.slice(0, 180), tag: alert.tag, silent: true });
       popup.onclick = () => {
         try { window.focus(); } catch { /* some browsers refuse focus */ }
         alert.onClick?.();
@@ -317,7 +321,8 @@ function whenLabel(ts: number) {
 }
 
 /** `title` / `subtitle`: the Baseboard board shows the panel as the prototype's "Search" side panel (owner, 2026-12-18). */
-export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, startWords = "" }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string; /** Words typed in the top bar search before opening this (command bar, 2026-12-22). */ startWords?: string }) {
+export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, startWords = "", board = null }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string; /** Words typed in the top bar search before opening this (command bar, 2026-12-22). */ startWords?: string;
+  /** The board the search runs on (owner, 2026-12-28): its own messages are searched too. Null on Command Chat. */ board?: BoardRoomKey | null }) {
   const [query, setQuery] = useState(startWords);
   const [term, setTerm] = useState(startWords.trim());
   useEffect(() => {
@@ -325,7 +330,7 @@ export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, st
     return () => clearTimeout(timer);
   }, [query]);
   const ready = term.length >= 2;
-  const { data: results = [], isFetching, isError } = trpc.opsChat.searchTeamChat.useQuery({ query: term }, { enabled: ready, staleTime: 15_000, trpc: { context: { batch: "none" } } });
+  const { data: results = [], isFetching, isError } = trpc.opsChat.searchTeamChat.useQuery(board ? { query: term, board } : { query: term }, { enabled: ready, staleTime: 15_000, trpc: { context: { batch: "none" } } });
   return <section className={`ccc-live-team-search${title ? " is-panel" : ""}`} role="dialog" aria-label="Search team chat">
     {title && <div className="ccc-live-team-search-title"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>}
     <header>
@@ -333,17 +338,23 @@ export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, st
       <button type="button" aria-label="Close search" onClick={onClose}><X /></button>
     </header>
     <div className="ccc-live-team-search-results">
-      {!ready ? <p className="ccc-live-team-search-note">Type at least 2 letters. Searches the command channel, its threads and your own private messages.</p>
+      {!ready ? <p className="ccc-live-team-search-note">{board ? "Type at least 2 letters. Searches this board, Command Chat, their threads and your own private messages." : "Type at least 2 letters. Searches the command channel, its threads and your own private messages."}</p>
         : isError ? <p className="ccc-live-team-search-note">Search isn&apos;t available right now. Please try again.</p>
         : isFetching && !results.length ? <p className="ccc-live-team-search-note"><Loader2 className="animate-spin" />Searching…</p>
         : !results.length ? <p className="ccc-live-team-search-note">No messages match “{term}”.</p>
         : results.map((result) => <button type="button" className="ccc-live-team-search-result" key={`${result.kind}-${result.id}`} onClick={() => onOpenResult(result)}>
-          <span className="ccc-live-team-search-where">{result.kind === "dm" ? <><Lock />Private · {result.dmWithName ?? "Direct message"}</> : result.kind === "thread" ? <><MessageSquare />Thread reply</> : <><MessageSquare />Command channel</>}</span>
+          <span className="ccc-live-team-search-where">{result.kind === "dm" ? <><Lock />Private · {result.dmWithName ?? "Direct message"}</> : result.kind === "thread" ? <><MessageSquare />Thread reply{board ? ` · ${searchRoomLabel(result.channel)}` : ""}</> : <><MessageSquare />{board ? searchRoomLabel(result.channel) : "Command channel"}</>}</span>
           <span className="ccc-live-team-search-meta"><strong>{result.from}</strong><time>{whenLabel(result.ts)}</time></span>
           <p>{highlightSearchTerm(searchSnippet(result.body, term), term)}</p>
         </button>)}
     </div>
   </section>;
+}
+
+/** Which board a search result is on (owner, 2026-12-28): "Command Chat", or the board's name. */
+export function searchRoomLabel(channel: string | null | undefined): string {
+  if (!channel || channel === "command") return "Command Chat";
+  return BOARD_TEAM_ROSTER[channel]?.label ?? "Command Chat";
 }
 
 // ── Private messages ────────────────────────────────────────────────────────────────────────────────────────
@@ -400,29 +411,113 @@ function messageMedia(value: string | null) {
   }
 }
 
-function DirectMessageEntry({ message, focused, seen, mediaDisplayUrl, onOpenPhoto }: { message: DirectMessageRow; focused: boolean; seen: boolean; mediaDisplayUrl: (url: string) => string; onOpenPhoto: (url: string) => void }) {
+// ── Private-message upgrades (owner-approved 2026-12-25) ─────────────────────────────────────────────────────
+// Reactions, replies that quote a message, day dividers, a "New messages" line, the other person's status in the
+// header, messages grouped like Slack, and a new look. The server checks every rule (server/commandChatSlack.ts).
+
+type DirectReaction = DirectMessageRow["reactions"][number];
+
+/** "Active now", "On a call", "Away", "Last seen 2h ago" or "Offline". */
+export function presenceLabel(presence: ChatPresence, lastSeenAt: number | null | undefined, now = Date.now()) {
+  if (presence === "online") return "Active now";
+  if (presence === "on-call") return "On a call";
+  if (presence === "away") return "Away";
+  if (!lastSeenAt || lastSeenAt > now) return "Offline";
+  const minutes = Math.floor((now - lastSeenAt) / 60_000);
+  if (minutes < 60) return `Last seen ${Math.max(minutes, 1)}m ago`;
+  if (minutes < 24 * 60) return `Last seen ${Math.floor(minutes / 60)}h ago`;
+  const seen = new Date(lastSeenAt);
+  return `Last seen ${seen.toLocaleDateString([], { month: "short", day: "numeric", year: seen.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" })}`;
+}
+
+/** "Today", "Yesterday", or "Thursday, May 15" (with the year when it isn't this year). */
+export function dmDayLabel(ts: number, now = Date.now()) {
+  const day = new Date(ts);
+  const today = new Date(now);
+  if (day.toDateString() === today.toDateString()) return "Today";
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (day.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric", year: day.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+
+export type DirectMessageLayoutRow<T> = { message: T; day: string | null; unreadBefore: boolean; grouped: boolean };
+
+/** Where the day dividers and the "New messages" line go, and which messages sit under the one before. */
+export function directMessageLayout<T extends { id: number; ts: number; from: string; mine: boolean; replyTo?: unknown }>(messages: readonly T[], unreadFromId: number | null, now = Date.now()): DirectMessageLayoutRow<T>[] {
+  return messages.map((message, index) => {
+    const previous = index > 0 ? messages[index - 1] : null;
+    const newDay = !previous || new Date(previous.ts).toDateString() !== new Date(message.ts).toDateString();
+    const unreadBefore = unreadFromId !== null && message.id === unreadFromId;
+    const gap = previous ? message.ts - previous.ts : -1;
+    const grouped = Boolean(previous) && !newDay && !unreadBefore && !message.replyTo
+      && previous!.mine === message.mine && previous!.from === message.from && gap >= 0 && gap <= CHAT_GROUP_WINDOW_MS;
+    return { message, day: newDay ? dmDayLabel(message.ts, now) : null, unreadBefore, grouped };
+  });
+}
+
+/** Your reaction added or taken away at once, before the server answers. */
+export function toggleReactionLocally(reactions: readonly DirectReaction[], emoji: string, myName: string): DirectReaction[] {
+  const existing = reactions.find((reaction) => reaction.emoji === emoji);
+  if (!existing) return [...reactions, { emoji, count: 1, names: [myName], mine: true }];
+  if (!existing.mine) return reactions.map((reaction) => reaction === existing ? { ...reaction, count: reaction.count + 1, names: reaction.names.includes(myName) ? reaction.names : [...reaction.names, myName], mine: true } : reaction);
+  return existing.count <= 1 ? reactions.filter((reaction) => reaction !== existing)
+    : reactions.map((reaction) => reaction === existing ? { ...reaction, count: reaction.count - 1, names: reaction.names.filter((name) => name !== myName), mine: false } : reaction);
+}
+
+const timeOnly = (ts: number) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const fullWhen = (ts: number) => new Date(ts).toLocaleString([], { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function DirectMessageEntry({ message, grouped, focused, seen, photoUrl, mediaDisplayUrl, onOpenPhoto, onReaction, onReply, onJump }: {
+  message: DirectMessageRow;
+  grouped: boolean;
+  focused: boolean;
+  seen: boolean;
+  photoUrl: string | null;
+  mediaDisplayUrl: (url: string) => string;
+  onOpenPhoto: (url: string) => void;
+  onReaction: (emoji: string) => void;
+  onReply: () => void;
+  onJump: (messageId: number) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const flags = chatMessageFlags(message.metadata);
   const media = flags.deleted ? [] : messageMedia(message.mediaUrl).filter((url) => !isChatFileUrl(url));
   const files = flags.deleted ? [] : messageMedia(message.mediaUrl).filter(isChatFileUrl);
-  return <article id={`ccc-dm-message-${message.id}`} className={`ccc-live-thread-entry ccc-live-dm-entry ${message.mine ? "is-mine" : ""} ${focused ? "ccc-live-flash" : ""}`}>
-    <div>
-      <div><strong>{message.mine ? "You" : message.from}</strong><time>{whenLabel(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>
+  const author = message.mine ? "You" : message.from;
+  return <article id={`ccc-dm-message-${message.id}`} className={`dmx-msg ${message.mine ? "is-mine" : ""} ${grouped ? "is-grouped" : ""} ${focused ? "ccc-live-flash" : ""}`}>
+    <div className="dmx-gutter">{grouped ? <time className="dmx-side-time" title={fullWhen(message.ts)}>{timeOnly(message.ts)}</time> : <span className="dmx-avatar"><ChatAvatar name={message.from} photoUrl={photoUrl} /></span>}</div>
+    <div className="dmx-main">
+      {!grouped && <div className="dmx-meta"><strong>{author}</strong><time title={fullWhen(message.ts)}>{timeOnly(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
+      {message.replyTo && <button type="button" className="dmx-quote" onClick={() => onJump(message.replyTo!.id)} aria-label={`Show the message from ${message.replyTo.from} this replies to`}><strong>{message.replyTo.from}</strong><span>{firstLine(message.replyTo.body) || "Photo"}</span></button>}
       {flags.deleted ? <ChatDeletedBody from={message.from} metadata={message.metadata} />
         : editing ? <ChatMessageEditor messageId={message.id} initialBody={message.body} onDone={() => setEditing(false)} />
-        : <p><FormattedChatBody body={message.body} /></p>}
-      {media.length > 0 && <div className="ccc-live-message-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open photo"><img src={mediaDisplayUrl(url)} alt="Photo in private message" /></button>)}</div>}
+        : <p className="dmx-body"><FormattedChatBody body={message.body} />{grouped && <ChatEditedMark metadata={message.metadata} />}</p>}
+      {media.length > 0 && <div className="ccc-live-message-media dmx-media">{media.map((url) => <button type="button" key={url} onClick={() => onOpenPhoto(url)} aria-label="Open photo"><img src={mediaDisplayUrl(url)} alt="Photo in private message" /></button>)}</div>}
       <ChatFileList urls={files} />
-      {!editing && <div className="ccc-live-dm-tools"><ChatMessageChangeTools message={message} scope="dm" onEdit={() => setEditing(true)} /></div>}
+      {!flags.deleted && message.reactions.length > 0 && <div className="dmx-reactions">
+        {message.reactions.map((reaction) => <button type="button" key={reaction.emoji} className={`dmx-reaction ${reaction.mine ? "is-mine" : ""}`} aria-pressed={reaction.mine} title={reaction.names.join(", ")} aria-label={`${reaction.emoji} ${reaction.count}: ${reaction.names.join(", ")}`} onClick={() => onReaction(reaction.emoji)}><span>{reaction.emoji}</span><b>{reaction.count}</b></button>)}
+        <ReactionPicker onPick={onReaction} />
+      </div>}
       {seen && <p className="ccc-live-seen-by">Seen</p>}
     </div>
+    {!editing && !flags.deleted && <div className="dmx-tools" role="toolbar" aria-label="Message actions">
+      <button type="button" className="dmx-tool" aria-label="React with 👍" title="👍" onClick={() => onReaction("👍")}>👍</button>
+      <button type="button" className="dmx-tool" aria-label="React with ✅" title="✅" onClick={() => onReaction("✅")}>✅</button>
+      <ReactionPicker onPick={onReaction} />
+      <button type="button" className="dmx-tool dmx-reply-action" aria-label="Reply" title="Reply" onClick={onReply}><Reply /></button>
+      <ChatMessageChangeTools message={message} scope="dm" onEdit={() => setEditing(true)} />
+    </div>}
   </article>;
 }
 
-export function DirectMessagePanel({ withKey, person, presence, focusMessageId, mediaDisplayUrl, onClose, onOpenPhoto, onNotice }: {
+export function DirectMessagePanel({ withKey, person, presence, lastSeenAt = null, myPhotoUrl = null, focusMessageId, mediaDisplayUrl, onClose, onOpenPhoto, onNotice }: {
   withKey: string;
   person: DirectInboxPerson | null;
   presence: ChatPresence;
+  /** When the other person was last active, for "Last seen 2h ago". */
+  lastSeenAt?: number | null;
+  /** Your own photo, beside your messages. */
+  myPhotoUrl?: string | null;
   focusMessageId: number | null;
   mediaDisplayUrl: (url: string) => string;
   onClose: () => void;
@@ -433,18 +528,26 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   const { data, isLoading, isError } = trpc.opsChat.directMessageConversation.useQuery({ withKey }, { refetchInterval: 30_000, refetchIntervalInBackground: false, trpc: { context: { batch: "none" } } });
   const send = trpc.opsChat.sendDirectMessage.useMutation();
   const markRead = trpc.opsChat.markDirectMessagesRead.useMutation();
+  const react = trpc.opsChat.toggleDirectMessageReaction.useMutation();
   // Command Chat part 2 (owner-approved 2026-12-12): files, "Seen" and "Typing…" in private messages.
   const { upload, uploading } = useChatAttachmentUpload(onNotice);
   const { identity } = useCommandChatSlack();
   const [draft, setDraft] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
+  const [replyTo, setReplyTo] = useState<DirectMessageRow | null>(null);
+  const [jumpId, setJumpId] = useState<number | null>(null);
+  // Where the "New messages" line goes: worked out once when the conversation opens, then kept while it is open.
+  const [unreadFromId, setUnreadFromId] = useState<number | null | undefined>(undefined);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const markedRef = useRef(0);
+  const scrolledRef = useRef(false);
   const messages = data?.messages ?? [];
   const latestId = messages.at(-1)?.id ?? 0;
   const name = data?.with.name ?? person?.name ?? "Teammate";
+  const firstName = name.split(" ")[0];
   const photoUrl = data?.with.photoUrl ?? person?.photoUrl ?? null;
   const canSend = data ? data.with.active : true;
   const typingKey = identity && data ? `dm:${[identity.key, data.with.key].sort().join("::")}` : "";
@@ -453,12 +556,23 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   const { data: seenData } = trpc.opsChat.directMessageSeen.useQuery({ withKey }, { enabled: messages.some((message) => message.mine), refetchInterval: visible ? 20_000 : false, refetchIntervalInBackground: false, trpc: { context: { batch: "background" } } });
   const myLatestId = [...messages].reverse().find((message) => message.mine && !chatMessageFlags(message.metadata).deleted)?.id ?? 0;
   const seenMessageId = myLatestId && (seenData?.theirLastReadId ?? 0) >= myLatestId ? myLatestId : 0;
+  const rows = useMemo(() => directMessageLayout(messages, unreadFromId ?? null), [messages, unreadFromId]);
+  // The server keeps at most the latest 300; fewer means the whole conversation is here.
+  const wholeConversation = Boolean(data) && messages.length < 300;
 
   useEffect(() => {
     setDraft("");
     setPhotos([]);
+    setReplyTo(null);
+    setUnreadFromId(undefined);
     markedRef.current = 0;
+    scrolledRef.current = false;
   }, [withKey]);
+
+  useEffect(() => {
+    if (unreadFromId !== undefined || !data) return;
+    setUnreadFromId(firstUnreadMessageId(data.messages, data.myLastReadId ?? null));
+  }, [data, unreadFromId]);
 
   useEffect(() => {
     const update = () => setVisible(document.visibilityState === "visible");
@@ -469,30 +583,68 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
   // Reading the conversation while it is on screen marks it read.
   const markReadAsync = markRead.mutateAsync;
   useEffect(() => {
-    if (!visible || !latestId || latestId <= markedRef.current) return;
+    if (!visible || !latestId || latestId <= markedRef.current || unreadFromId === undefined) return;
     markedRef.current = latestId;
     void markReadAsync({ withKey, lastMessageId: latestId }).then(() => utils.opsChat.directMessageInbox.invalidate()).catch(() => { markedRef.current = 0; });
-  }, [latestId, markReadAsync, utils, visible, withKey]);
+  }, [latestId, markReadAsync, utils, visible, withKey, unreadFromId]);
 
+  // Opening: to a message you were sent to, else the "New messages" line, else the latest message.
   useEffect(() => {
     const list = listRef.current;
-    if (!list) return;
-    const target = focusMessageId ? document.getElementById(`ccc-dm-message-${focusMessageId}`) : null;
+    if (!list || unreadFromId === undefined) return;
     const frame = requestAnimationFrame(() => {
+      const target = focusMessageId ? document.getElementById(`ccc-dm-message-${focusMessageId}`) : null;
+      const unread = !scrolledRef.current && unreadFromId ? list.querySelector(".dmx-unread") : null;
       if (target) target.scrollIntoView({ block: "center" });
+      else if (unread) unread.scrollIntoView({ block: "start" });
       else list.scrollTop = list.scrollHeight;
+      scrolledRef.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusMessageId, latestId, messages.length]);
+  }, [focusMessageId, latestId, messages.length, unreadFromId]);
+
+  const jumpTo = (messageId: number) => {
+    const target = document.getElementById(`ccc-dm-message-${messageId}`);
+    if (!target) { onNotice("That message is older than what's shown here."); return; }
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    setJumpId(null);
+    requestAnimationFrame(() => setJumpId(messageId));
+  };
+
+  const toggleReaction = (message: DirectMessageRow, emoji: string) => {
+    const myName = identity?.name ?? "You";
+    utils.opsChat.directMessageConversation.setData({ withKey }, (current) => current && ({
+      ...current,
+      messages: current.messages.map((row) => row.id === message.id ? { ...row, reactions: toggleReactionLocally(row.reactions, emoji, myName) } : row),
+    }));
+    react.mutate({ messageId: message.id, emoji }, {
+      onError: (error) => onNotice(error.message || "That reaction couldn't be saved. Please try again."),
+      onSettled: () => { void utils.opsChat.directMessageConversation.invalidate({ withKey }); },
+    });
+  };
+
+  const startReply = (message: DirectMessageRow) => {
+    setReplyTo(message);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const resize = (element: HTMLTextAreaElement | null) => {
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 180)}px`;
+  };
 
   const submit = () => {
     const body = draft.trim();
     if (send.isPending || !canSend || (!body && !photos.length)) return;
     typing.stop();
-    send.mutate({ toKey: withKey, body, mediaUrl: photos.length ? JSON.stringify(photos) : undefined }, {
+    send.mutate({ toKey: withKey, body, mediaUrl: photos.length ? JSON.stringify(photos) : undefined, replyToId: replyTo?.id }, {
       onSuccess: () => {
         setDraft("");
         setPhotos([]);
+        setReplyTo(null);
+        setUnreadFromId(null);
+        requestAnimationFrame(() => resize(inputRef.current));
         void utils.opsChat.directMessageConversation.invalidate({ withKey });
         void utils.opsChat.directMessageInbox.invalidate();
       },
@@ -507,25 +659,48 @@ export function DirectMessagePanel({ withKey, person, presence, focusMessageId, 
     if (url) setPhotos((current) => [...current, url]);
   };
 
-  return <section className="ccc-live-thread-panel ccc-live-dm-panel" aria-label={`Private messages with ${name}`}>
-    <header>
-      <div><PresenceAvatar name={name} photoUrl={photoUrl} presence={presence} /><span><strong>{name}</strong><small><Lock />Private · only the two of you can see this</small></span></div>
+  return <section className="ccc-live-thread-panel ccc-live-dm-panel dmx-panel" aria-label={`Private messages with ${name}`}>
+    <header className="dmx-header">
+      <div><PresenceAvatar name={name} photoUrl={photoUrl} presence={presence} /><span><span className="dmx-title"><strong>{name}</strong><em className={`dmx-status is-${presence}`}><i aria-hidden="true" />{presenceLabel(presence, lastSeenAt)}</em></span><small><Lock />Private · only the two of you can see this</small></span></div>
       <StaffCallButton withKey={data?.with.key ?? withKey} name={name} canCall={Boolean(data?.with.active)} onNotice={onNotice} />
       <button type="button" aria-label="Close private messages" onClick={onClose}><X /></button>
     </header>
-    <div className="ccc-live-thread-messages" ref={listRef}>
+    <div className="dmx-list" ref={listRef}>
       {isLoading ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading messages…</div>
         : isError ? <div className="ccc-live-empty">These messages couldn&apos;t be loaded. Please try again.</div>
-        : !messages.length ? <div className="ccc-live-empty"><MessageSquare />No messages yet. Say hello to {name.split(" ")[0]}.</div>
-        : messages.map((message) => <DirectMessageEntry key={message.id} message={message} focused={message.id === focusMessageId} seen={message.id === seenMessageId} mediaDisplayUrl={mediaDisplayUrl} onOpenPhoto={onOpenPhoto} />)}
+        : <>
+          {wholeConversation && <div className="dmx-intro">
+            <span className="dmx-intro-avatar"><ChatAvatar name={name} photoUrl={photoUrl} /></span>
+            <strong>{name}</strong>
+            <p>{messages.length ? <>This is the start of your private conversation with {firstName}. Only the two of you can see it.</> : <><MessageSquare />No messages yet. Say hello to {firstName}.</>}</p>
+          </div>}
+          {rows.map(({ message, day, unreadBefore, grouped }) => <React.Fragment key={message.id}>
+            {day && <div className="dmx-day" role="separator" aria-label={day}><span>{day}</span></div>}
+            {unreadBefore && <div className="dmx-unread" role="separator" aria-label="New messages"><span>New</span></div>}
+            <DirectMessageEntry message={message} grouped={grouped} focused={message.id === focusMessageId || message.id === jumpId} seen={message.id === seenMessageId}
+              photoUrl={message.mine ? myPhotoUrl : photoUrl} mediaDisplayUrl={mediaDisplayUrl} onOpenPhoto={onOpenPhoto}
+              onReaction={(emoji) => toggleReaction(message, emoji)} onReply={() => startReply(message)} onJump={jumpTo} />
+          </React.Fragment>)}
+        </>}
     </div>
     <TypingLine typers={typers.names} agents={typers.agents} photoFor={(typer) => typer === name ? photoUrl : null} />
     {!canSend && <p className="ccc-live-dm-inactive">{name} is no longer on the active staff list, so new messages can&apos;t be sent.</p>}
-    <footer className="ccc-live-dm-composer">
+    <footer className="ccc-live-dm-composer dmx-composer">
+      {replyTo && <div className="dmx-replying"><Reply /><span>Replying to <strong>{replyTo.mine ? "yourself" : replyTo.from}</strong><em>{firstLine(replyTo.body)}</em></span><button type="button" aria-label="Cancel reply" onClick={() => setReplyTo(null)}><X /></button></div>}
       {photos.length > 0 && <div className="ccc-live-attachments">{photos.map((url) => <PendingAttachment key={url} url={url} displayUrl={mediaDisplayUrl} onRemove={() => setPhotos((current) => current.filter((item) => item !== url))} />)}</div>}
-      <button type="button" className="ccc-live-dm-attach" aria-label="Attach photo or file" disabled={!canSend || uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button>
-      <textarea value={draft} disabled={!canSend} maxLength={4000} aria-label={`Message ${name}`} onChange={(event) => { setDraft(event.target.value); if (event.target.value.trim()) typing.typed(); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder={`Message ${name.split(" ")[0]}…`} />
-      <button type="button" aria-label="Send private message" disabled={!canSend || send.isPending || (!draft.trim() && !photos.length)} onClick={submit}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button>
+      <div className="dmx-box">
+        <textarea ref={inputRef} rows={1} value={draft} disabled={!canSend} maxLength={4000} aria-label={`Message ${name}`}
+          onChange={(event) => { setDraft(event.target.value); resize(event.target); if (event.target.value.trim()) typing.typed(); }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
+            else if (event.key === "Escape" && replyTo) { event.preventDefault(); setReplyTo(null); }
+          }} placeholder={`Message ${firstName}…`} />
+        <div className="dmx-box-row">
+          <button type="button" className="ccc-live-dm-attach dmx-icon" aria-label="Attach photo or file" title="Attach photo or file" disabled={!canSend || uploading} onClick={() => fileRef.current?.click()}>{uploading ? <Loader2 className="animate-spin" /> : <Paperclip />}</button>
+          <small className="dmx-hint">Enter to send · Shift+Enter for a new line</small>
+          <button type="button" className="dmx-send" aria-label="Send private message" disabled={!canSend || send.isPending || (!draft.trim() && !photos.length)} onClick={submit}>{send.isPending ? <Loader2 className="animate-spin" /> : <Send />}</button>
+        </div>
+      </div>
       <input ref={fileRef} type="file" accept={CHAT_ATTACH_ACCEPT} className="ccc-live-file-input" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void attach(file); }} />
     </footer>
   </section>;

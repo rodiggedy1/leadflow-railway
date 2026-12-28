@@ -119,7 +119,9 @@ export type AgentContext = {
 /** Everything Instinct would read for this conversation. sessionId when the card has one, otherwise the phone's newest
  * conversation; a card with neither (an email without a phone) gets only the clock. */
 export async function readAgentContext(db: Db | null, input: { sessionId?: number | null; phone?: string | null; nowMs?: number;
-  readers?: Partial<AgentContextReaders> }): Promise<AgentContext> {
+  readers?: Partial<AgentContextReaders>;
+  /** Every message of the conversation, not Instinct's window (the AI teammates' read_customer; owner, 2026-12-27: "Remove the caps that hide data"). */
+  wholeConversation?: boolean }): Promise<AgentContext> {
   const nowMs = input.nowMs ?? Date.now();
   const readers: AgentContextReaders = { ...DEFAULT_CONTEXT_READERS, ...input.readers };
   const clock = { currentLocalDate: easternDate(nowMs), currentLocalTime: easternTime(nowMs) };
@@ -152,7 +154,7 @@ export async function readAgentContext(db: Db | null, input: { sessionId?: numbe
   const conversation: any[] = saved?.leadRequest ? [{ role: "customer", content: saved.leadRequest, thumbtackRequest: true }, ...original] : original;
   const shift = conversation.length - original.length;
   const currentInbound = conversation.findLastIndex((turn) => ["user", "customer"].includes(String(turn?.role)));
-  const windowStart = historyWindowStart(conversation.length, currentInbound);
+  const windowStart = input.wholeConversation ? 0 : historyWindowStart(conversation.length, currentInbound);
   const pinned = shift > 0 && windowStart > 0 ? [modelSmsTurn(conversation[0], 0)] : [];
 
   const card = (saved?.bookingContext as any)?.customerCard;

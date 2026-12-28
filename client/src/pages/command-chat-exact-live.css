@@ -30,7 +30,7 @@
 .ccc-live .ccc-right-panel-thread-open{display:flex;padding:0;overflow:hidden}
 .ccc-live-thread-panel{display:flex;flex:1;min-height:0;flex-direction:column;background:#1b1b1e}
 .ccc-live-thread-panel>header{display:flex;align-items:center;justify-content:space-between;min-height:62px;padding:0 16px;border-bottom:1px solid #343438}.ccc-live-thread-panel>header>div{display:flex;align-items:center;gap:8px}.ccc-live-thread-panel>header>div>svg{width:17px;color:#b8a8ff}.ccc-live-thread-panel header strong,.ccc-live-thread-panel header small{display:block}.ccc-live-thread-panel header strong{color:#eeeeef;font-size:13px}.ccc-live-thread-panel header small{margin-top:2px;color:#8d8d95;font-size:9px}.ccc-live-thread-panel>header button{display:grid;place-items:center;width:28px;height:28px;border:1px solid #414146;border-radius:7px;background:#29292c;color:#c0c0c6}.ccc-live-thread-panel>header button svg{width:14px}
-.ccc-live-thread-messages{display:flex;flex:1;min-height:0;flex-direction:column;gap:13px;overflow:auto;padding:16px}.ccc-live-thread-entry{display:grid;grid-template-columns:29px minmax(0,1fr);gap:8px}.ccc-live-thread-entry.is-mine{grid-template-columns:minmax(0,1fr) 29px}.ccc-live-thread-entry.is-mine>.ccc-group-avatar{order:2}.ccc-live-thread-entry .ccc-group-avatar{display:grid;place-items:center;width:29px;height:29px;overflow:hidden;border:1px solid #45454a;border-radius:50%;background:#343438;color:#eeeef0;font-size:8px;font-weight:800;object-fit:cover}.ccc-live-thread-entry>div{min-width:0}.ccc-live-thread-entry>div>div{display:flex;gap:5px;align-items:baseline}.ccc-live-thread-entry.is-mine>div>div{justify-content:flex-end}.ccc-live-thread-entry strong{color:#dddddf;font-size:10px}.ccc-live-thread-entry time{color:#77777e;font-size:8px}.ccc-live-thread-entry p{margin:4px 0 0;padding:8px 10px;border:1px solid #3a3a3e;border-radius:5px 10px 10px 10px;background:#252527;color:#dddddf;font-size:11px;line-height:1.43;white-space:pre-wrap;overflow-wrap:anywhere}.ccc-live-thread-entry.is-mine p{border-color:#4d6380;border-radius:10px 5px 10px 10px;background:#283d4b;color:#f0f7fb}.ccc-live-thread-entry.is-root p{border-color:#705bab;background:#322a46}
+.ccc-live-thread-messages{display:flex;flex:1;min-height:0;flex-direction:column;gap:13px;overflow:auto;padding:16px}.ccc-live-thread-entry{display:grid;grid-template-columns:29px minmax(0,1fr);gap:8px}.ccc-live-thread-entry.is-mine{grid-template-columns:minmax(0,1fr) 29px}.ccc-live-thread-entry.is-mine>.ccc-group-avatar{order:2}.ccc-live-thread-entry .ccc-group-avatar{display:grid;place-items:center;width:29px;height:29px;overflow:hidden;border:1px solid #45454a;border-radius:50%;background:#343438;color:#eeeef0;font-size:8px;font-weight:800;object-fit:cover}.ccc-live-thread-entry>div{min-width:0}.ccc-live-thread-entry>div>div{display:flex;gap:5px;align-items:baseline}.ccc-live-thread-entry.is-mine>div>div{justify-content:flex-end}.ccc-live-thread-entry strong:not(.ccc-thread-cards *){color:#dddddf;font-size:10px}.ccc-live-thread-entry time:not(.ccc-thread-cards *){color:#77777e;font-size:8px}.ccc-live-thread-entry p:not(.ccc-thread-cards *){margin:4px 0 0;padding:8px 10px;border:1px solid #3a3a3e;border-radius:5px 10px 10px 10px;background:#252527;color:#dddddf;font-size:11px;line-height:1.43;white-space:pre-wrap;overflow-wrap:anywhere}.ccc-live-thread-entry.is-mine p:not(.ccc-thread-cards *){border-color:#4d6380;border-radius:10px 5px 10px 10px;background:#283d4b;color:#f0f7fb}.ccc-live-thread-entry.is-root p:not(.ccc-thread-cards *){border-color:#705bab;background:#322a46}
 .ccc-live-thread-panel>footer{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:7px;padding:11px;border-top:1px solid #343438}.ccc-live-thread-panel textarea{min-height:55px;resize:none;padding:9px;border:1px solid #414146;border-radius:8px;background:#252527;color:#ededf0;outline:none;font:inherit;font-size:11px}.ccc-live-thread-panel>footer>button{display:grid;place-items:center;height:34px;align-self:end;border:0;border-radius:8px;background:#1b8d63;color:#fff}.ccc-live-thread-panel>footer>button:disabled{opacity:.45}.ccc-live-thread-panel>footer svg{width:14px}
 .ccc-live-action-modal select{width:100%;margin-top:6px;padding:8px;border:1px solid #3a3a3e;border-radius:7px;background:#252527;color:#e7e7e9;font:inherit;font-size:11px;outline:none}.ccc-live-minute-pills{display:flex;gap:6px;padding:14px 15px 0}.ccc-live-minute-pills button{height:27px;padding:0 9px;border:1px solid #414146;border-radius:14px;background:#29292c;color:#bbbcc1;font-size:9px}.ccc-live-minute-pills button.active{border-color:#5f9a82;background:#214235;color:#dcf7e9}
 .ccc-live-login{display:grid;min-height:100vh;place-items:center;padding:20px}.ccc-live-login .ccc-static-modal{display:block}.ccc-live-login-error{margin:12px 15px 0;color:#ee929a;font-size:10px}.ccc-live-login .ccc-static-modal footer button{margin-left:auto}
@@ -645,3 +645,46 @@
 .ccc-live .ccc-live-team-sms-card .ccc-sms-english{margin:-4px 16px 12px;color:#bfe6d5;font-size:13px}
 /* Instant send (owner-approved 2026-12-22): "Not sent" in red under a text that could not be sent. */
 .ccc-live-sms-message .ccc-live-sms-send-state.is-failed{color:#ff6b6b;font-weight:600}
+/* Cleaning proposals (owner-approved 2026-12-25): Expand opens the PDF large, inline. */
+.ccc-proposal-preview{margin-top:8px;max-width:100%}
+.ccc-proposal-card{width:640px;max-width:100%;border:1px solid rgba(0,0,0,.12);border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.ccc-proposal-shot{display:block;width:100%;padding:0;margin:0;border:0;background:#f4f2ef;cursor:zoom-in;text-align:left}
+.ccc-proposal-shot[hidden]{display:none}
+.ccc-proposal-card .ccc-proposal-pages{display:block;width:100%;aspect-ratio:612/420;overflow:hidden}
+.ccc-proposal-pages canvas{display:block;width:100%;height:auto;background:#fff}
+.ccc-proposal-pages canvas+canvas{border-top:6px solid #f4f2ef}
+.ccc-proposal-card[data-state="loading"] .ccc-proposal-pages{background:linear-gradient(#2b2826 0 38%,#f4f2ef 38%)}
+.ccc-proposal-card .ccc-proposal-bar{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid rgba(0,0,0,.08);color:#1f1d1b}
+.ccc-proposal-card[data-state="failed"] .ccc-proposal-bar{border-top:0}
+.ccc-proposal-bar>svg{width:20px;height:20px;flex:none;color:#55504b}
+.ccc-proposal-bar a{min-width:0;color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-proposal-bar a:hover{text-decoration:underline}
+.ccc-proposal-bar a b{font-weight:600;font-size:15px}
+.ccc-proposal-card .ccc-proposal-bar>span{flex:1 1 auto;color:#7a746e;font-size:14px;white-space:nowrap}
+.ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand{margin:0 0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;padding:0;border:0;border-radius:8px;background:transparent;color:#55504b;box-shadow:none;cursor:pointer}
+.ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand:hover{background:rgba(0,0,0,.06);color:#1f1d1b}
+.ccc-proposal-card .ccc-proposal-bar .ccc-proposal-expand:focus:not(:focus-visible){outline:none}
+/* Full view (owner, 2026-12-26): covers the board's main area; the whole window on a page without the sidebar. */
+.ccc-proposal-full{position:absolute;inset:0;z-index:85;display:flex;flex-direction:column;background:#efefec;color:#1f1d1b}
+.ccc-proposal-full[data-host="page"]{position:fixed;z-index:1000}
+.ccc-proposal-full-bar{height:56px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid #eeeee9;background:#fff}
+.ccc-proposal-full-bar>svg{width:18px;height:18px;flex:none;color:#55504b}
+.ccc-proposal-full-bar>b{min-width:0;font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ccc-proposal-full .ccc-proposal-tool{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex:none;margin:0;padding:0;border:0;border-radius:9px;background:transparent;color:#292a28;box-shadow:none;cursor:pointer;text-decoration:none}
+.ccc-proposal-full .ccc-proposal-tool:hover{background:rgba(0,0,0,.06)}
+.ccc-proposal-full .ccc-proposal-zoom{margin-left:auto;display:flex;align-items:center;flex:none;height:38px;border:1px solid #e5e5e1;border-radius:10px;background:#fff}
+.ccc-proposal-full .ccc-proposal-zoom button{display:inline-flex;align-items:center;justify-content:center;width:40px;height:36px;margin:0;padding:0;border:0;border-radius:9px;background:transparent;color:#292a28;box-shadow:none;cursor:pointer}
+.ccc-proposal-full .ccc-proposal-zoom button:hover:not(:disabled){background:rgba(0,0,0,.06)}
+.ccc-proposal-full .ccc-proposal-zoom button:disabled{color:#bdb8b3;cursor:default}
+.ccc-proposal-full .ccc-proposal-zoom span{min-width:52px;text-align:center;font-size:14px;color:#55504b}
+.ccc-proposal-full-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding:24px}
+.ccc-proposal-full-pages{margin:0 auto}
+.ccc-proposal-full-pages[data-state="loading"]{aspect-ratio:612/792;background:linear-gradient(#2b2826 0 22%,#fff 22%)}
+.ccc-proposal-full-pages[data-state="failed"]{display:none}
+.ccc-proposal-full-pages canvas{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.ccc-proposal-full-pages canvas+canvas{margin-top:16px}
+.ccc-proposal-full-failed{margin:40px auto;max-width:520px;text-align:center;font-size:15px;color:#55504b}
+/* A reply's cards sit in their own box, so the name-and-time line's side-by-side layout (the rule above for each box inside a
+   reply) never squeezes a card into a column (owner, 2026-12-27: "resize cards to fit the viewing space"). */
+.ccc-live-thread-entry .ccc-thread-cards{display:block;min-width:0;max-width:100%}
+.ccc-live-thread-entry .ccc-thread-cards:empty{display:none}

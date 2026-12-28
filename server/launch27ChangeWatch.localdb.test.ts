@@ -28,6 +28,16 @@ const visitsOf = async (bookingId: number) => (await db.select().from(leadflowJo
 const cards = async () => db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "launch27_change"));
 const tasks = async () => (await db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "claude_customer_task"))).map((row: any) => ({ row, task: JSON.parse(row.metadata).task }));
 const taskOf = async (card: any) => (await tasks()).find(entry => entry.row.id === JSON.parse(card.metadata).taskId);
+// Since 2026-12-27 a card makes no task of its own (one card per event). Cards made before still have one; this makes such
+// a card (the old code's task, linked the same way) so the tests can check the card's buttons still close it.
+const legacyTask = async (card: any, kind: "change" | "new_booking" = "change") => {
+  const meta = JSON.parse(card.metadata);
+  const taskId = await (await import("./launch27ChangeWatch")).createChangeTask(db, card.id, `l27chg-task:legacy:${card.id}`, meta.customerName ?? "",
+    kind === "new_booking" ? "+13025557999" : "+13025557001", card.body, Date.now(), kind);
+  expect(taskId).toBeGreaterThan(0);
+  await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify({ ...meta, taskId }), card.id]);
+  return (await cards()).find((row: any) => row.id === card.id);
+};
 const pictureParts = async () => db.select().from(appSettings).where(like(appSettings.key, "launch27ChangeWatchPicture.%"));
 const migrationApi = async () => (await import("./launch27MigrationRouter")).launch27MigrationRouter.createCaller(ctx);
 const jobsApi = async () => (await import("./leadflowJobsRouter")).leadflowJobsRouter.createCaller(ctx);
@@ -125,22 +135,25 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const meta = JSON.parse(card.metadata);
     const visitB = (await visitsOf(bookingId)).find((row: any) => row.launch27BookingId === ID.b);
     expect(meta).toMatchObject({ kind: "moved", bookingId, from: { date: addDays(today(), 9), time: "10:00" }, to: { date: addDays(today(), 8), time: "08:30" }, leadflowJobId: visitB.id });
-    // One task with the card, in the Open queue, for Marsha's conversation; nothing was sent.
-    expect(await tasks()).toHaveLength(1);
-    const { row, task } = (await taskOf(card))!;
-    expect(row).toMatchObject({ channel: "command", cardStatus: "active", sessionId: 99101, activeDedupKey: expect.stringMatching(/^l27chg-task:moved:/) });
-    expect(task).toMatchObject({ title: "Changed in Launch27: Marsha Mover (fictional)", status: "unclaimed", owner: null, sessionId: 99101, customerPhone: "+13025557001",
-      sourceMessageId: `launch27-change:${card.id}`, sourceText: card.body, reply: { status: "suppressed", text: "Nothing was sent to the customer: this change was made in Launch27." } });
-    expect(task.items).toEqual([expect.objectContaining({ title: `${card.body} Use the Changed in Launch27 card in Command Chat to update LeadFlow.`, completedBy: null })]);
-    // Instinct never sees it: the reader of open tasks for its replies leaves it out.
-    const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
-    expect(openStaffTasksFromRows([row])).toEqual([]);
+    // The card is the only card: no task card with it (owner, 2026-12-27: one card per event); nothing was sent.
+    expect(meta.taskId).toBeUndefined();
+    expect(await tasks()).toHaveLength(0);
 
     expect(await watch()).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
     await savePicture(db, before!); // even if the same change is seen again, it is not raised twice
     expect(await watch()).toMatchObject({ changesSeen: 1, cardsCreated: 0 });
     expect(await cards()).toHaveLength(1);
-    expect(await tasks()).toHaveLength(1);
+    expect(await tasks()).toHaveLength(0);
+  });
+
+  it("a card made before 2026-12-27 keeps its task, which Instinct never sees", async () => {
+    const card = await legacyTask((await cards())[0]);
+    const { row, task } = (await taskOf(card))!;
+    expect(row).toMatchObject({ channel: "command", cardStatus: "active", sessionId: 99101 });
+    expect(task).toMatchObject({ title: "Changed in Launch27: Marsha Mover (fictional)", status: "unclaimed", owner: null, sessionId: 99101, customerPhone: "+13025557001",
+      sourceMessageId: `launch27-change:${card.id}`, sourceText: card.body, reply: { status: "suppressed", text: "Nothing was sent to the customer: this change was made in Launch27." } });
+    const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
+    expect(openStaffTasksFromRows([row])).toEqual([]);
   });
 
   it("Move LeadFlow visit (the existing Booking CRM action) moves only that visit and sends nothing", async () => {
@@ -174,7 +187,7 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const visits = await visitsOf(bookingId);
     expect(visits.find((row: any) => row.id === meta.leadflowJobId).bookingStatus).toBe("cancelled");
     expect(visits.filter((row: any) => row.bookingStatus === "assigned" || row.bookingStatus === "unassigned").length).toBeGreaterThan(0);
-    expect((await taskOf(card))!.task).toMatchObject({ status: "done", completionNote: "LeadFlow visit cancelled by Jane Office (fictional) (Changed in Launch27 card)." });
+    expect(await taskOf(card)).toBeUndefined(); // no task card with it (2026-12-27)
     expect(network.calls).toEqual([]);
   });
 
@@ -207,13 +220,17 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect(network.calls).toEqual([]);
   });
 
-  it("a customer already in Launch27 books another cleaning → card (not 'New customer') with a task; Got it closes the task", async () => {
+  it("a customer already in Launch27 books another cleaning → card (not 'New customer'), no task card with it; Got it closes a task made before", async () => {
     await pool.query("INSERT INTO conversation_sessions (id, leadPhone, leadName, messageHistory) VALUES (99102, '+13025557999', 'Stan (fictional)', '[]')");
     launch27.push(l27(9_920_002, addDays(today(), 4), "13:00", { phone: "+13025557999", address: "99 Stranger Rd, Testville, DE", fullName: "Stan Stranger (fictional)", frequency: "One time" }));
+    const tasksBefore = (await tasks()).length;
     expect(await watch()).toMatchObject({ newBookingCards: 1, cardsCreated: 1 });
-    const card = (await newCards()).find((row: any) => row.cardStatus === "active");
+    let card = (await newCards()).find((row: any) => row.cardStatus === "active");
     expect(card.body.startsWith("Stan Stranger (fictional) booked a cleaning in Launch27 for")).toBe(true);
     expect(JSON.parse(card.metadata)).toMatchObject({ newCustomer: false, launch27BookingIds: [9_920_002] });
+    expect(JSON.parse(card.metadata).taskId).toBeUndefined();
+    expect(await tasks()).toHaveLength(tasksBefore);
+    card = await legacyTask(card, "new_booking"); // a card made before 2026-12-27
     const { row, task } = (await taskOf(card))!;
     expect(row).toMatchObject({ sessionId: 99102, cardStatus: "active" });
     expect(task).toMatchObject({ title: "New booking in Launch27: Stan Stranger (fictional)", status: "unclaimed", sourceMessageId: `launch27-change:${card.id}`,
@@ -259,7 +276,7 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const card = (await cards()).find((row: any) => row.cardStatus === "active");
     expect(JSON.parse(card.metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 16), time: "10:00" }, to: { date: addDays(today(), 20), time: "10:00" } });
     await (await migrationApi()).resolveChangeCard({ messageId: card.id, outcome: "kept" });
-    expect((await taskOf(card))!.task).toMatchObject({ status: "done", completionNote: "Kept LeadFlow as is by Jane Office (fictional) (Changed in Launch27 card)." });
+    expect(await taskOf(card)).toBeUndefined(); // no task card with it (2026-12-27)
     expect(await watch("full")).toMatchObject({ changesSeen: 0, cardsCreated: 0 });
   });
 
@@ -270,7 +287,8 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     const active = (await cards()).filter((row: any) => row.cardStatus === "active");
     expect(active).toHaveLength(1);
     expect(JSON.parse(active[0].metadata)).toMatchObject({ kind: "moved", from: { date: addDays(today(), 20) }, to: { date: addDays(today(), 5), time: "11:00" } });
-    // Someone else claimed the task first; Jane uses the card button, so she takes it over and closes it.
+    // A card made before 2026-12-27 with its task: someone else claimed the task first; Jane uses the card button, so she takes it over and closes it.
+    active[0] = await legacyTask(active[0]);
     const { createClaudeCustomerTaskPersistence } = await import("./instinct/claudeCustomerTasksStore");
     const persistence = createClaudeCustomerTaskPersistence();
     const taskId = JSON.parse(active[0].metadata).taskId;
@@ -295,7 +313,7 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
     expect((await (await migrationApi()).changeWatch()).lastRun?.error).toMatch(/could not be read/);
   });
 
-  it("the customer's whole schedule disappears from Launch27 → the cards still name the customer and booking, and get a task (owner, 2026-12-16)", async () => {
+  it("the customer's whole schedule disappears from Launch27 → the cards still name the customer and booking (owner, 2026-12-16); no task card with them (2026-12-27)", async () => {
     // Before this fix such cards said "A migrated customer" and had no task: only bookings still in Launch27 were looked up.
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId));
     const name = String(booking.customerName);
@@ -317,9 +335,9 @@ run("Launch27 change watch: real local TiDB", { timeout: 300_000 }, () => {
       expect(card.body).not.toContain("A migrated customer");
       expect(card.body.startsWith(name)).toBe(true);
       expect(meta).toMatchObject({ kind: "cancelled", bookingId, customerName: name, publicBookingNumber: booking.publicBookingNumber });
-      expect(meta.taskId).toBeGreaterThan(0);
+      expect(meta.taskId).toBeUndefined();
     }
-    expect((await tasks()).length).toBe(tasksBefore + fresh.length);
+    expect((await tasks()).length).toBe(tasksBefore);
     // The card's name lookup (used for cards saved before this fix) reads the same booking. Read only.
     expect(await (await migrationApi()).changeCardBookings({ bookingIds: [bookingId] }))
       .toEqual([{ bookingId, customerName: name, publicBookingNumber: booking.publicBookingNumber }]);

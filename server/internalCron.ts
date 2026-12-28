@@ -387,6 +387,110 @@ export function startInternalCron(): void {
   }, { timezone: "America/New_York" });
   console.log("[InternalCron] MorningUpdate: scheduled (7 AM ET daily; only teammates with duties)");
 
+  // ── Waiting on reply (owner-approved 2026-12-25): 9:00 AM ET daily ────────────────────────────────────────────────────
+  // Maya posts one line on the MIB Command board saying how many customers haven't answered our question and the oldest
+  // wait; nothing when nobody is waiting. Once a day (the message carries the day's unique key). Reads conversations
+  // only; sends no texts and places no calls.
+  cron.schedule("0 0 9 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { postWaitingOnReplyMorningLine } = await import("./leads/waitingOnReply");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const result = await postWaitingOnReplyMorningLine(db, Date.now(), (event, data) => broadcastOpsUpdate(event as never, data as never));
+      const summary = `waiting: ${result.count}, posted: ${result.posted}`;
+      console.log(`[InternalCron] WaitingOnReply — ${summary}`);
+      await recordHeartbeat("waiting-on-reply-line", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] WaitingOnReply failed:", err);
+      await recordHeartbeat("waiting-on-reply-line", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] WaitingOnReply: scheduled (9 AM ET daily; one Maya line when customers haven't answered)");
+
+  // ── Money Desk (owner-approved 2026-12-25): lists built at 7:02 AM ET, Maya's line at 9:01 AM ET ─────────────────────
+  // Reads LeadFlow's own records and stores the day's lists in app_settings ("moneyDeskSnapshot"); the 9 AM line is one
+  // Maya message on the MIB Command board, once a day (the message carries the day's unique key). Sends no texts.
+  cron.schedule("0 2 7 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { refreshMoneyDesk } = await import("./money/moneyDesk");
+      const snapshot = await refreshMoneyDesk(db, Date.now());
+      // Cohorts (owner-approved 2026-12-28): the board is the cohort studio; the cohorts are rebuilt (new people tagged)
+      // and Maya posts one short line. The four lists stay on the board's Reports tab. Sends no texts.
+      const { refreshCohorts, cohortSummaries, postCohortMorningLine } = await import("./money/moneyCohorts");
+      const { readTextedMarks } = await import("./money/moneyDesk");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const nowMs = Date.now();
+      const { people, store } = await refreshCohorts(db, nowMs);
+      const cohorts = cohortSummaries(people, store, await readTextedMarks(db), nowMs);
+      const board = await postCohortMorningLine(db, cohorts, store.day, (event, data) => broadcastOpsUpdate(event as never, data as never));
+      const summary = `${snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ")}; cohorts: ${cohorts.map(item => `${item.key} ${item.count} (+${item.newCount})`).join(", ")}; board line: ${board.posted}`;
+      console.log(`[InternalCron] MoneyDesk — ${summary}`);
+      await recordHeartbeat("money-desk", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] MoneyDesk failed:", err);
+      await recordHeartbeat("money-desk", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  cron.schedule("0 1 9 * * *", async () => {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) return;
+      const { postMoneyDeskMorningLine } = await import("./money/moneyDesk");
+      const { broadcastOpsUpdate } = await import("./sseBroadcast");
+      const result = await postMoneyDeskMorningLine(db, Date.now(), (event, data) => broadcastOpsUpdate(event as never, data as never));
+      console.log(`[InternalCron] MoneyDesk line — posted: ${result.posted}`);
+      await recordHeartbeat("money-desk-line", `posted: ${result.posted}`, true);
+    } catch (err) {
+      console.error("[InternalCron] MoneyDesk line failed:", err);
+      await recordHeartbeat("money-desk-line", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] MoneyDesk: scheduled (lists 7:02 AM ET, Maya line 9:01 AM ET)");
+
+  // ── Invoices (owner-approved 2026-12-25, "Approve with defaults"): weekly invoices and reminder emails at 8:07 AM ET ────
+  // Each confirmed weekly set-up bills the 7 days before its send day (Monday by default) once, emails it with its PDF and
+  // posts it on its board; then reminder emails for past-due invoices (every 3 days until paid). ./invoiceSchedules.
+  cron.schedule("0 7 8 * * *", async () => {
+    try {
+      const { runInvoiceMorning } = await import("./invoiceSchedules");
+      const { liveInvoiceDeps } = await import("./invoiceSchedulesLive");
+      const result = await runInvoiceMorning(liveInvoiceDeps());
+      const summary = `invoices: ${result.invoices}, nothing to bill: ${result.noCleanings}, failed: ${result.failed}, email unsure: ${result.unsure}; reminders sent: ${result.reminders.sent}, stopped: ${result.reminders.stopped}, unsure: ${result.reminders.unsure}`;
+      console.log(`[InternalCron] Invoices — ${summary}`);
+      await recordHeartbeat("invoice-schedules", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] Invoices failed:", err);
+      await recordHeartbeat("invoice-schedules", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] Invoices: scheduled (8:07 AM ET daily; weekly invoices and reminder emails)");
+
+  // ── Cleaning reminder emails (owner-approved 2026-12-26): 9:00 AM ET daily. Does nothing unless switched on (Settings,
+  // "customerReminderEmails", off by default). Each upcoming cleaning 3 days and 1 day away gets one email, never twice.
+  // ./customerReminderEmails.
+  cron.schedule("0 0 9 * * *", async () => {
+    try {
+      const { runReminderEmailsIfEnabled } = await import("./customerReminderEmails");
+      const { liveReminderDeps } = await import("./customerReminderEmailsLive");
+      const result = await runReminderEmailsIfEnabled(liveReminderDeps());
+      const summary = result
+        ? `sent: ${result.sent}, failed: ${result.failed}, stopped by customer: ${result.optedOut}, already sent: ${result.already}, changed: ${result.changed}, no email: ${result.skipped}`
+        : "switched off, nothing sent";
+      console.log(`[InternalCron] ReminderEmails — ${summary}`);
+      await recordHeartbeat("reminder-emails", summary, true);
+    } catch (err) {
+      console.error("[InternalCron] ReminderEmails failed:", err);
+      await recordHeartbeat("reminder-emails", `error: ${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }, { timezone: "America/New_York" });
+  console.log("[InternalCron] ReminderEmails: scheduled (9:00 AM ET daily; runs only when switched on in Settings)");
+
   // ── Native recurring visits, rolling 90 days (owner-approved 2026-11-30): 11:40 PM ET nightly. Does nothing unless the
   // owner has switched it on (Settings → General, "nativeRecurrenceHorizon", off by default). Native bookings only.
   cron.schedule("0 40 23 * * *", async () => {
@@ -453,10 +557,11 @@ export function startInternalCron(): void {
       const db = await getDb();
       if (!db) return;
       const { productionNudgeDeps, readNudgeSettings, runConversationFollowUps } = await import("./leads/conversationFollowUpJob");
-      if ((await readNudgeSettings(db)).mode === "off") return;
+      const nudgeSettings = await readNudgeSettings(db);
+      if (nudgeSettings.mode === "off" && nudgeSettings.customerMode === "off") return;
       const summary = await runConversationFollowUps(db, await productionNudgeDeps(db));
-      if (summary.written || summary.skipped || summary.failed) {
-        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}`);
+      if (summary.written || summary.skipped || summary.failed || summary.cards) {
+        console.log(`[InternalCron] ConversationFollowUps (${summary.mode}): written ${summary.written}, sent ${summary.sent}, preview ${summary.previewed}, held ${summary.held}, to staff ${summary.toStaff}, stopped ${summary.stopped}, waiting ${summary.waiting}, skipped ${summary.skipped}, failed ${summary.failed}, customer cards ${summary.cards}`);
       }
     } catch (err) {
       console.error("[InternalCron] ConversationFollowUps failed:", err instanceof Error ? err.message : String(err));
@@ -569,6 +674,36 @@ export function startInternalCron(): void {
       if (result.checked > 0) console.log(`[InternalCron] Lockout checks — open cases: ${result.checked}`);
     } catch (err) {
       console.error("[InternalCron] Lockout checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
+  // ── Emergencies: every minute (owner-approved 2026-12-25) ───────────────────
+  // A team can't work today (server/emergencyCase.ts): if nobody has taken a job 15 minutes after it was offered, the office
+  // is told; a case from an earlier day closes. Nothing to do (one read) while no case is open.
+  cron.schedule("40 * * * * *", async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      const { runEmergencyChecks } = await import("./emergencyCase");
+      const result = await runEmergencyChecks(db);
+      if (result.checked > 0) console.log(`[InternalCron] Emergency checks — open cases: ${result.checked}`);
+    } catch (err) {
+      console.error("[InternalCron] Emergency checks failed:", err);
+    }
+  }, { timezone: "America/New_York" });
+
+  // ── AI teammates calling the office: every minute (owner-approved 2026-12-26) ──
+  // A lockout or emergency card waiting 20 minutes for a person, with nobody on the staff responding, rings the whole office
+  // once (server/maya/teammateCalls.ts). Nothing to do (one read) while no such card is open.
+  cron.schedule("50 * * * * *", async () => {
+    try {
+      const { liveTeammateCallDeps, runTeammateCallChecks } = await import("./maya/teammateCalls");
+      const deps = await liveTeammateCallDeps();
+      if (!deps.db) return;
+      const result = await runTeammateCallChecks(deps);
+      if (result.called > 0) console.log(`[InternalCron] AI teammate calls to the office: ${result.called}`);
+    } catch (err) {
+      console.error("[InternalCron] AI teammate call checks failed:", err);
     }
   }, { timezone: "America/New_York" });
 

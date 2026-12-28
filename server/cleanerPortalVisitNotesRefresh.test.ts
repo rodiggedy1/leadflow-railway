@@ -7,6 +7,7 @@ import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import * as portalEta from "../client/src/pages/cleanerPortalEta";
 
 /** Offline actual-page execution: synthetic queries only; every import is allowlisted. */
 const root = resolve(import.meta.dirname, "..");
@@ -155,6 +156,8 @@ function portal(day: "today" | "tomorrow" = "today", automatic = false) {
     react: runtime.runtime, "lucide-react": new Proxy({}, { get: () => () => null }),
     sonner: { toast: new Proxy({}, { get: () => vi.fn() }) }, "@/lib/trpc": { trpc },
     "@/hooks/useCleanerPortalUpdates": live?.hook ?? { useCleanerPortalUpdates: (callbacks: any) => { updateCallbacks = callbacks; } },
+    // Start driving helpers (owner, 2026-12-26): plain functions, no network.
+    "./cleanerPortalEta": portalEta,
   };
   const Component = execute(imports);
   let tree: any;
@@ -277,7 +280,8 @@ describe("open cleaner portal visit notes follow actual refreshed query data", (
       { ...old, portalJobKey: "leadflow:999", customerNotes: "Another booking must not leak" },
       { ...old, customerNotes: "Correct exact visit", staffNotes: null, address: "Unrelated changed address", time: "9:00 AM", basePay: 999, jobStatus: "completed", extras: ["unrelated-extra"] },
     ]);
-    expect(p.drawer().props.job).toEqual({ ...old, customerNotes: "Correct exact visit", staffNotes: null, extras: ["unrelated-extra"] });
+    // The address also follows the refreshed row now: it unlocks once the team starts driving (owner, 2026-12-26).
+    expect(p.drawer().props.job).toEqual({ ...old, customerNotes: "Correct exact visit", staffNotes: null, extras: ["unrelated-extra"], address: "Unrelated changed address" });
     expect(p.markup()).not.toContain("Another booking must not leak");
     await p.refresh([{ ...old, portalJobKey: "leadflow:999", customerNotes: "No exact match" }]);
     expect(p.drawer().props.job).toEqual(old);
@@ -290,7 +294,9 @@ describe("open cleaner portal visit notes follow actual refreshed query data", (
     await p.refresh([{ ...old, customerNotes: "Fresh instructions", jobStatus: "assigned" }]);
     expect(p.drawer().props.job).toMatchObject({ customerNotes: "Fresh instructions", jobStatus: "in_progress", etaTimestamp: 123, etaTimeStr: "12:45 PM" });
     expect(p.markup()).toContain("Fresh instructions");
-    expect(p.markup()).toContain("Start job");
+    // A job already in progress no longer offers Start driving or Start job again (owner, 2026-12-26).
+    expect(p.markup()).not.toContain("Start driving");
+    expect(p.markup()).toContain("Customer sign-off");
   });
 });
 

@@ -16,7 +16,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 import { createMayaTools } from "./maya/tools";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { PAGES, READ_TOOL_PAGES } from "./maya/pageAccess";
-import { bookingNotesFor, scheduleWeek, startTime, BOOKING_NOTES_MAX_BOOKINGS } from "./maya/pageReaders";
+import { bookingNotesFor, scheduleWeek, startTime } from "./maya/pageReaders";
 
 const NOW = Date.parse("2026-12-21T17:00:00Z"); // Mon Dec 21, 12:00 PM New York
 const TODAY = "2026-12-21";
@@ -42,10 +42,18 @@ beforeEach(() => { vi.clearAllMocks(); });
 
 describe("reading stays separate from acting", () => {
   // The actions every teammate had before Phase 2. Reading more must never add or remove one.
-  const ACTIONS = ["text_customer", "change_booking", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
+  // preferred_team: a customer's preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the booking, moves nothing.
+  // dont_send_team: a team the customer doesn't want sent again (owner, 2026-12-25): saved on the booking, moves nothing.
+  const ACTIONS = ["text_customer", "email_customer", "change_booking", "preferred_team", "dont_send_team",
+    // team_emergency: a team can't work today (owner-approved 2026-12-25): emergency mode offers its jobs to the other teams.
+    "team_emergency", "book_cleaning", "send_payment_link", "get_eta", "create_task", "claim_task", "complete_task_item",
     "complete_task", "add_note", "call_person", "set_reminder", "text_team", "group_text", "plan_steps", "tick_step", "my_duties", "attach_document",
     // Photos under the reply (owner-approved 2026-12-23): like attach_document, it only adds to the teammate's own post.
-    "attach_photos", "post_on_board"];
+    "attach_photos", "post_on_board",
+    // Invoices (owner-approved 2026-12-25): drafting a set-up (a person presses Confirm), pause/stop, reminders on/off.
+    "invoice_setup", "change_invoice_setup", "invoice_reminders",
+    // Cleaning proposals (owner-approved 2026-12-25): makes a booking link and the PDF; texts no one.
+    "make_proposal"];
   const READS = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "get_price", "open_tasks", "find_team_member", "team_availability",
     "payments_check", "quality_check", "sales_check", "hr_check", "ratings", "find_team", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week",
     // Batch B (owner-approved 2026-12-21), also read-only; see agentLookupsB.test.ts.
@@ -57,7 +65,13 @@ describe("reading stays separate from acting", () => {
     // Today's leads with the live "Leads right now" card (owner-approved 2026-12-24), also read-only.
     "show_lead_pipeline",
     // Who's in lead follow-ups with the live "Follow-ups right now" card (owner-approved 2026-12-24), also read-only.
-    "show_follow_ups"];
+    "show_follow_ups",
+    // The Money Desk lists with their cards (owner, 2026-12-25: "Add post on request"), also read-only.
+    "show_money_desk",
+    // Today's jobs with the live "Today's jobs" card (owner, 2026-12-26), also read-only.
+    "show_todays_jobs",
+    // One person's invoices and an invoice's PDF (owner-approved 2026-12-25), read-only, on boards that read the Invoices page.
+    "invoice_status", "invoice_pdf"];
   it("every board has the two new lookups, and nothing else changed: the same actions as before", async () => {
     for (const channel of ["command", ...Object.keys(BOARD_TEAM_ROSTER)]) {
       const names = (await toolsFor(channel, queuedDb([]))).definitions.map((tool) => tool.name);
@@ -126,11 +140,17 @@ describe("booking_notes: the Booking CRM Notes tab", () => {
     ]);
     expect(result.note).toBeUndefined();
   });
-  it("shows the 5 newest bookings and says so; no booking or no input is answered plainly", async () => {
+  it("shows every booking, newest first (owner, 2026-12-27: \"Remove the caps that hide data\"); no booking or no input is answered plainly", async () => {
     fakes.records.mockResolvedValue([]); fakes.notes.mockResolvedValue(tab);
     const many = await bookingNotesFor(queuedDb([[12, 11, 10, 9, 8, 7].map(booking)]), { phone: "+12025550101" }, TODAY) as any;
-    expect(many.bookings.map((one: any) => one.bookingId)).toEqual([12, 11, 10, 9, 8]);
-    expect(many.note).toBe(`Showing the ${BOOKING_NOTES_MAX_BOOKINGS} newest bookings.`);
+    expect(many.bookings.map((one: any) => one.bookingId)).toEqual([12, 11, 10, 9, 8, 7]);
+    expect(many.note).toBeUndefined();
+    // 60 appointment notes and 60 history entries in, 60 of each out.
+    fakes.notes.mockResolvedValue({ ...tab, appointments: Array.from({ length: 60 }, (_, i) => ({ ...tab.appointments[0], text: `Note ${i}` })) });
+    fakes.records.mockResolvedValue(Array.from({ length: 60 }, (_, i) => ({ ...history[0], bookingId: 7, text: `Entry ${i}` })));
+    const full = (await bookingNotesFor(queuedDb([[booking(7)]]), { phone: "+12025550101" }, TODAY) as any).bookings[0];
+    expect(full.appointmentInstructions).toHaveLength(60);
+    expect(full.history).toHaveLength(60);
     expect(await bookingNotesFor(queuedDb([[]]), { phone: "+12025550199" }, TODAY)).toEqual({ bookings: [],
       note: "No LeadFlow booking for this phone. If the customer is only in Launch27, their notes are in read_customer." });
     expect(await bookingNotesFor(queuedDb([[]]), { bookingId: 404 }, TODAY)).toEqual({ bookings: [], note: "There's no LeadFlow booking with that number." });
@@ -185,6 +205,15 @@ describe("schedule_week: the schedule and team availability for several days", (
     ]);
     expect(startTime({ serviceDateTime: "2026-06-01T13:00:00Z" })).toBe("9:00 AM"); // summer time
     expect(startTime({ serviceDateTime: null })).toBeNull();
+  });
+  it("lists every cleaning and every call-out (owner, 2026-12-27: \"Remove the caps that hide data\")", async () => {
+    const many = Array.from({ length: 160 }, (_, i) => job({ jobId: i + 1 }));
+    fakes.callOuts.mockResolvedValue(Array.from({ length: 60 }, (_, i) => ({ taskId: i, at: at("2026-12-20T13:00:00Z"), from: `Cleaner ${i}`, said: "Off", items: [], needsStaff: false })));
+    const result = await scheduleWeek(queuedDb([many, teams]), { from: "2026-12-21", days: 1, cleanings: true }, TODAY, NOW) as any;
+    expect(result.cleaningsList).toHaveLength(160);
+    expect(result.cleaningsListNote).toBeUndefined();
+    expect(result.callOuts).toHaveLength(60);
+    expect(fakes.callOuts).toHaveBeenLastCalledWith(expect.anything(), NOW, { all: true });
   });
   it("at most 14 days, and bad input is answered plainly", async () => {
     const result = await scheduleWeek(queuedDb([[], teams]), { from: "2026-12-21", days: 30 }, TODAY, NOW) as any;

@@ -65,6 +65,12 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
       return { persona: "maya", line: `${first(text(m.customerName) ?? beforeDot(lineOf(body, 1))) ?? "A customer"} just sent us a message through the customer portal. Here it is 👇`, keepBody: true };
     case "customer_portal_reschedule_request":
       return { persona: "maya", line: `${first(beforeDot(lineOf(body, 1))) ?? "A customer"} wants to reschedule (asked through the customer portal). I haven't changed anything yet. Can someone sort out a new time?`, keepBody: true };
+    case "customer_portal_visit_changed": {
+      // My Home changes (owner-approved 2026-12-26): the customer already moved, skipped or cancelled it themselves.
+      const change = text(m.change);
+      const did = change === "moved" ? "moved their cleaning" : change === "skipped" ? "skipped a cleaning" : "cancelled their cleaning";
+      return { persona: "maya", line: `${first(text(m.customerName) ?? beforeDot(lineOf(body, 1))) ?? "A customer"} ${did} in My Home. It's already on the schedule; here are the details 👇`, keepBody: true };
+    }
     case "customer_portal_add_extras_request":
       return { persona: "maya", line: `${first(beforeDot(lineOf(body, 1))) ?? "A customer"} would like to add extras (asked through the customer portal). Nothing has been charged yet.`, keepBody: true };
     case "customer_portal_service_request":
@@ -154,6 +160,11 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
       return { persona: "person", line: `New issue: ${text(m.issueTitle) ?? plain(body)}`, keepBody: Boolean(text(m.notes)) };
     case "kudos_card":
       return { persona: "person", line: `Kudos to ${text(m.recipientName) ?? "the team"}${text(m.tagLabel) ? ` for ${text(m.tagLabel)!.toLowerCase()}` : ""}!`, keepBody: false };
+    case "customer_waiting":
+      // Existing customer who asked to book and hasn't answered our follow-ups (owner-approved 2026-12-27).
+      return { persona: "maya", line: text(m.staffReason)
+        ? `${first(text(m.customerName)) ?? "A customer"} asked to book and needs a person to answer. Can someone take this?`
+        : `${first(text(m.customerName)) ?? "A customer"} asked to book but hasn't answered my follow-ups. Can someone give them a call?`, keepBody: true };
     case "follow_up_created":
       return { persona: "person", line: `I set a follow-up for ${text(m.name) ?? "a customer"}${text(m.dueLabel) ? ` (${text(m.dueLabel)})` : ""}.`, keepBody: false };
   }

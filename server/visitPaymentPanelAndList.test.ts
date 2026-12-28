@@ -50,8 +50,8 @@ const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/butt
 describe("appointment payment panel: the previous green look, one place", () => {
   it("nothing done yet: card on file, no charge made, one Pre-authorize at the appointment's price", () => {
     const html = panel({}).render();
-    expect(html).toContain("bg-[#f3fbf7]");
-    expect(html).toContain("visa •••• 4242");
+    expect(html).toContain('class="vpp" data-tone="saved"');
+    expect(html).toContain('Visa<span class="vpp-last4"> •••• 4242</span>');
     expect(html).toContain("Card is securely on file. No charge has been made.");
     expect(buttons(html)).toEqual(["Pre-authorize $200.00"]);
   });
@@ -82,17 +82,18 @@ describe("appointment payment panel: the previous green look, one place", () => 
       { payment: { id: 5, status: "cancelled", amountCents: 20000, error: null, cancelledAt: null } }]) {
       const html = panel(visit).render();
       expect(html).not.toContain("bcr-visit-payment");
-      expect(html).toContain("bg-[#168d61]");
+      expect(html).toContain("vpp-btn is-primary");
     }
   });
-  it("button text keeps its colour inside the Booking CRM, whose page rule sets every button's text to the drawer's near-white", () => {
+  it("button text keeps its colour inside the Booking CRM: the drawer's own rules set it (stronger than the page rule)", () => {
     expect(read("client/src/pages/operations-crm-review.css")).toMatch(/\.operations-crm-review button \{[^}]*color: inherit/);
+    expect(read("client/src/pages/booking-drawer-v10.css")).toMatch(/\.vpp-btn\.is-primary \{[^}]*color: var\(--pay-primary-ink\)/);
     const html = panel({ payment: { id: 5, status: "authorized", amountCents: 20000, error: null, captureBefore: null, releasable: true } }).render();
-    expect(html).toMatch(/<button[^>]*text-white![^>]*>Charge \$200\.00<\/button>/);
-    expect(html).toMatch(/<button[^>]*text-\[#276b53\]![^>]*>Release<\/button>/);
+    expect(html).toMatch(/<button[^>]*vpp-btn is-primary[^>]*>Charge \$200\.00<\/button>/);
+    expect(html).toMatch(/<button[^>]*class="vpp-btn"[^>]*>Release<\/button>/);
   });
-  it("no card: the previous 'Payment not started' panel", () => {
-    expect(panel({}, null).render()).toContain("Payment not started");
+  it("no card: 'No card on file' (owner's wording, 2026-12-27)", () => {
+    expect(panel({}, null).render()).toContain("No card on file");
   });
 });
 

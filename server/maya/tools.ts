@@ -57,6 +57,8 @@ import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type Agen
 import { loadDuties, MORNING_TIME_LABEL, saveDutyChange } from "./morning";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { documentsMedia, MAX_DOCUMENTS_PER_MESSAGE, storeDocument, type DocumentStore, type StoredDocument } from "./documents";
+import type { InvoiceAutomationDeps } from "../invoiceSchedules";
+import type { InvoiceExistingSummary } from "../../shared/payableInvoice";
 import { cleanCardPicks, MAX_CARDS, SHOW_RECORDS_TOOL, type CardPick } from "./meetingCards";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, easternTime, messagesWithWaitingTimers, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } from "./pageAccess";
@@ -64,7 +66,9 @@ import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
 import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL, PAYROLL_REPORT_TOOL } from "./pageReadersB";
 import { DAY_TEXTS_TOOL } from "./dayTexts";
 import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
+import { SHOW_REPORT_TOOL, type Report, type ReportLookup } from "./reportCard";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
+import { EMAIL_CUSTOMER_TOOL, emailCustomer } from "./emailCustomer";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -73,7 +77,6 @@ type Db = any;
 export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
 /** The source id prefix on tasks and booking changes Maya makes (one per Command Chat message and action). */
 export const MAYA_SOURCE_PREFIX = "maya-chat:";
-const MAX_LIST = 40;
 
 const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
 /** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
@@ -96,15 +99,33 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
     { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
       input_schema: { type: "object", properties: {} } },
-    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. Before texting anyone, count every customer the person asked you to text: if it's 3 or more (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" for all of them from the start, never text_customer one by one.",
+    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. When the same message goes to several customers (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" instead: one card, each customer gets it once. A message that's different for each customer (their own time, address or details) is texted one by one with this tool, as many customers as needed.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
-    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team reassignment is left on the task card for staff. The result says what was done and what is left.",
+    EMAIL_CUSTOMER_TOOL,
+    { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team switch (reassign_team with the new team's name in teamName, scope visit for that cleaning or future for it and every later one) is made only when a person in the chat asked for it; LeadFlow first checks the team is an active team and isn't marked off that day. Otherwise it's left on the task card for staff. Add preferredTeam true when the customer's preferred team should change too. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
         phone: phoneProp,
         title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
         bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
         textCustomer: TEXT_CUSTOMER_PROP,
       }, required: ["phone", "title", "bookingAction"] } },
+    // Preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the customer's LeadFlow booking; moves nothing.
+    { name: "preferred_team", description: "Save, change or clear a customer's preferred team on their LeadFlow booking (shown beside the assigned team, on the schedule and in the morning check). It never moves a cleaning: to switch the team on the schedule use change_booking (reassign_team).",
+      input_schema: { type: "object", properties: { phone: phoneProp,
+        team: string("The team's name, \"last\" for the team on their last cleaning, or \"none\" to clear it."),
+        said: string("The words the preference comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
+    // Don't-send teams (owner, 2026-12-25: "if staff asks a teammate the teammate should add the don't send tag in booking crm").
+    { name: "dont_send_team", description: "Add a team the customer doesn't want sent again to their LeadFlow booking: the don't-send tag in Booking CRM, also shown on the schedule and in the morning check. Use it whenever the customer or the team asks not to send a team again; remove true takes it off. It never moves a cleaning: to switch the team on the schedule use change_booking (reassign_team).",
+      input_schema: { type: "object", properties: { phone: phoneProp,
+        team: string("The team's name, or \"last\" for the team on their last cleaning."),
+        remove: { type: "boolean", description: "true to take the team off their don't-send list." },
+        said: string("The words it comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
+    // Emergency mode (owner-approved 2026-12-25): a team can't work today (car broke down, can't come in).
+    { name: "team_emergency", description: "Start emergency mode when someone tells you a team can't make it to one or more of today's jobs, for any reason (car broke down, sick, family emergency, stuck, just can't make it). LeadFlow checks with that team which of today's jobs they can't make (or takes the jobs you give in jobIds), texts those customers that we're sorting it out, offers the jobs to the other teams working today, gives each job to the first team that takes it, and tells the customer. Its card in Command Chat shows how it's going. Only when a person in the chat said the team can't work; one emergency per team per day.",
+      input_schema: { type: "object", properties: { team: string("The team's name (\"Rosa\" works for \"Team Rosa\")."),
+        reason: string("What happened, in a few words (for example \"car broke down\")."),
+        jobIds: { type: "array", items: { type: "integer" }, description: "Only if the person said which jobs: the LeadFlow job ids (from schedule_for_day). Leave it out to ask the team." } },
+        required: ["team", "reason"] } },
     { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
       input_schema: withTextCustomer(bookingSchema) },
     { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
@@ -139,10 +160,10 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["text"] } },
     { name: "team_availability", description: "Cleaners calling out: what our cleaners texted the office in the last 14 days about being off (today or later), available again, or only able to start at a certain time, newest first. It is the same list as the team-availability alert at the top of Command Chat: who, when, what they said, what LeadFlow did or staff still need to do (for example cleanings to move), and whether staff still need to act. Read-only.",
       input_schema: { type: "object", properties: {} } },
-    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 isn't listed and means the whole day wasn't charged), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
+    { name: "payments_check", description: "Check payments, from LeadFlow's own payment records (not Stripe; read-only: it never holds, charges or texts). Checks: card_holds (today's card appointments without a successful hold or charge), uncharged (completed cleanings of the two days before today that weren't charged; a day with more than 3 means the whole day wasn't charged; each one is still listed), declined (today's and tomorrow's appointments whose payment was declined: customer, amount, how long outstanding), missing_cards (tomorrow's card appointments without a usable card, or a card that expires before the cleaning), discrepancies (charges of the last 3 days: two charges for one appointment, the same customer charged the same amount twice within 24 hours, a charge different from the appointment's price, more collected than the price). Leave checks empty for all five. Customers still billed through Launch27 are charged in Launch27 and only counted.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["card_holds", "uncharged", "declined", "missing_cards", "discrepancies"] },
         description: "Which checks to run. Empty or left out: all five." } } } },
-    { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
+    { name: "quality_check", description: "Check quality, from LeadFlow's own records (complaints recorded from texts, calls, emails, ratings and cleaner sign-offs; the schedule; notes; texts; the published team leaderboard). Read-only: it never texts, assigns or changes anything. Checks: new_complaints (complaints of the last 24 hours: who, what they said, the team, and whether we texted them since or a reclean/refund is recorded), open_complaints (still open after 48 hours with no reclean and no refund), complaint_customers_tomorrow (customers who complained in the last 60 days and have a cleaning tomorrow), low_ratings (1-3 star ratings given yesterday with no text from us since), requested_team (today's or tomorrow's notes ask for a team that isn't assigned, or a customer's saved preferred team isn't the team assigned in the next 7 days), avoided_team (today's or tomorrow's notes ask not to send the team that is assigned, or a team the customer is tagged don't send is assigned in the next 7 days), same_team_after_complaint (the team a customer complained about in the last 90 days is with them today or tomorrow), called_out_team (a team marked off today or tomorrow still has cleanings that day), first_time_low_team (a first-time customer today or tomorrow is with one of the 3 lowest-scoring teams of the latest published leaderboard week), team_trends (teams with 2 or more complaints in 7 days, and the 3 lowest scores). Leave checks empty for all ten.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_complaints", "open_complaints", "complaint_customers_tomorrow", "low_ratings", "requested_team", "avoided_team", "same_team_after_complaint", "called_out_team", "first_time_low_team", "team_trends"] },
         description: "Which checks to run. Empty or left out: all ten." } } } },
     { name: "sales_check", description: "Check sales leads, from LeadFlow's own records (lead conversations from every source: website quotes, web forms, Thumbtack, Bark, Yelp, email, texts and calls; lead calls and their results; follow-up dates; booking links; quote records), with the same rules as the Command chat lead list. Read-only: it never texts, calls, claims or changes a lead. Checks: new_not_called (leads of the last 14 days not called yet, and whether we texted them; website quotes with no conversation are listed here too), waiting_on_us (the customer texted last and nobody answered), missed_calls (the lead called us, nobody picked up and nobody called back), unclaimed (open leads nobody on staff claimed), follow_ups_due (callbacks and follow-ups due today, and overdue ones), calls_due (calls 2 to 5 of the call plan due today), call_plan_finished (5 calls or 7 days and never reached), started_paying (opened the booking link and started paying but didn't finish), quiet_after_link (got the booking link, no booking and no answer since), quiet_after_price (got the price, never answered), yesterday_results (yesterday's new leads by source, how many booked or were lost, the booking rate, and every lead booked yesterday), lost_leads (leads of the last 7 days that are lost or not interested, with the reason). Leave checks empty for all twelve.",
@@ -151,20 +172,20 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "hr_check", description: "Check hiring and payroll, from LeadFlow's own records (the hiring pipeline: applications, AI interview results, scheduled interviews and the applicant's answers; payroll exactly as the Payroll page works it out, pay adjustments, the pay % history and the team app's completed cleanings). Read-only: it never texts, moves an applicant or changes pay. Applicants' phone numbers, emails and addresses are left out. Hiring checks: new_applications (applications of the last 24 hours, with the AI score and summary and their answers), waiting_on_decision (finished the AI interview but nobody moved them on yet), interviews_scheduled (interviews today and tomorrow), stuck_applicants (applied 3 to 30 days ago and never did the AI interview), missing_requirements (applicants of the last 30 days who said No to bank account, work authorization or background-check consent), hiring_numbers (applications in the last 7 days and how many people are at each step now). Payroll checks (this pay week and last, Sunday to Saturday): unpaid_cleanings (cleanings up to today that won't be paid: no team, unassigned, or no payout profile), zero_pay ($0 or negative pay), pay_adjustments (added yesterday), pay_percent_changes (made yesterday), pay_totals (pay per team, this pay week so far and last pay week), pay_changed_after_done (cleanings the team marked complete that then dropped off payroll, moved to another team, lost their team, or changed on a later day with no staff, customer, AI or team change recorded; the old amount isn't saved, so it can't be shown). Leave checks empty for all twelve.",
       input_schema: { type: "object", properties: { checks: { type: "array", items: { type: "string", enum: ["new_applications", "waiting_on_decision", "interviews_scheduled", "stuck_applicants", "missing_requirements", "hiring_numbers", "unpaid_cleanings", "zero_pay", "pay_adjustments", "pay_percent_changes", "pay_totals", "pay_changed_after_done"] },
         description: "Which checks to run. Empty or left out: all twelve." } } } },
-    { name: "ratings", description: "Every star rating customers gave, 1 to 5, on cleanings in the dates you choose (default yesterday), from LeadFlow's own visit records: the customer portal review (stars, the tags they picked and what they wrote) and ratings texted back or given on the tracker page (the same records Metrics counts). Read-only: it never texts or changes anything. Returns the count, the average and how many of each star, overall and per team, and each rating (customer, phone, stars, cleaning date, team, tags, comment), newest first; it lists the newest 100, and the count and averages include all. Dates are cleaning dates. For 1-3 stars nobody followed up on, use quality_check low_ratings.",
+    { name: "ratings", description: "Every star rating customers gave, 1 to 5, on cleanings in the dates you choose (default yesterday), from LeadFlow's own visit records: the customer portal review (stars, the tags they picked and what they wrote) and ratings texted back or given on the tracker page (the same records Metrics counts). Read-only: it never texts or changes anything. Returns the count, the average and how many of each star, overall and per team, and each rating (customer, phone, stars, cleaning date, team, tags, comment), newest first; every rating in the dates is listed. Dates are cleaning dates. For 1-3 stars nobody followed up on, use quality_check low_ratings.",
       input_schema: { type: "object", properties: { from: { type: "string", description: "First cleaning date, YYYY-MM-DD. Left out: yesterday." },
         to: { type: "string", description: "Last cleaning date, YYYY-MM-DD. Left out: the same as from." },
         team: { type: "string", description: "Only this team's ratings. Left out: every team." } } } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
-    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation. Before texting anyone, count everyone the person asked you to text: if it's 3 or more, use group_text for all of them from the start (it drafts one group text a person sends with one press), never text_team.",
+    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation. When the same message goes to several teams or cleaners, use group_text instead: one card, each gets it once. A message that's different for each team (their own jobs, times or addresses) is texted one by one with this tool, as many as needed.",
       input_schema: { type: "object", properties: {
         team: string("The team's name."),
         phone: string("Or: a cleaner's phone (from find_team_member)."),
         text: string("The text."),
       }, required: ["text"] } },
     // Group texts (owner-approved 2026-12-23, ../groupTexts): the AI drafts, a person presses Send, a job sends.
-    { name: "group_text", description: "Draft ONE group text to many teams, cleaners or customers at once (for example \"text all teams working today\", \"ask every team if they can work Saturday\" or \"text every customer booked on Christmas\"), whenever the same message goes to 3 or more of them: count them first and use this from the start for all of them. For customers set who to \"customers\": pick them by date (every customer with a cleaning that day, one text each even with two cleanings) or list them with their phones; they get the English text from the customer service line, and their answers come to Instinct as usual. It doesn't send anything: it puts a card under your reply with who gets it, and a person presses Send there. Then the app sends it to each person once, one a second, and the card shows who got it and their answers (Yes / No / Other). Never text them one by one with text_team or text_customer, and don't ask for an OK first: the card is the OK. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's or customer's first name.",
+    { name: "group_text", description: "Send ONE group text to many teams, cleaners or customers at once (for example \"text all teams working today\", \"ask every team if they can work Saturday\" or \"text every customer booked on Christmas\"), whenever the same message goes to several of them, however many. If each person needs a different message (their own time, address or jobs), don't use this: text them one by one with text_team or text_customer, with no limit. For customers set who to \"customers\": pick them by date (every customer with a cleaning that day, one text each even with two cleanings) or list them with their phones; they get the English text from the customer service line, and their answers come to Instinct as usual. When the person in the chat asked for it, it goes out as soon as your reply is posted: don't ask for an OK first. The card under your reply shows it sending (one text a second, each person once, with a Stop button), who got it and their answers (Yes / No / Other). On a card you picked up on your own, it stays a draft that a person sends from the card. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's or customer's first name.",
       input_schema: { type: "object", properties: {
         title: string("A few words for the card, e.g. \"Working tomorrow?\"."),
         text: string("The text in English."),
@@ -191,15 +212,22 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         duty: string("With add: the duty, for example \"Every job tomorrow has a team\"."),
         number: integer("With remove: the duty's number in your list (1 is the first)."),
       }, required: ["action"] } },
-    // Long write-ups as PDFs (owner-approved 2026-12-20: "they can intro and give the summary but when it comes to these
-    // long details they should probably create a pdf"); the AI decides when.
-    { name: "attach_document", description: `Attach a PDF to your reply with the full detail, when what you have to give is long: a list of customers, leads, cleanings, phones or times, or anything someone would have to scroll through in the chat. Then keep your reply short, like a person would: the gist (how many, what matters most, what needs doing) and that the full detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
+    // PDFs (owner-approved 2026-12-20), only when asked (owner, 2026-12-28: "it should default to doing tables etc. unless i
+    // specifically ask for pdfs"): lists and numbers go in a report card (./reportCard).
+    { name: "attach_document", description: `Attach a PDF to your reply, only when the person asks for a PDF, a document or a write-up (or for one to email or print). Lists, tables and numbers go in a report card with show_report, not in a PDF. Keep your reply short: the gist and that the detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
       input_schema: { type: "object", properties: {
         title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
         text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
       }, required: ["title", "text"] } },
     // A cleaning's before/after photos under the reply (owner-approved 2026-12-23, ./cleaningPhotos).
     ATTACH_PHOTOS_TOOL as unknown as Anthropic.Tool,
+    // Calling office staff (owner-approved 2026-12-26, ./teammateCalls): only when a person asks.
+    { name: "call_staff", description: "Call someone on the office staff through LeadFlow: their screen rings and you talk with them by voice. Only when a person here asks you to call someone, for example \"call @carolann and see if she's at her desk, tell her we have an emergency\". Give who to call, what to tell them and what to find out. When the call ends you post what they said in this thread. Never call anyone on your own.",
+      input_schema: { type: "object", properties: {
+        people: { type: "array", items: { type: "string" }, description: "Who to call, by name, as they were named." },
+        message: string("What to tell them and what to find out, in the words of the person who asked."),
+        about: string("A few words for their screen, for example \"Emergency: are you at your desk?\"."),
+      }, required: ["people", "message"] } },
     // Posting on a board (owner-approved 2026-12-20: "i can tell them to post something in the sales board and they get it").
     { name: "post_on_board", description: `Post a message from you on one of the team's boards, only when someone asked you to post, share or put something there. It is a new message in that board's main chat, with a PDF of the full detail if you give documentTitle and documentText. The boards and their AI teammates: ${boardDirectory()}. People name a board loosely ("the sales board", "HR", "Rafael's board"); "the board" on its own usually means the board you're on, or the one the conversation is about. If it could be two boards, ask. To answer in this chat, just reply: don't use this tool for that.`,
       input_schema: { type: "object", properties: {
@@ -208,6 +236,56 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         documentTitle: string("Optional: the title of a PDF with the full detail."),
         documentText: string("Optional: the PDF's full text."),
       }, required: ["board", "text"] } },
+    // Invoices (owner-approved 2026-12-25: "create an invoice every week for <customer> and automatically email it to her and
+    // set up an email reminder until the invoice is paid"; ../invoiceSchedules). Drafting only: a person presses Confirm.
+    { name: "invoice_setup", description: `Set up invoices for a customer when someone asks: repeat "weekly" (every week the customer's unpaid cleanings from the week before are invoiced and emailed with the PDF; it goes out Monday morning for the Monday to Sunday before, due 7 days later) or "once" (one invoice now for the dates given, for example "send her invoice for this month"). Reminder emails go out every 3 days once an invoice is past due, until it's paid, unless they say no reminders. Nothing is emailed until someone presses Confirm on the card under your reply, so say that. With weekly it only drafts the set-up. With once the invoice itself is made right away (not emailed) so it can be checked first: its PDF is attached to your reply and the card shows its number and link; Confirm and send emails that same invoice. Look the customer up first (find_customer or read_customer) for their name, phone and email; you need their email.`,
+      input_schema: { type: "object", properties: {
+        repeat: { type: "string", enum: ["weekly", "once"], description: "weekly, or once (one invoice now)." },
+        name: string("The customer's name."),
+        email: string("The customer's email (where the invoice goes)."),
+        phone: string("The customer's phone, if known."),
+        from: string("With once: the first date to bill, YYYY-MM-DD."),
+        to: string("With once: the last date to bill, YYYY-MM-DD."),
+        weekday: { type: "string", enum: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], description: "With weekly: the day it goes out, only if they asked for a day other than Monday." },
+        reminders: { type: "boolean", description: "false only when they said no reminders." },
+      }, required: ["repeat", "name", "email"] } },
+    { name: "invoice_status", description: "One person's invoices and invoice set-ups: each invoice's number, dates, amount, paid, balance and status (paid, open, overdue, part paid), when it was emailed and its reminders, and any weekly set-up (running, paused or stopped). A card under your reply shows them with Pause, Resume and Stop buttons. Search by the customer's name, email, phone or an invoice number; leave search empty for every running weekly set-up.",
+      input_schema: { type: "object", properties: { search: string("Name, email, phone or invoice number; empty for all running set-ups.") } } },
+    { name: "change_invoice_setup", description: "Pause or stop a weekly invoice set-up when someone asks (invoice_status gives its number). Pause stops new invoices until someone presses Resume on the card; stop ends it. Invoices already sent keep their reminders unless they ask to stop those too (invoice_reminders).",
+      input_schema: { type: "object", properties: {
+        setupId: integer("The set-up's number."),
+        action: { type: "string", enum: ["pause", "stop"], description: "pause or stop." },
+      }, required: ["setupId", "action"] } },
+    { name: "invoice_reminders", description: "Turn reminder emails on or off for one invoice when someone asks (invoice_status or invoices_list gives its number). On: once it's past due the customer gets a reminder every 3 days until it's paid. Off: no more reminders for it.",
+      input_schema: { type: "object", properties: {
+        invoiceId: integer("The invoice's id."),
+        on: { type: "boolean", description: "true to turn reminders on, false to stop them." },
+      }, required: ["invoiceId", "on"] } },
+    { name: "invoice_pdf", description: "Attach an invoice's PDF (exactly what the customer gets) to your reply, and get its link to put in your reply, when someone wants to see an invoice.",
+      input_schema: { type: "object", properties: { invoiceId: integer("The invoice's id (from invoice_status or invoices_list).") }, required: ["invoiceId"] } },
+    // Cleaning proposals (owner-approved 2026-12-25).
+    { name: "make_proposal", description: "Make a cleaning proposal PDF for a lead or customer when someone asks: the price from our price engine (or the final price they tell you), what each cleaning includes, the year of cleanings, and an \"Accept and book\" button that opens the customer's booking page (they confirm, give their address and email if we don't have them, book, and save their card). The PDF is attached to your reply: put its proposal link in your reply. It texts no one: text the link only when someone asks, with text_customer. Use what the customer asked for in their texts, call or Thumbtack request (read_customer). Address and email can be missing; ask the person in the chat for anything else you need (service, bedrooms, bathrooms, how often, date and time, what to clean) rather than guess.",
+      input_schema: { type: "object", properties: {
+        name: string("The customer's full name."),
+        phone: phoneProp,
+        email: string("Their email, if we have it."),
+        address: string("The home's address, if we have it."),
+        service: { type: "string", enum: ["standard", "deep", "moveout"], description: "The cleaning: standard, deep or moveout (move-in/move-out)." },
+        bedrooms: integer("Bedrooms (0 for a studio)."),
+        bathrooms: { type: "number", description: "Bathrooms (halves allowed, like 2.5)." },
+        frequency: { type: "string", enum: ["one-time", "weekly", "biweekly", "monthly", "every-3-weeks", "every-4-weeks"], description: "How often." },
+        extras: { type: "array", description: "Extras for the first cleaning.", items: { type: "object", properties: {
+          id: { type: "string", enum: ["inside-cabinets", "inside-fridge", "inside-oven", "interior-windows", "basement", "organizing-hour", "laundry-load", "wipe-walls-room", "sweep-garage"] },
+          quantity: integer("How many (windows, hours, loads, rooms); 1 otherwise.") }, required: ["id"] } },
+        condition: { type: "integer", minimum: 1, maximum: 10, description: "1 = already clean, 5 = normal, 10 = heavy buildup. Leave out when unknown (priced as normal)." },
+        date: string("The first cleaning's date, YYYY-MM-DD."),
+        time: string("The arrival time, HH:MM in 24 hours (for example 10:30)."),
+        checklist: { type: "array", description: "What every cleaning includes, from what the customer asked for: 1 to 4 areas (Kitchen, Bathrooms, ...), each with up to 6 short items in the customer's own terms.",
+          items: { type: "object", properties: { area: string("The room or area."), items: { type: "array", items: { type: "string" } } }, required: ["area", "items"] } },
+        notes: string("Anything else from the customer the team should know (pets, access, rooms to skip). Optional."),
+        firstCleaningPrice: { type: "number", description: "Only if the person in the chat gave a final price for the first cleaning, in dollars. Otherwise leave it out: the price engine's price is used." },
+        regularPrice: { type: "number", description: "Only if the person in the chat gave a final price for each regular cleaning, in dollars. It becomes the price of every regular cleaning. Otherwise leave it out." },
+      }, required: ["name", "phone", "service", "bedrooms", "bathrooms", "frequency", "date", "time", "checklist"] } },
   ];
 }
 
@@ -241,6 +319,38 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: {} } },
   // "Follow-ups right now" (owner-approved 2026-12-24, step 1, ../leads/followUpBoard): read-only, with a live card under the reply.
   { name: "show_follow_ups", description: "Who is in the automatic lead follow-ups and what goes out next and when: leads who never replied (Madison's 4 texts), conversations that went quiet (the AI follow-ups 1–3), follow-up dates saved for staff, and who came back (replied in the last 24 hours after a follow-up). It also says whether each follow-up switch is on, in preview or off (off or preview: nothing is sent, and the list is who would be texted). Use it when someone asks who is getting follow-ups, who gets texted next, or how the follow-ups are going. It puts a live \"Follow-ups right now\" card under your reply (tapping a person shows their plan and next text), so start your reply with one short intro line and no numbers, for example \"Here's who's coming up:\". Anything else goes after a blank line and is posted as a second message under the card. Read-only: it can't send, skip, pause or remove anyone.",
+    input_schema: { type: "object", properties: {} } },
+  // Money Desk on request (owner, 2026-12-25: "could i ask the bots to post their money desk reports at any time?", then
+  // "Add post on request"): the same lists as the 7 AM board posts, built fresh, with the cards under the reply.
+  { name: "show_money_desk", description: "The Money Desk lists, built fresh right now from LeadFlow's records: 1. Quoted, not booked (a price in the last 14 days, never booked), 2. Regulars who stopped (late compared with how often they usually book), 3. One-time → regular (one-time or deep clean in the last 30 days, nothing booked since), 4. Money at risk (this week's cleanings with no card or a failed charge, and finished cleanings not charged). Use it when someone asks for the Money Desk, the money desk report or lists, or the money we can win back. It puts the Money Desk cards under your reply (Maya's totals and the four lists, each person with Text and Open buttons for staff), so start your reply with one short intro line and no numbers, for example \"Here's the Money Desk right now:\". Anything else goes after a blank line and is posted as a second message under the cards. It never texts anyone: staff press Text and Send on the cards.",
+    input_schema: { type: "object", properties: {} } },
+  // Money Desk cohorts (owner-approved 2026-12-28, ../money/moneyCohorts): the board's studio. Read, fine-tune, and send
+  // a cohort only when the person asked for it in their own message.
+  { name: "money_cohorts", description: "The Money Desk cohorts the team can text today: Hot quotes (a price 1–3 days ago, not booked), Cooling quotes (4–14 days), Regulars 1 visit late, Regulars gone quiet (2+ visits late), One-time → regular. Without cohort: each cohort's size, who gets the text now, how many are new today. With cohort: its text, its fine-tuning, and everyone on it (who gets the text, who is left out and why, who is new today, their area). The Money Desk board shows the same cohort on screen, so use this before changing or sending one.",
+    input_schema: { type: "object", properties: { cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"], description: "The cohort. Left out: a summary of all of them." } } } },
+  { name: "money_cohort_change", description: "Fine-tunes a Money Desk cohort or rewrites its text; the board shows the change right away. It never texts anyone. You can: keep one area (DC, MD or VA; \"any\" for every area), skip or include people texted this week, set a minimum price in dollars (0 clears it), keep only people new today, take people off or put them back (by name or phone), set the text, or reset everything to the morning's choices. The text is one short SMS from Rafael at Maids in Black, under 300 characters, no links; {name} becomes the person's first name and {price} their quote (hot and cooling), usual visit price (regulars) or every-2-weeks price (one-time → regular). People with no price are left out when the text uses {price}.",
+    input_schema: { type: "object", properties: {
+      cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"] },
+      area: { type: "string", description: "DC, MD, VA, or any." },
+      skip_texted_this_week: { type: "boolean" },
+      min_price: { type: "number", description: "Dollars; 0 clears it." },
+      only_new_today: { type: "boolean" },
+      remove: { type: "array", items: { type: "string" }, description: "Names or phones to take off." },
+      put_back: { type: "array", items: { type: "string" }, description: "Names or phones to put back (they get the text even if a fine-tune left them out)." },
+      text: { type: "string", description: "The new text, with {name} and optionally {price}." },
+      own_text: { type: "boolean", description: "true: back to the cohort's own text." },
+      reset: { type: "boolean", description: "Everything back to the morning's choices." },
+    }, required: ["cohort"] } },
+  { name: "money_cohort_send", description: "Sends a Money Desk cohort's text to everyone on it who gets it right now, as a group text (one text a second, each person once; replies show on the card under your reply). Use it only when the person you're answering asked you, in their own message, to send this cohort now (\"send it\", \"send the hot quotes\"). Never on your own, never on a teammate's or a system message, and never because a cohort is ready: tell them it's ready to send instead. Check the cohort with money_cohorts first and say how many people it goes to.",
+    input_schema: { type: "object", properties: { cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"] } }, required: ["cohort"] } },
+  // Direct read access to LeadFlow's data (owner, 2026-12-27: "Give the agents direct read access to LeadFlow's data",
+  // ./dataLookup): one read-only SQL statement at a time.
+  { name: "look_up_data", description: "Read LeadFlow's own database directly with one SQL SELECT (MySQL/TiDB): any question, list, count, total, search, filter or comparison across customers, bookings, cleanings, texts, calls, emails, complaints, ratings, leads, quotes, payments, invoices, payroll, teams and the boards. Use it whenever your other tools don't give exactly what was asked, or to check, widen or dig into what they gave; run as many lookups as you need. It only reads: SELECT, WITH … SELECT, SHOW TABLES, SHOW COLUMNS FROM <table>, DESCRIBE <table>. Passwords, tokens and keys are private: tables that hold them (staff and cleaner logins, cleaner_jobs, cleaner_profiles, candidates, payable_invoices and a few others) can't be read here at all, so use quality_check, ratings, find_team_member, hr_check and invoice_status for those. If you're not sure of a table's columns, DESCRIBE it first. Where things are: customers and their bookings in bookings and booking_series (customerName, customerPhone, status, recurrence, prices in cents); every cleaning in leadflow_jobs (jobDate, customerName, customerPhone, teamName, bookingStatus, jobTotalCents, customerRating, reviewFreeText) and schedule_assignments; customer text conversations in conversation_sessions (leadPhone, leadName, messageHistory JSON, quotedPrice, isBooked) and inbound_sms (every text received: fromPhone, message, receivedAt); complaints, low ratings, recleans and refunds in team_quality_incidents (category, severity, evidenceQuote, status, customerPhone, reportedAtMs); leads in quote_leads, lead_call_attempts and lead_followup_texts; calls in voice_calls, call_log and openphone_call_recordings; emails in gmail_thread_meta and gmail_sent_log; payments in payment_authorizations, booking_payment_profiles and stripe_customers; invoices in invoices; teams in scheduling_teams; board chat in ops_chat_messages; settings in app_settings. Phones are stored in different formats: compare the last 10 digits, e.g. RIGHT(REGEXP_REPLACE(customerPhone, '[^0-9]', ''), 10). Times ending in Ms are milliseconds since 1970; dates are New York dates. If an answer says more rows exist, count/total with GROUP BY or page with LIMIT … OFFSET.",
+    input_schema: { type: "object", properties: { sql: { type: "string", description: "One read-only SQL statement." },
+      why: { type: "string", description: "A few words on what you're looking for (shown to staff while you look)." } }, required: ["sql"] } },
+  // "Today's jobs" (owner, 2026-12-26: "show me the status of today's jobs", demo approved: "just proceed and build it",
+  // ../todaysJobsCard): read-only, with a live card under the reply.
+  { name: "show_todays_jobs", description: "Today's cleanings (New York time) and where each team is right now, from the team-app taps (On the Way, Arrived, In Progress, Completed; there is no GPS): how many are done, cleaning now, on the way and still to start, and which ones need someone (a team running late by its ETA, no check-in 15 minutes after the booked time, an issue, or no team). Use it when someone asks how today's jobs are going, where the teams are, or for the day's status. A live card with every team and job shows under your reply, so keep your reply to a line or two.",
     input_schema: { type: "object", properties: {} } },
 ];
 const BOOKINGS_REPORT_MAX_DAYS = 92;
@@ -298,6 +408,16 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   continueAfterCall?: (note: string) => Promise<void>;
   /** Tests only: where PDFs are made and stored (./documents; the chat's file storage otherwise). */
   document?: DocumentStore;
+  /** Tests only: the invoice set-up pieces (../invoiceSchedulesLive otherwise). */
+  invoices?: InvoiceAutomationDeps;
+  /** Tests only: saved invoices by name, number, email or phone (the Invoices page's search otherwise). */
+  invoiceSearch?: (search: string) => Promise<{ invoices: InvoiceExistingSummary[] }>;
+  /** Tests only: where a proposal's PDF is stored and its booking link made (../proposals/makeProposal otherwise). */
+  proposal?: Pick<import("../proposals/makeProposal").ProposalDeps, "store" | "createLink" | "origin">;
+  /** Tests only: the read-only database lookup (./dataLookup runReadOnlyLookup on the app's pool otherwise). */
+  lookup?: (sql: unknown) => Promise<import("./dataLookup").LookupResult>;
+  /** Tests only: how a group text is sent once the reply is posted (../groupTextLive otherwise). */
+  groupTexts?: import("../groupTexts").GroupTextDeps;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -309,7 +429,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void> }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -326,7 +446,13 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const canWake = Boolean(deps.continueAfterCall);
   // Pages by board (owner-approved 2026-12-21, ./pageAccess): read tools only for this board's pages; actions unchanged.
   const pages = boardPages(deps.teammate?.channel ?? "command");
-  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])], pages);
+  // look_up_data only when its own read-only database user is set (LOOKUP_DATABASE_URL; owner, 2026-12-27: "Disable the
+  // tool if the credentials are missing").
+  const lookupOn = Boolean(deps.lookup) || (await import("./lookupDatabase")).lookupConfigured();
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : []),
+    // Report cards (owner-approved 2026-12-28, ./reportCard): only with look_up_data, whose rows are the card's numbers.
+    ...(lookupOn ? [SHOW_REPORT_TOOL] : [])]
+    .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages);
   /** Timers set this turn: saved on the teammate's reply. */
   const timersSet: AgentTimer[] = [];
   const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
@@ -351,14 +477,27 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let pipelineCard: { date: string } | null = null;
   /** The "Follow-ups right now" card under this reply (show_follow_ups): the card reads the follow-ups itself. */
   let followUpsCard: { atMs: number } | null = null;
-  /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
-   * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
+  /** The Money Desk cards under this reply (show_money_desk): the lists as built for this reply. */
+  let moneyDeskCard: Record<string, unknown> | null = null;
+  /** The "Today's jobs" card under this reply (show_todays_jobs): the card reads today's jobs itself. */
+  let todaysJobsCard: { date: string; askedBy: string } | null = null;
+  /** This turn's lookups by id ("L1", …) and the report card under this reply (show_report): its numbers come from them. */
+  const lookupsThisTurn = new Map<string, ReportLookup>();
+  let reportCard: Report | null = null;
+  /** Invoice cards under this reply (owner-approved 2026-12-25): a set-up waiting for Confirm, and one person's invoices. */
+  let invoiceSetupCard: number | null = null;
+  let invoicePersonCard: string | null = null;
+  const invoiceDeps = async () => deps.invoices ?? (await import("../invoiceSchedulesLive")).liveInvoiceDeps();
+  /** Phones texted with text_team this turn: a group text drafted afterwards lists them as already texted (owner-approved
+   * 2026-12-23: one card with everyone), so nobody gets the same text twice. */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
-  /** Customers texted with text_customer this turn (owner-approved 2026-12-23): a third one means use group_text with
-   * who "customers", and the ones already texted go on its card as already texted. */
+  /** Customers texted with text_customer this turn: a group text drafted afterwards lists them as already texted. */
   const customersTextedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
   /** Group texts drafted this turn: the first goes under the teammate's reply (owner-approved 2026-12-23). */
   const draftedGroupTexts: Array<{ id: number; title: string; ticked: number }> = [];
+  /** A person asked in the chat (not a card or another teammate): their group text goes out once the reply is posted
+   * (owner, 2026-12-28: "shouldn't have to ask for a group text"). Anything else stays a draft for a person to send. */
+  const personAsked = message.authorRole !== "agent" && message.authorRole !== "system";
   const phoneKey = (phone: string) => phone.replace(/\D/g, "").slice(-10);
   const makeDocument = async (title: string, body: string) => {
     const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(now()));
@@ -453,15 +592,18 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       case "find_customer": {
         const query = text(input.query);
         if (!query) return { output: { error: "Say what to search for." } };
-        const [{ searchBookings }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
-        const results = await searchBookings(db, query, getEasternBusinessDate(new Date(now())));
-        return { output: { results: results.slice(0, 10).map(({ visits: _visits, ...result }) => result), total: results.length } };
+        const [{ searchAllBookings, FULL_SEARCH_ROWS }, { getEasternBusinessDate }] = await Promise.all([import("../bookingSearchService"), import("../leadflowJobsService")]);
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every row: every match, not the first 10.
+        const { results, capped } = await searchAllBookings(db, query, getEasternBusinessDate(new Date(now())));
+        return { output: { results: results.map(({ visits: _visits, ...result }) => result), total: results.length,
+          ...(capped ? { more: `The search reached its safety bound (${FULL_SEARCH_ROWS} records); some matches may be missing. Search with more words or a phone number.` } : {}) } };
       }
       case "read_customer": {
         const phone = await phoneOf(input.phone);
         if (!phone) return { output: { error: "That isn't a US phone number." } };
         const { readAgentContext, instinctReadingRules } = await import("../boardAgentContext");
-        const context = await readAgentContext(db, { phone, nowMs: now() });
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every message of the conversation, not Instinct's window.
+        const context = await readAgentContext(db, { phone, nowMs: now(), wholeConversation: true });
         if (!context.records) return { output: { customerName: context.customerName, records: context.payload, note: "No conversation or records for this number." } };
         // The reading rules for what this customer's records hold, beyond the ones in your instructions.
         const [base, full] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
@@ -472,7 +614,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const phone = await phoneOf(input.phone);
         if (!phone) return { output: { error: "That isn't a US phone number." } };
         const [{ upcomingVisits }, { getEasternBusinessDate }] = await Promise.all([import("../instinct/claudeBookingActions"), import("../leadflowJobsService")]);
-        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now()))) } };
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every upcoming visit, not the 20 soonest.
+        return { output: { visits: await upcomingVisits(db, phone, getEasternBusinessDate(new Date(now())), { all: true }) } };
       }
       case "schedule_for_day": {
         const date = text(input.date);
@@ -493,7 +636,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
       case "open_tasks": {
         const tasks = (await (await tasksStore()).list()).filter((task) => task.status !== "done");
-        return { output: { tasks: tasks.slice(-MAX_LIST).map((task) => taskSummary(task as never)), total: tasks.length } };
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every open task, not the last 40.
+        return { output: { tasks: tasks.map((task) => taskSummary(task as never)), total: tasks.length } };
       }
       case "text_customer": {
         const phone = await phoneOf(input.phone);
@@ -501,14 +645,20 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone) return fail(name, "That isn't a US phone number.");
         if (!body) return fail(name, "The text is empty.");
         if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
-        // Owner-approved 2026-12-23: one by one is for one or two customers; a third is a group text (one card, one press).
-        if (!customersTextedThisTurn.has(phoneKey(phone)) && customersTextedThisTurn.size >= 2) {
-          return { output: { error: `Not sent: that would be the 3rd customer texted one by one. For 3 or more customers, use group_text now with who "customers" for everyone else: it drafts one group text a person sends with one press. The ${customersTextedThisTurn.size} already texted this turn go on its card as already texted, so nobody gets it twice.` } };
-        }
+        // No limit on customers texted one by one (owner, 2026-12-28: "i can only text 2"): the same message to many is a
+        // group text (the tool descriptions say so); a personal message per customer goes one by one.
         const sent = await sendText(phone, body, text(input.customerName) || null);
         if (!sent.ok) return fail(name, sent.error);
         customersTextedThisTurn.set(phoneKey(phone), { phone, name: text(input.customerName) || phone, language: "en", at: now() });
         return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);
+      }
+      case "email_customer": {
+        // Owner-approved 2026-12-27: email a customer the same way as a text (./emailCustomer).
+        const sent = await emailCustomer(db, input, { agentId: ACTOR.id, agentName: ACTOR.name, pdfs: attached });
+        if (!sent.ok) return fail(name, sent.error);
+        const who = text(input.customerName) || sent.to;
+        return done(name, { sent: true, to: sent.to, inTheirEmailConversation: sent.reply, attached: sent.attached },
+          `Emailed ${who}: "${text(input.text).slice(0, 160)}"`, text(input.text));
       }
       case "change_booking": {
         const phone = await phoneOf(input.phone);
@@ -520,12 +670,34 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const source = sourceFromBinding(await binding(phone, "booking"));
         const persistence = createClaudeCustomerTaskPersistence();
         const action = { ...(input.bookingAction as Record<string, unknown>), evidenceQuote: source.sourceText };
+        // A team switch (owner-approved 2026-12-25, "Approve team plan"): only when a person in the chat asked for it (a staff
+        // message, not a card, a timer or another teammate), to an active team that isn't marked off that day.
+        const teamPicks = await import("../teams/teamPreferences");
+        let team: { id: number; name: string } | undefined;
+        if ((input.bookingAction as Record<string, unknown>).type === "reassign_team" && message.authorRole === "office") {
+          const picked = teamPicks.pickTeam(await teamPicks.activeTeams(db), text((input.bookingAction as Record<string, unknown>).teamName));
+          if ("error" in picked) return fail(name, picked.error);
+          const date = text((input.bookingAction as Record<string, unknown>).visitDate);
+          const off = /^\d{4}-\d{2}-\d{2}$/.test(date) ? await teamPicks.teamMarkedOff(db, picked.team.id, date) : null;
+          if (off !== null) return fail(name, `${picked.team.name} is marked off on ${date}${off ? ` (${off})` : ""}. Nothing was changed.`);
+          team = picked.team;
+        }
+        // A don't-send team asked for anyway (owner, 2026-12-25): the switch is made, with a heads-up.
+        let headsUp: string | null = null;
+        if (team) {
+          // Unreadable: no heads-up; the switch is unchanged.
+          const today = (await import("../leadflowJobsService")).getEasternBusinessDate();
+          const avoided: Map<number, Array<{ teamId: number | null; quote: string | null }>> = await (async () => teamPicks.readAvoidedTeams(db, await teamPicks.preferenceBookingsForPhone(db, phone, today)))().catch(() => new Map()) ?? new Map();
+          const asked = Array.from(avoided.values()).flat().find((one) => one.teamId === team!.id);
+          if (asked) headsUp = `Heads up: this customer is tagged don't send ${team.name}${asked.quote ? ` ("${asked.quote}")` : ""}.`;
+        }
         let attached = false;
         const taskId = await db.transaction(async (tx: Db) => {
           const id = await persistence.createTask(tx, source, { replyText: "No reply was sent for this message.", task: { title, items: [{ title, evidenceQuote: source.sourceText }] } },
             `${source.sourceMessageId}`.slice(0, 128));
           if (id === null) return null;
-          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText);
+          attached = await attachProposedBookingAction(tx, { id, items: [{ id: "item-1", evidenceQuote: source.sourceText }] }, action, source.sourceText,
+            { ...(team ? { team } : {}), preferenceBy: { source: "agent", setBy: ACTOR.name } });
           const task = persistence.parseTask(await persistence.taskRow(tx, id));
           await persistence.saveTask(tx, { ...task, reply: { text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null } } as never);
           return id;
@@ -534,12 +706,58 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
+        const outcome = await runBookingAutopilot(db, taskId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
+          readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
+        // Booking CRM and the schedule show the change straight away (owner, 2026-12-25), the same signal Instinct's changes send.
+        if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
         const view = await getBookingActionView(db, taskId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
-        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [] };
+        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}) };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
-        return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}` } };
+        return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}${headsUp ? `. ${headsUp}` : ""}` } };
+      }
+      case "team_emergency": {
+        const wanted = text(input.team);
+        const teams = matchTeams((await (await import("../teamPhones")).listTeamPhones(db)).map((team) => ({ ...team })), wanted);
+        if (!teams.length) return fail(name, `No active team is called "${wanted}".`);
+        if (teams.length > 1) return fail(name, `"${wanted}" could be ${teams.map((team) => team.teamName).join(", ")}. Which one?`);
+        const team = teams[0]!;
+        const jobIds = Array.isArray(input.jobIds) ? input.jobIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0).slice(0, 30) : [];
+        const started = await (await import("../emergencyCase")).startEmergency(db, { teamId: team.teamId, reason: text(input.reason) || null, startedBy: ACTOR.name,
+          jobIds: jobIds.length ? jobIds : null });
+        if (started.error) return fail(name, started.error);
+        return done(name, { cardId: started.cardId, alreadyOpen: started.alreadyOpen, team: team.teamName,
+          next: jobIds.length ? "The customers are being told and the jobs offered to the other teams." : "I asked the team which of today's jobs they can't make." },
+          started.alreadyOpen ? `${team.teamName}'s emergency was already open` : `Emergency started: ${team.teamName}`);
+      }
+      case "dont_send_team": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const prefs = await import("../teams/teamPreferences");
+        const avoid = input.remove !== true;
+        const saved = await prefs.setAvoidTeamForPhone(db, { phone, team: text(input.team), avoid, source: "agent", setBy: ACTOR.name,
+          quote: text(input.said) || null, nowMs: now(), today: (await import("../leadflowJobsService")).getEasternBusinessDate() });
+        if (!saved.saved) return fail(name, saved.error);
+        return done(name, { saved: true, dontSend: avoid, team: saved.team.name, bookings: saved.bookingIds, changed: saved.changed.length, note: "Nothing on the schedule was moved." },
+          avoid ? `Don't send: ${saved.team.name}` : `Took ${saved.team.name} off the don't-send list`);
+      }
+      case "preferred_team": {
+        const phone = await phoneOf(input.phone);
+        if (!phone) return fail(name, "That isn't a US phone number.");
+        const prefs = await import("../teams/teamPreferences");
+        const wanted = text(input.team);
+        const said = text(input.said) || null;
+        const today = (await import("../leadflowJobsService")).getEasternBusinessDate();
+        if (/^(none|clear|no preference|remove)$/i.test(wanted)) {
+          const bookingIds = await prefs.preferenceBookingsForPhone(db, phone, today);
+          if (!bookingIds.length) return fail(name, "This customer has no open LeadFlow booking.");
+          const { changed } = await prefs.saveTeamPreference(db, { bookingIds, team: null, source: "agent", setBy: ACTOR.name, quote: said, nowMs: now() });
+          return done(name, { cleared: true, bookings: bookingIds, changed: changed.length }, changed.length ? "Cleared the preferred team" : "No preferred team was saved");
+        }
+        const saved = await prefs.setPreferredTeamForPhone(db, { phone, team: wanted, source: "agent", setBy: ACTOR.name, quote: said, nowMs: now(), today });
+        if (!saved.saved) return fail(name, saved.error);
+        return done(name, { saved: true, team: saved.team.name, bookings: saved.bookingIds, changed: saved.changed.length, note: "Nothing on the schedule was moved." },
+          `Preferred team: ${saved.team.name}`);
       }
       case "book_cleaning": {
         const phone = await phoneOf(input.phone);
@@ -600,8 +818,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!title || !items.length) return fail(name, "A task needs a title and at least one step.");
         const { createInstinctTask, sourceFromBinding } = await import("../instinct/etaRequest");
         const source = sourceFromBinding(await binding(phone, "task"));
-        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now);
+        // The person's open card from today takes these steps instead of a new card (owner, 2026-12-27: one card per person).
+        let addedTo: number | null = null;
+        const id = await createInstinctTask(db, source, { title, items: items.map((item) => ({ title: item })) }, source.sourceMessageId.slice(0, 128), now,
+          { mergeIntoOpenTask: { itemPrefix: "maya", onMerged: (taskId) => { addedTo = taskId; } } });
         if (id === null) return fail(name, "The task could not be created.");
+        if (addedTo !== null) return done(name, { taskId: id, addedToOpenTask: true }, `Added to task #${id} "${title}": ${items.join("; ")}`.slice(0, 300));
         return done(name, { taskId: id }, `Created task #${id} "${title}"`);
       }
       case "claim_task": {
@@ -648,14 +870,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!bookingId || !note) return fail(name, "Give the booking id and the note.");
         const { addOfficeNote } = await import("../bookingNotesService");
         await db.transaction(async (tx: Db) => addOfficeNote(tx, { bookingId, text: note, actor: { ...ACTOR } }));
-        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`);
+        // The whole note kept for the board's done box (owner-approved 2026-12-27: long notes cut there, with Show). Display only.
+        return done(name, { saved: true }, `Added a note to booking ${bookingId}: "${note.slice(0, 120)}"`, note);
       }
       case "find_team_member": {
         const query = text(input.name);
         if (!query) return { output: { error: "Say which name to look for." } };
         const [{ cleanerProfiles }, { and, eq, like }] = await Promise.all([import("../../drizzle/schema"), import("drizzle-orm")]);
         const rows = await db.select({ name: cleanerProfiles.name, phone: cleanerProfiles.phone, language: cleanerProfiles.language })
-          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))).limit(10);
+          .from(cleanerProfiles).where(and(eq(cleanerProfiles.isActive, 1), like(cleanerProfiles.name, `%${query.replace(/[%_\\]/g, "")}%`))); // every match (owner, 2026-12-27)
         return { output: { cleaners: rows, total: rows.length } };
       }
       case "call_person": {
@@ -731,7 +954,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       case "team_availability": {
         const { listTeamAvailabilityNotes } = await import("../instinct/cleanerNotices");
         const zone = { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
-        const notes = (await listTeamAvailabilityNotes(db, now())).slice(0, MAX_LIST).map((note) => ({
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every note of the 14 days.
+        const notes = (await listTeamAvailabilityNotes(db, now(), { all: true })).map((note) => ({
           from: note.from, texted: note.at ? new Date(note.at).toLocaleString("en-US", zone) : null, said: note.said,
           items: note.items, staffStillNeedToAct: note.needsStaff, taskId: note.taskId,
         }));
@@ -787,8 +1011,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         }
         return { output: { from, to, count: details.length, revenueDollars: details.reduce((sum, row) => sum + dollars(row.totalCents), 0),
           byPerson: Array.from(byPerson.values()).sort((a, b) => b.count - a.count),
-          bookings: details.slice(0, 100).map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })),
-          ...(details.length > 100 ? { note: "Only the first 100 bookings are listed; the count and revenue include all." } : {}) } };
+          // Owner, 2026-12-27: "Remove the caps that hide data" — every booking in the days asked.
+          bookings: details.map((row) => ({ customer: row.customerName, bookedBy: row.bookedByAgentName || null, amountDollars: dollars(row.totalCents) })) } };
       }
       case "metrics_report": {
         const range = ["today", "7d", "30d", "90d", "12m"].includes(text(input.range)) ? text(input.range) : "12m";
@@ -861,10 +1085,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           who = cleaner;
         }
         if (!to) return fail(name, `${who}'s phone isn't a US number.`);
-        // Rule A (owner-approved 2026-12-23): one by one is for one or two; a third is a group text (one press, nobody twice).
-        if (!textedThisTurn.has(phoneKey(to)) && textedThisTurn.size >= 2) {
-          return { output: { error: `Not sent: that would be the 3rd team or cleaner texted one by one. For 3 or more, use group_text now for everyone else: it drafts one group text a person sends with one press. The ${textedThisTurn.size} already texted this turn go on its card as already texted, so nobody gets it twice.` } };
-        }
+        // No limit on teams texted one by one (owner, 2026-12-28): rule A's 2-team cap is gone.
         const sent = await sendText(to, body, who);
         if (!sent.ok) return fail(name, sent.error);
         textedThisTurn.set(phoneKey(to), { phone: to, name: who, language, at: now() });
@@ -972,8 +1193,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         // The card goes under this teammate's reply (owner-approved 2026-12-23), posted when the reply is (placeGroupTexts).
         draftedGroupTexts.push({ id: draft.id, title, ticked });
         return done(name, { drafted: true, people: ticked, alreadyTexted, notReachable, unassignedCleanings: unassigned,
-          next: `Nothing is sent yet. The card with everyone on it shows under your reply: tell ${message.authorName} it's ready to check and send.${alreadyTexted.length ? ` ${alreadyTexted.join(" and ")} ${alreadyTexted.length === 1 ? "was" : "were"} already texted one by one and ${alreadyTexted.length === 1 ? "is" : "are"} on the card as already texted.` : ""} Don't text these people one by one.` },
-          `Drafted a group text to ${ticked} ${ticked === 1 ? "person" : "people"}: "${english.slice(0, 160)}"`);
+          next: `${personAsked ? `It goes out to ${ticked} ${ticked === 1 ? "person" : "people"} as soon as your reply is posted, and the card under your reply shows it sending and the answers: tell ${message.authorName} in a line that it's going out.`
+            : `Nothing is sent yet. The card with everyone on it shows under your reply: tell ${message.authorName} it's ready to check and send.`}${alreadyTexted.length ? ` ${alreadyTexted.join(" and ")} ${alreadyTexted.length === 1 ? "was" : "were"} already texted one by one and ${alreadyTexted.length === 1 ? "is" : "are"} on the card as already texted.` : ""} Don't text these people one by one.` },
+          `${personAsked ? "Group text" : "Drafted a group text"} to ${ticked} ${ticked === 1 ? "person" : "people"}: "${english.slice(0, 160)}"`);
       }
       case "plan_steps": {
         const steps = cleanSteps(input.steps);
@@ -1045,6 +1267,50 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         followUpsCard = { atMs: board.generatedAtMs };
         return { output: { ...followUpsForMaya(board), next: "The live card shows under your reply. Keep your reply to a line or two." } };
       }
+      case "show_money_desk": {
+        const [{ refreshMoneyDesk, money }, { moneyDeskReplyCard }] = await Promise.all([import("../money/moneyDesk"), import("../money/moneyDeskBoard")]);
+        const snapshot = await refreshMoneyDesk(db, now());
+        moneyDeskCard = moneyDeskReplyCard(snapshot);
+        // Everyone on every list with their details (owner, 2026-12-27: "Remove the caps that hide data").
+        const { readTextedMarks, textedKey } = await import("../money/moneyDesk");
+        const texted = await readTextedMarks(db).catch(() => ({} as Record<string, { atMs: number; by: string }>));
+        return { output: { lists: snapshot.cards.map((card) => ({ list: card.title, key: card.key, people: card.count, total: `${money(card.totalCents)}${card.totalLabel === "a year" ? " a year" : ""}`,
+          everyone: card.rows.map((row) => {
+            const mark = texted[textedKey(card.key, row.phone)];
+            return { name: row.name, phone: row.phone, why: row.detail, tag: row.tag, amount: row.amountCents == null ? null : `${money(row.amountCents)}${row.amountLabel ? ` (${row.amountLabel})` : ""}`,
+              ...(row.lateVisits ? { missedVisits: row.lateVisits } : {}), ...(row.offerCents ? { regularOffer: money(row.offerCents) } : {}), ...(row.bookingId ? { bookingId: row.bookingId } : {}),
+              textedFromMoneyDesk: mark ? { at: new Date(mark.atMs).toISOString(), by: mark.by } : null };
+          }) })),
+          next: "The Money Desk cards show under your reply. Every person on each list is above, so you can answer questions, filter, sort or trim it yourself; for complaints or anything else about these people, use look_up_data (when you have it), read_customer or day_texts. To text a trimmed list, use group_text with who \"customers\" and their phones. Keep your reply to a line or two unless you were asked for an analysis." } };
+      }
+      case "look_up_data": {
+        // Only the lookup's own read-only database user and its own 3-connection pool (./lookupDatabase); never the
+        // app's connection. Missing or unsafe credentials: the lookup is off.
+        const result = deps.lookup ? await deps.lookup(input.sql) : await (async () => {
+          const [{ lookupPool, LOOKUP_OFF }, { runReadOnlyLookup }] = await Promise.all([import("./lookupDatabase"), import("./dataLookup")]);
+          const found = await lookupPool();
+          if ("problem" in found) return { ok: false as const, error: `${LOOKUP_OFF} (${found.problem})` };
+          return runReadOnlyLookup(found.pool, input.sql);
+        })();
+        if (!result.ok) return { output: { error: result.error } };
+        // Each answer gets an id, so show_report can take its numbers from these exact rows.
+        const lookupId = `L${lookupsThisTurn.size + 1}`;
+        lookupsThisTurn.set(lookupId, { id: lookupId, why: text(input.why), answer: result.answer });
+        return { output: { lookupId, ...result.answer } };
+      }
+      case "show_report": {
+        const { buildReport } = await import("./reportCard");
+        const built = buildReport(input, lookupsThisTurn, now());
+        if (!built.ok) return { output: { error: built.error } };
+        reportCard = built.report;
+        return { output: { shown: true, title: built.report.title, next: "The report card shows under your reply. Give the main finding in one sentence; don't list the card's numbers or write a table." } };
+      }
+      case "show_todays_jobs": {
+        const { readTodaysJobs, todaysJobsForMaya } = await import("../todaysJobsCard");
+        const card = await readTodaysJobs(db, now());
+        todaysJobsCard = { date: card.date, askedBy: message.authorName };
+        return { output: { ...todaysJobsForMaya(card), next: "The live card shows under your reply. Keep your reply to a line or two." } };
+      }
       case "attach_photos": {
         const { photosForReply } = await import("./cleaningPhotos");
         const result = await photosForReply(db, input);
@@ -1053,6 +1319,85 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const count = (kind: string) => result.photos.photos.filter((photo) => photo.kind === kind).length;
         return { output: { attached: true, before: count("before"), after: count("after"), other: count("general"),
           next: "They show under your reply as a Before / After card. Keep your reply short." } };
+      }
+      case "money_cohorts": {
+        const { COHORT_KEYS, cohortSummaries, cohortView, loadCohorts, isCohortKey } = await import("../money/moneyCohorts");
+        const { money } = await import("../money/moneyDesk");
+        const { people, store, texted } = await loadCohorts(db, now());
+        if (input.cohort === undefined || input.cohort === null || input.cohort === "") {
+          return { output: { day: store.day, cohorts: cohortSummaries(people, store, texted, now()).map((item) => ({ cohort: item.key, name: item.name, rule: item.rule,
+            people: item.count, getsTheText: item.gets, newToday: item.newCount, worth: money(item.worthCents), sentToday: item.sentPeople })) } };
+        }
+        if (!isCohortKey(input.cohort)) return fail(name, `Unknown cohort. Use one of: ${COHORT_KEYS.join(", ")}.`);
+        const view = cohortView(input.cohort, people, store, texted, now());
+        return { output: { cohort: view.key, name: view.name, rule: view.rule, text: view.text, textChangedBy: view.textBy, getsTheText: view.gets, leftOut: view.leftOut,
+          newToday: view.newCount, worth: money(view.worthCents), areas: view.states, sentToday: view.sentPeople,
+          fineTuning: { area: view.choices.state ?? "any", skipTextedThisWeek: view.choices.skipTexted, minPrice: view.choices.minCents ? money(view.choices.minCents) : null, onlyNewToday: view.choices.onlyNew },
+          everyone: view.rows.map((row) => ({ name: row.name, phone: row.phone, why: row.detail, area: [row.city, row.state].filter(Boolean).join(", ") || null,
+            price: row.priceCents ? money(row.priceCents) : null, newToday: row.isNew, getsTheText: row.gets, ...(row.why ? { leftOutBecause: row.why } : {}) })) } };
+      }
+      case "money_cohort_change": {
+        const { changeCohort, isCohortKey } = await import("../money/moneyCohorts");
+        const { money } = await import("../money/moneyDesk");
+        if (!isCohortKey(input.cohort)) return fail(name, "Say which cohort: hot, cooling, late, quiet or one_time.");
+        const list = (value: unknown) => Array.isArray(value) ? value.map((one) => text(one)).filter(Boolean) : undefined;
+        const change = {
+          ...(text(input.area) ? { state: /^(any|all|every)/i.test(text(input.area)) ? null : text(input.area) } : {}),
+          ...(typeof input.skip_texted_this_week === "boolean" ? { skipTexted: input.skip_texted_this_week } : {}),
+          ...(input.min_price !== undefined && input.min_price !== null ? { minDollars: Number(input.min_price) } : {}),
+          ...(typeof input.only_new_today === "boolean" ? { onlyNew: input.only_new_today } : {}),
+          ...(list(input.remove) ? { remove: list(input.remove) } : {}), ...(list(input.put_back) ? { putBack: list(input.put_back) } : {}),
+          ...(input.own_text === true ? { text: null } : text(input.text) ? { text: text(input.text) } : {}),
+          ...(input.reset === true ? { reset: true } : {}),
+        };
+        const changed = await changeCohort(db, input.cohort, change, teammateName, now());
+        if (!changed.ok) return fail(name, changed.error);
+        broadcast("new_message", { channel: planPlace.channel });
+        const view = changed.view;
+        return done(name, { changed: true, name: view.name, text: view.text, getsTheText: view.gets, leftOut: view.leftOut, worth: money(view.worthCents),
+          ...(changed.notFound.length ? { notOnThisCohort: changed.notFound } : {}), ...(changed.unclear.length ? { whichOne: changed.unclear } : {}),
+          next: `Nothing was sent. The board shows the change. Tell ${message.authorName} in a line what changed and how many people get the text now.` },
+          `Changed ${view.name}: ${view.gets} ${view.gets === 1 ? "person gets" : "people get"} the text`);
+      }
+      case "money_cohort_send": {
+        const { createCohortGroupText, isCohortKey } = await import("../money/moneyCohorts");
+        if (!isCohortKey(input.cohort)) return fail(name, "Say which cohort: hot, cooling, late, quiet or one_time.");
+        // Only a person asking in their own message sends a cohort (owner-approved 2026-12-28); a teammate acting on their
+        // own only fine-tunes and drafts.
+        if (!personAsked) return fail(name, "A cohort is sent only when a person asks for it. Say it's ready and how many people it goes to; they can press Send on the board or ask you to send it.");
+        if (draftedGroupTexts.length) return fail(name, "One group text per reply: send the next cohort in your next reply.");
+        try {
+          const draft = await createCohortGroupText(db, input.cohort, { by: message.authorName, requestMessageId: message.id, nowMs: now() });
+          draftedGroupTexts.push({ id: draft.id, title: draft.title, ticked: draft.people });
+          return done(name, { sending: true, cohort: draft.name, people: draft.people, text: draft.text,
+            next: `It goes out to ${draft.people} ${draft.people === 1 ? "person" : "people"} as soon as your reply is posted (one text a second); the card under your reply shows it sending and the answers. Tell ${message.authorName} in a line.` },
+            `Sending ${draft.name} to ${draft.people} ${draft.people === 1 ? "person" : "people"}`, draft.text);
+        } catch (error) {
+          return fail(name, error instanceof Error ? error.message : "The cohort couldn't be sent.");
+        }
+      }
+      case "call_staff": {
+        // Only at a person's direction (owner, 2026-12-26: "they can call at the direction of a human").
+        if (message.authorRole !== "office") return fail(name, "You only call someone when a person on the team asks you to.");
+        const calls = await import("./teammateCalls");
+        const names = Array.isArray(input.people) ? input.people.filter((one): one is string => typeof one === "string") : [];
+        const { found, unclear } = calls.matchStaff(await calls.activeStaff(db), names);
+        if (unclear.length) return fail(name, `I couldn't tell who ${unclear.join(", ")} is on the staff list. Ask which person they mean.`);
+        if (!found.length) return fail(name, "Say who to call.");
+        const ask = text(input.message);
+        if (!ask) return fail(name, "Say what to tell them and what to find out.");
+        const { boardChatTeammates: teammatesOf, MAYA_TEAMMATE: maya } = await import("./chat");
+        const channel = message.channel ?? planPlace.channel;
+        const role = teammatesOf(planPlace.channel).find((one) => one.name === teammateName)?.role ?? maya.role;
+        const rung = calls.ringTeammateCall(await calls.liveTeammateCallDeps(), {
+          teammate: { name: teammateName, role, channel: planPlace.channel, place }, to: found, reason: "asked", askedBy: message.authorName,
+          place: { channel, parentId: message.threadParentId ?? message.id },
+          about: text(input.about) || ask.slice(0, 120),
+          brief: `${message.authorName} asked you, in ${place}: "${message.body.slice(0, 1200)}". What to tell them and find out: ${ask}`,
+        });
+        if (!rung.ok) return fail(name, rung.reason);
+        const who = rung.call.ringing.map((person) => person.name).join(", ");
+        return done(name, { calling: rung.call.ringing.map((person) => person.name), next: "Their screen is ringing now. Say you're calling them. When the call ends, what they said is posted in this thread." }, `Calling ${who}`);
       }
       case "post_on_board": {
         const channel = boardChannel(text(input.board));
@@ -1070,13 +1415,103 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { posted: true, board: label, messageId: id, ...(document ? { attached: document.name } : {}) },
           `Posted on ${label === COMMAND_LABEL ? label : `the ${label} board`}${document ? ` with ${document.name}` : ""}`);
       }
+      case "invoice_setup": {
+        if (invoiceSetupCard) return fail(name, "One invoice set-up per reply.");
+        const repeat = text(input.repeat) === "once" ? "once" : "weekly";
+        const weekday = input.weekday ? ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(text(input.weekday).toLowerCase()) : undefined;
+        const { draftInvoiceSetup, periodLabel, money: dollars, WEEKDAYS: days } = await import("../invoiceSchedules");
+        const drafted = await draftInvoiceSetup(await invoiceDeps(), { kind: repeat, name: text(input.name), email: text(input.email), phone: text(input.phone),
+          weekday: weekday === undefined || weekday < 0 ? undefined : weekday, remind: input.reminders !== false, from: text(input.from) || undefined, to: text(input.to) || undefined,
+          place: { channel: planPlace.channel, threadParentId: message.threadParentId ?? null, teammate: teammateName }, requestedBy: message.authorName ?? null });
+        if (!drafted.ok) return fail(name, drafted.reason);
+        invoiceSetupCard = drafted.id;
+        const shown = drafted.preview;
+        // A one-off draft's invoice is already made (not emailed): its PDF goes under the reply so it can be checked before Confirm.
+        let draftPdf: string | null = null;
+        if (drafted.invoice && attached.length < MAX_DOCUMENTS_PER_MESSAGE) {
+          const pdf = await (await invoiceDeps()).storePdf(drafted.invoice.invoice, drafted.invoice.url).catch(() => null);
+          if (pdf) { attached.push(pdf); draftPdf = pdf.name; }
+        }
+        return done(name, { drafted: true, setupId: drafted.id, cleanings: shown.cleanings.length, totalCents: shown.totalCents, period: periodLabel(shown.from, shown.to),
+          next: repeat === "weekly"
+            ? `The card under your reply shows it. Nothing is sent until someone presses Confirm; then every ${days[weekday === undefined || weekday < 0 ? 1 : weekday]} morning it invoices the week before. For example last week (${periodLabel(shown.from, shown.to)}) would have been ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}.`
+            : `Invoice ${drafted.invoice?.invoice.number ?? ""} is made but NOT emailed. ${draftPdf ? "Its PDF is attached to your reply and the" : "The"} card under your reply shows the ${shown.cleanings.length} cleaning(s), ${dollars(shown.totalCents)}, and the invoice link. Nothing is emailed until someone presses Confirm and send.`,
+          ...(drafted.invoice ? { invoiceNumber: drafted.invoice.invoice.number, link: drafted.invoice.url, pdfAttached: Boolean(draftPdf) } : {}) },
+          `Drafted ${repeat === "weekly" ? "weekly invoices" : "an invoice"} for ${text(input.name)} (waiting for Confirm)`);
+      }
+      case "invoice_status": {
+        const { personView } = await import("../invoiceSchedules");
+        const search = text(input.search).slice(0, 320);
+        const list = deps.invoiceSearch ?? (async (value: string) => (await import("../payableInvoiceRoutes")).runtimeInvoiceService().searchExisting({ search: value }));
+        // Owner, 2026-12-27: "Remove the caps that hide data" — every invoice, set-up and run that matches.
+        const view = await personView(await invoiceDeps(), search, list, true);
+        invoicePersonCard = search;
+        return { output: { search: view.search || "(all running set-ups)", next: "The card under your reply shows these. Keep your reply to the gist.",
+          setups: view.setups.map(s => ({ setupId: s.id, customer: s.clientName, email: s.clientEmail, repeat: s.kind, status: s.status, day: s.weekdayName,
+            nextInvoice: s.nextRun ? `${s.nextRun.sendDate} (bills ${s.nextRun.from} to ${s.nextRun.to})` : null, reminders: s.remind,
+            recent: s.runs.map(r => ({ period: `${r.periodFrom} to ${r.periodTo}`, result: r.state, invoice: r.invoiceNumber, note: r.note })) })),
+          invoices: view.invoices.map(i => ({ invoiceId: i.id, number: i.number, customer: i.clientName, period: `${i.from} to ${i.to}`, due: i.dueDate, status: i.status,
+            amountCents: i.amountCents, paidCents: i.paidCents, balanceCents: i.balanceCents, emailed: i.emailedAtMs ? new Date(i.emailedAtMs).toISOString() : null,
+            reminders: i.reminders ? { on: i.reminders.on, sent: i.reminders.sentCount, last: i.reminders.lastSentAtMs ? new Date(i.reminders.lastSentAtMs).toISOString() : null, stopped: i.reminders.stoppedReason } : null })) } };
+      }
+      case "change_invoice_setup": {
+        const id = Number(input.setupId);
+        if (!Number.isSafeInteger(id) || id <= 0) return fail(name, "Give the set-up's number (invoice_status shows it).");
+        const { pauseSetup, stopSetup, readSchedule } = await import("../invoiceSchedules");
+        const live = await invoiceDeps();
+        const schedule = await readSchedule(await live.pool(), id);
+        if (!schedule) return fail(name, "There's no invoice set-up with that number.");
+        const action = text(input.action) === "stop" ? "stop" : "pause";
+        const result = action === "stop" ? await stopSetup(live, id) : await pauseSetup(live, id);
+        if (!result.ok) return fail(name, result.reason ?? "That didn't work.");
+        return done(name, { [action === "stop" ? "stopped" : "paused"]: true, setupId: id },
+          `${action === "stop" ? "Stopped" : "Paused"} the weekly invoices for ${schedule.clientName}`);
+      }
+      case "invoice_reminders": {
+        const id = Number(input.invoiceId);
+        if (!Number.isSafeInteger(id) || id <= 0) return fail(name, "Give the invoice's id.");
+        const { setReminders } = await import("../invoiceSchedules");
+        const on = input.on === true;
+        const result = await setReminders(await invoiceDeps(), id, on, message.authorName ?? null, planPlace.channel);
+        if (!result.ok) return fail(name, result.reason ?? "That didn't work.");
+        return done(name, { reminders: on ? "on" : "off", invoiceId: id }, on ? `Turned on reminder emails for invoice ${id}` : `Stopped reminder emails for invoice ${id}`);
+      }
+      case "invoice_pdf": {
+        const id = Number(input.invoiceId);
+        if (!Number.isSafeInteger(id) || id <= 0) return { output: { error: "Give the invoice's id." } };
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return { output: { error: `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.` } };
+        const live = await invoiceDeps();
+        let found;
+        try { found = await live.service.adminInvoice(id); } catch { return { output: { error: "I can't find that invoice." } }; }
+        const pdf = await live.storePdf(found.invoice, found.url).catch(() => null);
+        if (!pdf) return { output: { error: "The PDF couldn't be made just now.", link: found.url } };
+        attached.push(pdf);
+        return { output: { attached: pdf.name, number: found.invoice.number, status: found.invoice.status, link: found.url,
+          next: "The PDF is attached to your reply. Put the link in your reply too." } };
+      }
+      case "make_proposal": {
+        // Cleaning proposals (owner-approved 2026-12-25): the PDF under the reply, its link for the reply; texts no one.
+        if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return fail(name, `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.`);
+        const [{ makeProposal }, { getEasternBusinessDate }] = await Promise.all([import("../proposals/makeProposal"), import("../leadflowJobsService")]);
+        const request = { ...input, preparedBy: String(message.authorName ?? "").trim() || teammateName } as unknown as import("../proposals/proposalPlan").ProposalRequest;
+        const made = await makeProposal(db, request, { today: getEasternBusinessDate(new Date(now())), ...deps.proposal });
+        if (!made.ok) return fail(name, made.problem);
+        attached.push(made.document);
+        const plan = made.plan;
+        const { money: dollars } = await import("../proposals/proposalPlan");
+        return done(name, { attached: made.document.name, proposalLink: made.proposalUrl, bookingLink: made.bookUrl,
+          firstCleaning: dollars(plan.firstCleaning.totalCents), ...(plan.regular ? { eachRegularCleaning: dollars(plan.regular.eachCents), how: plan.frequencyLabel } : {}),
+          addressGiven: Boolean(plan.customer.address), emailGiven: Boolean(plan.customer.email),
+          next: "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link), or email it (email_customer with attachPdfs true)." },
+          `Made a proposal for ${plan.customer.name}`);
+      }
       default:
         return { output: { error: `Unknown tool ${name}.` } };
     }
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1099,26 +1534,36 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
   /** After the reply (or the failure note) is posted: the first group text's card is that reply; any other (or all, when
-   * there is no reply) gets its own card message, as before. Never throws: the drafts are saved either way. */
-  const placeGroupTexts = async (replyId: number | null) => {
+   * there is no reply) gets its own card message, as before. With send (the reply to a person's request was posted), each
+   * one then starts sending, as if Send had been pressed by the person who asked. Never throws: the drafts are saved either way. */
+  const placeGroupTexts = async (replyId: number | null, options: { send?: boolean } = {}) => {
     const drafts = draftedGroupTexts.splice(0);
     if (!drafts.length) return;
     try {
-      const { setCardMessage } = await import("../groupTexts");
+      const { setCardMessage, sendGroupText } = await import("../groupTexts");
       const { postMayaMessage } = await import("./chat");
       const me = { name: teammateName, role: "", channel: planPlace.channel, place };
+      const sendNow = Boolean(options.send && replyId && personAsked);
       for (let index = 0; index < drafts.length; index += 1) {
         const draft = drafts[index]!;
-        if (index === 0 && replyId) { await setCardMessage(db, draft.id, replyId); continue; }
-        if (!deps.post) continue;
-        const card = await postMayaMessage(db, message, `Group text ready for you to check: "${draft.title}" to ${draft.ticked} ${draft.ticked === 1 ? "person" : "people"}. Nothing is sent until someone presses Send.`,
-          deps.post, { groupText: { id: draft.id } }, me);
-        await setCardMessage(db, draft.id, card);
+        if (index === 0 && replyId) await setCardMessage(db, draft.id, replyId);
+        else if (deps.post) {
+          const who = `${draft.ticked} ${draft.ticked === 1 ? "person" : "people"}`;
+          const card = await postMayaMessage(db, message, sendNow ? `Group text going out: "${draft.title}" to ${who}.`
+            : `Group text ready for you to check: "${draft.title}" to ${who}. Nothing is sent until someone presses Send.`, deps.post, { groupText: { id: draft.id } }, me);
+          await setCardMessage(db, draft.id, card);
+        } else continue;
+        if (!sendNow) continue;
+        const sendDeps = deps.groupTexts ?? (await import("../groupTextLive")).liveGroupTextDeps(db);
+        const started = await sendGroupText(db, draft.id, message.authorName, sendDeps);
+        if (!started.ok) console.warn(`[Group text] ${draft.id} not started: ${started.reason}`);
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
-    groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts };
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+    groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
+    // A set-up card already shows the draft, so the same reply doesn't also get the person's list (it showed the draft twice).
+    invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };
 }
 
 /** Whether a message was asked in the morning meeting (posted by ./meeting with {"via":"morning_meeting"}). */

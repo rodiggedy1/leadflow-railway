@@ -96,9 +96,10 @@ describe("source checks", () => {
     expect(body.indexOf("switchOn")).toBeGreaterThan(-1);
     expect(body.indexOf("switchOn")).toBeLessThan(body.indexOf("waitingAsks"));
   });
-  it("only a task an AI teammate claimed is closed for them; a person's task is never touched", () => {
+  it("only a task an AI teammate claimed (or nobody claimed: owner, 2026-12-26) is closed for them; a person's task is never touched", () => {
     expect(handoffs).toMatch(/\^\[a-z\]\+-ai\$/);
-    expect(handoffs).toContain('status !== "claimed"');
+    expect(handoffs).toContain('let owner = task.status === "claimed" ? task.owner : null;');
+    expect(handoffs).toContain('if (task.status === "unclaimed" && !task.owner && names[0]) {');
   });
 });
 
@@ -121,7 +122,7 @@ describe("the line under the card", () => {
     expect(followThroughText(info)).toEqual({ label: "Felix asked Grant…", tone: "busy" });
   });
   it("Grant is on it: \"Grant is on it…\"", () => {
-    const info = followThroughByCard([follow(1, "Felix", "asked", T0), follow(3, "Grant", "working", T0 + 60_000, handoff("Felix", "Grant"))]).get(41)!;
+    const info = followThroughByCard([follow(1, "Felix", "asked", T0), follow(3, "Grant", "working", T0 + 60_000, handoff("Felix", "Grant"))], T0 + 120_000).get(41)!;
     expect(followThroughText(info)).toEqual({ label: "Grant is on it…", tone: "busy" });
   });
   it("all done: \"Handled by Felix, Grant and Maya\", with every teammate's steps in order", () => {
@@ -183,6 +184,6 @@ describe("the chip and the link back to the card", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
     expect(page).toContain("readOpenThread(locationSearch)");
     expect(page).toContain("<HandoffChip metadata={entry.metadata} />");
-    expect(page).toContain("<HandoffOpenCard metadata={message.metadata} />");
+    expect(page).toContain("{agent && <HandoffOpenCard metadata={metadata} />}");
   });
 });

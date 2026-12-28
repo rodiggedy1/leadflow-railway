@@ -347,7 +347,25 @@ const approvedAgentScheduleWeekChanges: Record<string, Array<[string, string]>> 
   ]
  ]
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Live refresh (owner-approved 2026-12-25): the schedule also refreshes when a booking changes. Undone first. */
+const approvedLiveRefreshChanges: Record<string, Array<[string, string]>> = {
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [[
+  "  // Booking changes (staff, Instinct, a teammate) show straight away too (owner, 2026-12-25).\n  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }), onBookingFunnelUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });",
+  "  useOpsStream({ onJobUpdate: () => utils.leadflowSchedule.getSchedule.invalidate({ date }) });"
+ ]],
+};
+/** Emergency mode (owner-approved 2026-12-25): the "Emergency: team can't work" button and its popup. Undone first. */
+const approvedEmergencyChanges: Record<string, Array<[string, string]>> = {
+ // Exported (unchanged) so the team change emergency mode makes uses the same visit length as the Schedule.
+ "server/leadflowScheduleRouter.ts": [["\nexport function estimateDurationHours(", "\nfunction estimateDurationHours("]],
+ "client/src/pages/LeadflowScheduleCRMExactLive.tsx": [
+  ["import ScheduleClientHistory from \"@/components/ScheduleClientHistory\";\n// Emergency mode (owner-approved 2026-12-25): a team can't work today.\nimport { Siren } from \"lucide-react\";\nimport { EmergencyStartPopup } from \"@/baseboard/EmergencyStartPopup\";\n", "import ScheduleClientHistory from \"@/components/ScheduleClientHistory\";\n"],
+  ["  const [showCalls, setShowCalls] = useState(false);\n  const [showEmergency, setShowEmergency] = useState(false);\n", "  const [showCalls, setShowCalls] = useState(false);\n"],
+  ["<button type=\"button\" onClick={() => setShowEmergency(true)}><Siren />Emergency: team can't work</button><button className={showAnalysis ? \"is-active\" : \"\"} type=\"button\" onClick={() => setShowAnalysis(value => !value)}><ShieldAlert />Analyze</button>", "<button className={showAnalysis ? \"is-active\" : \"\"} type=\"button\" onClick={() => setShowAnalysis(value => !value)}><ShieldAlert />Analyze</button>"],
+  ["    {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}\n    {showEmergency && <EmergencyStartPopup onClose={() => setShowEmergency(false)} />}\n", "    {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}\n"],
+ ],
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedEmergencyChanges, approvedLiveRefreshChanges, approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

@@ -1191,8 +1191,16 @@ export default function NativeBookingsWorkspace({
       customerEmail: active.customerEmail,
     });
   };
+  // Owner, 2026-12-26: the sign-off, photos and portal state belong to the visit that was cleaned. A booking opened from
+  // its day shows that day's visit; a booking opened on its own shows its latest visit up to today (not a future one).
+  const lastCleanedVisitJobId = active?.source === "booking" && activeAppointmentJobId === null
+    ? [...(appointmentsQuery.data?.appointments ?? [])]
+      .filter(item => item.date <= (appointmentsQuery.data?.today ?? "") && !INACTIVE_APPOINTMENT_STATES.includes(item.state))
+      .sort((x, y) => y.date.localeCompare(x.date) || y.jobId - x.jobId)[0]?.jobId ?? null
+    : null;
+  const openVisitJobId = active?.source === "booking" ? activeAppointmentJobId ?? lastCleanedVisitJobId : null;
   const activePhotoBookingKey = active
-    ? `${active.source}:${active.id}`
+    ? openVisitJobId !== null ? `leadflow:${openVisitJobId}` : `${active.source}:${active.id}`
     : "leadflow:0";
   const staffPhotosQuery = trpc.leadflowJobs.staffPhotos.useQuery(
     { bookingKey: activePhotoBookingKey },

@@ -17,8 +17,6 @@ export type CleaningPhotosMetadata = { jobId: number; customer: string; date: st
 
 /** The most photos one reply carries (the card shows the same limit). */
 export const MAX_CLEANING_PHOTOS = 12;
-/** Cleanings looked at when no date is given: the newest ones on or before today. */
-const RECENT_CLEANINGS = 20;
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`));
@@ -85,7 +83,7 @@ export async function cleaningPhotosLookup(db: Db, input: { phone: string | null
     if (ten.length !== 10) return { error: "Give the customer's phone, or a cleaning's jobId." };
     jobs = await db.select(jobFields).from(leadflowJobs)
       .where(and(sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${ten}`, date ? eq(leadflowJobs.jobDate, date) : lte(leadflowJobs.jobDate, today)))
-      .orderBy(desc(leadflowJobs.jobDate), desc(leadflowJobs.id)).limit(RECENT_CLEANINGS);
+      .orderBy(desc(leadflowJobs.jobDate), desc(leadflowJobs.id));
     if (!jobs.length) return { error: date ? `No cleaning for this phone on ${date}.` : "No cleanings for this phone in LeadFlow yet." };
   }
   const photos = await photosFor(db, jobs.map((job) => job.id));
@@ -96,7 +94,8 @@ export async function cleaningPhotosLookup(db: Db, input: { phone: string | null
   const chosen = withPhotos[0];
   return {
     cleaning: describe(chosen, photos.filter((photo) => photo.leadflowJobId === chosen.id)),
-    ...(withPhotos.length > 1 ? { otherCleaningsWithPhotos: withPhotos.slice(1, 6).map((job) => ({ jobId: job.id, date: job.jobDate })) } : {}),
+    // Owner, 2026-12-27: "Remove the caps that hide data" — every row: all of the customer's cleanings with photos.
+    ...(withPhotos.length > 1 ? { otherCleaningsWithPhotos: withPhotos.slice(1).map((job) => ({ jobId: job.id, date: job.jobDate })) } : {}),
     next: "To show them, call attach_photos with this jobId.",
   };
 }

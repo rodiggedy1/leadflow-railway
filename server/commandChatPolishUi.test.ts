@@ -78,6 +78,10 @@ describe("thread reply line", async () => {
     // Third place: agent cards, alerts and task cards on a board (owner-approved 2026-12-23).
     expect(page.match(/<ThreadSummaryButton count=\{message\.replyCount\}/g)?.length).toBe(3);
   });
+  it("every card with replies shows the faces and reply count, even while an agent works on it or after it finished (owner, 2026-12-27)", () => {
+    expect(page).toContain("{message.replyCount > 0 && <ThreadSummaryButton count={message.replyCount} lastReplyAt={message.lastReplyAt} authors={message.replyAuthors ?? []} photoMap={photoMap} onOpen={onThread} />}");
+    expect(page).not.toContain("message.replyCount > 0 && !followThrough && !followDone");
+  });
 });
 
 describe("alert cards (display only)", async () => {

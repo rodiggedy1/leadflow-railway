@@ -7,6 +7,10 @@
  * pricing engine disagreed (inside appliances and cabinets), the engine wins, as before: they are paid extras for every
  * service. Prices, percentages and rates are read from the pricing engine's own settings, so they can never drift from
  * what get_price charges.
+ *
+ * 2026-12-26 (owner, after a real post-renovation lead was sent to the office phone three times): post-renovation cleaning
+ * is booked by text as a deep cleaning, with the renovated areas in the booking notes (as staff booked that customer).
+ * Office, Airbnb and event cleaning still go to the office.
  */
 import {
   PUBLIC_BOOKING_CONDITION_ADJUSTMENT_PER_LEVEL,
@@ -31,7 +35,8 @@ Where we clean: all of DC; in Maryland, Silver Spring, Bethesda, Germantown, Roc
 - Deep cleaning is a total reset: everything in a standard cleaning plus hard-to-reach spots and hidden grime, baseboards, window sills and light fixtures, and more detailed scrubbing throughout.
 - Move-in / move-out cleaning is a deep cleaning of the entire property, including floors, walls, baseboards, kitchens and bathrooms, designed to meet landlord and property-manager standards.
 - Paid extras, for every service including deep and move-out: ${extras}.
-- We also do office, Airbnb, event and post-renovation cleaning, but those aren't booked by text: give the office number.
+- We also do office, Airbnb and event cleaning, but those aren't booked by text: give the office number.
+- Post-renovation cleaning is booked by text as a deep cleaning: price the rooms being cleaned as deep with get_price, add any paid extras they need, put which areas were renovated in the booking notes, and book it like any other cleaning.
 
 ## How pricing works (get_price gives the exact total)
 - The price depends on the service and the bedrooms and full bathrooms being cleaned. Deep and move-in / move-out cleanings cost 20% more than standard.

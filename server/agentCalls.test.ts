@@ -193,12 +193,11 @@ describe("the call_person and find_team_member tools (every teammate has them)",
     expect(mine.definitions.map((tool) => tool.name)).toEqual((await tools()).definitions.map((tool) => tool.name));
   });
   it("find_team_member reads active cleaners by name (name, phone, language)", async () => {
-    const rows = [{ name: "Casey Lark", phone: "+15555550142", language: "en" }];
-    const limit = vi.fn(async () => rows);
-    const db = { select: vi.fn(() => ({ from: () => ({ where: () => ({ limit }) }) })) };
+    // Owner, 2026-12-27: "Remove the caps that hide data" — every match, not the first 10.
+    const rows = Array.from({ length: 15 }, (_, i) => ({ name: `Casey Lark${i}`, phone: `+155555501${String(i).padStart(2, "0")}`, language: "en" }));
+    const db = { select: vi.fn(() => ({ from: () => ({ where: async () => rows }) })) };
     const { run } = await createMayaTools(db, message, { nowMs: () => NOW, teammate: felix });
-    expect(await run("find_team_member", { name: "Casey" })).toEqual({ output: { cleaners: rows, total: 1 } });
-    expect(limit).toHaveBeenCalledWith(10);
+    expect(await run("find_team_member", { name: "Casey" })).toEqual({ output: { cleaners: rows, total: 15 } });
     expect((await run("find_team_member", { name: " " })).output).toEqual({ error: "Say which name to look for." });
   });
 });
@@ -235,7 +234,7 @@ describe("the chat shows the recording and transcript", () => {
   });
   it("the chat message renders the player and transcript under the teammate's words", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("const agentCall = agentCallFromMetadata(message.metadata);");
+    expect(page).toContain("const agentCall = agentCallFromMetadata(metadata);");
     expect(page).toContain("{agentCall && <AgentCallResult call={agentCall} />}");
     const card = read("../client/src/baseboard/AgentCallResult.tsx");
     expect(card).toContain("className=\"bb-agent-call-play\"");

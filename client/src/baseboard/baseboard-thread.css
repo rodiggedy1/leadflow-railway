@@ -58,11 +58,11 @@
 .bb-root .bb-board-side .ccc-live-thread-entry.is-mine > .ccc-group-avatar { order: 0; }
 .bb-root .bb-board-side .ccc-live-thread-entry .ccc-group-avatar { width: 40px; height: 40px; border: 0; border-radius: 50%; background: #eeefed; color: #315a49; font-size: 13px; font-weight: 700; object-fit: cover; }
 .bb-root .bb-board-side .ccc-live-thread-entry > div > div:first-child { display: flex; align-items: baseline; gap: 8px; justify-content: flex-start; }
-.bb-root .bb-board-side .ccc-live-thread-entry strong { color: #242522; font-size: 15px; font-weight: 650; }
-.bb-root .bb-board-side .ccc-live-thread-entry time { color: #77786f; font-size: 12.5px; }
-.bb-root .bb-board-side .ccc-live-thread-entry p,
-.bb-root .bb-board-side .ccc-live-thread-entry.is-mine p,
-.bb-root .bb-board-side .ccc-live-thread-entry.is-root p { margin: 3px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #242522; font-size: 15px; line-height: 1.55; text-align: left; }
+.bb-root .bb-board-side .ccc-live-thread-entry strong:not(.ccc-thread-cards *) { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .bb-board-side .ccc-live-thread-entry time:not(.ccc-thread-cards *) { color: #77786f; font-size: 12.5px; }
+.bb-root .bb-board-side .ccc-live-thread-entry p:not(.ccc-thread-cards *),
+.bb-root .bb-board-side .ccc-live-thread-entry.is-mine p:not(.ccc-thread-cards *),
+.bb-root .bb-board-side .ccc-live-thread-entry.is-root p:not(.ccc-thread-cards *) { margin: 3px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: #242522; font-size: 15px; line-height: 1.55; text-align: left; }
 .bb-root .bb-board-side .ccc-live-thread-entry.is-mine .ccc-live-thread-tools { justify-content: flex-start; }
 .bb-root .bb-board-side .ccc-live-thread-tools { gap: 6px; margin-top: 8px; }
 .bb-root .bb-board-side .ccc-live-thread-tools button { height: 28px; padding: 0 10px; border: 1px solid #e3e3de; border-radius: 999px; background: #ffffff; color: #444540; font-size: 13px; }

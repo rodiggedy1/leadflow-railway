@@ -10,13 +10,15 @@ describe("follow-ups in conversations: wiring", () => {
     expect(router).toContain("conversationFollowUps: adminAgentProcedure.query(");
     expect(router).toContain("setConversationFollowUps: adminAgentProcedure.input(");
     expect(router).toContain("runConversationFollowUpsNow: adminAgentProcedure.mutation(");
-    expect(router).toMatch(/if \(settings\.mode === "off"\) throw new TRPCError\(\{ code: "BAD_REQUEST", message: "Follow-ups in conversations are off/);
+    // Owner-approved 2026-12-27: refused only while both switches (leads and existing customers) are Off.
+    expect(router).toMatch(/if \(settings\.mode === "off" && settings\.customerMode === "off"\) throw new TRPCError\(\{ code: "BAD_REQUEST", message: "Follow-ups in conversations are off/);
   });
 
   it("the 5-minute job reads the switch first and does nothing while Off", () => {
     const cron = read("server/internalCron.ts");
     const block = cron.slice(cron.indexOf("// ── Follow-ups in conversations"), cron.indexOf("ConversationFollowUps: scheduled"));
-    expect(block).toContain('if ((await readNudgeSettings(db)).mode === "off") return;');
+    // Owner-approved 2026-12-27: does nothing while both switches (leads and existing customers) are Off.
+    expect(block).toContain('if (nudgeSettings.mode === "off" && nudgeSettings.customerMode === "off") return;');
     expect(block).toContain("runConversationFollowUps(db, await productionNudgeDeps(db))");
   });
 

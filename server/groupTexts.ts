@@ -1,7 +1,9 @@
 /**
  * Group texts (owner-approved 2026-12-23, "Approve all of it"): when someone asks an AI teammate to text many people at
- * once ("text all teams working today"), the AI only DRAFTS one group text (a card on the board). Nothing is sent until a
- * person presses Send on the card; then this job sends it, so an AI call failing never stops, repeats or half-does it.
+ * once ("text all teams working today"), the AI saves one group text (a card on the board). Since 2026-12-28 (owner:
+ * "shouldn't have to ask for a group text") the one a person asked for starts sending as soon as the teammate's reply is
+ * posted, as if that person pressed Send; one a teammate made on their own waits for Send. Either way this job sends it,
+ * so an AI call failing never stops, repeats or half-does it.
  *
  * Why nobody gets it twice, even with 250 people, a restart or two clicks on Send:
  *   - one row per person, and the database refuses a second row for the same phone in the same group text;
@@ -84,10 +86,15 @@ export function firstNameFor(name: string): string {
   const clean = name.replace(/^\s*team\s+/i, "").trim();
   return clean.split(/\s+/)[0] || clean || name;
 }
-/** The text one person gets: Spanish when they speak Spanish and there is a Spanish text, with {name} filled in. */
-export function textFor(group: Pick<GroupTextRow, "textEn" | "textEs">, person: Pick<RecipientRow, "name" | "language">): string {
+/** The first "$215" in a person's note: what {price} becomes (Money Desk cohorts put "Quoted $215" there). */
+export function priceInNote(note: string | null | undefined): string | null {
+  return note?.match(/\$\s?\d[\d,]*(?:\.\d{2})?/)?.[0]?.replace(/\s/g, "") ?? null;
+}
+/** The text one person gets: Spanish when they speak Spanish and there is a Spanish text, with {name} filled in, and
+ * {price} from the person's note (owner-approved 2026-12-28, Money Desk cohorts). */
+export function textFor(group: Pick<GroupTextRow, "textEn" | "textEs">, person: Pick<RecipientRow, "name" | "language"> & { note?: string | null }): string {
   const base = person.language?.toLowerCase().startsWith("es") && group.textEs?.trim() ? group.textEs : group.textEn;
-  return base.replace(/\{\s*name\s*\}/gi, firstNameFor(person.name)).trim();
+  return base.replace(/\{\s*name\s*\}/gi, firstNameFor(person.name)).replace(/\{\s*price\s*\}/gi, () => priceInNote(person.note) ?? "").trim();
 }
 
 /** A reply, as Yes, No or Other (the card's filters). Anything not clearly yes or no is Other, for a person to read. */

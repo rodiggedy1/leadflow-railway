@@ -24,6 +24,7 @@ import { reviewRouter } from "./reviewRouter";
 import { launch27Router } from "./launch27Router";
 import { launch27MigrationRouter } from "./launch27MigrationRouter";
 import { teamPhonesRouter } from "./teamPhones";
+import { teamPreferencesRouter } from "./teams/teamPreferencesRouter";
 import { alwaysOnRouter } from "./alwaysOnRouter";
 import { syncHealthRouter } from "./syncHealthRouter";
 import { campaignApprovalRouter } from "./campaignApprovalRouter";
@@ -52,6 +53,7 @@ import { opsChatRouter } from "./opsChatRouter";
 import { morningUpdateRouter } from "./morningUpdateRouter";
 import { agentTimerRouter } from "./agentTimerRouter";
 import { groupTextRouter } from "./groupTextRouter";
+import { invoiceScheduleRouter } from "./invoiceScheduleRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
@@ -85,6 +87,7 @@ import { bookingPaymentAdminRouter } from "./bookingPaymentAdminRouter";
 import { bookingPaymentLinkRouter } from "./bookingPaymentLinkRouter";
 import { paymentRecoveryRouter } from "./paymentRecoveryRouter";
 import { lockoutCaseRouter } from "./lockoutCaseRouter";
+import { emergencyCaseRouter } from "./emergencyCaseRouter";
 import { customerPortalRouter } from "./customerPortalRouter";
 import { applicantPortalRouter } from "./applicantPortalRouter";
 import { leadflowJobsRouter } from "./leadflowJobsRouter";
@@ -101,6 +104,7 @@ import { claudeDraftSourceSchema, reviewedClaudeSmsProvenance, type SmsSenderPro
 import { projectAcceptedCustomerSmsSenders } from './instinct/customerSmsAttribution';
 import { instinctPauseRouter } from './instinctPauseRouter';
 import { leadBoardRouter } from './leadBoardRouter';
+import { moneyDeskRouter } from './moneyDeskRouter';
 // CS_SUPPORT_NUMBER: customer service line that receives new lead alerts
 const CS_SUPPORT_NUMBER = "+12028885362";
 
@@ -155,6 +159,7 @@ export const appRouter = router({
   bookingPaymentLink: bookingPaymentLinkRouter,
   paymentRecovery: paymentRecoveryRouter,
   lockoutCase: lockoutCaseRouter,
+  emergencyCase: emergencyCaseRouter,
   customerPortal: customerPortalRouter,
   applicantPortal: applicantPortalRouter,
   customerPortalReview: customerPortalReviewRouter,
@@ -171,6 +176,8 @@ export const appRouter = router({
   responseTemplates: responseTemplatesRouter,
   instinctPause: instinctPauseRouter,
   leadBoard: leadBoardRouter,
+  // Money Desk page (owner-approved 2026-12-25): read-only lists; texts go through the existing sends.
+  moneyDesk: moneyDeskRouter,
 
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
@@ -6562,14 +6569,14 @@ Return JSON with exactly these fields:
         const ts = Date.now();
         let smsProvenance: SmsSenderProvenance | null = null;
         let senderName: string | undefined;
-        if (input.claudeDraftSource) {
-          try {
-            const agentSession = await getAgentSessionFromCtx(ctx);
-            smsProvenance = reviewedClaudeSmsProvenance(input.claudeDraftSource, agentSession.agentName);
-            if (smsProvenance) senderName = agentSession.agentName;
-          } catch { /* Optional attribution must not block the existing send. */ }
-        }
-        history.push({ role: 'assistant', content: input.message, ts, ...(smsProvenance ? { senderName, smsProvenance } : {}) });
+        // Owner, 2026-12-26: every staff send keeps the name of the person who sent it (a Money Desk text by Carolann
+        // had no saved name, so the conversation showed whoever was looking). The Claude-draft label is unchanged.
+        try {
+          const agentSession = await getAgentSessionFromCtx(ctx);
+          senderName = agentSession.agentName?.trim() || undefined;
+          if (input.claudeDraftSource) smsProvenance = reviewedClaudeSmsProvenance(input.claudeDraftSource, agentSession.agentName);
+        } catch { /* Optional attribution must not block the existing send. */ }
+        history.push({ role: 'assistant', content: input.message, ts, ...(senderName ? { senderName } : {}), ...(smsProvenance ? { smsProvenance } : {}) });
 
         await db
           .update(conversationSessions)
@@ -7635,6 +7642,7 @@ Return JSON with exactly these fields:
   launch27: launch27Router,
   launch27Migration: launch27MigrationRouter,
   teamPhones: teamPhonesRouter,
+  teamPreferences: teamPreferencesRouter,
   alwaysOn: alwaysOnRouter,
   syncHealth: syncHealthRouter,
   campaignApproval: campaignApprovalRouter,
@@ -7659,6 +7667,8 @@ Return JSON with exactly these fields:
   agentTimer: agentTimerRouter,
   // Group texts drafted by an AI teammate, sent by a job when a person presses Send (owner-approved 2026-12-23).
   groupText: groupTextRouter,
+  // Invoice set-ups (weekly or one now), their Confirm card, reminders and one person's invoices (owner-approved 2026-12-25).
+  invoiceSchedule: invoiceScheduleRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,

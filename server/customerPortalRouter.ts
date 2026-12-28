@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { bookings, cleanerJobs, cleanerPortalJobProgress, cleanerProfiles, customerPortalAccounts, customerPortalServiceRequests, leadflowBookingMessages, leadflowJobs, opsChatMessages, stripeCustomers } from "../drizzle/schema";
 import { getDb, getOrCreateCleanerMagicLink } from "./db";
@@ -48,6 +49,26 @@ const extrasRequestSchema = z.object({
   extras: z.array(z.object({ extraId: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(100).optional() })).min(1).max(9),
   notes: z.string().trim().max(2_000).optional(),
 });
+
+/** The signed-in My Home account (the same check every My Home change makes). */
+async function portalAccount(req: Parameters<typeof getCustomerPortalSessionFromRequest>[0]) {
+  const session = await getCustomerPortalSessionFromRequest(req);
+  if (!session) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
+  const db = await getDb();
+  if (!db) throw new Error("Customer portal is unavailable.");
+  const [account] = await db.select().from(customerPortalAccounts).where(eq(customerPortalAccounts.id, session.accountId)).limit(1);
+  if (!account || account.customerPhone !== session.customerPhone) throw new Error("CUSTOMER_PORTAL_UNAUTHENTICATED");
+  return { db, account };
+}
+/** My Home's visit changes: a refusal reaches the customer as a plain message (same day: "please text us"). */
+async function portalCall<T>(run: () => Promise<T>): Promise<T> {
+  const { PortalVisitChangeError } = await import("./customerPortalVisitChange");
+  try { return await run(); } catch (error) {
+    if (!(error instanceof PortalVisitChangeError)) throw error;
+    const code = error.code === "SAME_DAY" ? "PRECONDITION_FAILED" : error.code === "REQUEST_ONLY" ? "CONFLICT" : error.code;
+    throw new TRPCError({ code, message: error.message });
+  }
+}
 
 function isActiveCustomerPortalBookingStatus(status: string) {
   return !["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"].includes(status.toLowerCase());
@@ -435,6 +456,45 @@ export const customerPortalRouter = router({
       console.error("[CustomerPortalScheduleRequest] Customer Service office SMS failed:", error);
     }
     return { ok: true, publicRequestNumber, lateReschedule };
+  }),
+  /** Reminder emails and My Home (owner-approved 2026-12-26): what the customer may do with one cleaning (change it now,
+   * ask the office, or text us on the day), and its arrival for Add to calendar. */
+  visitDetails: publicProcedure.input(z.object({ jobId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    const { db, account } = await portalAccount(ctx.req);
+    return portalCall(async () => {
+      const { portalVisit } = await import("./customerPortalVisitChange");
+      const { arrivalFor } = await import("./customerReminderEmails");
+      const visit = await portalVisit(db, account, input.jobId);
+      return { jobId: visit.job.id, jobDate: visit.job.jobDate, mode: visit.mode, recurring: visit.recurring, address: visit.job.jobAddress ?? visit.booking?.address ?? null,
+        serviceName: visit.job.serviceName, teamName: visit.job.teamName, arrival: arrivalFor(visit.time, visit.booking?.priceSnapshot ?? null),
+        lateReschedule: isCustomerPortalRescheduleWithin24Hours({ scheduledAt: visit.job.serviceDateTime, scheduledDate: visit.job.jobDate }) };
+    });
+  }),
+  /** Move ONE cleaning straight away (not on the day itself; owner, 2026-12-26). */
+  moveVisit: publicProcedure.input(z.object({ jobId: z.number().int().positive(), newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    window: z.enum(["morning", "midday", "afternoon", "evening"]) })).mutation(async ({ ctx, input }) => {
+    const { db, account } = await portalAccount(ctx.req);
+    return portalCall(async () => (await import("./customerPortalVisitChange")).moveVisitFromPortal(db, account, input));
+  }),
+  /** Skip ONE cleaning of a recurring schedule, or cancel a one-time cleaning (not on the day itself). */
+  skipOrCancelVisit: publicProcedure.input(z.object({ jobId: z.number().int().positive(), reason: z.string().trim().max(200).nullable() })).mutation(async ({ ctx, input }) => {
+    const { db, account } = await portalAccount(ctx.req);
+    return portalCall(async () => (await import("./customerPortalVisitChange")).skipOrCancelVisitFromPortal(db, account, input));
+  }),
+  /** "Stop email reminders": the customer's email addresses get no more 3-day and 1-day reminder emails. Texts unchanged. */
+  stopReminderEmails: publicProcedure.mutation(async ({ ctx }) => {
+    const { db, account } = await portalAccount(ctx.req);
+    const digits = extractUSDigits(account.customerPhone);
+    const jobEmails = digits ? await db.selectDistinct({ email: leadflowJobs.customerEmail }).from(leadflowJobs)
+      .where(sql`RIGHT(REGEXP_REPLACE(${leadflowJobs.customerPhone}, '[^0-9]', ''), 10) = ${digits}`).limit(20) : [];
+    const bookingEmails = await db.selectDistinct({ email: bookings.customerEmail }).from(bookings).where(eq(bookings.customerPhone, account.customerPhone)).limit(20);
+    const emails = [account.customerEmail, ...jobEmails.map(row => row.email), ...bookingEmails.map(row => row.email)].filter((email): email is string => Boolean(email));
+    const { getPool } = await import("./db");
+    const pool = getPool();
+    if (!pool) throw new Error("Customer portal is unavailable.");
+    const { optOut } = await import("./customerReminderEmails");
+    await optOut(pool, emails, { source: "my_home", accountId: account.id, now: Date.now() });
+    return { stopped: true, hadEmail: emails.length > 0 };
   }),
   requestBookingExtras: publicProcedure.input(extrasRequestSchema).mutation(async ({ ctx, input }) => {
     const session = await getCustomerPortalSessionFromRequest(ctx.req);

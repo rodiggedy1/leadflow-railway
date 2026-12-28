@@ -217,8 +217,11 @@ async function noteStopServiceCheck(tx: Tx, taskId: number, inboundText: string)
 }
 
 /** Called inside the task-creation transaction. Never throws. An unusable proposal leaves a manual task that says why. */
+/** options (owner-approved 2026-12-25, "Approve team plan"): a board teammate asked by a person to switch the team passes
+ * the team it already found (teamId), and who saves a preferred team (preferenceBy; Instinct: the customer's text). */
 export async function attachProposedBookingAction(tx: Tx, task: { id: number; items: Array<{ id: string; evidenceQuote: string }> },
-  raw: unknown, inboundText: string): Promise<boolean> {
+  raw: unknown, inboundText: string,
+  options: { team?: { id: number; name: string }; preferenceBy?: { source: "customer_text" | "staff" | "agent"; setBy: string } } = {}): Promise<boolean> {
   if (raw === undefined || raw === null) return false;
   try {
     // Team notice: Claude's translations are optional; unusable ones are dropped without losing the proposal.
@@ -260,6 +263,15 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
     const asSkip = p.type === "cancel_visit" && await recurringVisitOn(tx, task.id, p.visitDate);
     const type = asSkip ? "skip_visit" as const : p.type;
     const now = Date.now();
+    // Preferred team (owner-approved 2026-12-25, "Approve team plan"): "make GoGreen / my last team my preferred team" or
+    // "this team from now on" saves the booking's preferred team right away. The switch itself stays on the card for staff.
+    // Don't-send team (owner, 2026-12-25: "don't send that team again"): saved right away too, never the team to switch to.
+    const avoided = p.type === "reassign_team" && p.avoidTeam
+      ? await savePreferredTeamFromText(tx, task.id, p.avoidTeam, p.evidenceQuote, now, options.preferenceBy, "avoid") : null;
+    const asked = p.teamName && p.avoidTeam && (sameTeam(p.teamName, p.avoidTeam) || (avoided?.team && sameTeam(p.teamName, avoided.team))) ? null : p.teamName;
+    const preferred = p.type === "reassign_team" && (p.preferredTeam === true || p.scope === "future")
+      ? await savePreferredTeamFromText(tx, task.id, options.team?.name ?? asked ?? null, p.evidenceQuote, now, options.preferenceBy) : null;
+    const teamNameForCard = options.team?.name ?? preferred?.team ?? asked ?? null;
     await insertRecord(tx, {
       version: 1, taskId: task.id, source: "claude", itemId: matching?.id ?? (task.items.length === 1 ? task.items[0].id : null),
       request: { type, visitDate: p.visitDate, jobId: null, newDate: p.type === "reschedule_visit" ? p.newDate : null,
@@ -268,17 +280,44 @@ export async function attachProposedBookingAction(tx: Tx, task: { id: number; it
         ...(p.type === "reschedule_visit" && p.scope === "future" ? { scope: "future" as const } : {}),
         ...(p.type === "reschedule_visit" && p.shortGapConfirmed === true ? { shortGapConfirmed: true } : {}),
         ...(isVisitChangeType(type) ? normalizeRequest({ type, visitDate: p.visitDate, jobId: null, newDate: null, newTime: null, evidenceQuote: p.evidenceQuote,
-          scope: p.scope ?? "visit", instructions: p.instructions?.trim() || (extras ? `Extras: ${extrasWords(extras)}` : null), teamId: null, teamName: p.teamName ?? null,
+          scope: p.scope ?? "visit", instructions: p.instructions?.trim() || (extras ? `Extras: ${extrasWords(extras)}` : null), teamId: p.type === "reassign_team" ? options.team?.id ?? null : null, teamName: teamNameForCard,
           ...(extras ? { extras } : {}),
           ...(p.type === "update_instructions" && translations.success && (translations.data.es || translations.data.pt)
             ? { teamTranslations: { source: p.instructions!.trim(), es: translations.data.es ?? null, pt: translations.data.pt ?? null } } : {}) }) : {}) },
       revision: 1, status: "proposed", execution: null, verification: null, confirmation: null,
-      history: [{ action: "proposed", actor: null, at: now, note: asSkip ? "Proposed by Claude (cancel one appointment of a recurring booking = skip it)" : "Proposed by Claude" }],
+      history: [{ action: "proposed", actor: null, at: now, note: asSkip ? "Proposed by Claude (cancel one appointment of a recurring booking = skip it)" : "Proposed by Claude" },
+        ...(avoided ? [{ action: "proposed" as const, actor: null, at: now, note: avoided.note }] : []),
+        ...(preferred ? [{ action: "proposed" as const, actor: null, at: now, note: preferred.note }] : [])],
     });
     return true;
   } catch (error) {
     console.warn("[ClaudeBookingAction] proposal not attached:", error instanceof Error ? error.message : "unknown");
     return false;
+  }
+}
+
+const sameTeam = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^team/, "") === b.toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^team/, "");
+
+/** Saves the preferred team the customer asked for (team name, or "last"), or with kind "avoid" a team they never want
+ * again. Never throws and never moves a visit; returns the team's real name and a history note, or null when it couldn't
+ * be saved (the card still asks staff). */
+async function savePreferredTeamFromText(tx: Tx, taskId: number, teamName: string | null, quote: string, nowMs: number,
+  by: { source: "customer_text" | "staff" | "agent"; setBy: string } = { source: "customer_text", setBy: "Instinct (customer's text)" },
+  kind: "prefer" | "avoid" = "prefer"): Promise<{ team: string | null; note: string } | null> {
+  try {
+    if (!teamName?.trim()) return null;
+    const task = await readTask(tx, taskId);
+    const phone = task.customerPhone ? normalizePhone(task.customerPhone) : null;
+    if (!phone) return null;
+    const { setPreferredTeamForPhone, setAvoidTeamForPhone } = await import("../teams/teamPreferences");
+    const input = { phone, team: teamName, source: by.source, setBy: by.setBy, quote, nowMs, today: getEasternBusinessDate() };
+    const result = kind === "avoid" ? await setAvoidTeamForPhone(tx, { ...input, avoid: true }) : await setPreferredTeamForPhone(tx, input);
+    const what = kind === "avoid" ? "Don't-send team" : "Preferred team";
+    if (!result.saved) return { team: /^(last|previous|same|that)( team)?$/i.test(teamName.trim()) ? null : teamName, note: `${what} not saved: ${result.error}` };
+    return { team: result.team.name, note: `${what} saved: ${result.team.name}` };
+  } catch (error) {
+    console.warn("[ClaudeBookingAction] preferred team not saved:", error instanceof Error ? error.message : "unknown");
+    return null;
   }
 }
 
@@ -328,12 +367,14 @@ async function customerRecords(q: Q, phone: string, forUpdate: boolean, includeC
   const jobRows = forUpdate ? await jobQuery.for("update") : await jobQuery;
   return { bookings: bookingRows, jobs: jobRows };
 }
-export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean } = {}): Promise<BookingActionVisit[]> {
+/** `all`: every upcoming visit, for the AI teammates' upcoming_visits lookup (owner, 2026-12-27: "Remove the caps that hide
+ * data"); everyone else keeps the 20 soonest. */
+export async function upcomingVisits(q: Q, phone: string, today = getEasternBusinessDate(), options: { includeContinuations?: boolean; all?: boolean } = {}): Promise<BookingActionVisit[]> {
   const { bookings: bookingRows, jobs } = await customerRecords(q, phone, false, options.includeContinuations === true);
   const byId = new Map(bookingRows.map(row => [row.id, row]));
-  return jobs.filter(job => jobActive(job) && job.jobDate >= today && byId.has(job.bookingId!) && !bookingClosed(byId.get(job.bookingId!)!))
-    .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id)
-    .slice(0, 20).map(job => visitOf(byId.get(job.bookingId!)!, job));
+  const sorted = jobs.filter(job => jobActive(job) && job.jobDate >= today && byId.has(job.bookingId!) && !bookingClosed(byId.get(job.bookingId!)!))
+    .sort((a, b) => a.jobDate.localeCompare(b.jobDate) || (a.serviceDateTime ?? "").localeCompare(b.serviceDateTime ?? "") || a.id - b.id);
+  return (options.all ? sorted : sorted.slice(0, 20)).map(job => visitOf(byId.get(job.bookingId!)!, job));
 }
 
 /** Which booking system this customer's visits are in. LeadFlow changes only native bookings; a change to a Launch27
@@ -1396,8 +1437,12 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
 /** Several requests in one text (owner, 2026-12-01): once Instinct has done its part, the customer's other requests move to
  * a separate staff task (same customer, conversation and reply), marked on this task as moved by LeadFlow AI, so this card
  * shows as handled. Once only per task (its own unique key); returns the new task's ID, or null when nothing is left. */
-export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[] } | null> {
+export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[]; addedToOpenTask?: boolean } | null> {
   return db.transaction(async tx => {
+    // The conversation is locked before the task (the order Instinct's reply uses), as the person's open card may take these.
+    const [peek] = rowsOf(await tx.execute(sql`SELECT sessionId FROM ops_chat_messages WHERE id = ${taskId} AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} LIMIT 1`));
+    const sessionId = Number(peek?.sessionId);
+    if (Number.isSafeInteger(sessionId) && sessionId > 0) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${sessionId} FOR UPDATE`);
     const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
     if (!canChangeBookings(task) || task.status === "done") return null;
     const leftover = task.items.filter(item => !item.completedBy);
@@ -1405,6 +1450,21 @@ export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: 
     const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
     // A call's other requests stay a call task (same call, transcript and recording) (owner, 2026-12-03).
     const call = "call" in task && task.call.provider === "vapi" ? task.call : undefined;
+    // One card per person (owner, 2026-12-27): the person's open card from today takes the other requests, if there is one.
+    if (!call && task.sessionId) {
+      const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
+      const open = await openTaskForConversation(tx, task.sessionId, Date.now(), task.sourceMessageId);
+      if (open && open.id !== task.id) {
+        const now = Date.now();
+        const id = await addToOpenTask(tx, open, { key: `claude-task-secondary:${taskId}`, sourceMessageId: task.sourceMessageId, text: task.sourceText,
+          itemPrefix: "leftover", items: leftover.map(item => ({ title: item.title })) }, now);
+        const moved = new Set(leftover.map(item => item.id));
+        await persistence().saveTask(tx, { ...task,
+          items: task.items.map(item => moved.has(item.id) ? { ...item, completedBy: actor, completedAt: now } : item),
+          activity: [...task.activity, ...leftover.map(item => ({ action: "item_completed" as const, actor, at: now, note: `Moved to task #${id}: ${item.title}`.slice(0, 300) }))] } as CustomerTask);
+        return { id, titles: leftover.map(item => item.title), addedToOpenTask: true };
+      }
+    }
     const id = await persistence().createTask(tx, { ...(call ? { call } : {}), sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
       sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
       receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },

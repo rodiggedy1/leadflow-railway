@@ -61,6 +61,7 @@ beforeEach(() => {
   mocks.pay.mockImplementation(() => ({ finalPay: 80 }));
 });
 
+// Jobs here are in progress: entry details and instructions show once the team has arrived (owner, 2026-12-26).
 describe("cleaner portal reads the same saved notes as Booking CRM (offline)", () => {
   it.each(procedures)("%s reads saved notes rather than the stale operational copy", async procedure => {
     const before = structuredClone(rows);
@@ -84,7 +85,7 @@ describe("cleaner portal reads the same saved notes as Booking CRM (offline)", (
     expect((await caller()[procedure]())[0].customerNotes).toBeNull();
   });
   it("uses only exact booking IDs on owned rows, never another customer's matching phone/name", async () => {
-    rows.push({ job: operational({ id: 702, bookingId: 8 }), progress: null, payPercent: "0.5" });
+    rows.push({ job: operational({ id: 702, bookingId: 8 }), progress: { jobStatus: "in_progress" }, payPercent: "0.5" });
     canonical.push({ id: 8, specialRequestNotes: ["Other owned booking"], companyNotes: null, extras: [] }, { id: 99, specialRequestNotes: ["Unowned customer note"], companyNotes: "Must not leak", extras: [] });
     const result = await caller().getMyJobsToday();
     expect(result[0].customerNotes).toBe("Ring the bell\nDog stays upstairs\nUse the side entrance");
@@ -93,13 +94,13 @@ describe("cleaner portal reads the same saved notes as Booking CRM (offline)", (
     expect(JSON.stringify(result)).not.toContain("Unowned customer note");
   });
   it("shows the same saved booking notes on its subsequent linked visits without date/origin exceptions", async () => {
-    rows.push({ job: operational({ id: 702, jobDate: "2026-11-20", origin: "native_booking" }), progress: null, payPercent: "0.5" });
+    rows.push({ job: operational({ id: 702, jobDate: "2026-11-20", origin: "native_booking" }), progress: { jobStatus: "in_progress" }, payPercent: "0.5" });
     const result = await caller().getMyJobsWeek();
     expect(result.map(job => job.customerNotes)).toEqual(["Ring the bell\nDog stays upstairs\nUse the side entrance", "Ring the bell\nDog stays upstairs\nUse the side entrance"]);
     expect(selections.find(query => query.table === "bookings")?.values).toEqual([7]);
   });
   it("preserves the job's own stored notes when there is no linked saved booking", async () => {
-    rows = [{ job: operational({ bookingId: null, customerNotes: "Own stored CRM job note" }), progress: null, payPercent: "0.5" }];
+    rows = [{ job: operational({ bookingId: null, customerNotes: "Own stored CRM job note" }), progress: { jobStatus: "in_progress" }, payPercent: "0.5" }];
     expect((await caller().getMyJobsToday())[0].customerNotes).toBe("Own stored CRM job note");
     expect(selections.some(query => query.table === "bookings")).toBe(false);
     rows[0].job.bookingId = 88;
@@ -111,8 +112,8 @@ describe("cleaner portal reads the same saved notes as Booking CRM (offline)", (
     expect(selections).toEqual([]);
   });
   it.each(procedures)("%s batches imported staff notes by exact stable ID and exposes the actual service without changing native notes", async procedure => {
-    rows.push({ job: operational({ id: 702, bookingId: null, origin: "launch27_import", launch27BookingId: 502, customerNotes: "Imported customer instructions" }), progress: null, payPercent: "0.5" });
-    rows.push({ job: operational({ id: 703, bookingId: null, origin: "launch27_import", launch27BookingId: 503 }), progress: null, payPercent: "0.5" });
+    rows.push({ job: operational({ id: 702, bookingId: null, origin: "launch27_import", launch27BookingId: 502, customerNotes: "Imported customer instructions" }), progress: { jobStatus: "in_progress" }, payPercent: "0.5" });
+    rows.push({ job: operational({ id: 703, bookingId: null, origin: "launch27_import", launch27BookingId: 503 }), progress: { jobStatus: "in_progress" }, payPercent: "0.5" });
     visitNotes = [{ launch27BookingId: 502, staffNotes: "Exact visit staff note" }, { launch27BookingId: 503, staffNotes: "Other owned visit note" }, { launch27BookingId: 999, staffNotes: "Unowned household note" }];
     const before = structuredClone(rows);
     const result = await caller()[procedure]();

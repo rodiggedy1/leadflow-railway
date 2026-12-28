@@ -703,6 +703,110 @@
       "sha256": "eebba80da7099b0ce5b8848df4393fc0bf5be4d3a2319398173331a46a9636b8",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0093_create_group_text_recipients.postconditions.json"
+    },
+    {
+      "id": "0094_create_booking_team_preferences",
+      "mode": "create-table",
+      "sqlFile": "0094_create_booking_team_preferences.sql",
+      "sha256": "7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0094_create_booking_team_preferences.postconditions.json"
+    },
+    {
+      "id": "0095_add_booking_team_preference_kind",
+      "mode": "additive-columns-existing-table",
+      "sqlFile": "0095_add_booking_team_preference_kind.sql",
+      "sha256": "66c4985c5f0714da3e8d99ff190fb86067538671f5a08d1994b4db2c256a096b",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0095_add_booking_team_preference_kind.postconditions.json"
+    },
+    {
+      "id": "0096_create_emergency_job_offers",
+      "mode": "create-table",
+      "sqlFile": "0096_create_emergency_job_offers.sql",
+      "sha256": "d1dda91ab35163703e4b910b7ea780e6d23c4890c8721f260cf2f32e0131ee12",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0096_create_emergency_job_offers.postconditions.json"
+    },
+    {
+      "id": "0097_create_invoice_schedules",
+      "mode": "create-table",
+      "sqlFile": "0097_create_invoice_schedules.sql",
+      "sha256": "490214d18cbf5ffa641d96809b3702526beed67d946c1324ecb0c4e6ab55ef40",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0097_create_invoice_schedules.postconditions.json"
+    },
+    {
+      "id": "0098_create_invoice_schedule_runs",
+      "mode": "create-table",
+      "sqlFile": "0098_create_invoice_schedule_runs.sql",
+      "sha256": "1fc1f9e52d02ecc47515a8531044e702e0943421ab9b98eff41980ab3234b21b",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0098_create_invoice_schedule_runs.postconditions.json"
+    },
+    {
+      "id": "0099_create_invoice_reminders",
+      "mode": "create-table",
+      "sqlFile": "0099_create_invoice_reminders.sql",
+      "sha256": "70a30dc0755786904d46ee94fe0991b05035662abf0a5431ca684dae5b165542",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0099_create_invoice_reminders.postconditions.json"
+    },
+    {
+      "id": "0100_create_customer_reminder_emails",
+      "mode": "create-table",
+      "sqlFile": "0100_create_customer_reminder_emails.sql",
+      "sha256": "b9decda7173363a6a051b48e7aa66882eaebc6a4dfe0499b979c832ed17243f6",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0100_create_customer_reminder_emails.postconditions.json"
+    },
+    {
+      "id": "0101_create_customer_email_reminder_optouts",
+      "mode": "create-table",
+      "sqlFile": "0101_create_customer_email_reminder_optouts.sql",
+      "sha256": "a3467e3b4294902f0d1a8e6421b1d432fd2aca20569b3ee1424a1195c9ab6adb",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0101_create_customer_email_reminder_optouts.postconditions.json"
+    },
+    {
+      "id": "0102_create_ai_usage",
+      "mode": "create-table",
+      "sqlFile": "0102_create_ai_usage.sql",
+      "sha256": "968d386158f5478d89031a86840bf9fc763c3fa41745614deffa178c202eb6f0",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0102_create_ai_usage.postconditions.json"
+    },
+    {
+      "id": "0103_add_webhook_events_source_type_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0103_add_webhook_events_source_type_index.sql",
+      "sha256": "5526ad28d2971f77c43dbe72063268af798b0546bb84248bbaedeb4b58383871",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0103_add_webhook_events_source_type_index.postconditions.json"
+    },
+    {
+      "id": "0104_add_ops_chat_messages_lookup_indexes",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0104_add_ops_chat_messages_lookup_indexes.sql",
+      "sha256": "c1af429a42937d2e85b0c5a13f16db2c325b433b66134ce1a345ce3ce741eff9",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0104_add_ops_chat_messages_lookup_indexes.postconditions.json"
+    },
+    {
+      "id": "0105_add_conversation_sessions_phone10",
+      "mode": "additive-columns-existing-table",
+      "sqlFile": "0105_add_conversation_sessions_phone10.sql",
+      "sha256": "2671722ebdae09cf1cd03dbd7110c71f5161e06b93a6bbf4d107212417d6d265",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0105_add_conversation_sessions_phone10.postconditions.json"
+    },
+    {
+      "id": "0106_add_conversation_sessions_phone10_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0106_add_conversation_sessions_phone10_index.sql",
+      "sha256": "dcdc3cc3f005c082eb33affcb5456c757bcf9dfecb095f145c7412f0ff827f35",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0106_add_conversation_sessions_phone10_index.postconditions.json"
     }
   ]
 }

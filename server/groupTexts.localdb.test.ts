@@ -264,7 +264,7 @@ run("Group texts on a real local TiDB", () => {
     expect(view!.counts).toMatchObject({ yes: 3, no: 2, other: 1, noAnswer: 0, reminded: 3 });
   }, 60_000);
 
-  it("8. Grant drafts it for 120 teams from the real team list: nothing is sent until a person presses Send; then each team once", async () => {
+  it("8. Grant's group text for 120 teams from the real team list: with no reply to put it on it stays a draft until a person presses Send; then each team once", async () => {
     for (let i = 0; i < 120; i += 1) {
       await pool.query("INSERT INTO scheduling_teams (name, launch27TeamId, isActive, isArchived) VALUES (?, ?, 1, 0)", [`Team ${NAMES[i % 10]} ${i}`, 5000 + i]);
       await pool.query("INSERT INTO cleaner_profiles (name, phone, language, isActive, launch27TeamId) VALUES (?, ?, ?, 1, ?)",
@@ -276,7 +276,7 @@ run("Group texts on a real local TiDB", () => {
     const { run: tool, placeGroupTexts } = await createMayaTools(db, message, { nowMs: () => clock, teammate: { name: "Grant", role: "Office", channel: "schedule", place: "the Schedule board" },
       post: { broadcast: vi.fn(), push: vi.fn(async () => undefined) } });
     const result = await tool("group_text", { title: "Holiday hours", text: "Hi {name}, we're closed on the 25th.", text_es: "Hola {name}, cerramos el 25.", teams: ["all"] });
-    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("Drafted a group text to 120 people") });
+    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("to 120 people") });
     expect(fakes.sendSms).not.toHaveBeenCalled();
     // The card goes under the reply (owner-approved 2026-12-23); with no reply to put it on, it gets its own card message.
     await placeGroupTexts(null);
@@ -472,18 +472,16 @@ run("Group texts on a real local TiDB", () => {
       post: { broadcast: vi.fn(), push: vi.fn(async () => undefined) } });
     const closed = "Hi {name}! We don't offer service on Christmas. Which day works instead?";
 
-    // Two customers one by one: sent. The third: refused, with group_text named.
+    // Two customers one by one: sent (there is no limit on one by one since 2026-12-28; the offline tests text more).
     expect((await tool("text_customer", { phone: "(202) 555-0142", customerName: "Jules Arden", text: closed.replace("{name}", "Jules") })).action).toMatchObject({ ok: true });
     expect((await tool("text_customer", { phone: "(202) 555-0143", customerName: "Marlo Pike", text: closed.replace("{name}", "Marlo") })).action).toMatchObject({ ok: true });
-    const third = await tool("text_customer", { phone: "(202) 555-0141", customerName: "Kit Rowan", text: closed.replace("{name}", "Kit") });
-    expect(JSON.stringify(third.output)).toMatch(/3rd customer.*group_text.*customers/);
     expect(fakes.sendSms).toHaveBeenCalledTimes(2);
-    // Texting one of the same two again is still allowed (it isn't a 3rd person).
+    // Texting one of the same two again is allowed too.
     expect((await tool("text_customer", { phone: "202-555-0142", text: "One more thing, Jules." })).action).toMatchObject({ ok: true });
 
     // The group text for everyone booked that day.
     const result = await tool("group_text", { title: "Closed on Christmas", text: closed, who: "customers", date: "2026-12-25" });
-    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("Drafted a group text to 1 person") });
+    expect(result.action).toMatchObject({ ok: true, summary: expect.stringContaining("to 1 person") });
     expect(JSON.stringify(result.output)).toContain("Ned Quill (no phone saved)");
     await placeGroupTexts(null);
     const [cards]: any = await pool.query("SELECT metadata FROM ops_chat_messages WHERE authorName = 'Grant'");

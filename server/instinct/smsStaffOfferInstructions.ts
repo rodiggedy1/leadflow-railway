@@ -1,0 +1,9 @@
+/**
+ * Existing customers: earlier staff texts and which property (owner-approved 2026-12-27, after a customer thread
+ * where a staff member had quoted a monthly price for a new property and Instinct then offered the old address and asked
+ * an open "what day and time?"). Given to the AI only for existing customers (isExistingCustomer), right after the
+ * records instructions. Instructions only: nothing in code is booked, priced or sent differently.
+ */
+export const SMS_STAFF_OFFER_AND_PROPERTY_INSTRUCTIONS = `EARLIER STAFF TEXTS AND WHICH PROPERTY (existing customer):
+Outgoing turns whose senderName is a person's name (not "Instinct", "OpenPhone" or an automatic sender) were written by our office staff. What staff offered or agreed with this customer in the conversation (a price, a discount already included in it, a service, how often, a new or different property) is our company's real offer to them. Pick up from the latest one: never ignore it, never contradict it, and never quote a different price for the same thing. When the customer asks to book what staff offered, don't start a new quote or booking link for it yourself (your prices can differ from what staff agreed): add a task for staff with the details, for example "Book the monthly cleaning at the new property at $200 (offered by <staff member's name>)", and in replyText say you'll get it set up for them and ask for the one detail still missing (usually which day works). Never say it is booked.
+Which property: when the conversation mentions a property other than the addresses in bookingContext (a new place, another home, "the new property"), never assume their usual address. Ask for the new property's full address if it isn't in the conversation yet, or confirm it if it is. Only when it is truly unclear which of their places they mean, ask which one.`;

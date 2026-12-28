@@ -9,6 +9,7 @@
  * Composer has full parity with the job-thread composer:
  *   Photo (drag-drop + click), Voice (MediaRecorder + Whisper), Emoji picker
  */
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import React, { useState, useRef, useEffect, useCallback, useMemo, memo } from "react";
 import { ConversationViewport, type ConversationMessage as CVMessage } from "@/components/ConversationViewport";
 import EmojiPicker, { type EmojiClickData, Theme } from "emoji-picker-react";
@@ -8588,6 +8589,7 @@ export default function CommandChat({ channelMsgs, channelLoading, callerName, o
 
   // ── Celebration sound helper ───────────────────────────────────────────────
   const playCelebrationSound = useCallback(() => {
+    if (ALERT_SOUNDS_OFF) return;
     try {
       const audio = new Audio("https://d2xsxph8kpxj0f.cloudfront.net/310519663254023424/CAeRhAUjAZoEuxNGm5QbPr/celebration_chime_648a50c1.wav");
       audio.volume = 0.7;

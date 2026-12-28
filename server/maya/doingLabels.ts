@@ -12,6 +12,9 @@ const shortName = (value: unknown, max = 24) => {
 
 const FIXED: Record<string, string> = {
   change_booking: "changing a booking",
+  preferred_team: "saving a preferred team",
+  dont_send_team: "saving a don't-send team",
+  team_emergency: "starting emergency mode",
   book_cleaning: "booking a cleaning",
   schedule_for_day: "checking the schedule",
   upcoming_visits: "checking the schedule",
@@ -42,12 +45,26 @@ const FIXED: Record<string, string> = {
   sales_check: "checking sales",
   show_lead_pipeline: "checking today's leads",
   show_follow_ups: "checking the follow-ups",
+  show_money_desk: "getting the Money Desk lists",
+  money_cohorts: "checking the cohorts",
+  money_cohort_change: "fine-tuning the cohort",
+  money_cohort_send: "sending the cohort",
+  look_up_data: "looking through the records",
+  show_todays_jobs: "checking today's jobs",
+  show_report: "putting the report together",
   quality_check: "checking quality",
   hr_check: "checking the team records",
   ratings: "reading the ratings",
   plan_steps: "planning the steps",
   tick_step: "working through the steps",
   post_on_board: "posting on a board",
+  call_staff: "calling someone",
+  invoice_setup: "setting up invoices",
+  invoice_status: "checking invoices",
+  change_invoice_setup: "changing invoice set-up",
+  invoice_reminders: "changing invoice reminders",
+  invoice_pdf: "getting the invoice PDF",
+  make_proposal: "writing a proposal",
   attach_document: "writing up a document",
   finish_card: "wrapping up",
   group_text: "drafting a group text",
@@ -56,6 +73,7 @@ const FIXED: Record<string, string> = {
 /** The words after "Grant is …", or null to keep plain "typing" (an unknown tool). */
 export function doingLabel(tool: string, input: Record<string, unknown> = {}): string | null {
   if (tool === "text_customer") { const who = firstWord(input.customerName); return who ? `texting ${who}` : "texting the customer"; }
+  if (tool === "email_customer") { const who = firstWord(input.customerName); return who ? `emailing ${who}` : "emailing the customer"; }
   if (tool === "text_team") { const team = shortName(input.team); return team ? `texting ${team}` : "texting the team"; }
   if (tool === "call_person") { const who = firstWord(input.personName); return who ? `calling ${who}` : "making a call"; }
   if (tool === "ask_teammate") { const who = firstWord(input.teammate); return who ? `asking ${who}` : "asking a teammate"; }

@@ -437,4 +437,75 @@ describe("managed versioned migration runner", () => {
       expect(fake.state().ledgerState).toBe("applied");
     });
   });
+  // Database cost (owner-approved 2026-12-28): the index-only mode may only add the declared ordinary indexes.
+  describe("additive-indexes-existing-table", () => {
+    const declared = { format: 1, table: "webhook_events", columns: [], indexes: [{ name: "ix_we_source_type", unique: false, columns: ["source", "event_type"] }] };
+    const good = "CREATE INDEX IF NOT EXISTS `ix_we_source_type` ON `webhook_events` (`source`, `event_type`);\n";
+    async function runIndexMigration(sql: string, postconditions: object = declared) {
+      const directory = await mkdtemp(path.join(os.tmpdir(), "managed-additive-indexes-"));
+      const calls: string[] = [];
+      let made = false;
+      const db: MigrationDb = {
+        async query(statement: string): Promise<any> {
+          calls.push(statement);
+          if (statement.includes("GET_LOCK")) return [[{ acquired: 1 }]];
+          if (statement.includes("RELEASE_LOCK")) return [[{ released: 1 }]];
+          if (statement.includes("information_schema.tables")) return [[{ table_name: "webhook_events" }]];
+          if (statement.includes("information_schema.statistics")) {
+            return [made ? [
+              { index_name: "ix_we_source_type", non_unique: "1", seq_in_index: 1, column_name: "source" },
+              { index_name: "ix_we_source_type", non_unique: "1", seq_in_index: 2, column_name: "event_type" },
+            ] : []];
+          }
+          if (statement.startsWith("CREATE INDEX")) made = true;
+          return [[]];
+        },
+      };
+      try {
+        await Promise.all([
+          writeFile(path.join(directory, "manifest.json"), JSON.stringify({ format: 1, migrations: [{
+            id: "0900_index", mode: "additive-indexes-existing-table", sqlFile: "0900_index.sql",
+            sha256: createHash("sha256").update(sql).digest("hex"), replayMode: "verified-idempotent", postconditionsFile: "0900_index.postconditions.json",
+          }] })),
+          writeFile(path.join(directory, "0900_index.sql"), sql),
+          writeFile(path.join(directory, "0900_index.postconditions.json"), JSON.stringify(postconditions)),
+        ]);
+        const outcome = await runManagedMigrations({ db, migrationsDirectory: directory, logger: { info: () => undefined, error: () => undefined } }).then(r => r, e => e);
+        return { outcome, ran: calls.filter(statement => /^(CREATE (UNIQUE )?INDEX|DROP|ALTER)\b/.test(statement.trim())) };
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+
+    it("adds exactly the declared index", async () => {
+      const { outcome, ran } = await runIndexMigration(good);
+      expect(outcome).toEqual([{ id: "0900_index", outcome: "applied" }]);
+      expect(ran).toEqual([good.trim()]);
+    });
+
+    it.each([
+      ["a UNIQUE index", "CREATE UNIQUE INDEX IF NOT EXISTS `ix_we_source_type` ON `webhook_events` (`source`, `event_type`);"],
+      ["a drop", "DROP INDEX `idx_processed` ON `webhook_events`;"],
+      ["another table", "CREATE INDEX IF NOT EXISTS `ix_we_source_type` ON `bookings` (`source`, `event_type`);"],
+      ["other columns", "CREATE INDEX IF NOT EXISTS `ix_we_source_type` ON `webhook_events` (`source`);"],
+      ["an undeclared index", "CREATE INDEX IF NOT EXISTS `ix_other` ON `webhook_events` (`source`, `event_type`);"],
+      ["a second statement", good + "--> statement-breakpoint\nALTER TABLE `webhook_events` DROP COLUMN `raw_payload`;"],
+      ["no IF NOT EXISTS", "CREATE INDEX `ix_we_source_type` ON `webhook_events` (`source`, `event_type`);"],
+    ])("refuses %s before running anything", async (_label, sql) => {
+      const { outcome, ran } = await runIndexMigration(sql);
+      expect(outcome).toBeInstanceOf(ManagedMigrationError);
+      expect(ran).toEqual([]);
+    });
+
+    it("refuses postconditions that declare columns or a unique index", async () => {
+      for (const postconditions of [
+        { ...declared, columns: [{ name: "x", columnType: "int", nullable: true }] },
+        { ...declared, indexes: [{ ...declared.indexes[0], unique: true }] },
+      ]) {
+        const { outcome, ran } = await runIndexMigration(good, postconditions);
+        expect(outcome).toBeInstanceOf(ManagedMigrationError);
+        expect(ran).toEqual([]);
+      }
+    });
+  });
 });

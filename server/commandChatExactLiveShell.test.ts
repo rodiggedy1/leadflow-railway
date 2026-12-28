@@ -357,7 +357,7 @@ describe("Command Chat exact live shell", () => {
     expect(page).toContain('messageListRef.current.scrollTop = messageListRef.current.scrollHeight;');
     expect(page).toContain('scrollAfterSendRef.current = true;');
     expect(page).toContain('setConfirmedOutgoing((current) => [...current, { role: "assistant", content: variables.message, senderName: callerName, ts: Date.now() }]);');
-    expect(page).toContain('const senderName = message.senderName?.trim() || callerName;');
+    expect(page).toContain('const senderName = message.senderName?.trim() || UNNAMED_SMS_SENDER;');
     expect(page).toContain('const senderPhotoUrl = photoMap[senderName] ?? (senderName === callerName ? callerPhotoUrl : null);');
     expect(page).toContain('className="ccc-live-sms-outbound-sender"');
     expect(page).not.toContain(': "MIB Team"');

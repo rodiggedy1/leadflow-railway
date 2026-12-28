@@ -75,11 +75,11 @@ describe("Maya in Command Chat: what she reads and where she answers", () => {
 describe("Maya in Command Chat: the AI call", () => {
   const base = { model: "claude-sonnet-5-5", system: "You are Maya.", tools: [{ name: "find_customer", description: "x", input_schema: { type: "object" as const, properties: {} } }] };
 
-  it("uses the salesperson's settings: same model, 4000 tokens, medium effort, cached instructions", async () => {
+  it("uses the salesperson's settings: same model, 8000 tokens (owner-approved 2026-12-28), medium effort, cached instructions", async () => {
     const client = fakeClient([text("Dana is on Friday at 10.")]);
     const result = await runMayaTurn({ ...base, client, conversation: [{ role: "user", content: "Jo: @Maya Dana?" }], runTool: async () => ({ output: {} }) });
     expect(result).toMatchObject({ ok: true, text: "Dana is on Friday at 10.", steps: 1 });
-    expect(client.calls[0]).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 4000, output_config: { effort: "medium" } });
+    expect(client.calls[0]).toMatchObject({ model: "claude-sonnet-5-5", max_tokens: 8000, output_config: { effort: "medium" } });
     expect(client.calls[0].system[0].cache_control).toEqual({ type: "ephemeral" });
   });
 

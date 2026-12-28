@@ -69,6 +69,7 @@ function validateManifest(manifest: ManagedMigrationManifest): void {
       && migration.mode !== "create-table"
       && migration.mode !== "additive-columns-existing-table"
       && migration.mode !== "owned-schedule-existing-table-schema"
+      && migration.mode !== "additive-indexes-existing-table"
     ) {
       throw new ManagedMigrationError(`Unsupported migration mode for ${migration.id}`);
     }
@@ -499,6 +500,86 @@ async function runOwnedScheduleExistingTableSchemaMigration(
   }
 }
 
+/**
+ * Database cost (owner-approved 2026-12-28): additive-indexes-existing-table adds ordinary (non-unique) indexes to one
+ * already-existing table, and nothing else. Every statement must be CREATE INDEX IF NOT EXISTS for exactly one declared
+ * index, with exactly the declared columns. No columns, no UNIQUE (a unique index could fail on existing rows), no drops.
+ */
+function validateAdditiveIndexesSql(sql: string, postconditions: TablePostconditions): void {
+  if (postconditions.columns.length || !postconditions.indexes.length || postconditions.indexes.some(index => index.unique || !index.columns.length)) {
+    throw new ManagedMigrationError("additive-indexes-existing-table requires only declared non-unique indexes");
+  }
+  const indexes = new Map(postconditions.indexes.map(index => [index.name, index]));
+  const seen = new Set<string>();
+  const createIndex = new RegExp(
+    `^CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+\`([A-Za-z0-9_]+)\`\\s+ON\\s+\`${escapeRegExp(postconditions.table)}\`\\s*\\((\`[A-Za-z0-9_]+\`(?:\\s*,\\s*\`[A-Za-z0-9_]+\`)*)\\)\\s*;?$`,
+    "i",
+  );
+  for (const statement of splitStatements(sql)) {
+    const match = statement.match(createIndex);
+    const expected = match ? indexes.get(match[1]) : undefined;
+    const columns = match ? match[2].split(",").map(column => column.trim().slice(1, -1)) : [];
+    if (!match || !expected || seen.has(match[1]) || expected.columns.join("\u0000") !== columns.join("\u0000")) {
+      throw new ManagedMigrationError(
+        `additive-indexes-existing-table only permits declared CREATE INDEX IF NOT EXISTS statements for ${postconditions.table}`,
+      );
+    }
+    seen.add(match[1]);
+  }
+  if (seen.size !== indexes.size) throw new ManagedMigrationError("Missing CREATE INDEX statement for a declared index");
+}
+
+async function runAdditiveIndexesExistingTableMigration(
+  db: MigrationDb,
+  migration: ManagedMigration,
+  sql: string,
+  postconditions: TablePostconditions,
+  existing: LedgerRow | undefined,
+  before: Awaited<ReturnType<typeof verifyPostconditions>>,
+  logger: Pick<Console, "info" | "error">,
+): Promise<MigrationRunResult> {
+  if (!before.tableExists) {
+    return failAdditiveMigration(db, migration, `Target table ${postconditions.table} is missing for ${migration.id}`);
+  }
+  // Only "missing index" is allowed beforehand: an index with the same name but other columns stops the migration.
+  const unexpected = before.differences.filter(difference => !/^missing index /.test(difference));
+  if (unexpected.length) {
+    return failAdditiveMigration(db, migration, `Existing table for ${migration.id} is divergent: ${unexpected.join("; ")}`);
+  }
+  if (existing?.state === "applied") {
+    if (!before.valid) {
+      throw new ManagedMigrationError(`Applied migration ${migration.id} has schema drift: ${before.differences.join("; ")}`);
+    }
+    logger.info("migration_skipped", { migrationId: migration.id, reason: "already_applied" });
+    return { id: migration.id, outcome: "skipped" };
+  }
+  if (before.valid) {
+    await markStarted(db, migration);
+    await markApplied(db, migration);
+    logger.info("migration_recovered", { migrationId: migration.id, reason: "existing_schema_verified" });
+    return { id: migration.id, outcome: "recovered" };
+  }
+
+  validateAdditiveIndexesSql(sql, postconditions);
+  await markStarted(db, migration);
+  try {
+    logger.info("migration_started", { migrationId: migration.id });
+    await executeMigrationSql(db, sql);
+    const after = await verifyPostconditions(db, postconditions);
+    if (!after.valid) {
+      throw new ManagedMigrationError(`Postconditions failed for ${migration.id}: ${after.differences.join("; ")}`);
+    }
+    logger.info("migration_postconditions_passed", { migrationId: migration.id });
+    await markApplied(db, migration);
+    logger.info("migration_applied", { migrationId: migration.id });
+    return { id: migration.id, outcome: "applied" };
+  } catch (error) {
+    await markFailed(db, migration, error);
+    logger.error("migration_failed", { migrationId: migration.id, error: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
+}
+
 async function runOneMigration(
   db: MigrationDb,
   migration: ManagedMigration,
@@ -517,6 +598,9 @@ async function runOneMigration(
   }
   if (migration.mode === "owned-schedule-existing-table-schema") {
     return runOwnedScheduleExistingTableSchemaMigration(db, migration, sql, postconditions, existing, before, logger);
+  }
+  if (migration.mode === "additive-indexes-existing-table") {
+    return runAdditiveIndexesExistingTableMigration(db, migration, sql, postconditions, existing, before, logger);
   }
   if (existing?.state === "applied") {
     if (!before.valid) {

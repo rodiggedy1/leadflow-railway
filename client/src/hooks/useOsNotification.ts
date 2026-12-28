@@ -98,6 +98,7 @@ export function useOsNotification() {
             icon: APP_ICON,
             tag: tag ?? "leadflow-msg",
             renotify: true,
+            silent: true,
             vibrate: [200, 100, 200],
             data: { url: window.location.origin + "/ops-chat" },
           } as NotificationOptions);
@@ -115,6 +116,7 @@ export function useOsNotification() {
           tag: tag ?? "leadflow-msg",
           // @ts-expect-error — renotify is not in all TS lib defs yet
           renotify: true,
+          silent: true,
         });
         setTimeout(() => n.close(), 6000);
       } catch {

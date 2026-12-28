@@ -19,8 +19,9 @@ export const DAY_TEXTS_DEFAULT_DAYS = 60;
 export const DAY_TEXTS_MAX_DAYS = 90;
 /** One text is cut after this many characters. */
 export const DAY_TEXT_CHARS = 400;
-/** The newest texts shown per customer, lowered step by step if the whole answer would be too long. */
-export const DAY_TEXTS_PER_CUSTOMER = [40, 25, 15, 8, 4] as const;
+/** The newest texts shown per customer: every one (owner, 2026-12-27: "Remove the caps that hide data"), lowered step by
+ * step only if the whole answer would be too long to read (the answer then says how many it shows). */
+export const DAY_TEXTS_PER_CUSTOMER = [Infinity, 40, 25, 15, 8, 4] as const;
 /** The whole answer stays under this many characters, well inside the agents' request size limit. */
 export const DAY_TEXTS_MAX_CHARS = 150_000;
 /** Cleanings that are not happening (quality_check's own list, compared case-insensitively). */
@@ -51,7 +52,8 @@ export const DAY_TEXTS_TOOL = {
   description: "For every customer on one day's schedule (default tomorrow, New York time): their own text messages from the last 60 days "
     + "and the complaints LeadFlow recorded for them, in ONE call. Use this whenever you are asked to look through a day's customers "
     + "for complaints, past problems, special requests, scheduling inflexibility or anything that could cause trouble, instead of "
-    + "reading each customer one by one. Texts are newest first, each cut to 400 characters; very long histories show the newest ones. "
+    + "reading each customer one by one. Texts are newest first, each cut to 400 characters; every text is given unless the answer "
+    + "would be too long to read, then the newest ones (it says how many). "
     + "Read-only: it never texts, books or changes anything.",
   input_schema: {
     type: "object" as const,
@@ -107,11 +109,13 @@ export async function dayTexts(db: Db, input: Record<string, unknown>, today: st
   }
 
   // Recorded complaints (quality_check's records and rules: one row per complaint, never dismissed or unclassified ones).
+  // Owner, 2026-12-27: "Remove the caps that hide data" — every row: only this day's customers' complaints are read, all of them.
   const complaintRows = await rowsOf(db, sql`SELECT t.reportedAtMs, t.channel, t.category, t.severity, t.evidenceQuote, t.evidenceText, t.status, t.recleanStatus, t.refundStatus,
       COALESCE(t.customerPhone, j.customerPhone) AS phone, st.name AS teamName
     FROM team_quality_incidents t LEFT JOIN leadflow_jobs j ON j.id = t.leadflowJobId LEFT JOIN scheduling_teams st ON st.id = t.teamId
     WHERE t.primaryId IS NULL AND t.status <> 'dismissed' AND t.category <> 'unclassified' AND (t.reportedAtMs >= ${since} OR t.status = 'open')
-    ORDER BY t.reportedAtMs DESC LIMIT 2000`);
+      AND RIGHT(REGEXP_REPLACE(COALESCE(t.customerPhone, j.customerPhone, ''), '[^0-9]', ''), 10) IN (${sql.join(phones.map((p) => sql`${p}`), sql`, `)})
+    ORDER BY t.reportedAtMs DESC`);
   for (const row of complaintRows) {
     const customer = byPhone.get(phone10(row.phone));
     if (!customer) continue;
@@ -138,7 +142,7 @@ export async function dayTexts(db: Db, input: Record<string, unknown>, today: st
     date, lookBackDays: days, count: customers.length,
     customersWithTexts: customers.filter((c) => c.textsInPeriod > 0).length,
     customersWithComplaints: customers.filter((c) => c.complaints.length > 0).length,
-    newestTextsShownPerCustomer: perCustomer,
+    newestTextsShownPerCustomer: perCustomer === Infinity ? "all" : perCustomer,
     customers,
     ...(noPhone.length ? { customersWithoutPhone: noPhone } : {}),
   };

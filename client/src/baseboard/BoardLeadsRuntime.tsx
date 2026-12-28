@@ -9,6 +9,7 @@
 // The new-lead alert (owner decisions 2026-12-21): everyone signed in sees it; it rings again every minute until someone
 // claims the lead; it still rings when the AI has already texted the lead. It disappears for everyone once the lead is
 // claimed, booked or closed. "Hide for me" hides it in this browser only.
+import { LEAD_SOUND_ON } from "@/lib/alertSounds";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Bell, Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
@@ -62,6 +63,7 @@ function WaitClock({ since, label = "Waiting since it came in" }: { since: numbe
 // ── Sound (the two-note chime from the demo; no sound file) ───────────────────────────────────────────────────
 let audioContext: AudioContext | null = null;
 function playChime() {
+  if (!LEAD_SOUND_ON) return;
   try {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) return;
@@ -295,13 +297,8 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
     }
   }, [board, data.isAuthenticated, data.leadsLoading, leads, notifyDesktop, onOpen]);
 
-  // Ring again every minute while a lead is waiting to be claimed (one tab of this browser rings).
+  // A new lead rings once when it comes in. No repeat ring while it waits (owner, 2026-12-26: "you can turn this off").
   const ringingCount = ringingLeads.length;
-  useEffect(() => {
-    if (!ringingCount) return;
-    const timer = setInterval(() => { ringOnce(0, ringingCount); }, 5_000);
-    return () => clearInterval(timer);
-  }, [ringingCount]);
 
   // While the tab is in the background and a lead is ringing, the tab title says so.
   useEffect(() => {

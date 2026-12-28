@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  THREAD_CHANNELS, boardHrefFor, boardLabelFor, firstLine, followKey, isAiPost, isPersonStarted, isWaitingOnMe, readKey, summarizeThread, threadsCounts,
+  THREAD_CHANNELS, boardHrefFor, boardLabelFor, firstLine, followKey, isAiPost, isPersonStarted, isWaitingOnMe, readKey, summarizeThread, threadSearchText, threadsCounts,
   type ThreadMarks, type ThreadRow,
 } from "./threadsInbox";
 import { markTyping } from "./chatTyping";
@@ -31,7 +31,8 @@ function thread() {
 }
 
 describe("thread rules", () => {
-  it("only threads a person started count (owner: \"threads are things started by people not bots\")", () => {
+  // Owner, 2026-12-27 ("add cards"): the list no longer uses this rule; threads under cards and agents' posts are listed too.
+  it("tells a person's post from an AI teammate's, the system's or the app's cards", () => {
     // a teammate's post (every message is saved with cardStatus "active" by default, so that is not looked at)
     expect(isPersonStarted({ authorRole: "office", quickAction: null })).toBe(true);
     // AI teammates and the system
@@ -51,7 +52,7 @@ describe("thread rules", () => {
   });
 
   it("names the board and links to the thread on it", () => {
-    expect(THREAD_CHANNELS).toHaveLength(9);
+    expect(THREAD_CHANNELS).toHaveLength(10); // Command Chat + nine boards (Money Desk added 2026-12-25)
     expect(THREAD_CHANNELS[0]).toBe("command");
     expect(boardLabelFor("command")).toBe("Command Chat");
     expect(boardLabelFor("office")).toBe("Quality control");
@@ -137,6 +138,18 @@ describe("thread rules", () => {
     expect(summarizeThread({ ...parent, metadata: DELETED }, replies, NO_MARKS, me, null).title).toBe("Deleted message");
   });
 
+  it("search text holds every word of the thread, the first message and all replies, without deleted ones (owner, 2026-12-27)", () => {
+    const { parent, replies } = thread();
+    const middle = row({ authorName: "Sam Lee", body: "Dana Whitfield called about this too", threadParentId: parent.id });
+    const gone = row({ authorName: "Sam Lee", body: "secret oops", metadata: DELETED, threadParentId: parent.id });
+    const text = summarizeThread(parent, [replies[0], middle, gone, replies[1]], NO_MARKS, me, null).searchText;
+    expect(text).toContain("vince day asked to move friday's cleaning.");
+    expect(text).toContain("dana whitfield called about this too");
+    expect(text).toContain("sam lee");
+    expect(text).not.toContain("secret oops");
+    expect(threadSearchText(parent, [row({ body: "x".repeat(5000), threadParentId: parent.id })]).length).toBe(2000);
+  });
+
   it("leaves system lines out of the faces", () => {
     const { parent, replies } = thread();
     const joined = [...replies, row({ authorName: "System", authorRole: "system", body: "Kai joined the thread", threadParentId: parent.id })];
@@ -190,15 +203,24 @@ describe("Threads page list model", () => {
     expect(filterThreads(list, "all", "all", "").length).toBe(2);
   });
 
-  it("groups: waiting on you first, then today, yesterday, earlier", () => {
+  it("groups: today, yesterday, earlier, newest reply first; waiting on you no longer pins old threads on top (owner, 2026-12-27)", () => {
     const now = Date.parse("2026-12-24T18:00:00Z");
     const list = [
       item({ parentId: 1, lastActivityTs: now - 60_000 }),
       item({ parentId: 2, lastActivityTs: now - 26 * 3_600_000 }),
       item({ parentId: 3, lastActivityTs: now - 5 * 86_400_000 }),
-      item({ parentId: 4, lastActivityTs: now - 5 * 86_400_000, waitingOnMe: true }),
+      item({ parentId: 4, lastActivityTs: now - 4 * 86_400_000, waitingOnMe: true }),
+      item({ parentId: 5, lastActivityTs: now - 30_000 }),
     ];
-    expect(groupThreads(list, "all", now).map((g) => [g.key, g.items.map((t) => t.parentId)])).toEqual([["waiting", [4]], ["today", [1]], ["yesterday", [2]], ["earlier", [3]]]);
+    expect(groupThreads(list, "all", now).map((g) => [g.key, g.items.map((t) => t.parentId)])).toEqual([["today", [5, 1]], ["yesterday", [2]], ["earlier", [4, 3]]]);
+  });
+
+  it("search finds a name anywhere in the thread, not only the first and last lines (owner, 2026-12-27)", () => {
+    const thread = item({ searchText: "felix new card for dana whitfield: wants friday moved jo park i called her back grant done" });
+    expect(matchesSearch(thread, "whitfield")).toBe(true);
+    expect(matchesSearch(thread, "dana called")).toBe(true);
+    expect(matchesSearch(thread, "whitfield payroll")).toBe(false);
+    expect(matchesSearch(item(), "whitfield")).toBe(false);
   });
 
   it("small helpers", () => {

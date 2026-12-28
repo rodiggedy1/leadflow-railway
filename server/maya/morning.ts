@@ -314,7 +314,7 @@ export function dutiesInstructions(agent: DutyAgent | null | undefined): string 
     `${agent.forPerson} made you responsible for these. You check them every morning at ${MORNING_TIME_LABEL} (New York time) and post your update in this chat:`,
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "Anyone can ask you about any of these at any time: check it now with your lookups and answer with the details.",
-    "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply the same way as your morning update: a short summary in the chat (for each duty, what needs attention and how many), and your full write-up, with the names, phones, times and teams and what needs doing, as a PDF with attach_document. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
+    "When someone asks for your summary, update or check-in, check every duty now with your lookups (only look things up for this: don't change, book or send anything) and reply with a short summary in the chat (for each duty, what needs attention and how many), with the names, phones, times and teams and what needs doing in a report card table (look_up_data, then show_report) when you have them; a PDF with attach_document only if they ask for one. If something needs fixing and you can do it with your tools, offer the steps with plan_steps for their OK.",
     "Calling, texting, booking and changing cleanings are among your tools here: never say you can't do them. Offer them in your plan and do them once it's OK'd.",
   ].join("\n");
 }
@@ -438,6 +438,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const result = await runMayaTurn({
     client, model: deps.model, system: `${system}\n\n${morningSystem(boardActions)}`, tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
+    usageTag: { source: "morning", kind: "update", agent: teammate.name },
     runTool: async (name, input) => {
       if (name === MORNING_REPORT_TOOL.name) {
         const cleaned = cleanReport(input);
@@ -528,6 +529,7 @@ export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "mo
   const result = await runMayaTurn({
     client, model: deps.model, system: OPENING_SYSTEM, tools: [MEETING_OPENING_TOOL],
     conversation: [{ role: "user", content: openingRequest(person, reports, missed, now()) }],
+    usageTag: { source: "morning", kind: "meeting_opening", agent: MAYA_TEAMMATE.name },
     runTool: async (name, input) => {
       if (name !== MEETING_OPENING_TOOL.name) return { output: { error: "Only meeting_opening here." } };
       const text = sayDatesAndTimes(clip(input.spoken, 800));

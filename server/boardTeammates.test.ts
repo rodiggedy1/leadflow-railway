@@ -21,7 +21,8 @@ describe("who is on each board", () => {
     expect(Object.keys(BOARD_TEAM_ROSTER).sort()).toEqual([...BOARD_ROOM_KEYS].sort());
     for (const key of BOARD_ROOM_KEYS) {
       // Owner, 2026-12-21: Maya sits on every board as its manager, after the board's own team.
-      expect(boardTeammates(key)).toHaveLength(key === "same-day-operations" || key === "outbound-sales" ? 3 : 4);
+      // Money Desk (owner-approved 2026-12-25): Rafael and Sofia, then Maya.
+      expect(boardTeammates(key)).toHaveLength(key === "same-day-operations" || key === "outbound-sales" || key === "money-desk" ? 3 : 4);
       if (key !== "same-day-operations") expect(boardTeammates(key).at(-1)).toEqual({ name: "Maya", role: "Manager" });
       expect(boardTeam(key).map(({ name, role }) => ({ name, role }))).toEqual(boardTeammates(key).map(({ name, role }) => ({ name, role })));
       expect(BOARD_TEAMS[key].every((member) => member.photo)).toBe(true);

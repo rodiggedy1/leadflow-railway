@@ -3,6 +3,7 @@
  * Shows the reminder body, snooze options (5 / 15 / 30 min), and a dismiss button.
  * Polls every 30s via getDueReminders; auto-shows the first due reminder.
  */
+import { ALERT_SOUNDS_OFF } from "@/lib/alertSounds";
 import { useState, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { Bell, X, Clock } from "lucide-react";
@@ -35,7 +36,7 @@ export default function ReminderPopup() {
     if (!current) return;
     if (current.id === lastShownId) return;
     setLastShownId(current.id);
-    try {
+    if (!ALERT_SOUNDS_OFF) try {
       const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
       // Simple two-tone bell: 880Hz then 660Hz
       const playTone = (freq: number, startTime: number, duration: number) => {

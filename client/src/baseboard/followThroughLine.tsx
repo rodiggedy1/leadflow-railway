@@ -26,7 +26,11 @@ type FeedMessage = { threadParentId: number | null; role: string; from: string; 
  * line: someone working → "on it"; the last word an ask nobody has picked up yet → "asked"; anything left for a person →
  * needs you; otherwise handled (or checked). A card with one teammate reads exactly as before.
  */
-export function followThroughByCard(messages: ReadonlyArray<FeedMessage>): Map<number, FollowThroughInfo> {
+/** A "working" note older than this was cut off (the app restarted mid-card): no spinner, it reads as couldn't finish
+ * (owner-approved 2026-12-28; the server's minute check finishes it the same way, server/maya/followThrough.ts). */
+export const FOLLOW_THROUGH_STUCK_MS = 15 * 60_000;
+
+export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs: number = Date.now()): Map<number, FollowThroughInfo> {
   const entries = new Map<number, Entry[]>();
   const asks = new Map<number, Array<{ to: string; at: number }>>();
   for (const message of messages) {
@@ -41,9 +45,10 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>): Map<n
       }
       const value = parsed.agentFollowThrough;
       const cardId = typeof value?.cardId === "number" ? value.cardId : null;
-      const state = STATES.includes(value?.state as FollowThroughState) ? value!.state as FollowThroughState : null;
-      if (!cardId || !state) continue;
+      const saved = STATES.includes(value?.state as FollowThroughState) ? value!.state as FollowThroughState : null;
+      if (!cardId || !saved) continue;
       const at = typeof value?.at === "number" && Number.isFinite(value.at) ? value.at : message.ts;
+      const state: FollowThroughState = saved === "working" && nowMs - at >= FOLLOW_THROUGH_STUCK_MS ? "failed" : saved;
       const actions = (Array.isArray(parsed.mayaActions) ? parsed.mayaActions : []).flatMap((item: unknown) => {
         const action = item as { tool?: unknown; ok?: unknown; summary?: unknown; at?: unknown } | null;
         return action && typeof action.tool === "string" && typeof action.summary === "string"

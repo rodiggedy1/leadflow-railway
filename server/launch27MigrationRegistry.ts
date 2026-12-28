@@ -37,6 +37,8 @@ export type Launch27MigrationMarker = {
   launch27AnchorDate?: string;
   /** Labelled "Monthly" in Launch27 but repeating every 28 days: migrated as every 4 weeks (owner, 2026-11-30). */
   launch27Rhythm?: "fourweekly";
+  /** One Launch27 job moved as it is (owner, 2026-12-27): no schedule of Launch27 visits belongs to this booking. */
+  movedJobOnly?: true;
 };
 
 export const launch27PhoneKey = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(-10);
@@ -158,7 +160,7 @@ export async function loadMigratedLaunch27Registry(db: { select: (...args: any[]
   const entries: MigratedScheduleEntry[] = [];
   for (const row of rows) {
     const marker = getLaunch27MigrationMarker(row.priceSnapshot);
-    if (!marker?.phoneKey || !marker.addressKey) continue;
+    if (!marker?.phoneKey || !marker.addressKey || marker.movedJobOnly) continue;
     const recurrence = launch27MigrationRecurrence(marker.launch27Frequency);
     if (!recurrence || recurrence === "one-time") continue;
     const ended = ["cancelled", "canceled", "expired"].includes(String(row.status ?? "").trim().toLowerCase());

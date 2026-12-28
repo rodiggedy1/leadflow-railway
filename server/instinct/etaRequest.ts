@@ -70,7 +70,8 @@ export async function sourceForMission(db: Db, mission: Pick<CsMission, "session
  * Instinct's reply to that text, as sent. Returns the task ID, or null when it already exists.
  */
 export async function createEtaWaitTask(db: Db, source: EtaTaskSource, reason: string, dedupKey: string): Promise<number | null> {
-  return createInstinctTask(db, source, { title: ETA_WAIT_TASK_TITLE, items: [{ title: reason }] }, dedupKey);
+  // Joins the person's open card from today, if any (owner, 2026-12-27: one card per person).
+  return createInstinctTask(db, source, { title: ETA_WAIT_TASK_TITLE, items: [{ title: reason }] }, dedupKey, Date.now, { mergeIntoOpenTask: { itemPrefix: "eta" } });
 }
 
 /**
@@ -85,7 +86,7 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
   options: { closeWhenAllDone?: boolean;
     /** One task per person (owner, 2026-12-19): when the person's conversation already has an open task, these items are
      * added to it (ticked ones stay ticked) instead of a new card. `itemPrefix` marks the added items. */
-    mergeIntoOpenTask?: { itemPrefix: string } } = {}): Promise<number | null> {
+    mergeIntoOpenTask?: { itemPrefix: string; onMerged?: (taskId: number) => void } } = {}): Promise<number | null> {
   const { createClaudeCustomerTaskPersistence } = await import("./claudeCustomerTasksStore");
   const { LEADFLOW_AI_ACTOR } = await import("../../shared/claudeBookingActions");
   const persistence = createClaudeCustomerTaskPersistence();
@@ -96,8 +97,10 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
       if (options.mergeIntoOpenTask && source.sessionId) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${source.sessionId} FOR UPDATE`);
       if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedupKey} FOR UPDATE`)).length) return null;
       if (options.mergeIntoOpenTask) {
-        const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
-        const open = await openTaskForConversation(tx as never, source.sessionId);
+        const { openTaskForConversation, addToOpenTask, taskWithAddedWork } = await import("./claudeCustomerTasksStore");
+        // Already added to a card (open or since closed): nothing new, as when the card's own key exists.
+        if (await taskWithAddedWork(tx as never, source.sessionId, dedupKey, options.mergeIntoOpenTask.itemPrefix)) return null;
+        const open = await openTaskForConversation(tx as never, source.sessionId, now(), source.sourceMessageId);
         if (open) {
           merged = true;
           return addToOpenTask(tx as never, open, { key: dedupKey, sourceMessageId: source.sourceMessageId, text: source.sourceText,
@@ -132,6 +135,7 @@ export async function createInstinctTask(db: Db, source: EtaTaskSource, content:
       return taskId;
     });
     if (id !== null && merged) {
+      options.mergeIntoOpenTask?.onMerged?.(id);
       try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
     } else if (id !== null) {
       console.log(`[InstinctTask] task #${id} created for session ${source.sessionId}: ${content.title} (${content.items.map(item => `${item.done ? "done" : "to do"}: ${item.title}`).join("; ").slice(0, 400)})`);

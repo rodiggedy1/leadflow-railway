@@ -79,6 +79,7 @@ After deploy, check:
 1. In a private window open quote.maidinblack.com/admin → the new sign-in page → sign in → the Command board.
 2. Sign out from the boards' menu → the sign-in page.
 3. While signed out, open a board link (for example /admin/leads-board) → sign in → you are back on that board.
+4. Signed in, open quote.maidinblack.com/admin/command-chat → you land on the Command board.
 
 ## Rollback
 - Code: redeploy the previous main (`356f921a`) — the tag `pre-production-20261225-admin-sign-in` marks it.

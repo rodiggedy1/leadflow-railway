@@ -29,6 +29,8 @@ export function BoardPaymentCard({ message }: { message: CardMessage }) {
   const { meta, done, ready, amountCents, busy, retry, copyCardLink, retryCard } = card;
   const target = meta.target;
   const visitStatus = card.check?.visitStatus;
+  const askYes = target.kind === "visit" && !ready;
+  const firstName = meta.customerName?.trim().split(/\s+/)[0] || "them";
   const cleaning = target.kind === "visit"
     ? [meta.visitDate ? dayLabel(meta.visitDate) : "Cleaning", visitStatus, meta.publicBookingNumber ? `Booking ${meta.publicBookingNumber}` : null].filter(Boolean).join(" · ")
     : [target.jobLabel ?? "Payments page hold", meta.publicBookingNumber ? `Booking ${meta.publicBookingNumber}` : null].filter(Boolean).join(" · ");
@@ -48,13 +50,16 @@ export function BoardPaymentCard({ message }: { message: CardMessage }) {
       ]} />
       <div className="bcd-links"><CardLink href={target.kind === "visit" ? "/admin/bookings" : "/admin/payments"}>{target.kind === "visit" ? "Open in Booking CRM" : "Open Payments"}</CardLink></div>
     </CardPanel>
-    {!done && linkOpen && target.kind === "visit" && <div className="bcd-linkbox"><BookingPaymentLinkActions bookingId={target.bookingId} /></div>}
+    {!done && linkOpen && target.kind === "visit" && <div className="bcd-linkbox"><BookingPaymentLinkActions bookingId={target.bookingId} startWithText={askYes} /></div>}
     {done ? <DoneLine label={PAYMENT_OUTCOME[done.outcome]} name={done.by} at={done.at} />
       : <ClaimFoot claim={claim} confirm={confirm} actions={<>
         {target.kind === "payments_page"
           ? <CardButton disabled={card.cardLinkPending} onClick={() => void copyCardLink()}>Copy card link</CardButton>
+          // Owner, 2026-12-28: Mabel asks "text her a link?"; this answers her and opens the usual text to review (nothing is
+          // sent until Confirm & send). Once a new card is in, it is the plain Card link again.
+          : askYes ? <CardButton primary aria-expanded={linkOpen} data-payment-link-yes="true" onClick={() => setLinkOpen(open => !open)}>Yes, text {firstName} the link</CardButton>
           : <CardButton aria-expanded={linkOpen} onClick={() => setLinkOpen(open => !open)}>Card link</CardButton>}
-        <CardButton primary disabled={busy || amountCents < 50} onClick={() => setAsking(true)}>Retry {money(amountCents)}</CardButton>
+        <CardButton primary={!askYes} disabled={busy || amountCents < 50} onClick={() => setAsking(true)}>Retry {money(amountCents)}</CardButton>
       </>} />}
   </BoardCard>;
 }

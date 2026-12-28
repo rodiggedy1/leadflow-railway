@@ -60,7 +60,7 @@ import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as staffCalls from "./staffCalls";
-import { THREADS_MAX_WINDOW_DAYS, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
+import { THREADS_MAX_WINDOW_DAYS, allReadMarks, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
@@ -285,6 +285,16 @@ async function slackChatContext(ctx: { opsCaller: { id: string; name: string; is
 function staffCallLinePosted() {
   broadcastOpsUpdate("new_message", { channel: "dm" });
 }
+/** AI teammates calling office staff (./maya/teammateCalls): the live pieces, and its errors as the page's. */
+async function teammateCallAction<T>(run: (calls: typeof import("./maya/teammateCalls"), deps: Awaited<ReturnType<typeof import("./maya/teammateCalls")["liveTeammateCallDeps"]>>) => Promise<T>): Promise<T> {
+  const calls = await import("./maya/teammateCalls");
+  try {
+    return await run(calls, await calls.liveTeammateCallDeps());
+  } catch (error) {
+    if (error instanceof calls.TeammateCallError) throw new TRPCError({ code: error.code, message: error.message });
+    throw error;
+  }
+}
 async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
   try {
     return await action();
@@ -328,7 +338,8 @@ export const opsChatRouter = router({
       return { id: changed.id };
     })),
   searchTeamChat: opsChatProcedure
-    .input(z.object({ query: z.string().max(100) }))
+    // `board` (owner, 2026-12-28): the board the search was started on, so its own messages are found too.
+    .input(z.object({ query: z.string().max(100), board: z.enum(boardRooms.BOARD_ROOM_KEYS).optional() }))
     .query(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.searchTeamChat(db, identity, input);
@@ -344,13 +355,21 @@ export const opsChatRouter = router({
       return slackChat.directMessageConversation(db, identity, input);
     })),
   sendDirectMessage: opsChatProcedure
-    .input(z.object({ toKey: z.string().min(1).max(320), body: z.string().max(4000), mediaUrl: z.string().max(8000).optional() }))
+    .input(z.object({ toKey: z.string().min(1).max(320), body: z.string().max(4000), mediaUrl: z.string().max(8000).optional(), replyToId: z.number().int().positive().optional() }))
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       const sent = await slackChat.sendDirectMessage(db, identity, input);
       // Private: the live update only says "a private message changed", never who or what.
       broadcastOpsUpdate("new_message", { channel: "dm" });
       return sent;
+    })),
+  toggleDirectMessageReaction: opsChatProcedure
+    .input(z.object({ messageId: z.number().int().positive(), emoji: z.string().min(1).max(8) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { db, identity } = await slackChatContext(ctx);
+      const result = await slackChat.toggleDirectMessageReaction(db, identity, input);
+      broadcastOpsUpdate("new_message", { channel: "dm" });
+      return result;
     })),
   markDirectMessagesRead: opsChatProcedure
     .input(z.object({ withKey: z.string().min(1).max(320), lastMessageId: z.number().int().positive() }))
@@ -456,7 +475,16 @@ export const opsChatRouter = router({
   /** Whether calls are on, calls ringing for me, and my own call. Checked every few seconds by the page. */
   staffCallState: opsChatProcedure.query(({ ctx }) => slackChatAction(async () => {
     const { db, identity } = await slackChatContext(ctx);
-    return staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+    const state = await staffCalls.staffCallState({ db, onLinePosted: staffCallLinePosted }, identity);
+    // AI teammates calling (owner-approved 2026-12-26, ./maya/teammateCalls): their calls ring in the same popup.
+    const teammate = await teammateCallAction((calls, deps) => calls.teammateCallState(deps, identity))
+      .catch(() => ({ incoming: [], taken: [] as Array<{ callId: string; teammate: string; byName: string }> }));
+    return {
+      ...state,
+      incoming: [...state.incoming.map((ring) => ({ ...ring, about: null as string | null, teammate: false })), ...teammate.incoming.map((ring) => ({ ...ring, about: ring.about as string | null }))],
+      teammateTaken: teammate.taken,
+      teammateCalls: Boolean(process.env.VAPI_PUBLIC_KEY),
+    };
   })),
   startStaffCall: opsChatProcedure
     .input(z.object({ toKey: z.string().min(1).max(320) }))
@@ -481,6 +509,25 @@ export const opsChatRouter = router({
     .mutation(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return staffCalls.leaveStaffCall({ db, onLinePosted: staffCallLinePosted }, identity, input);
+    })),
+  // ── AI teammates calling office staff (owner-approved 2026-12-26; ./maya/teammateCalls) ───────────────────
+  answerTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.answerTeammateCall(deps, identity, input.callId));
+    })),
+  declineTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.declineTeammateCall(deps, identity, input.callId));
+    })),
+  endTeammateCall: opsChatProcedure
+    .input(z.object({ callId: z.string().min(1).max(80), heard: z.array(z.string().max(1000)).max(20).default([]) }))
+    .mutation(({ ctx, input }) => slackChatAction(async () => {
+      const { identity } = await slackChatContext(ctx);
+      return teammateCallAction((calls, deps) => calls.endTeammateCall(deps, identity, input.callId, input.heard));
     })),
   /** PDF, Word, Excel, CSV and text files up to 12 MB, stored like photos. */
   uploadChatFile: opsChatProcedure
@@ -1034,7 +1081,10 @@ export const opsChatRouter = router({
         .from(opsChatMessages).where(eq(opsChatMessages.id, input.parentId)).limit(1);
       if (!parent || parent.threadParentId || parent.cleanerJobId != null || parent.dmThread) throw new TRPCError({ code: "BAD_REQUEST", message: "That thread was not found." });
       const channel = parent.channel ?? "";
-      const team = channel === "command" ? ["Maya"] : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
+      // Command Chat cards (owner, 2026-12-28): Maya, and any board teammate (Grant, Kai, Sofia, …) can be added too.
+      const team = channel === "command"
+        ? Array.from(new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]))
+        : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
       const name = team.find((member) => member.toLowerCase() === input.name.trim().toLowerCase());
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: `${input.name} is not on this board.` });
       const [insertResult] = await db.insert(opsChatMessages).values({
@@ -1449,6 +1499,18 @@ export const opsChatRouter = router({
       if (mark === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
       await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, readKey(input.parentId), mark);
       return { ok: true as const };
+    }),
+
+  /** "Mark all as read" on the Threads page (owner-approved 2026-12-27): this person's own read marks only. */
+  markAllThreadsRead: opsChatProcedure
+    .input(z.object({ days: z.number().int().min(1).max(THREADS_MAX_WINDOW_DAYS).optional() }).optional())
+    .mutation(async ({ ctx, input }) => {
+      const { db, identity } = await slackChatContext(ctx);
+      const viewer = { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] };
+      const { threads } = await loadThreadsInbox(db, viewer, { days: input?.days });
+      const marks = allReadMarks(threads);
+      for (const { parentId, mark } of marks) await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, readKey(parentId), mark);
+      return { marked: marks.length };
     }),
 
   /**

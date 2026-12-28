@@ -3,7 +3,8 @@
  * team". Pure and rule-based: a request is reported only when it is clear (one team asked for, or one team to avoid).
  * Anything unclear returns null, so a card is never tagged on a guess. Reads text only; nothing is changed.
  */
-export type TeamRequestSource = "appointment" | "office" | "general" | "booking";
+/** "preferred": the booking's saved preferred team (owner-approved 2026-12-25), which comes before anything in the notes. */
+export type TeamRequestSource = "appointment" | "office" | "general" | "booking" | "preferred";
 export type TeamRequest = { kind: "want" | "avoid"; teamId: number; teamName: string; quote: string; source: TeamRequestSource };
 type Team = { id: number; name: string };
 

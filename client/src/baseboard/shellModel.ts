@@ -47,6 +47,8 @@ export const BB_BOARDS = [
   { key: "announcements", label: "Announcements", glyph: "#", faces: ["bloom", "maya"], href: "/admin/boards/announcements" },
   { key: "same-day-operations", label: "Same day operations", glyph: "#", faces: ["felix", "dana"], href: "/admin/boards/same-day-operations" },
   { key: "sales", label: "Sales", glyph: "#", faces: ["maya", "priya"], href: "/admin/boards/sales" },
+  // Owner, 2026-12-25: "money desk should be a board not a page", placed "AFTER SALES".
+  { key: "money-desk", label: "Money Desk", glyph: "💰", faces: ["maya", "mabel"], href: "/admin/boards/money-desk" },
   { key: "renewals", label: "Renewals", glyph: "#", faces: ["mabel", "bloom"], href: "/admin/boards/renewals" },
   { key: "payments", label: "Payments", glyph: "#", faces: ["mabel", "sprig"], href: "/admin/boards/payments" },
   { key: "schedule", label: "Schedule", glyph: "#", faces: ["felix", "marco"], href: "/admin/boards/schedule" },

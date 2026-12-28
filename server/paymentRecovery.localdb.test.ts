@@ -96,6 +96,16 @@ const preauth = async (c: { b: number; visit: any }) => {
 const saveNewBookingCard = (c: { b: number; n: number }, last4 = "1111") => db.update(bookingPaymentProfiles)
   .set({ paymentStatus: "card_on_file", stripePaymentMethodId: `pm_new${c.n}_${last4}`, cardBrand: "mastercard", cardLast4: last4 }).where(eq(bookingPaymentProfiles.bookingId, c.b));
 const cardFor = async (jobId: number) => (await cards()).find((row: any) => metaOf(row).target.jobId === jobId);
+// Since 2026-12-27 a card makes no task of its own (one card per event). Cards made before still have one; this makes such
+// a card (the old code's task, linked the same way) so the tests can check the card still closes it.
+const legacyTask = async (card: any) => {
+  const meta = metaOf(card);
+  const { createRecoveryTask } = await import("./paymentRecovery");
+  const taskId = await createRecoveryTask(db, card.id, `payrec-task:legacy:${card.id}`, meta.customerName ?? "", meta.customerPhone ?? meta.target?.customerPhone ?? null, card.body, Date.now());
+  expect(taskId).toBeGreaterThan(0);
+  await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify({ ...meta, taskId }), card.id]);
+  return (await cards()).find((row: any) => row.id === card.id);
+};
 
 run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
   beforeAll(async () => {
@@ -128,7 +138,11 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     expect(meta).toMatchObject({ target: { kind: "visit", bookingId: c.b, jobId: c.visit.id }, customerName: c.name, amountCents: c.visit.jobTotalCents,
       declinedCard: { brand: "visa", last4: "4242" }, failure: "Your card was declined.", declines: 1, newCard: null });
     expect(card.body).toContain("was declined (Visa ••4242: Your card was declined.)");
-    // The staff task, kept from Instinct (its own source prefix), nothing sent.
+    // No task card with it (owner, 2026-12-27: one card per event).
+    expect(meta.taskId).toBeUndefined();
+    // A card made before keeps its staff task, kept from Instinct (its own source prefix), nothing sent.
+    card = await legacyTask(card);
+    meta = metaOf(card);
     const task = await taskById(meta.taskId);
     expect(task.sourceMessageId).toBe(`payment-recovery:${card.id}`);
     expect(task.title).toBe(`Payment declined: ${c.name}`);
@@ -200,8 +214,10 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     await preauth(waived); await preauth(cancelled);
     const waivedCard = await cardFor(waived.visit.id);
     const cancelledCard = await cardFor(cancelled.visit.id);
-    // No text conversation → the task is still made (owner, 2026-12-16), just not linked to a conversation.
-    const lonely = await taskById(metaOf(waivedCard).taskId);
+    // No task card with it (owner, 2026-12-27). A card made before with no text conversation has its task, just not linked
+    // to a conversation (owner, 2026-12-16).
+    expect(metaOf(waivedCard).taskId).toBeUndefined();
+    const lonely = await taskById(metaOf(await legacyTask(waivedCard)).taskId);
     expect(lonely).toMatchObject({ sessionId: null, customerPhone: waived.phone, title: `Payment declined: ${waived.name}`, status: "unclaimed", reply: { status: "suppressed" } });
     const { customerTaskSchema } = await import("../shared/claudeCustomerTasks");
     expect(customerTaskSchema.safeParse(lonely).success).toBe(true);
@@ -235,7 +251,8 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     let card = (await cards()).find((row: any) => metaOf(row).target.kind === "payments_page" && metaOf(row).customerPhone === phone);
     expect(metaOf(card)).toMatchObject({ target: { kind: "payments_page", customerPhone: phone, jobLabel: "Deep clean Dec 18" }, amountCents: 26_900, notes: "gate code on file",
       declinedCard: { brand: "visa", last4: "0002" }, customerName: "Pat Payments (fictional)" });
-    expect((await taskById(metaOf(card).taskId)).sourceMessageId).toBe(`payment-recovery:${card.id}`);
+    expect(metaOf(card).taskId).toBeUndefined(); // no task card with it (2026-12-27)
+    card = await legacyTask(card); // a card made before: the retry below still closes its task
     // A hold for something else for this customer doesn't close it.
     fake.state.decline = false;
     await (await stripeApi()).createPreauth({ customerPhone: phone, amountCents: 5_000, jobLabel: "Other job" });
@@ -303,7 +320,7 @@ run("Payment declined card: real local TiDB", { timeout: 300_000 }, () => {
     const c = await bookingWithCard();
     fake.state.decline = true;
     await preauth(c);
-    const card = await cardFor(c.visit.id);
+    const card = await legacyTask(await cardFor(c.visit.id)); // a card made before 2026-12-27
     const [taskRow] = await db.select().from(opsChatMessages).where(eq(opsChatMessages.id, metaOf(card).taskId));
     expect(JSON.parse(taskRow.metadata).task.title).toContain("Payment declined");
     const { openStaffTasksFromRows } = await import("./instinct/smsCustomerRecords");
