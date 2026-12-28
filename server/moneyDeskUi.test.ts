@@ -91,14 +91,15 @@ describe("Money Desk morning posts", () => {
 
 describe("Money Desk board wiring", () => {
   const card = read("client/src/baseboard/MoneyDeskCard.tsx");
-  it("is a board right after Sales, with Rafael, Sofia and Maya, and no separate page", () => {
+  // Owner, 2026-12-28: the cohort studio is its own page in the left nav after Threads (tested in moneyDeskStudioModel.test.ts).
+  it("is a board right after Sales, with Rafael, Sofia and Maya, and its studio page is in the left nav", () => {
     expect(BOARD_ROOM_KEYS.indexOf("money-desk")).toBe(BOARD_ROOM_KEYS.indexOf("sales") + 1);
     const boards = BB_BOARDS.map((board) => board.key);
     expect(boards.indexOf("money-desk")).toBe(boards.indexOf("sales") + 1);
     expect(BB_BOARDS.find((board) => board.key === "money-desk")).toMatchObject({ label: "Money Desk", href: "/admin/boards/money-desk" });
     expect(BOARD_TEAM_ROSTER["money-desk"].team.map((mate) => mate.name)).toEqual(["Rafael", "Sofia", "Maya"]);
-    expect(BB_NAV_ITEMS.some((item) => item.href === "/admin/money-desk")).toBe(false);
-    expect(read("client/src/App.tsx")).not.toContain("money-desk");
+    expect(BB_NAV_ITEMS.some((item) => item.href === "/admin/money-desk")).toBe(true);
+    expect(read("client/src/App.tsx")).toContain('<Route path={"/admin/money-desk"} component={BaseboardMoneyDesk} />');
     expect(read("server/money/moneyDesk.ts")).toContain('href: "/admin/boards/money-desk"');
   });
   it("the board shows the card under the morning messages and in threads", () => {

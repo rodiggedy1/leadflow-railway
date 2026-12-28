@@ -15,7 +15,6 @@ import type { NewTextsInfo } from "./NewTextsButton";
 import { BOARD_NAME, boardPeopleLabel, type BoardPerson } from "./commandBoard";
 import { boardRoom, boardTeam } from "./boardRoom";
 import { BoardTasksPanel } from "./BoardTasksPanel";
-import { MoneyDeskStudio } from "./MoneyDeskStudio";
 import { agentColor, workingLabel } from "./workingFaces";
 import type { BoardTextConversation } from "./boardTextsModel";
 import "./baseboard-leads-text.css";
@@ -177,22 +176,15 @@ function BoardBody(props: Props) {
           {/* No "Conversation" row or line under the header (owner, 2026-12-19: "we really don't need that line and
               conversation we can use up more of that space for scroll"). Jump to unread floats over the top of the
               conversation, only when there is something unread. */}
-          {(() => {
-            const convo = (
-              <div className="bb-board-convo ccc-center-panel">
-                {props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
-                {props.conversationTop}
-                {props.conversationStream}
-                <div className="bb-board-composer">
-                  <QuickActionMenu>{props.quickActions}</QuickActionMenu>
-                  {props.commandComposer}
-                </div>
-              </div>
-            );
-            // Money Desk cohort studio (owner-approved 2026-12-28): the board is the studio, with the same board chat
-            // (feed and typing box) in its right column.
-            return room?.key === "money-desk" ? <MoneyDeskStudio chat={convo} /> : convo;
-          })()}
+          <div className="bb-board-convo ccc-center-panel">
+            {props.unreadCount > 0 ? <span className="bb-board-tabs-end bb-board-jump-float"><button type="button" className="bb-board-jump" onClick={props.onJumpToUnread}>Jump to unread ↓</button></span> : null}
+            {props.conversationTop}
+            {props.conversationStream}
+            <div className="bb-board-composer">
+              <QuickActionMenu>{props.quickActions}</QuickActionMenu>
+              {props.commandComposer}
+            </div>
+          </div>
         </section>
       </BbShell>
       {createPortal(
