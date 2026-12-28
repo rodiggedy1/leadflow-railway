@@ -611,11 +611,56 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
 
 /** Cards this server is working on now (a teammate can take a minute or two; the next check doesn't wait for them). */
 const inFlight = new Set<number>();
+
+/**
+ * Stuck "On it…" (owner-approved 2026-12-28): a teammate's message still "working" 15 minutes after it was saved was cut off
+ * (the app restarted mid-card, e.g. a release), so its spinner would turn forever. It is finished as "couldn't finish" and
+ * left for a person; the work is never started again (that could text a customer twice). Cards this server is still working
+ * on are left alone. Only these messages' own text and status change. Returns how many it finished. Never throws.
+ */
+export const FOLLOW_THROUGH_STUCK_MS = 15 * 60_000;
+export const FOLLOW_THROUGH_STUCK_TEXT = "I stopped partway, so it's waiting for a person.";
+const STUCK_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
+export async function finishStuckClaims(db: Db, nowMs: number, deps: Pick<FollowThroughDeps, "broadcast">, busy: ReadonlySet<number> = inFlight): Promise<number> {
+  try {
+    const rows = await db.select({ id: opsChatMessages.id, channel: opsChatMessages.channel, threadParentId: opsChatMessages.threadParentId, metadata: opsChatMessages.metadata })
+      .from(opsChatMessages).where(and(
+        eq(opsChatMessages.authorRole, "agent"),
+        like(opsChatMessages.metadata, "%\"agentFollowThrough\"%\"state\":\"working\"%"),
+        gte(opsChatMessages.createdAt, new Date(nowMs - STUCK_LOOKBACK_MS)),
+        lte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_STUCK_MS)),
+      )).orderBy(asc(opsChatMessages.id)).limit(20) as Array<{ id: number; channel: string | null; threadParentId: number | null; metadata: string | null }>;
+    let finished = 0;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const value = parse(row.metadata).agentFollowThrough as { cardId?: unknown; triggerId?: unknown; state?: unknown; at?: unknown; handoff?: unknown } | undefined;
+      if (!value || value.state !== "working") continue;
+      const cardId = typeof value.cardId === "number" ? value.cardId : null;
+      const triggerId = typeof value.triggerId === "number" ? value.triggerId : null;
+      if ((cardId !== null && busy.has(cardId)) || (triggerId !== null && busy.has(triggerId))) continue;
+      if (typeof value.at === "number" && nowMs - value.at < FOLLOW_THROUGH_STUCK_MS) continue;
+      const metadata = { agentFollowThrough: { ...value, state: "failed", summary: "Stopped partway (the app restarted)", at: nowMs } };
+      // Only while it still says "working" (a teammate finishing at this moment wins).
+      const result = await db.update(opsChatMessages).set({ body: FOLLOW_THROUGH_STUCK_TEXT, metadata: JSON.stringify(metadata) })
+        .where(and(eq(opsChatMessages.id, row.id), like(opsChatMessages.metadata, "%\"state\":\"working\"%")));
+      const changed = Number((Array.isArray(result) ? result[0] : result as { affectedRows?: number })?.affectedRows ?? 1);
+      if (changed < 1) continue;
+      finished += 1;
+      console.warn(`[After the card] finished a stuck "On it…" (message ${row.id}, card ${cardId ?? "?"})`);
+      try { deps.broadcast("new_message", { channel: row.channel ?? COMMAND, threadParentId: row.threadParentId ?? cardId }); } catch { /* screen refresh only */ }
+    }
+    return finished;
+  } catch (error) {
+    console.error("[After the card] stuck check stopped:", error instanceof Error ? error.message : error);
+    return 0;
+  }
+}
 /** The every-minute check: asks past their 10 minutes become "Needs you"; asks waiting (after a restart) are picked up;
  * then the new cards, a few at a time. Returns how many it started. The work runs in the background (each card and each ask
  * is claimed first, so nothing is picked up twice). Never throws. */
 export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, nowMs: number): Promise<number> {
   try {
+    // Stuck "On it…" spinners are finished even while the switch is off (they're left from earlier work).
+    await finishStuckClaims(db, nowMs, deps);
     if (!await deps.switchOn()) return 0;
     const { pickUp, overdue } = await waitingAsks(db, nowMs).catch(() => ({ pickUp: [], overdue: [] }));
     for (const ask of overdue) {

@@ -122,7 +122,7 @@ describe("the line under the card", () => {
     expect(followThroughText(info)).toEqual({ label: "Felix asked Grant…", tone: "busy" });
   });
   it("Grant is on it: \"Grant is on it…\"", () => {
-    const info = followThroughByCard([follow(1, "Felix", "asked", T0), follow(3, "Grant", "working", T0 + 60_000, handoff("Felix", "Grant"))]).get(41)!;
+    const info = followThroughByCard([follow(1, "Felix", "asked", T0), follow(3, "Grant", "working", T0 + 60_000, handoff("Felix", "Grant"))], T0 + 120_000).get(41)!;
     expect(followThroughText(info)).toEqual({ label: "Grant is on it…", tone: "busy" });
   });
   it("all done: \"Handled by Felix, Grant and Maya\", with every teammate's steps in order", () => {

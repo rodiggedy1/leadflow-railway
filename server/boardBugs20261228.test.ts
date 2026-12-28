@@ -7,6 +7,7 @@ import path from "node:path";
 import { readOpenMessage, searchResultLink, searchResultRoom, withoutOpenMessage } from "../client/src/baseboard/boardSearchModel";
 import { anyBoardTeammate, taggedThreadTeammates, teammatesToAnswer, type ChatRow, type Teammate } from "./maya/chat";
 import { handoffTeammate } from "./maya/handoffs";
+import { FOLLOW_THROUGH_STUCK_MS, followThroughByCard, followThroughText } from "../client/src/baseboard/followThroughLine";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
@@ -110,5 +111,25 @@ describe("3. @Grant in a Command Chat task thread", () => {
     expect(chat).toContain("? (event.name === MAYA_NAME ? MAYA_TEAMMATE : anyBoardTeammate(event.name))");
     const router = read("server/opsChatRouter.ts");
     expect(router).toContain('? Array.from(new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]))');
+  });
+});
+
+describe("stuck \"Maya is on it…\" under a card (owner, 2026-12-28)", () => {
+  const T = Date.UTC(2026, 11, 28, 20, 0, 0);
+  const onIt = (cardId: number, at: number) => ({ threadParentId: cardId, role: "agent", from: "Maya", ts: at,
+    metadata: JSON.stringify({ agentFollowThrough: { cardId, triggerId: cardId, state: "working", at } }) });
+  it("a new \"On it…\" still spins; one older than 15 minutes reads couldn't finish, with no spinner", () => {
+    const fresh = followThroughByCard([onIt(9, T - 5 * 60_000)], T).get(9)!;
+    expect(followThroughText(fresh)).toEqual({ label: "Maya is on it…", tone: "busy" });
+    const stuck = followThroughByCard([onIt(9, T - 50 * 60_000)], T).get(9)!;
+    expect(stuck.state).toBe("failed");
+    expect(followThroughText(stuck)).toEqual({ label: "Maya couldn't finish this one", tone: "warn" });
+    expect(FOLLOW_THROUGH_STUCK_MS).toBe(15 * 60_000);
+  });
+  it("the every-minute check finishes stuck ones first, even with the switch off", () => {
+    const source = read("server/maya/followThrough.ts");
+    const check = source.slice(source.indexOf("export async function followThroughNewCards"));
+    expect(check.indexOf("await finishStuckClaims(db, nowMs, deps);")).toBeGreaterThan(0);
+    expect(check.indexOf("await finishStuckClaims(db, nowMs, deps);")).toBeLessThan(check.indexOf("if (!await deps.switchOn()) return 0;"));
   });
 });
