@@ -73,20 +73,20 @@ describe("report card: numbers only from this turn's lookups", () => {
     expect(buildReport({ title: "", source: "s", blocks: [] }, lookups(), NOW).ok).toBe(false);
   });
 
-  it("builds a line with one or more series and a table with up to 50 rows and the full count", () => {
+  it("builds a line with one or more series and a table with up to 200 rows and the full count", () => {
     const leads = answer(["week", "website", "thumbtack"], [{ week: "2026-12-01", website: 22, thumbtack: 21 }, { week: "2026-12-08", website: 24, thumbtack: null }, { week: "2026-12-15", website: 26, thumbtack: 20 }]);
     const line = buildReport({ title: "Leads", source: "leads · 3 weeks", blocks: [{ type: "line", lookup: "L1", label_column: "week", format: "number", series: [{ column: "website", name: "Website" }, { column: "thumbtack", name: "Thumbtack" }] }] }, lookups(["", leads]), NOW);
     expect(line.ok && line.report.blocks[0]).toEqual({ kind: "line", title: "", format: "number", labels: ["Dec 1", "Dec 8", "Dec 15"],
       series: [{ name: "Website", values: [22, 24, 26] }, { name: "Thumbtack", values: [21, null, 20] }] });
-    const rows = Array.from({ length: 60 }, (_, i) => ({ time: "8:30 AM", client: `Client ${i}`, price: String(15000 + i) }));
+    const rows = Array.from({ length: 260 }, (_, i) => ({ time: "8:30 AM", client: `Client ${i}`, price: String(15000 + i) }));
     const table = buildReport({ title: "No reply", source: "tomorrow's schedule", blocks: [{ type: "table", lookup: "L1", columns: [
       { column: "time", label: "Time" }, { column: "client", label: "Client" }, { column: "price", label: "Price", format: "cents" }] }] },
-      lookups(["", answer(["time", "client", "price"], rows, { rowCount: 60 })]), NOW);
+      lookups(["", answer(["time", "client", "price"], rows, { rowCount: 260 })]), NOW);
     expect(table.ok).toBe(true);
     if (!table.ok || table.report.blocks[0]!.kind !== "table") return;
-    expect(table.report.blocks[0]!.rows).toHaveLength(50);
+    expect(table.report.blocks[0]!.rows).toHaveLength(200);
     expect(table.report.blocks[0]!.rows[0]).toEqual(["8:30 AM", "Client 0", 15000]);
-    expect(table.report.blocks[0]!.total).toBe(60);
+    expect(table.report.blocks[0]!.total).toBe(260);
   });
 
   it("reads numbers and labels plainly", () => {
@@ -197,5 +197,41 @@ describe("report card on the board", () => {
   it("Copy gives a spreadsheet-ready text with the source", () => {
     const text = reportAsText({ title: "Revenue", source: "bookings", asOfMs: NOW, steps: [], blocks: [{ kind: "table", title: "", columns: [{ label: "Client", format: "text" }, { label: "Price", format: "cents" }], rows: [["Dana Reyes", 28900]], total: 1 }] });
     expect(text).toBe("Revenue\n\nClient\tPrice\nDana Reyes\t$289\n\nFrom bookings");
+  });
+});
+
+// Owner, 2026-12-28: "it should default to doing tables etc. unless i specifically ask for pdfs", and a long list must not
+// fail with "the answer was too long to finish".
+describe("tables by default, PDFs only when asked", async () => {
+  const { MAYA_INSTRUCTIONS, plainFailureReason } = await import("./maya/chat");
+  const { dutiesInstructions } = await import("./maya/morning");
+  const toolsSource = readFileSync(new URL("./maya/tools.ts", import.meta.url), "utf8");
+  const chatSource = readFileSync(new URL("./maya/chat.ts", import.meta.url), "utf8");
+
+  it("the PDF tool is for when someone asks for a PDF; lists and tables go in a report card", () => {
+    const description = toolsSource.slice(toolsSource.indexOf('{ name: "attach_document"'), toolsSource.indexOf("input_schema", toolsSource.indexOf('{ name: "attach_document"')));
+    expect(description).toMatch(/only when the person asks for a PDF/);
+    expect(description).toMatch(/Lists, tables and numbers go in a report card with show_report/);
+    expect(description).not.toMatch(/when what you have to give is long/);
+  });
+
+  it("every teammate is told to show lists and numbers with show_report and never type a long table", () => {
+    expect(MAYA_INSTRUCTIONS).toMatch(/show it with show_report when you have them; never type a long list or table yourself\. Make a PDF only when someone asks for a PDF or document\./);
+  });
+
+  it("a summary or check-in comes as a short summary plus a table, a PDF only if asked", () => {
+    const text = dutiesInstructions({ name: "Elena", channel: "money", role: "", place: "", forPerson: "Sam", duties: [{ text: "Unpaid cleanings" }] as never });
+    expect(text).toMatch(/report card table \(look_up_data, then show_report\)/);
+    expect(text).toMatch(/a PDF with attach_document only if they ask for one/);
+    expect(text).not.toMatch(/as a PDF with attach_document\. /);
+  });
+
+  it("an answer can be up to 8000 tokens long, and the cut-off note no longer suggests a PDF", () => {
+    expect(chatSource).toMatch(/const MAX_TOKENS = 8000;/);
+    expect(plainFailureReason("the answer was cut off")).toBe("the answer was too long to finish: ask for a shorter answer");
+  });
+
+  it("a table card holds up to 200 rows", () => {
+    expect(REPORT_LIMITS.tableRows).toBe(200);
   });
 });

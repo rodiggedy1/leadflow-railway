@@ -93,7 +93,10 @@ describe("how agents write: parts only in threads, emoji as before", () => {
     expect(read("server/boardAgentLines.ts")).toBe(main);
     const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });
     const start = (text: string) => text.slice(text.indexOf("export const MAYA_INSTRUCTIONS"), text.indexOf("].join(\"\\n\");", text.indexOf("export const MAYA_INSTRUCTIONS")));
-    expect(start(read("server/maya/chat.ts"))).toBe(start(mainChat));
+    // The one line added since (owner, 2026-12-28: tables by default, PDFs only when asked) is the only difference.
+    const tablesLine = /  \/\/ Owner, 2026-12-28: "it should default to doing tables[^\n]*\n  "When your answer is a list or numbers[^\n]*\n/;
+    expect(read("server/maya/chat.ts")).toMatch(tablesLine);
+    expect(start(read("server/maya/chat.ts")).replace(tablesLine, "")).toBe(start(mainChat));
   });
 });
 

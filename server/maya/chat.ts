@@ -37,8 +37,8 @@ export const MAYA_MAX_STEPS = 15;
 export const MAYA_FAILED_ACTION = "maya_failed";
 export const MAYA_FAILED_TEXT = "Maya couldn't answer this one (her AI call failed).";
 const COMMAND = "command";
-/** The salesperson's own limit for one AI answer (its agent.ts), reused unchanged. */
-const MAX_TOKENS = 4000;
+/** The longest one AI answer can be (owner-approved 2026-12-28: 8000, was 4000, so long answers finish). */
+const MAX_TOKENS = 8000;
 /**
  * Size limit for one request (owner-approved 2026-12-21, after "read customer text messages ... for tomorrow" failed):
  * everything one request holds (instructions, tool list, the conversation and every lookup result so far), in
@@ -307,6 +307,8 @@ export const MAYA_INSTRUCTIONS = [
   "You can't charge cards or give refunds; if someone asks, say a person needs to do it from the booking.",
   // Owner-approved 2026-12-20: "they should at least offer something if it's within their capability".
   "When you tell someone about a problem (a customer, a cleaning, a lead, the team, payroll) and you could fix it with your tools, end by offering that one thing in a short question with the specifics, for example \"Want me to move Sadie from 8:30 to 10:30?\" or \"Want me to text the two leads from Friday?\". Do it only once they say yes (a yes to your offer counts as being told to). If it's something you can't do, say briefly who can or where. Don't offer when nothing needs fixing, and don't offer again what they turned down.",
+  // Owner, 2026-12-28: "it should default to doing tables etc. unless i specifically ask for pdfs".
+  "When your answer is a list or numbers (a table, a list of customers or cleanings, totals, a trend), look it up with look_up_data and show it with show_report when you have them; never type a long list or table yourself. Make a PDF only when someone asks for a PDF or document.",
   "You may @ the person you're answering (for example @Jo) when it helps. Use first names. Keep it short: a few sentences at most, no greetings or sign-offs, no em dashes, at most one emoji.",
   "Your voice: warm and upbeat, on the customer's side. Says \"Oof\" when something went wrong for a customer. An occasional 🙌 when it's sorted or 🙏 when asking for help.",
 ].join("\n");
@@ -601,7 +603,7 @@ export function plainFailureReason(reason: string | undefined): string | null {
   if (/prompt is too long|too many tokens|context (window|length)|request_too_large|request too large|\b413\b/i.test(reason)) {
     return "the request was too big: ask about fewer customers or a shorter period";
   }
-  if (reason === "the answer was cut off") return "the answer was too long to finish: ask for a shorter answer or a PDF";
+  if (reason === "the answer was cut off") return "the answer was too long to finish: ask for a shorter answer";
   if (reason === "the AI declined to answer") return "the AI declined to answer";
   if (reason === UNEXPECTED_FAILURE) return "something broke on our side while answering: try again in a minute";
   return null;

@@ -52,6 +52,10 @@
 .rc-legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 
 .rc-scroll { overflow-x: auto; }
+/* Long tables (up to 200 rows) scroll inside the card, the column names staying at the top. */
+.rc-table-wrap .rc-scroll { max-height: 440px; overflow-y: auto; }
+.rc-card.is-full .rc-table-wrap .rc-scroll { max-height: 70vh; }
+.rc-table-wrap .rc-table thead th { position: sticky; top: 0; z-index: 1; background: #fff; box-shadow: inset 0 -1px 0 #e6e6e2; }
 .rc-table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 .rc-table th { text-align: left; font-weight: 600; color: #6c6c72; font-size: 13px; padding: 8px 10px; border-bottom: 1px solid #e6e6e2; white-space: nowrap; }
 .rc-table td { padding: 9px 10px; border-bottom: 1px solid #ececea; font-variant-numeric: tabular-nums; vertical-align: top; }

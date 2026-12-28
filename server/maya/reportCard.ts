@@ -27,7 +27,7 @@ export type Report = { v: 1; title: string; source: string; asOfMs: number; step
 /** One lookup the teammate ran this turn, by its id ("L1", "L2", …). */
 export type ReportLookup = { id: string; why: string; answer: LookupAnswer };
 
-export const REPORT_LIMITS = { blocks: 4, tiles: 4, bars: 31, hbars: 20, linePoints: 60, lineSeries: 4, tableRows: 50, tableColumns: 6, steps: 5 } as const;
+export const REPORT_LIMITS = { blocks: 4, tiles: 4, bars: 31, hbars: 20, linePoints: 60, lineSeries: 4, tableRows: 200, tableColumns: 6, steps: 5 } as const;
 
 export const SHOW_REPORT_TOOL: Anthropic.Tool = {
   name: "show_report",

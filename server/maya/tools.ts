@@ -212,9 +212,9 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         duty: string("With add: the duty, for example \"Every job tomorrow has a team\"."),
         number: integer("With remove: the duty's number in your list (1 is the first)."),
       }, required: ["action"] } },
-    // Long write-ups as PDFs (owner-approved 2026-12-20: "they can intro and give the summary but when it comes to these
-    // long details they should probably create a pdf"); the AI decides when.
-    { name: "attach_document", description: `Attach a PDF to your reply with the full detail, when what you have to give is long: a list of customers, leads, cleanings, phones or times, or anything someone would have to scroll through in the chat. Then keep your reply short, like a person would: the gist (how many, what matters most, what needs doing) and that the full detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
+    // PDFs (owner-approved 2026-12-20), only when asked (owner, 2026-12-28: "it should default to doing tables etc. unless i
+    // specifically ask for pdfs"): lists and numbers go in a report card (./reportCard).
+    { name: "attach_document", description: `Attach a PDF to your reply, only when the person asks for a PDF, a document or a write-up (or for one to email or print). Lists, tables and numbers go in a report card with show_report, not in a PDF. Keep your reply short: the gist and that the detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
       input_schema: { type: "object", properties: {
         title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
         text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
