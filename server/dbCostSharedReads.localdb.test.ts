@@ -214,6 +214,9 @@ run("Release A on a real local TiDB: same conversations, through the indexes", (
       expect(typeof row.messageHistory).toBe("string");
     }
     // Before Release B: the hint names an index that is not there yet; TiDB only warns.
+    // (Release B is now in the migrations, so the copied table has the index: take it away for this check.)
+    await pool.query("DROP INDEX IF EXISTS ix_conversation_sessions_source_resolved ON conversation_sessions");
+    expect(sort(await readOpenCsSessions(db as any))).toEqual(sort(before));
     const query = "SELECT /*+ USE_INDEX(conversation_sessions, ix_conversation_sessions_source_resolved) */ id FROM conversation_sessions WHERE (leadSource = 'cs-inbound' OR leadSource = 'cs-inbound-cleaner' OR leadSource = 'cs_initiated') AND csResolvedAt IS NULL";
     expect((await warnings(query)).join(" ")).toMatch(/ix_conversation_sessions_source_resolved/);
     // After Release B's index: same rows, read through it.
