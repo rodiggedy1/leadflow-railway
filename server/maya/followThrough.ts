@@ -271,7 +271,9 @@ export function askFirstDefinitions(definitions: Anthropic.Tool[], kind: string 
 
 /** A teammate's tools with the ask-first rule (a timer that wakes them for a card's work, ./live). */
 export function askFirstTools(tools: MayaTools, kind: string | null | undefined): MayaTools {
+  // A group text from a card's work stays a draft for a person to send (owner, 2026-12-28: only a person's request sends it).
   return { ...tools, definitions: askFirstDefinitions(tools.definitions, kind),
+    ...(tools.placeGroupTexts ? { placeGroupTexts: (replyId: number | null) => tools.placeGroupTexts!(replyId) } : {}),
     run: async (name, input) => { const refusal = askFirstRefusal(kind, name, input); return refusal ? { output: { error: refusal } } : tools.run(name, input); } };
 }
 

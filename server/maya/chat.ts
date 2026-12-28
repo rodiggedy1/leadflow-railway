@@ -714,8 +714,9 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   timers?: () => AgentTimer[];
   /** The group text drafted this turn (owner-approved 2026-12-23): its card shows under the reply. */
   groupText?: () => number | null;
-  /** Links the group text card(s) once the reply (or, with null, the failure note) is posted. */
-  placeGroupTexts?: (replyId: number | null) => Promise<void> };
+  /** Links the group text card(s) once the reply (or, with null, the failure note) is posted; with send, they start sending
+   * (owner, 2026-12-28: a group text the person asked for goes out without a second press). */
+  placeGroupTexts?: (replyId: number | null, options?: { send?: boolean }) => Promise<void> };
 
 /**
  * Plans (owner-approved 2026-12-19, ./plans): the person who asked answers the plan (their OK, or an answer the teammate
@@ -966,7 +967,7 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   stopTyping();
   const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, todaysJobs: tools.todaysJobs?.() ?? null, report: tools.report?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
   progress.posted = true;
-  await tools.placeGroupTexts?.(replyId);
+  await tools.placeGroupTexts?.(replyId, { send: true });
   armReplyTimers(deps, replyId, timers);
   await after();
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
@@ -1006,7 +1007,7 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     const timers = tools.timers?.();
     stopTyping();
     const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { quote: false, mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, todaysJobs: tools.todaysJobs?.() ?? null, report: tools.report?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
-    await tools.placeGroupTexts?.(replyId);
+    await tools.placeGroupTexts?.(replyId, { send: true });
     armReplyTimers(deps, replyId, timers);
     await after();
     return "answered";

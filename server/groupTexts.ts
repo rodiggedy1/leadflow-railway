@@ -1,7 +1,9 @@
 /**
  * Group texts (owner-approved 2026-12-23, "Approve all of it"): when someone asks an AI teammate to text many people at
- * once ("text all teams working today"), the AI only DRAFTS one group text (a card on the board). Nothing is sent until a
- * person presses Send on the card; then this job sends it, so an AI call failing never stops, repeats or half-does it.
+ * once ("text all teams working today"), the AI saves one group text (a card on the board). Since 2026-12-28 (owner:
+ * "shouldn't have to ask for a group text") the one a person asked for starts sending as soon as the teammate's reply is
+ * posted, as if that person pressed Send; one a teammate made on their own waits for Send. Either way this job sends it,
+ * so an AI call failing never stops, repeats or half-does it.
  *
  * Why nobody gets it twice, even with 250 people, a restart or two clicks on Send:
  *   - one row per person, and the database refuses a second row for the same phone in the same group text;

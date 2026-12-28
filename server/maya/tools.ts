@@ -99,7 +99,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
     { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
       input_schema: { type: "object", properties: {} } },
-    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. Before texting anyone, count every customer the person asked you to text: if it's 3 or more (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" for all of them from the start, never text_customer one by one.",
+    { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. When the same message goes to several customers (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" instead: one card, each customer gets it once. A message that's different for each customer (their own time, address or details) is texted one by one with this tool, as many customers as needed.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
     EMAIL_CUSTOMER_TOOL,
     { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team switch (reassign_team with the new team's name in teamName, scope visit for that cleaning or future for it and every later one) is made only when a person in the chat asked for it; LeadFlow first checks the team is an active team and isn't marked off that day. Otherwise it's left on the task card for staff. Add preferredTeam true when the customer's preferred team should change too. The result says what was done and what is left.",
@@ -178,14 +178,14 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         team: { type: "string", description: "Only this team's ratings. Left out: every team." } } } },
     { name: "find_team", description: "Find a cleaning team by name. People often say just the name (\"Alba\" means \"Team Alba\"). Returns each matching active team with its phone and language. Leave name empty to list every team. To find the team on a customer's cleaning, use upcoming_visits (or schedule_for_day) instead: each cleaning shows its team.",
       input_schema: { type: "object", properties: { name: string("The team's name, or part of it (with or without \"Team\").") } } },
-    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation. Before texting anyone, count everyone the person asked you to text: if it's 3 or more, use group_text for all of them from the start (it drafts one group text a person sends with one press), never text_team.",
+    { name: "text_team", description: "Text a cleaning team (or one cleaner), only when the person in the chat asked you to. Give the team's name (\"Alba\" works for \"Team Alba\") or, for a single cleaner, their phone from find_team_member. For \"the team at Casey's\", first find the team on Casey's cleaning with upcoming_visits or schedule_for_day; if it could be two teams or no team is assigned, ask instead of guessing. Write the text in the team's language (from find_team). It goes from the customer service line, like a staff text from Command Chat, and shows in the team's text conversation. When the same message goes to several teams or cleaners, use group_text instead: one card, each gets it once. A message that's different for each team (their own jobs, times or addresses) is texted one by one with this tool, as many as needed.",
       input_schema: { type: "object", properties: {
         team: string("The team's name."),
         phone: string("Or: a cleaner's phone (from find_team_member)."),
         text: string("The text."),
       }, required: ["text"] } },
     // Group texts (owner-approved 2026-12-23, ../groupTexts): the AI drafts, a person presses Send, a job sends.
-    { name: "group_text", description: "Draft ONE group text to many teams, cleaners or customers at once (for example \"text all teams working today\", \"ask every team if they can work Saturday\" or \"text every customer booked on Christmas\"), whenever the same message goes to 3 or more of them: count them first and use this from the start for all of them. For customers set who to \"customers\": pick them by date (every customer with a cleaning that day, one text each even with two cleanings) or list them with their phones; they get the English text from the customer service line, and their answers come to Instinct as usual. It doesn't send anything: it puts a card under your reply with who gets it, and a person presses Send there. Then the app sends it to each person once, one a second, and the card shows who got it and their answers (Yes / No / Other). Never text them one by one with text_team or text_customer, and don't ask for an OK first: the card is the OK. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's or customer's first name.",
+    { name: "group_text", description: "Send ONE group text to many teams, cleaners or customers at once (for example \"text all teams working today\", \"ask every team if they can work Saturday\" or \"text every customer booked on Christmas\"), whenever the same message goes to several of them, however many. If each person needs a different message (their own time, address or jobs), don't use this: text them one by one with text_team or text_customer, with no limit. For customers set who to \"customers\": pick them by date (every customer with a cleaning that day, one text each even with two cleanings) or list them with their phones; they get the English text from the customer service line, and their answers come to Instinct as usual. When the person in the chat asked for it, it goes out as soon as your reply is posted: don't ask for an OK first. The card under your reply shows it sending (one text a second, each person once, with a Stop button), who got it and their answers (Yes / No / Other). On a card you picked up on your own, it stays a draft that a person sends from the card. Pick the people by date (everyone with a cleaning that day, from the schedule) or by team names, or every team. Write the English text, and the same text in Spanish for Spanish-speaking teams. {name} in the text becomes each team's or customer's first name.",
       input_schema: { type: "object", properties: {
         title: string("A few words for the card, e.g. \"Working tomorrow?\"."),
         text: string("The text in English."),
@@ -397,6 +397,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   proposal?: Pick<import("../proposals/makeProposal").ProposalDeps, "store" | "createLink" | "origin">;
   /** Tests only: the read-only database lookup (./dataLookup runReadOnlyLookup on the app's pool otherwise). */
   lookup?: (sql: unknown) => Promise<import("./dataLookup").LookupResult>;
+  /** Tests only: how a group text is sent once the reply is posted (../groupTextLive otherwise). */
+  groupTexts?: import("../groupTexts").GroupTextDeps;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -408,7 +410,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -467,14 +469,16 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let invoiceSetupCard: number | null = null;
   let invoicePersonCard: string | null = null;
   const invoiceDeps = async () => deps.invoices ?? (await import("../invoiceSchedulesLive")).liveInvoiceDeps();
-  /** Phones texted with text_team this turn (owner-approved 2026-12-23, rule A): a third one means use group_text. A group
-   * text drafted afterwards lists them as already texted (owner-approved 2026-12-23: one card with everyone). */
+  /** Phones texted with text_team this turn: a group text drafted afterwards lists them as already texted (owner-approved
+   * 2026-12-23: one card with everyone), so nobody gets the same text twice. */
   const textedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
-  /** Customers texted with text_customer this turn (owner-approved 2026-12-23): a third one means use group_text with
-   * who "customers", and the ones already texted go on its card as already texted. */
+  /** Customers texted with text_customer this turn: a group text drafted afterwards lists them as already texted. */
   const customersTextedThisTurn = new Map<string, { phone: string; name: string; language: string; at: number }>();
   /** Group texts drafted this turn: the first goes under the teammate's reply (owner-approved 2026-12-23). */
   const draftedGroupTexts: Array<{ id: number; title: string; ticked: number }> = [];
+  /** A person asked in the chat (not a card or another teammate): their group text goes out once the reply is posted
+   * (owner, 2026-12-28: "shouldn't have to ask for a group text"). Anything else stays a draft for a person to send. */
+  const personAsked = message.authorRole !== "agent" && message.authorRole !== "system";
   const phoneKey = (phone: string) => phone.replace(/\D/g, "").slice(-10);
   const makeDocument = async (title: string, body: string) => {
     const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(now()));
@@ -622,10 +626,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone) return fail(name, "That isn't a US phone number.");
         if (!body) return fail(name, "The text is empty.");
         if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
-        // Owner-approved 2026-12-23: one by one is for one or two customers; a third is a group text (one card, one press).
-        if (!customersTextedThisTurn.has(phoneKey(phone)) && customersTextedThisTurn.size >= 2) {
-          return { output: { error: `Not sent: that would be the 3rd customer texted one by one. For 3 or more customers, use group_text now with who "customers" for everyone else: it drafts one group text a person sends with one press. The ${customersTextedThisTurn.size} already texted this turn go on its card as already texted, so nobody gets it twice.` } };
-        }
+        // No limit on customers texted one by one (owner, 2026-12-28: "i can only text 2"): the same message to many is a
+        // group text (the tool descriptions say so); a personal message per customer goes one by one.
         const sent = await sendText(phone, body, text(input.customerName) || null);
         if (!sent.ok) return fail(name, sent.error);
         customersTextedThisTurn.set(phoneKey(phone), { phone, name: text(input.customerName) || phone, language: "en", at: now() });
@@ -1064,10 +1066,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           who = cleaner;
         }
         if (!to) return fail(name, `${who}'s phone isn't a US number.`);
-        // Rule A (owner-approved 2026-12-23): one by one is for one or two; a third is a group text (one press, nobody twice).
-        if (!textedThisTurn.has(phoneKey(to)) && textedThisTurn.size >= 2) {
-          return { output: { error: `Not sent: that would be the 3rd team or cleaner texted one by one. For 3 or more, use group_text now for everyone else: it drafts one group text a person sends with one press. The ${textedThisTurn.size} already texted this turn go on its card as already texted, so nobody gets it twice.` } };
-        }
+        // No limit on teams texted one by one (owner, 2026-12-28): rule A's 2-team cap is gone.
         const sent = await sendText(to, body, who);
         if (!sent.ok) return fail(name, sent.error);
         textedThisTurn.set(phoneKey(to), { phone: to, name: who, language, at: now() });
@@ -1175,8 +1174,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         // The card goes under this teammate's reply (owner-approved 2026-12-23), posted when the reply is (placeGroupTexts).
         draftedGroupTexts.push({ id: draft.id, title, ticked });
         return done(name, { drafted: true, people: ticked, alreadyTexted, notReachable, unassignedCleanings: unassigned,
-          next: `Nothing is sent yet. The card with everyone on it shows under your reply: tell ${message.authorName} it's ready to check and send.${alreadyTexted.length ? ` ${alreadyTexted.join(" and ")} ${alreadyTexted.length === 1 ? "was" : "were"} already texted one by one and ${alreadyTexted.length === 1 ? "is" : "are"} on the card as already texted.` : ""} Don't text these people one by one.` },
-          `Drafted a group text to ${ticked} ${ticked === 1 ? "person" : "people"}: "${english.slice(0, 160)}"`);
+          next: `${personAsked ? `It goes out to ${ticked} ${ticked === 1 ? "person" : "people"} as soon as your reply is posted, and the card under your reply shows it sending and the answers: tell ${message.authorName} in a line that it's going out.`
+            : `Nothing is sent yet. The card with everyone on it shows under your reply: tell ${message.authorName} it's ready to check and send.`}${alreadyTexted.length ? ` ${alreadyTexted.join(" and ")} ${alreadyTexted.length === 1 ? "was" : "were"} already texted one by one and ${alreadyTexted.length === 1 ? "is" : "are"} on the card as already texted.` : ""} Don't text these people one by one.` },
+          `${personAsked ? "Group text" : "Drafted a group text"} to ${ticked} ${ticked === 1 ? "person" : "people"}: "${english.slice(0, 160)}"`);
       }
       case "plan_steps": {
         const steps = cleanSteps(input.steps);
@@ -1459,21 +1459,29 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
   const afterReply = async () => { for (const call of queuedCalls.splice(0)) await call(); };
   /** After the reply (or the failure note) is posted: the first group text's card is that reply; any other (or all, when
-   * there is no reply) gets its own card message, as before. Never throws: the drafts are saved either way. */
-  const placeGroupTexts = async (replyId: number | null) => {
+   * there is no reply) gets its own card message, as before. With send (the reply to a person's request was posted), each
+   * one then starts sending, as if Send had been pressed by the person who asked. Never throws: the drafts are saved either way. */
+  const placeGroupTexts = async (replyId: number | null, options: { send?: boolean } = {}) => {
     const drafts = draftedGroupTexts.splice(0);
     if (!drafts.length) return;
     try {
-      const { setCardMessage } = await import("../groupTexts");
+      const { setCardMessage, sendGroupText } = await import("../groupTexts");
       const { postMayaMessage } = await import("./chat");
       const me = { name: teammateName, role: "", channel: planPlace.channel, place };
+      const sendNow = Boolean(options.send && replyId && personAsked);
       for (let index = 0; index < drafts.length; index += 1) {
         const draft = drafts[index]!;
-        if (index === 0 && replyId) { await setCardMessage(db, draft.id, replyId); continue; }
-        if (!deps.post) continue;
-        const card = await postMayaMessage(db, message, `Group text ready for you to check: "${draft.title}" to ${draft.ticked} ${draft.ticked === 1 ? "person" : "people"}. Nothing is sent until someone presses Send.`,
-          deps.post, { groupText: { id: draft.id } }, me);
-        await setCardMessage(db, draft.id, card);
+        if (index === 0 && replyId) await setCardMessage(db, draft.id, replyId);
+        else if (deps.post) {
+          const who = `${draft.ticked} ${draft.ticked === 1 ? "person" : "people"}`;
+          const card = await postMayaMessage(db, message, sendNow ? `Group text going out: "${draft.title}" to ${who}.`
+            : `Group text ready for you to check: "${draft.title}" to ${who}. Nothing is sent until someone presses Send.`, deps.post, { groupText: { id: draft.id } }, me);
+          await setCardMessage(db, draft.id, card);
+        } else continue;
+        if (!sendNow) continue;
+        const sendDeps = deps.groupTexts ?? (await import("../groupTextLive")).liveGroupTextDeps(db);
+        const started = await sendGroupText(db, draft.id, message.authorName, sendDeps);
+        if (!started.ok) console.warn(`[Group text] ${draft.id} not started: ${started.reason}`);
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
