@@ -823,6 +823,30 @@
       "sha256": "666218066726c7a5e45747ce209e5ee91fd859076c77ec38c728af71071aee39",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0108_add_cron_heartbeats_job_ran_index.postconditions.json"
+    },
+    {
+      "id": "0109_add_conversation_sessions_cost_indexes",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0109_add_conversation_sessions_cost_indexes.sql",
+      "sha256": "ae698f081775d22a65fc69741288bfc2d03071940fc83431791777fa1cf23713",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0109_add_conversation_sessions_cost_indexes.postconditions.json"
+    },
+    {
+      "id": "0110_add_voice_calls_lookup_indexes",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0110_add_voice_calls_lookup_indexes.sql",
+      "sha256": "ccd451842f6c8bea1d5d173f004a383f1b9a06376fcf79b880f38dce63cf08c6",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0110_add_voice_calls_lookup_indexes.postconditions.json"
+    },
+    {
+      "id": "0111_add_ops_chat_messages_session_action_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0111_add_ops_chat_messages_session_action_index.sql",
+      "sha256": "1796e3ab1de33efec567b243095e2c9f60fb0d83f5ec090254b1e78150ba5576",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0111_add_ops_chat_messages_session_action_index.postconditions.json"
     }
   ]
 }

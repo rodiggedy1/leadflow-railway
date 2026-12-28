@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "table": "ops_chat_messages",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_ocm_session_quick_action",
+      "unique": false,
+      "columns": [
+        "sessionId",
+        "quickAction"
+      ]
+    }
+  ]
+}

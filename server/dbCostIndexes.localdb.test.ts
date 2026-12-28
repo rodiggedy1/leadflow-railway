@@ -1,7 +1,7 @@
 // Database cost indexes (owner-approved 2026-12-28) on a REAL local TiDB. Runs only when AGENT_PLANS_TEST_DB points at a
 // local throwaway database (mysql://root@127.0.0.1:<port>/<db>); it works in its own scratch database next to it.
 // Proves, with the exact migration files and the real migration runner:
-//  - migrations 0103-0108 apply once, then skip on the next deploy, and recover if a deploy stopped half way;
+//  - migrations 0103-0111 apply once, then skip on the next deploy, and recover if a deploy stopped half way;
 //  - the runner refuses an index of the same name with other columns (no silent drift);
 //  - the phone column gives exactly what the old phone expression gives, for every phone format;
 //  - the UNCHANGED query texts in the app pick up the new indexes (phone search, lead list, board cards, minute checks).
@@ -30,6 +30,11 @@ const IDS = [
   "0107_add_ops_chat_messages_thread_parent_index",
   // Scheduled-job status check (owner-approved 2026-12-28, separate release): a job's newest log row by name and time.
   "0108_add_cron_heartbeats_job_ran_index",
+  // Database cost round 2 (owner-approved 2026-12-28, Release B): dashboard dates, unanswered texts, the 2-minute sent-text
+  // check, voice calls by conversation / date / caller, and a conversation's task cards.
+  "0109_add_conversation_sessions_cost_indexes",
+  "0110_add_voice_calls_lookup_indexes",
+  "0111_add_ops_chat_messages_session_action_index",
 ];
 const migrations = path.resolve(process.cwd(), "server", "versioned-migrations");
 const quiet = { info: () => undefined, error: () => undefined };
@@ -54,7 +59,7 @@ async function indexNames(table: string): Promise<string[]> {
   return Array.from(new Set(rows.map((row: any) => String(row.Key_name)))).sort() as string[];
 }
 async function freshTables() {
-  for (const table of ["webhook_events", "ops_chat_messages", "conversation_sessions", "cron_heartbeats", "app_versioned_migration_ledger"]) await pool.query(`DROP TABLE IF EXISTS \`${table}\``);
+  for (const table of ["webhook_events", "ops_chat_messages", "conversation_sessions", "cron_heartbeats", "voice_calls", "app_versioned_migration_ledger"]) await pool.query(`DROP TABLE IF EXISTS \`${table}\``);
   // webhook_events is not in the base schema (production made it by hand): the indexes the owner listed from production.
   await pool.query(`CREATE TABLE webhook_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, source VARCHAR(32), event_type VARCHAR(64),
     event_id VARCHAR(255), from_phone VARCHAR(32), to_phone VARCHAR(32), raw_payload LONGTEXT, processed TINYINT DEFAULT 0,
@@ -66,6 +71,15 @@ async function freshTables() {
   }
   await pool.query(await tableFromBaseSchema("conversation_sessions"));
   await pool.query(await tableFromBaseSchema("cron_heartbeats"));
+  await pool.query(await tableFromBaseSchema("voice_calls"));
+}
+/** Same rows with the new index as with a whole-table read (rows sorted, so only membership and values count). */
+async function sameRowsAs(sql: string, params: unknown[], table: string, index: string): Promise<number> {
+  const sorted = (rows: any[]) => rows.map(row => JSON.stringify(row)).sort();
+  const [withIndex]: any = await pool.query(sql, params);
+  const [whole]: any = await pool.query(sql.replace(/\/\*\+[^*]*\*\/ /, "").replace(`FROM ${table}`, `FROM ${table} IGNORE INDEX (${index})`), params);
+  expect(sorted(withIndex)).toEqual(sorted(whole));
+  return withIndex.length;
 }
 run("database cost indexes on a real local TiDB", () => {
   beforeAll(async () => {
@@ -100,6 +114,11 @@ run("database cost indexes on a real local TiDB", () => {
       "ix_ocm_author_role_created", "ix_ocm_card_status", "ix_ocm_channel_quick_action", "ix_ocm_thread_parent_created"]));
     expect(await indexNames("conversation_sessions")).toContain("ix_conversation_sessions_phone10");
     expect(await indexNames("cron_heartbeats")).toEqual(["PRIMARY", "ix_cron_heartbeats_job_ran"]);
+    expect(await indexNames("conversation_sessions")).toEqual(expect.arrayContaining([
+      "ix_conversation_sessions_created_source", "ix_conversation_sessions_source_resolved", "ix_conversation_sessions_role_resolved_ts"]));
+    expect(await indexNames("voice_calls")).toEqual(expect.arrayContaining([
+      "PRIMARY", "ix_voice_calls_caller_phone", "ix_voice_calls_created", "ix_voice_calls_session_created"]));
+    expect(await indexNames("ops_chat_messages")).toContain("ix_ocm_session_quick_action");
   });
 
   it("recovers without re-running SQL when a deploy stopped after the indexes were made", async () => {
@@ -179,5 +198,88 @@ run("database cost indexes on a real local TiDB", () => {
     expect(newest[0].resultSummary).toBe("tick 29996");
     const [count]: any = await pool.query("SELECT COUNT(*) AS n FROM cron_heartbeats");
     expect(Number(count[0].n)).toBe(30000);
+  });
+
+  it("round 2 indexes: the unchanged app queries use them and return exactly the same rows (nothing deleted)", async () => {
+    await freshTables();
+    expect((await migrate()).map(result => result.outcome)).toEqual(IDS.map(() => "applied"));
+    const DAY = 86_400_000, now = Date.UTC(2026, 11, 28, 12), sources = ["thumbtack", "form", "cs-inbound", "widget", "cs-inbound-cleaner", "cs_initiated", "bark", "inbound-sms"];
+    // 17,000 invented conversations over 700 days (like production): every 8th unresolved, the newest few still waiting on a reply.
+    // Each with a ~1.5 KB text history, about the production average (a whole-table read there costs ~420 RU).
+    const history = JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "Invented message text. ".repeat(6), ts: i })));
+    const rows = Array.from({ length: 17000 }, (_, n) => {
+      const created = new Date(now - (17000 - n) * (700 * DAY / 17000));
+      const source = sources[n % sources.length];
+      return [`+1555${String(1000000 + n).slice(-7)}`, source, n % 7 ? null : "google", n % 11 ? null : `g${n}`, n % 13 === 0 ? 1 : 0, history,
+        created, n % 8 === 0 || n % 48 === 2 || n % 48 === 13 ? null : created.getTime(), n % 3 ? "assistant" : "user", created.getTime(), n % 5 ? "QUOTE_SENT" : "BOOKED"];
+    });
+    for (let i = 0; i < rows.length; i += 2000) {
+      await pool.query(`INSERT INTO conversation_sessions (leadPhone, leadSource, utmSource, gclid, isBooked, messageHistory, createdAt, csResolvedAt,
+        lastMessageRole, lastCustomerMessageTs, stage) VALUES ?`, [rows.slice(i, i + 2000)]);
+    }
+    await pool.query("ANALYZE TABLE conversation_sessions");
+    const notLead = "(leadSource IS NULL OR leadSource NOT IN ('cs-inbound', 'cs-inbound-cleaner', 'cs_initiated', 'hiring_interview', 'review_request'))";
+    const from = new Date(now - 30 * DAY), to = new Date(now);
+    const checks: Array<[string, unknown[], string]> = [
+      // Dashboard numbers (dashboardOverview): sources and count for the last 30 days.
+      [`SELECT leadSource, utmSource, gclid, COUNT(*) AS n FROM conversation_sessions WHERE createdAt >= ? AND createdAt <= ? AND ${notLead} GROUP BY leadSource, utmSource, gclid`, [from, to], "ix_conversation_sessions_created_source"],
+      [`SELECT COUNT(*) AS n FROM conversation_sessions WHERE createdAt >= ? AND createdAt <= ? AND ${notLead}`, [from, to], "ix_conversation_sessions_created_source"],
+      // Lead board: leads from the last 7 days not yet on the list (findUnlistedLeads).
+      [`SELECT id, leadPhone, leadSource, createdAt FROM conversation_sessions WHERE createdAt >= ? AND isBooked = 0 AND leadSource IN ('form', 'widget', 'thumbtack', 'bark', 'inbound-sms') ORDER BY createdAt DESC LIMIT 400`, [new Date(now - 7 * DAY)], "ix_conversation_sessions_created_source"],
+      // Nurture enrollment (every 5 minutes): newest leads after the go-live cutoff.
+      [`SELECT id, leadPhone, createdAt, stage FROM conversation_sessions WHERE ${notLead} AND createdAt > '2026-05-03 13:17:00' ORDER BY createdAt DESC LIMIT 100`, [], "ix_conversation_sessions_created_source"],
+      // Unanswered-texts badge (getUnansweredCsCount): open customer-service conversations. TiDB's planner keeps a whole-table
+      // read here on its own, so the code names the index with a comment hint (a hint for a missing index is only a warning).
+      ["SELECT /*+ USE_INDEX(conversation_sessions, ix_conversation_sessions_source_resolved) */ id, leadPhone, messageHistory FROM conversation_sessions WHERE (leadSource = 'cs-inbound' OR leadSource = 'cs-inbound-cleaner' OR leadSource = 'cs_initiated') AND csResolvedAt IS NULL", [], "ix_conversation_sessions_source_resolved"],
+      // The 2-minute sent-text check: conversations still waiting on a reply in the last 30 days.
+      ["SELECT id, leadPhone FROM conversation_sessions WHERE lastMessageRole = 'user' AND csResolvedAt IS NULL AND lastCustomerMessageTs >= ? LIMIT 50", [now - 30 * DAY], "ix_conversation_sessions_role_resolved_ts"],
+    ];
+    for (const [sql, params, index] of checks) {
+      expect(await plan(sql, params), sql).toContain(index);
+      expect(await sameRowsAs(sql, params, "conversation_sessions", index), sql).toBeGreaterThan(0);
+    }
+
+    // 5,600 invented voice calls, most linked to a conversation.
+    await pool.query("INSERT INTO voice_calls (vapiCallId, sessionId, callerPhone, outcome, createdAt) VALUES ?",
+      [Array.from({ length: 5600 }, (_, n) => [`call-${n}`, n % 4 ? (n * 3) % 17000 + 1 : null, `+1555${String(2000000 + (n % 3000)).slice(-7)}`,
+        n % 9 ? "no_action" : "booked", new Date(now - (5600 - n) * (500 * DAY / 5600))])]);
+    await pool.query("ANALYZE TABLE voice_calls");
+    const sessionIds = [4, 7, 10, 301, 3001, 9001, 16999];
+    const callChecks: Array<[string, unknown[], string]> = [
+      // Calls page and Command Chat call list (voice.listCalls): newest 50, with the caller's name.
+      ["SELECT voice_calls.id, voice_calls.vapiCallId, voice_calls.sessionId, voice_calls.callerPhone, voice_calls.createdAt, conversation_sessions.leadName FROM voice_calls LEFT JOIN conversation_sessions ON voice_calls.sessionId = conversation_sessions.id ORDER BY voice_calls.createdAt DESC LIMIT 50 OFFSET 0", [], "ix_voice_calls_created"],
+      // Text list and CS inbox: each conversation's latest call.
+      [`SELECT sessionId, MAX(UNIX_TIMESTAMP(createdAt) * 1000) AS latestCallTs FROM voice_calls WHERE sessionId IN (${sessionIds.join(", ")}) GROUP BY sessionId`, [], "ix_voice_calls_session_created"],
+      // Missed calls and call notes: calls from one caller.
+      ["SELECT id, vapiCallId, createdAt FROM voice_calls WHERE callerPhone IN (?, ?)", ["+15552000017", "+15552000300"], "ix_voice_calls_caller_phone"],
+    ];
+    for (const [sql, params, index] of callChecks) {
+      expect(await plan(sql, params), sql).toContain(index);
+      expect(await sameRowsAs(sql, params, "voice_calls", index), sql).toBeGreaterThan(0);
+    }
+    // The text list's "has this conversation had a call" test (EXISTS) now looks each conversation up by sessionId.
+    expect(await plan("SELECT id FROM conversation_sessions cs WHERE cs.id IN (4, 7, 10) AND EXISTS (SELECT 1 FROM voice_calls vc WHERE vc.sessionId = cs.id)"))
+      .toContain("ix_voice_calls_session_created");
+
+    // A conversation's task cards after Instinct replies (booking autopilot): no channel condition, by conversation.
+    await pool.query("INSERT INTO ops_chat_messages (channel, authorRole, authorName, body, quickAction, sessionId, metadata) VALUES ?",
+      [Array.from({ length: 20000 }, (_, n) => [n % 3 ? "command" : "sales", "agent", "Test", "x", n % 5 ? "new_lead" : "claude_customer_task", n % 2000 + 1, `{"n":${n}}`])]);
+    await pool.query("ANALYZE TABLE ops_chat_messages");
+    const taskSql = "SELECT id, metadata FROM ops_chat_messages WHERE sessionId = ? AND quickAction = 'claude_customer_task' ORDER BY id DESC LIMIT 20";
+    expect(await plan(taskSql, [1001])).toContain("ix_ocm_session_quick_action");
+    const [tasks]: any = await pool.query(taskSql, [1001]);
+    const [tasksWhole]: any = await pool.query(taskSql.replace("FROM ops_chat_messages", "FROM ops_chat_messages IGNORE INDEX (ix_ocm_session_quick_action)"), [1001]);
+    expect(tasks).toEqual(tasksWhole);
+    expect(tasks.length).toBeGreaterThan(0);
+
+    // Release order does not matter: a comment hint naming an index that is not there yet runs normally (warning only).
+    const [hinted]: any = await pool.query("SELECT /*+ USE_INDEX(conversation_sessions, ix_not_made_yet) */ COUNT(*) AS n FROM conversation_sessions");
+    expect(Number(hinted[0].n)).toBe(17000);
+
+    // Nothing deleted: every invented row is still there.
+    for (const [table, n] of [["conversation_sessions", 17000], ["voice_calls", 5600], ["ops_chat_messages", 20000]] as const) {
+      const [count]: any = await pool.query(`SELECT COUNT(*) AS n FROM ${table}`);
+      expect(Number(count[0].n)).toBe(n);
+    }
   });
 });

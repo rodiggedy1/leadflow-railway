@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "table": "voice_calls",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_voice_calls_session_created",
+      "unique": false,
+      "columns": [
+        "sessionId",
+        "createdAt"
+      ]
+    },
+    {
+      "name": "ix_voice_calls_created",
+      "unique": false,
+      "columns": [
+        "createdAt"
+      ]
+    },
+    {
+      "name": "ix_voice_calls_caller_phone",
+      "unique": false,
+      "columns": [
+        "callerPhone"
+      ]
+    }
+  ]
+}
