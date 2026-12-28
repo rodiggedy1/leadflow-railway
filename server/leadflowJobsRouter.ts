@@ -4,6 +4,7 @@ import { z } from "zod";
 import { activityLog, bookingAssignments, cleanerPortalJobPhotos, cleanerPortalJobProgress, cleanerPortalJobSignoffs, cleanerProfiles, conversationSessions, jobGeoCache, leadflowBookingMessages, leadflowJobPayrollAdjustments, leadflowJobs, schedulingTeams } from "../drizzle/schema";
 import { agentPageProcedure, agentProcedure, bookingsAgentProcedure, opsChatProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
+import { sharedRead } from "./commandChatInboxShared";
 import { importLaunch27JobsForDate, importNextThirtyDaysOfLaunch27Jobs, LEADFLOW_JOB_ORIGIN_LAUNCH27, refreshImportedLaunch27JobDetails } from "./leadflowJobsService";
 import { broadcastCleanerPortalJobsChanged } from "./cleanerPortalUpdates";
 import { refreshNativeOperations } from "./nativeOperationsRefresh";
@@ -442,7 +443,10 @@ export const leadflowJobsRouter = router({
    */
   dashboardOverview: agentProcedure.input(z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  })).query(async ({ input }) => {
+  // Database cost (owner, 2026-12-28): one shared copy per date for every open board and tab (the numbers do not depend on
+  // who asks; the access check above still runs for each request). Fresh for at most 15 seconds, rebuilt at once after any
+  // new text, call, board signal or staff change.
+  })).query(({ input }) => sharedRead("board", `leadflowJobs.dashboardOverview:${input.date}`, async () => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
 
@@ -602,7 +606,7 @@ export const leadflowJobsRouter = router({
       previousRevenueTotalCents: previousTrendRows.reduce((sum, row) => sum + (row.jobTotalCents ?? 0), 0),
       serviceMix: summarizeDashboardServices(trendRows.map(row => ({ serviceName: row.serviceName, count: 1 }))),
     };
-  }),
+  })),
 
   /**
    * Read-only Day Board projection of LeadFlow-owned jobs and explicit Cleaner

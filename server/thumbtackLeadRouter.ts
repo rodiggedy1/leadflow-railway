@@ -2,6 +2,7 @@ import { opsChatProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { sql } from "drizzle-orm";
 import { sharedRead } from "./commandChatInboxShared";
+import { PHONE10_INDEX_HINT } from "./leads/phone10";
 import { projectThumbtackNativeLead, type ThumbtackNativeLeadPayload as NativePayload } from "../shared/thumbtackNativeLead";
 
 function namesMatch(left: string, right: string) {
@@ -105,7 +106,7 @@ export async function listNativeThumbtackLeads(db: LeadListDb): Promise<Array<Re
     const realPhones = Array.from(new Set(pending.filter(lead => lead.hasRealPhone).map(lead => lead.phoneDigits)));
     if (realPhones.length) {
       const phoneRows = (await db.execute(sql`
-        SELECT id, isBooked, bookedByAgentName, leadPhone10 AS phone10
+        SELECT ${PHONE10_INDEX_HINT} id, isBooked, bookedByAgentName, leadPhone10 AS phone10
         FROM conversation_sessions
         WHERE leadPhone10 IN (${sql.join(realPhones.map(digits => sql`${digits}`), sql`, `)})
       `) as any)[0] as Array<SessionRow & { phone10: string }>;
