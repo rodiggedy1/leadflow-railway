@@ -48,6 +48,7 @@ const FIXED: Record<string, string> = {
   show_money_desk: "getting the Money Desk lists",
   look_up_data: "looking through the records",
   show_todays_jobs: "checking today's jobs",
+  show_report: "putting the report together",
   quality_check: "checking quality",
   hr_check: "checking the team records",
   ratings: "reading the ratings",

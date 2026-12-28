@@ -66,6 +66,7 @@ import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
 import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL, PAYROLL_REPORT_TOOL } from "./pageReadersB";
 import { DAY_TEXTS_TOOL } from "./dayTexts";
 import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
+import { SHOW_REPORT_TOOL, type Report, type ReportLookup } from "./reportCard";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 import { EMAIL_CUSTOMER_TOOL, emailCustomer } from "./emailCustomer";
 
@@ -407,7 +408,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -427,7 +428,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   // look_up_data only when its own read-only database user is set (LOOKUP_DATABASE_URL; owner, 2026-12-27: "Disable the
   // tool if the credentials are missing").
   const lookupOn = Boolean(deps.lookup) || (await import("./lookupDatabase")).lookupConfigured();
-  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : [])]
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : []),
+    // Report cards (owner-approved 2026-12-28, ./reportCard): only with look_up_data, whose rows are the card's numbers.
+    ...(lookupOn ? [SHOW_REPORT_TOOL] : [])]
     .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages);
   /** Timers set this turn: saved on the teammate's reply. */
   const timersSet: AgentTimer[] = [];
@@ -457,6 +460,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let moneyDeskCard: Record<string, unknown> | null = null;
   /** The "Today's jobs" card under this reply (show_todays_jobs): the card reads today's jobs itself. */
   let todaysJobsCard: { date: string; askedBy: string } | null = null;
+  /** This turn's lookups by id ("L1", …) and the report card under this reply (show_report): its numbers come from them. */
+  const lookupsThisTurn = new Map<string, ReportLookup>();
+  let reportCard: Report | null = null;
   /** Invoice cards under this reply (owner-approved 2026-12-25): a set-up waiting for Confirm, and one person's invoices. */
   let invoiceSetupCard: number | null = null;
   let invoicePersonCard: string | null = null;
@@ -1267,7 +1273,18 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           if ("problem" in found) return { ok: false as const, error: `${LOOKUP_OFF} (${found.problem})` };
           return runReadOnlyLookup(found.pool, input.sql);
         })();
-        return { output: result.ok ? result.answer : { error: result.error } };
+        if (!result.ok) return { output: { error: result.error } };
+        // Each answer gets an id, so show_report can take its numbers from these exact rows.
+        const lookupId = `L${lookupsThisTurn.size + 1}`;
+        lookupsThisTurn.set(lookupId, { id: lookupId, why: text(input.why), answer: result.answer });
+        return { output: { lookupId, ...result.answer } };
+      }
+      case "show_report": {
+        const { buildReport } = await import("./reportCard");
+        const built = buildReport(input, lookupsThisTurn, now());
+        if (!built.ok) return { output: { error: built.error } };
+        reportCard = built.report;
+        return { output: { shown: true, title: built.report.title, next: "The report card shows under your reply. Give the main finding in one sentence; don't list the card's numbers or write a table." } };
       }
       case "show_todays_jobs": {
         const { readTodaysJobs, todaysJobsForMaya } = await import("../todaysJobsCard");
@@ -1419,7 +1436,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos"];
+  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
@@ -1460,7 +1477,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
     // A set-up card already shows the draft, so the same reply doesn't also get the person's list (it showed the draft twice).
     invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };

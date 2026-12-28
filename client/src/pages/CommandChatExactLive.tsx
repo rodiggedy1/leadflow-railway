@@ -110,6 +110,8 @@ import { CleaningPhotosCard, cleaningPhotosFromMetadata } from "@/baseboard/Clea
 import { LeadPipelineCard, LeadPipelineOpener, leadPipelineFromMetadata, type PipelineLeadView } from "@/baseboard/LeadPipelineCard";
 import { FollowUpsCard, followUpsFromMetadata } from "@/baseboard/FollowUpsCard";
 import { TodaysJobsCard, todaysJobsFromMetadata } from "@/baseboard/TodaysJobsCard";
+import { PostWithTables, ReportCard } from "@/baseboard/ReportCard";
+import { reportFromMetadata, splitPostTables } from "@/baseboard/reportModel";
 import { MoneyDeskCard } from "@/baseboard/MoneyDeskCard";
 import { moneyDeskCardFromMetadata } from "@/baseboard/moneyDeskModel";
 import { GroupTextCard, groupTextIdFromMetadata } from "@/baseboard/GroupTextCard";
@@ -3095,7 +3097,7 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage message={message} mine={mine} team={team} photoUrl={photoUrl} photoMap={photoMap} grouped={grouped} onThread={onThread} />;
   const reactionEntries = Object.entries(reactions);
   const pinned = pinnedMessageIds.has(message.id);
-  const planBody = agentPlanBody(message.body, message.metadata, mentionPattern);
+  const planBody = agentPlanBody(message.body, message.metadata, mentionPattern) ?? (message.role === "agent" ? agentTablesBody(message.body, mentionPattern) : null);
   return <article id={`ccc-command-message-${message.id}`} className={`ccc-group-message ccc-group-message-${team ? "team" : "customer"} ccc-group-message-${mine ? "right" : "left"} ${superAlert ? "ccc-live-super-alert-message" : ""}${grouped ? " is-grouped" : ""}`}><Avatar name={message.from} photoUrl={photoUrl} className={`ccc-group-avatar ${team ? "ccc-group-avatar-team" : "ccc-group-avatar-dispatch"}`} /><div>{grouped
     ? <div className="ccc-message-meta ccc-live-grouped-meta"><time>{formatTime(message.ts)}</time></div>
     : <div className="ccc-message-meta"><strong>{message.from}</strong><em>{mine ? "You" : "Office"}</em>{superAlert && <em className="ccc-live-super-alert-badge" title="Super Alert"><Zap />Super Alert</em>}{pinned && <em className="ccc-live-pinned-tag"><Pin />Pinned</em>}<time>{formatTime(message.ts)}</time><ChatEditedMark metadata={message.metadata} /></div>}
@@ -4809,6 +4811,12 @@ function agentPlanBody(body: string, metadata: string | null, mentionPattern: Re
   return null;
 }
 
+/** An AI teammate's post with "| a | b |" tables in it (owner-approved 2026-12-28): the tables drawn as tables; null when it has none. */
+function agentTablesBody(body: string, mentionPattern: RegExp | null): ReactNode | null {
+  const segments = body.includes("|") ? splitPostTables(body) : null;
+  return segments ? <TeamChatText mentionPattern={mentionPattern}><PostWithTables segments={segments} renderText={(text) => renderMessageBody(text, mentionPattern)} /></TeamChatText> : null;
+}
+
 /** An AI teammate's thread reply (owner-approved 2026-12-27, threads only): in parts (headline, facts, "Needs you" with buttons) when they wrote it
  * so, else in paragraphs. Null: shown as before. */
 function agentPostView(entry: { id?: number | null; threadParentId?: number | null; from: string; role?: string | null; body: string; metadata?: string | null },
@@ -4821,6 +4829,8 @@ function agentPostView(entry: { id?: number | null; threadParentId?: number | nu
     return <TeamChatText mentionPattern={mentionPattern}><AgentPostBody parts={parts} agent={entry.from} renderText={render}
       onAnswer={onQuickReply && threadId ? (text) => onQuickReply(threadId, text) : null} /></TeamChatText>;
   }
+  const tables = agentTablesBody(entry.body, mentionPattern);
+  if (tables) return tables;
   const paras = paragraphs(entry.body);
   if (paras.length < 2) return null;
   return <TeamChatText mentionPattern={mentionPattern}><div className="bb-post">{paras.map((text, index) => <p key={index} className="bb-post-para">{render(text)}</p>)}</div></TeamChatText>;
@@ -4838,7 +4848,9 @@ function MessageCards({ id, from, role, metadata, ts, inThread = false }: { id: 
   const groupTextId = groupTextIdFromMetadata(metadata);
   const invoiceCards = agent ? invoiceCardsFromMetadata(metadata) : { setupId: null, personSearch: null };
   const todaysJobs = agent ? todaysJobsFromMetadata(metadata) : null;
-  return <>{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && id !== undefined && <AgentTimers messageId={Number(id)} teammate={from} timers={agentTimers} />}{groupTextId && <GroupTextCard id={groupTextId} />}{invoiceCards.setupId && <InvoiceSetupCard id={invoiceCards.setupId} />}{invoiceCards.personSearch !== null && <InvoicePersonPanel search={invoiceCards.personSearch} />}{agent && <AgentCleaningPhotos metadata={metadata} />}{agent && leadPipelineFromMetadata(metadata) && <LeadPipelineCard agent={from} />}{agent && followUpsFromMetadata(metadata) && <FollowUpsCard />}{agent && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={from} />}{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}{/* Threads only (owner-approved 2026-12-27): the done list as its own message with a Done box; the board keeps its lines. */}
+  // A report card (owner-approved 2026-12-28): the numbers an AI teammate looked up, under their reply.
+  const report = agent ? reportFromMetadata(metadata) : null;
+  return <>{agentCall && <AgentCallResult call={agentCall} />}{agentTimers.length > 0 && id !== undefined && <AgentTimers messageId={Number(id)} teammate={from} timers={agentTimers} />}{groupTextId && <GroupTextCard id={groupTextId} />}{invoiceCards.setupId && <InvoiceSetupCard id={invoiceCards.setupId} />}{invoiceCards.personSearch !== null && <InvoicePersonPanel search={invoiceCards.personSearch} />}{agent && <AgentCleaningPhotos metadata={metadata} />}{agent && leadPipelineFromMetadata(metadata) && <LeadPipelineCard agent={from} />}{agent && followUpsFromMetadata(metadata) && <FollowUpsCard />}{agent && todaysJobs && <TodaysJobsCard meta={todaysJobs} agent={from} />}{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}{report && <ReportCard report={report} messageId={id} postedAtMs={ts} />}{/* Threads only (owner-approved 2026-12-27): the done list as its own message with a Done box; the board keeps its lines. */}
     {agent && (inThread ? <AgentDoneMessage metadata={metadata} author={from} repliedAt={ts} /> : <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />)}{agent && <HandoffOpenCard metadata={metadata} />}</>;
 }
 
