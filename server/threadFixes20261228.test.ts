@@ -38,7 +38,7 @@ describe("1. any board's AI teammate in any thread", () => {
     expect(live).toContain("aiTeam: threadAiTeam(commandAiTeam)");
     expect(live).toContain('const aiTeam: readonly AiTeammate[] = threadAiTeam(channel === "command" ? COMMAND_AI_TEAM : boardTeam(channel));');
     expect(read("client/src/baseboard/BoardThread.tsx")).toContain("<p>AI teammates</p>");
-    expect(read("client/src/baseboard/baseboard-thread.css")).toContain(".bb-thread-team-menu { width: 290px; max-height: min(420px, 70vh); overflow-y: auto; }");
+    expect(read("client/src/baseboard/baseboard-thread.css")).toContain(".bb-thread-team-menu { width: 290px; max-height: min(480px, 72vh); overflow-y: auto; color-scheme: light; scrollbar-width: thin; scrollbar-color: #dcdcd7 transparent; }");
   });
 });
 
@@ -140,5 +140,24 @@ describe("5. layout while a thread is open", () => {
   it("the thread is a soft rounded card, no hard left line (wide screens; phones keep the full-width pane)", () => {
     expect(css).toContain("border-left: 0; border-radius: 16px; box-shadow: -10px 0 30px rgba(20, 20, 18, .07)");
     expect(css).toMatch(/@media \(min-width: 721px\) \{\n {2}\.bb-root:has\(> \.bb-board-side \.bb-thread-panel\)/);
+  });
+});
+
+describe("look fixes after the owner tried it (2026-12-28)", () => {
+  const css = read("client/src/baseboard/baseboard-thread.css");
+  const live = read("client/src/pages/CommandChatExactLive.tsx");
+  it("Follow never shrinks to \"Foll\"", () => {
+    expect(css).toContain(".bb-thread-follow { display: inline-flex; flex: 0 0 auto; align-items: center; width: auto; min-width: max-content;");
+  });
+  it("the @ list in a thread is the light card: AI teammates with photo and job, then people", () => {
+    expect(live).toContain('className="ccc-live-mention-picker ccc-live-thread-mention-picker bb-mention-picker"');
+    expect(live).toContain("<small>{mate ? mate.role : `@${name}`}</small>");
+    expect(css).toContain(".bb-root .bb-board-side .bb-thread-composer .ccc-live-mention-picker.bb-mention-picker { display: block;");
+    expect(css).toContain("background: #ffffff;");
+  });
+  it("the board's grey scroll marker hides beside an open thread, and shows only while scrolling", () => {
+    expect(css).toContain(".bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-pill { opacity: 0; }");
+    expect(css).toContain(".bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-pill-root.is-scrolling .bb-scroll-pill,");
+    expect(read("client/src/baseboard/baseboard-board.css")).toContain(".bb-root .bb-scroll-pill { position: absolute;");
   });
 });
