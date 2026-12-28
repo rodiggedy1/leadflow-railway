@@ -20,6 +20,7 @@ import { sql } from "drizzle-orm";
 import { redactText } from "./aiHandlingAudit";
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
 import { LEADFLOW_AI_ACTOR } from "../shared/claudeBookingActions";
+import { samePhone10 } from "./leads/phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -427,7 +428,7 @@ export async function readReviewSource(db: Executor, limit: number, now = Date.n
   }));
   for (const group of chunks(phones, 40)) {
     await attempt("conversations by phone", undefined, async () => addSessions(rowsOf(await db.execute(sql`SELECT id, leadPhone, leadName, address, messageHistory, createdAt
-      FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(group).map(value => sql`${value}`), sql`, `)}) ORDER BY id DESC LIMIT 400`))));
+      FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(group).map(value => sql`${value}`), sql`, `)}) AND ${samePhone10(phoneVariants(group))} ORDER BY id DESC LIMIT 400`))));
   }
   const missingSessions = sessionIds.filter(id => !sessionMap.has(id));
   for (const group of chunks(missingSessions, 200)) {

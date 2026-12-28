@@ -48,7 +48,7 @@ export async function claimNativeThumbtackLead(db: Db, negotiationId: string, ca
     const phone = hasPhone ? lead.phone! : `no-phone-tt-${capture.id}`;
     // Match actual phone data, not a supplied sessionId or loose customer name.
     const sessionFilter = hasPhone
-      ? sql`RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ${phone10}`
+      ? sql`leadPhone10 = ${phone10}`
       : sql`leadPhone = ${phone}`;
     let [session] = rows(await tx.execute(sql`SELECT id, assignedAgentName FROM conversation_sessions
       WHERE ${sessionFilter} ORDER BY (id = ${Number.isSafeInteger(linkedId) && linkedId > 0 ? linkedId : 0}) DESC, id DESC LIMIT 1 FOR UPDATE`));

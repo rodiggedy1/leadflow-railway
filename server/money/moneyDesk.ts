@@ -532,7 +532,7 @@ export async function readRecentTexts(db: Db, phone: string): Promise<Array<{ fr
   const key = phone10(phone);
   if (!key) return [];
   const rows = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions
-    WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ${key} ORDER BY updatedAt DESC LIMIT 1`));
+    WHERE leadPhone10 = ${key} ORDER BY updatedAt DESC LIMIT 1`));
   let history: Array<{ role?: string; content?: string }> = [];
   try { history = JSON.parse(String(rows[0]?.messageHistory ?? "[]")); } catch { history = []; }
   return (Array.isArray(history) ? history : [])

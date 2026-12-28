@@ -18,26 +18,63 @@
  */
 export const COMMAND_CHAT_INBOX_FRESH_MS = 15_000;
 
+/**
+ * The same shared copy (owner, 2026-12-28: database cost) also serves the other lists every open board asks for
+ * every few seconds, each under the same rules as the text list above:
+ *   - "texts": the Command Chat text list.
+ *   - "board": the board feed of a channel, the Thumbtack lead list and the thread list. Any live board signal (a new
+ *     post, card, reaction, task, call...) marks them out of date, as well as everything that marks the text list.
+ * A shared copy holds only what every signed-in staff member already gets from that request (none of these lists
+ * depends on who asks); anything personal, such as which threads someone has read, is still read for each person.
+ */
+export type SharedTopic = "texts" | "board";
+
 type Built = { result: unknown; version: number; startedAt: number };
 type Running = { promise: Promise<unknown>; version: number };
+type Slot = { lastGood: Built | null; running: Running | null; usedAt: number };
 
-let version = 0;
-let lastGood: Built | null = null;
-let running: Running | null = null;
+const versions: Record<SharedTopic, number> = { texts: 0, board: 0 };
+const slots = new Map<string, Slot>();
+const MAX_SLOTS = 100;
 
-/** A text, call or conversation change happened: the next request builds a fresh list. */
+/** A text, call or conversation change happened: the next request for any shared list builds a fresh one. */
 export function markCommandChatInboxChanged(): void {
-  version += 1;
+  versions.texts += 1;
+  versions.board += 1;
 }
 
-function isFresh(built: Built | null, now: number): built is Built {
+/** Something on a board changed (a post, card, reaction, task...): the next board-list request builds a fresh one. */
+export function markSharedChanged(topic: SharedTopic): void {
+  versions[topic] += 1;
+}
+
+function isFresh(built: Built | null, version: number, now: number): built is Built {
   return Boolean(built && built.version === version && now - built.startedAt >= 0 && now - built.startedAt < COMMAND_CHAT_INBOX_FRESH_MS);
 }
 
-export async function sharedCommandChatInbox<T>(build: () => Promise<T>, clock: () => number = Date.now): Promise<T> {
+function slotFor(id: string, now: number): Slot {
+  let slot = slots.get(id);
+  if (!slot) {
+    if (slots.size >= MAX_SLOTS) {
+      // Forget the least recently used idle copy (only reachable with many different channel names).
+      let oldest: [string, Slot] | null = null;
+      for (const entry of Array.from(slots.entries())) if (!entry[1].running && (!oldest || entry[1].usedAt < oldest[1].usedAt)) oldest = entry;
+      if (oldest) slots.delete(oldest[0]);
+    }
+    slot = { lastGood: null, running: null, usedAt: now };
+    slots.set(id, slot);
+  }
+  slot.usedAt = now;
+  return slot;
+}
+
+/** One shared copy per topic and key: fresh for 15 seconds unless marked, one build at a time, failures never kept. */
+export async function sharedRead<T>(topic: SharedTopic, key: string, build: () => Promise<T>, clock: () => number = Date.now): Promise<T> {
+  const slot = slotFor(`${topic}|${key}`, clock());
   for (;;) {
-    if (isFresh(lastGood, clock())) return lastGood.result as T;
-    const current = running;
+    const version = versions[topic];
+    if (isFresh(slot.lastGood, version, clock())) return slot.lastGood.result as T;
+    const current = slot.running;
     if (current) {
       // A build is already running. If it started after the last change, its result is what this request needs.
       if (current.version === version) return (await current.promise) as T;
@@ -45,18 +82,22 @@ export async function sharedCommandChatInbox<T>(build: () => Promise<T>, clock: 
       await current.promise.catch(() => undefined);
       continue;
     }
-    const startedVersion = version, startedAt = clock();
+    const startedAt = clock();
     const promise = Promise.resolve().then(build);
-    const mine: Running = { promise, version: startedVersion };
-    running = mine;
+    const mine: Running = { promise, version };
+    slot.running = mine;
     try {
       const result = await promise;
-      lastGood = { result, version: startedVersion, startedAt };
+      slot.lastGood = { result, version, startedAt };
       return result;
     } finally {
-      if (running === mine) running = null;
+      if (slot.running === mine) slot.running = null;
     }
   }
+}
+
+export function sharedCommandChatInbox<T>(build: () => Promise<T>, clock: () => number = Date.now): Promise<T> {
+  return sharedRead("texts", "commandCenter.listCommandChatInbox", build, clock);
 }
 
 /**
@@ -94,7 +135,7 @@ export function commandChatInboxResponseMeta(opts: ResponseMetaOptions): Record<
 }
 
 export function resetCommandChatInboxSharedForTests(): void {
-  version = 0;
-  lastGood = null;
-  running = null;
+  versions.texts = 0;
+  versions.board = 0;
+  slots.clear();
 }

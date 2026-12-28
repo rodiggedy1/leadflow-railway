@@ -1,6 +1,7 @@
 import { opsChatProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { sql } from "drizzle-orm";
+import { sharedRead } from "./commandChatInboxShared";
 import { projectThumbtackNativeLead, type ThumbtackNativeLeadPayload as NativePayload } from "../shared/thumbtackNativeLead";
 
 function namesMatch(left: string, right: string) {
@@ -104,9 +105,9 @@ export async function listNativeThumbtackLeads(db: LeadListDb): Promise<Array<Re
     const realPhones = Array.from(new Set(pending.filter(lead => lead.hasRealPhone).map(lead => lead.phoneDigits)));
     if (realPhones.length) {
       const phoneRows = (await db.execute(sql`
-        SELECT id, isBooked, bookedByAgentName, RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) AS phone10
+        SELECT id, isBooked, bookedByAgentName, leadPhone10 AS phone10
         FROM conversation_sessions
-        WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) IN (${sql.join(realPhones.map(digits => sql`${digits}`), sql`, `)})
+        WHERE leadPhone10 IN (${sql.join(realPhones.map(digits => sql`${digits}`), sql`, `)})
       `) as any)[0] as Array<SessionRow & { phone10: string }>;
       for (const { phone10, ...session } of phoneRows) {
         const key = String(phone10);
@@ -152,9 +153,10 @@ export async function listNativeThumbtackLeads(db: LeadListDb): Promise<Array<Re
 }
 
 export const thumbtackLeadRouter = router({
-  listNative: opsChatProcedure.query(async () => {
+  // One shared copy for every open board (owner, 2026-12-28: database cost); see ./commandChatInboxShared.
+  listNative: opsChatProcedure.query(() => sharedRead("board", "thumbtackLead.listNative", async () => {
     const db = await getDb();
     if (!db) return [];
     return listNativeThumbtackLeads(db);
-  }),
+  })),
 });

@@ -47,7 +47,7 @@ export async function customerLineFor(db: Db | null | undefined, phone: string, 
   if (db && phone10.length === 10) {
     try {
       const row = firstRow(await db.execute(sql`SELECT lastInboundPhoneNumberId AS line FROM conversation_sessions
-        WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ${phone10}
+        WHERE leadPhone10 = ${phone10}
           AND lastInboundPhoneNumberId IS NOT NULL AND lastInboundPhoneNumberId <> ''
         ORDER BY updatedAt DESC LIMIT 1`));
       const line = getInboundPhoneNumberId(row?.line);

@@ -24,6 +24,7 @@ import { firstLinkMessage } from "./leadReview";
 import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import type { ConversationMessage } from "./leadFollowUpTexts";
 import { thumbtackBoughtStatus } from "./thumbtackBought";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -340,7 +341,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
     try {
       earlier = rowsOf(await db.execute(sql`SELECT id, leadPhone, leadName, leadSource, utmSource, gclid, stage, isBooked, smsOptOut, lostReason,
       serviceType, bedrooms, bathrooms, address, barkQA, createdAt, messageHistory
-    FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(lookBack).map((p) => sql`${p}`), sql`, `)})
+    FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(lookBack).map((p) => sql`${p}`), sql`, `)}) AND ${samePhone10(phoneVariants(lookBack))}
       AND createdAt >= ${new Date(start - BOOKED_TODAY_LOOKBACK_DAYS * DAY)} AND createdAt < ${new Date(start)}
       AND leadSource IN (${sql.join(NEW_LEAD_SOURCES.map((s) => sql`${s}`), sql`, `)})
     ORDER BY createdAt ASC LIMIT 400`));
@@ -368,7 +369,7 @@ export async function readLeadPipelineToday(db: Executor, nowMs: number, liveCal
   const phoneKeys = counted.map((group) => group.phoneKey).filter((key): key is string => key !== null);
   const variants = phoneVariants(phoneKeys).map((p) => sql`${p}`);
   const related = phoneKeys.length ? rowsOf(await db.execute(sql`SELECT leadPhone, smsOptOut, messageHistory FROM conversation_sessions
-    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(start - DAY)} ORDER BY updatedAt DESC LIMIT 1000`)) : [];
+    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(phoneKeys))} AND updatedAt >= ${new Date(start - DAY)} ORDER BY updatedAt DESC LIMIT 1000`)) : [];
   const bookedPhones = new Set<string>(), linkPhones = new Set<string>(), bookedCentsByPhone = new Map<string, number>(), bookedAtByPhone = new Map<string, number>();
   if (phoneKeys.length) {
     for (const row of rowsOf(await db.execute(sql`SELECT customerPhone, firstCleaningTotalCents, createdAt FROM bookings WHERE customerPhone IN (${sql.join(variants, sql`, `)})

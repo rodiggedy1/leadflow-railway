@@ -19,6 +19,7 @@ import {
   parseTestPhones, serviceWords, stepPlannedAt,
   type ConversationMessage, type FollowUpStep, type FollowUpTextMode, type FollowUpTextStatus,
 } from "./leadFollowUpTexts";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -94,7 +95,7 @@ export async function readPhoneFacts(db: Executor, phoneKeys: string[], sinceMs:
   if (!phoneKeys.length) return facts;
   const variants = phoneVariants(phoneKeys).map(p => sql`${p}`);
   const sessions = rowsOf(await db.execute(sql`SELECT leadPhone, isBooked, smsOptOut, stage, lostReason, messageHistory, updatedAt
-    FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(sinceMs)}
+    FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(phoneKeys))} AND updatedAt >= ${new Date(sinceMs)}
     ORDER BY updatedAt DESC LIMIT 500`));
   for (const row of sessions) {
     const entry = facts.get(leadPhoneKey(row.leadPhone) ?? "");
@@ -245,7 +246,7 @@ async function optedOutNow(db: Executor, key: string): Promise<boolean> {
   const variants = phoneVariants([key]).map(p => sql`${p}`);
   const optOut = rowsOf(await db.execute(sql`SELECT 1 AS x FROM sms_opt_outs WHERE phone IN (${sql.join(variants, sql`, `)}) LIMIT 1`));
   if (optOut.length) return true;
-  const flagged = rowsOf(await db.execute(sql`SELECT 1 AS x FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND smsOptOut = 1 LIMIT 1`));
+  const flagged = rowsOf(await db.execute(sql`SELECT 1 AS x FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants([key]))} AND smsOptOut = 1 LIMIT 1`));
   return flagged.length > 0;
 }
 

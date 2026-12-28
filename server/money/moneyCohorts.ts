@@ -26,6 +26,7 @@ import {
   money, oneTimeCard, quotedCard, readOneTimeFacts, readQuotedFacts, readRegularFacts, readTextedMarks, regularsCard, visitsLate, yearlyCents,
   OFFER_VISITS_A_YEAR, type OneTimeFact, type QuotedFact, type RegularFact, type TextedMarks,
 } from "./moneyDesk";
+import { samePhone10 } from "../leads/phone10";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same as moneyDesk.ts
 type Db = any;
@@ -195,7 +196,7 @@ async function readAreasAndOptOuts(db: Db, leadPhones: string[], customerPhones:
   const all = Array.from(new Set([...leadPhones, ...customerPhones]));
   if (all.length) {
     const variants = all.flatMap(phone => [phone, `1${phone}`, `+1${phone}`]);
-    const sessions = rowsOf(await db.execute(sql`SELECT leadPhone, address, smsOptOut FROM conversation_sessions WHERE leadPhone IN (${inList(variants)}) ORDER BY id`));
+    const sessions = rowsOf(await db.execute(sql`SELECT leadPhone, address, smsOptOut FROM conversation_sessions WHERE leadPhone IN (${inList(variants)}) AND ${samePhone10(variants)} ORDER BY id`));
     for (const row of sessions) {
       const phone = phone10(row.leadPhone);
       if (!phone) continue;

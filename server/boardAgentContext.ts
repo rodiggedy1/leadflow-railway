@@ -52,7 +52,7 @@ export const DEFAULT_CONTEXT_READERS: AgentContextReaders = {
     const ten = phone.replace(/\D/g, "").slice(-10);
     if (ten.length !== 10) return null;
     const [row] = rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions
-      WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) = ${ten} ORDER BY id DESC LIMIT 1`));
+      WHERE leadPhone10 = ${ten} ORDER BY id DESC LIMIT 1`));
     const id = Number(row?.id);
     return Number.isSafeInteger(id) && id > 0 ? id : null;
   },

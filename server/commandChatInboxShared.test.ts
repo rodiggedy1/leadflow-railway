@@ -6,6 +6,8 @@ import {
   resetCommandChatInboxSharedForTests,
   sharedCommandChatInbox,
   commandChatInboxResponseMeta,
+  markSharedChanged,
+  sharedRead,
 } from "./commandChatInboxShared";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -146,6 +148,59 @@ describe("one shared Command Chat text list (owner, 2026-12-28: database cost)",
   it("the live signal for new texts and calls marks the shared copy out of date, even with nobody connected", () => {
     const sse = read("server/sseBroadcast.ts");
     const mark = sse.indexOf('if (type === "lead_update") markCommandChatInboxChanged();');
+    expect(mark).toBeGreaterThan(0);
+    expect(mark).toBeLessThan(sse.indexOf("if (clients.size === 0) return;"));
+  });
+});
+
+describe("shared board lists: lead list, board feed, thread list (owner, 2026-12-28: database cost)", () => {
+  afterEach(() => resetCommandChatInboxSharedForTests());
+  const at = (ms: number) => () => ms;
+
+  it("each list and each channel has its own copy; boards asking for the same one share a single read", async () => {
+    const command = vi.fn(async () => ["command"]), dispatch = vi.fn(async () => ["dispatch"]), leads = vi.fn(async () => ["lead"]);
+    expect(await sharedRead("board", "opsChat.listChannelMessages:command", command, at(1_000))).toEqual(["command"]);
+    expect(await sharedRead("board", "opsChat.listChannelMessages:dispatch", dispatch, at(1_000))).toEqual(["dispatch"]);
+    expect(await sharedRead("board", "thumbtackLead.listNative", leads, at(1_000))).toEqual(["lead"]);
+    for (const t of [2_000, 9_000, 15_999]) {
+      await sharedRead("board", "opsChat.listChannelMessages:command", command, at(t));
+      await sharedRead("board", "opsChat.listChannelMessages:dispatch", dispatch, at(t));
+      await sharedRead("board", "thumbtackLead.listNative", leads, at(t));
+    }
+    expect([command.mock.calls.length, dispatch.mock.calls.length, leads.mock.calls.length]).toEqual([1, 1, 1]);
+    await sharedRead("board", "thumbtackLead.listNative", leads, at(16_000));
+    expect(leads).toHaveBeenCalledTimes(2);
+  });
+
+  it("a board signal refreshes the board lists at once and leaves the text list alone; a text or call refreshes both", async () => {
+    const board = vi.fn(async () => ["board"]), texts = vi.fn(async () => ["texts"]);
+    await sharedRead("board", "thumbtackLead.listNative", board, at(1_000));
+    await sharedCommandChatInbox(texts, at(1_000));
+    markSharedChanged("board");
+    await sharedRead("board", "thumbtackLead.listNative", board, at(2_000));
+    await sharedCommandChatInbox(texts, at(2_000));
+    expect([board.mock.calls.length, texts.mock.calls.length]).toEqual([2, 1]);
+    markCommandChatInboxChanged();
+    await sharedRead("board", "thumbtackLead.listNative", board, at(3_000));
+    await sharedCommandChatInbox(texts, at(3_000));
+    expect([board.mock.calls.length, texts.mock.calls.length]).toEqual([3, 2]);
+  });
+
+  it("the lead list, board feed and thread list use the shared copy; who has read a thread is still read per person", () => {
+    const leads = read("server/thumbtackLeadRouter.ts");
+    expect(leads).toContain('listNative: opsChatProcedure.query(() => sharedRead("board", "thumbtackLead.listNative", async () => {');
+    const ops = read("server/opsChatRouter.ts");
+    expect(ops).toContain('.query(({ input }) => sharedRead("board", `opsChat.listChannelMessages:${input.channel}`, async () => {');
+    const threads = ops.slice(ops.indexOf("listActiveThreads: opsChatProcedure"), ops.indexOf("threads.sort((a, b) => b.lastReplyTs - a.lastReplyTs);"));
+    const shared = threads.slice(threads.indexOf('sharedRead("board", "opsChat.listActiveThreads"'), threads.indexOf("return { replies, parents };"));
+    expect(shared).not.toContain("ctx");
+    expect(shared).not.toContain("opsChatReads");
+    expect(threads.indexOf("eq(opsChatReads.callerId, callerId)")).toBeGreaterThan(threads.indexOf("return { replies, parents };"));
+  });
+
+  it("every live board signal except presence pings refreshes the board lists, even with nobody connected", () => {
+    const sse = read("server/sseBroadcast.ts");
+    const mark = sse.indexOf('else if (type !== "ping" && type !== "agent_status") markSharedChanged("board");');
     expect(mark).toBeGreaterThan(0);
     expect(mark).toBeLessThan(sse.indexOf("if (clients.size === 0) return;"));
   });

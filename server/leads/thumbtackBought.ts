@@ -19,6 +19,7 @@ import { sql } from "drizzle-orm";
 import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import { leadPhoneKey } from "./leadCallStore";
 import type { ConversationMessage } from "./leadFollowUpTexts";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -77,7 +78,7 @@ export async function readThumbtackBought(db: Executor, sessions: Array<{ id: nu
   };
   if (thumbtack.length) await read(sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions WHERE id IN (${sql.join(thumbtack.map((s) => sql`${s.id}`), sql`, `)})`);
   if (variants.length) {
-    await read(sql`SELECT id, leadPhone, leadSource, createdAt, messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)})
+    await read(sql`SELECT id, leadPhone, leadSource, createdAt, messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneKeys.flatMap((key) => [`+1${key}`, key, `1${key}`]))}
       AND updatedAt >= ${new Date(since)} ORDER BY updatedAt DESC LIMIT 1000`);
   }
   const rows = Array.from(byId.values());

@@ -89,7 +89,7 @@ export async function dayTexts(db: Db, input: Record<string, unknown>, today: st
 
   // Every stored conversation for these phones (a customer can have more than one), the same rows Instinct reads.
   const sessions = await rowsOf(db, sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions
-    WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) IN (${sql.join(phones.map((p) => sql`${p}`), sql`, `)})`);
+    WHERE leadPhone10 IN (${sql.join(phones.map((p) => sql`${p}`), sql`, `)})`);
   const allTexts = new Map<string, Text[]>();
   for (const session of sessions) {
     const phone = phone10(session.leadPhone);

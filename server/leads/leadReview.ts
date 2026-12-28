@@ -16,6 +16,7 @@ import { listFollowUpTextsForPhones, type FollowUpTextRow } from "./leadFollowUp
 import { isThumbtackRelayNotice, threadMessages } from "./conversationThread";
 import type { ConversationMessage } from "./leadFollowUpTexts";
 import { followUpFor, listAllOpenLeadFollowUps, type StoredFollowUp } from "./leadFollowUpStore";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -377,7 +378,7 @@ export async function readLeadReviewInput(db: Executor, limit: number, now = Dat
 
   // Every conversation of these phones touched since the oldest lead (existing-customer threads too), with messages.
   const historyRows = phoneKeys.length ? rowsOf(await db.execute(sql`SELECT id, leadPhone, isBooked, smsOptOut, stage, lostReason, messageHistory
-    FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(sinceMs)}
+    FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(phoneKeys))} AND updatedAt >= ${new Date(sinceMs)}
     ORDER BY updatedAt DESC LIMIT 1000`)) : [];
   const noPhoneIds = Array.from(groups.keys()).filter(key => key.startsWith("session:")).map(key => Number(key.slice("session:".length)));
   const noPhoneRows = noPhoneIds.length ? rowsOf(await db.execute(sql`SELECT id, leadPhone, isBooked, smsOptOut, stage, lostReason, messageHistory
@@ -386,7 +387,7 @@ export async function readLeadReviewInput(db: Executor, limit: number, now = Dat
   const firstSeen = new Map<string, number>();
   if (phoneKeys.length) {
     for (const row of rowsOf(await db.execute(sql`SELECT leadPhone, MIN(createdAt) AS firstAt FROM conversation_sessions
-        WHERE leadPhone IN (${sql.join(variants, sql`, `)}) GROUP BY leadPhone`))) {
+        WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(phoneKeys))} GROUP BY leadPhone`))) {
       const key = leadPhoneKey(row.leadPhone), at = msOf(row.firstAt);
       if (key && at !== null) firstSeen.set(key, Math.min(firstSeen.get(key) ?? at, at));
     }

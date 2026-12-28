@@ -16,6 +16,7 @@
  * Reads only: 4 small queries, plus a 5th only when a new recurring Launch27 visit needs its schedule's history checked.
  */
 import { sql } from "drizzle-orm";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -60,7 +61,7 @@ export async function readBookedSince(db: Executor, starts: Map<string, number>)
   };
   const [sessions, bookings, records, jobs] = await Promise.all([
     db.execute(sql`SELECT leadPhone AS phone, COALESCE(bookedAt, updatedAt) AS at FROM conversation_sessions
-      WHERE leadPhone IN (${variants}) AND isBooked = 1 AND updatedAt >= ${earliest} LIMIT 1000`),
+      WHERE leadPhone IN (${variants}) AND ${samePhone10(keys.flatMap(key => [`+1${key}`, key, `1${key}`]))} AND isBooked = 1 AND updatedAt >= ${earliest} LIMIT 1000`),
     db.execute(sql`SELECT customerPhone AS phone, createdAt AS at FROM bookings
       WHERE customerPhone IN (${variants}) AND createdAt >= ${earliest} AND status NOT IN ('cancelled', 'canceled') LIMIT 1000`),
     db.execute(sql`SELECT customerPhone AS phone, createdAt AS at FROM booking_funnel_records

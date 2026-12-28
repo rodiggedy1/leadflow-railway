@@ -30,6 +30,7 @@ import { CUSTOMER_STAGE_CODE, customerBookingSilence, WAITING_CARD_STEP, waiting
 import type { WaitingCardInput } from "./customerWaitingCard";
 import { writeNudge, type NudgeRunner } from "./conversationFollowUpWriter";
 import { FOLLOW_UP_SENDER_NAME } from "./leadFollowUpTextJob";
+import { samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -100,14 +101,14 @@ export async function readPhoneFacts(db: Executor, leads: Array<LeadSessionFacts
   const variants = phoneVariants(keys).map(p => sql`${p}`);
   // Only phones with a conversation that changed since the switch can have a silence that started after it.
   const changed = rowsOf(await db.execute(sql`SELECT DISTINCT leadPhone FROM conversation_sessions
-    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(activeSinceMs)} LIMIT 1000`));
+    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(keys))} AND updatedAt >= ${new Date(activeSinceMs)} LIMIT 1000`));
   const active = Array.from(new Set(changed.map(row => leadPhoneKey(row.leadPhone)).filter((key): key is string => key !== null && facts.has(key))));
   if (!active.length) return facts;
   const activeVariants = phoneVariants(active).map(p => sql`${p}`);
   // All of their conversations since the lead arrived (the lead's and the inbox copy), so the AI sees the whole thread.
   const oldestLead = Math.min(...leads.filter(lead => active.includes(leadPhoneKey(lead.leadPhone)!)).map(lead => lead.createdAtMs));
   const sessions = rowsOf(await db.execute(sql`SELECT leadPhone, isBooked, smsOptOut, stage, messageHistory
-    FROM conversation_sessions WHERE leadPhone IN (${sql.join(activeVariants, sql`, `)}) AND updatedAt >= ${new Date(oldestLead - DAY)}
+    FROM conversation_sessions WHERE leadPhone IN (${sql.join(activeVariants, sql`, `)}) AND ${samePhone10(phoneVariants(active))} AND updatedAt >= ${new Date(oldestLead - DAY)}
     ORDER BY updatedAt DESC LIMIT 600`));
   for (const row of sessions) {
     const entry = facts.get(leadPhoneKey(row.leadPhone) ?? "");
@@ -172,7 +173,7 @@ async function finishRow(db: Executor, key: { leadPhone: string; planStartMs: nu
 async function optedOutNow(db: Executor, key: string): Promise<boolean> {
   const variants = phoneVariants([key]).map(p => sql`${p}`);
   if (rowsOf(await db.execute(sql`SELECT 1 AS x FROM sms_opt_outs WHERE phone IN (${sql.join(variants, sql`, `)}) LIMIT 1`)).length) return true;
-  return rowsOf(await db.execute(sql`SELECT 1 AS x FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND smsOptOut = 1 LIMIT 1`)).length > 0;
+  return rowsOf(await db.execute(sql`SELECT 1 AS x FROM conversation_sessions WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants([key]))} AND smsOptOut = 1 LIMIT 1`)).length > 0;
 }
 
 function leadDetails(lead: LeadSessionFacts): string | null {
@@ -377,7 +378,7 @@ async function customerPass(db: Executor, deps: NudgeDeps, settings: NudgeSettin
   const histories = new Map<string, unknown[]>(keys.map(key => [key, []]));
   const optedOut = new Set<string>();
   for (const row of rowsOf(await db.execute(sql`SELECT leadPhone, smsOptOut, messageHistory FROM conversation_sessions
-    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND updatedAt >= ${new Date(now - CUSTOMER_HISTORY_MS)} ORDER BY updatedAt DESC LIMIT 600`))) {
+    WHERE leadPhone IN (${sql.join(variants, sql`, `)}) AND ${samePhone10(phoneVariants(keys))} AND updatedAt >= ${new Date(now - CUSTOMER_HISTORY_MS)} ORDER BY updatedAt DESC LIMIT 600`))) {
     const key = leadPhoneKey(row.leadPhone) ?? "";
     if (!histories.has(key)) continue;
     histories.get(key)!.push(row.messageHistory);

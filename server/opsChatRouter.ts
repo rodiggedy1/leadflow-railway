@@ -73,6 +73,7 @@ import { invokeLLM } from "./_core/llm";
 import { buildSystemPrompt } from "./csReplyStream";
 import { computeSessionSummary } from "./sessionSummary";
 import { appendCsOutboundMessage } from "./sms/appendCsOutboundMessage";
+import { sharedRead } from "./commandChatInboxShared";
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -1110,7 +1111,8 @@ export const opsChatRouter = router({
    */
   listChannelMessages: opsChatProcedure
     .input(z.object({ channel: z.string().min(1).max(64) }))
-    .query(async ({ input }) => {
+    // One shared copy per channel for every open board (owner, 2026-12-28: database cost); see ./commandChatInboxShared.
+    .query(({ input }) => sharedRead("board", `opsChat.listChannelMessages:${input.channel}`, async () => {
       const db = await getDb();
       if (!db) return [];
 
@@ -1261,7 +1263,7 @@ export const opsChatRouter = router({
         replyAuthors: m.threadParentId ? [] : (replySummaries.get(m.id)?.authors ?? []),
         lastActivityAt: (m as any).lastActivityAt ?? null,
       }));
-    }),
+    })),
 
   /**
    * Fetch all thread replies for a given parent message ID.
@@ -1319,7 +1321,9 @@ export const opsChatRouter = router({
     listActiveThreads: opsChatProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) return [];
-    // Get all reply messages in the command channel
+    // Get all reply messages in the command channel, and the messages they answer. One shared copy for every open
+    // board (owner, 2026-12-28: database cost; see ./commandChatInboxShared); the read marks below stay per person.
+    const { replies, parents } = await sharedRead("board", "opsChat.listActiveThreads", async () => {
     const replies = await db
       .select({
         threadParentId: opsChatMessages.threadParentId,
@@ -1336,6 +1340,13 @@ export const opsChatRouter = router({
         )
       )
       .orderBy(opsChatMessages.createdAt);
+    if (replies.length === 0) return { replies, parents: [] as Array<typeof opsChatMessages.$inferSelect> };
+    const parents = await db
+      .select()
+      .from(opsChatMessages)
+      .where(inArray(opsChatMessages.id, Array.from(new Set(replies.map(r => r.threadParentId!)))));
+    return { replies, parents };
+    });
 
     if (replies.length === 0) return [];
 
@@ -1348,12 +1359,6 @@ export const opsChatRouter = router({
     }
 
     const parentIds = Object.keys(byParent).map(Number);
-
-    // Fetch parent messages
-    const parents = await db
-      .select()
-      .from(opsChatMessages)
-      .where(inArray(opsChatMessages.id, parentIds));
 
     // Fetch this caller's read records for thread channels (keyed as "thread:{parentId}")
     const callerId = ctx.opsCaller.id;

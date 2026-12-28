@@ -15,6 +15,7 @@
  * Tables (0092/0093) are only read and written here. Invented names in tests only.
  */
 import { sql } from "drizzle-orm";
+import { samePhone10 } from "./leads/phone10";
 
 type Db = any;
 
@@ -358,7 +359,7 @@ export async function readReplies(db: Db, people: RecipientRow[], deps: Pick<Gro
   if (cached && cached.key === key && now(deps) - cached.at < REPLY_CACHE_MS) return cached.replies;
   const phones = Array.from(new Set(sent.map((person) => person.phone)));
   const rows = rowsOf(await db.execute(sql`SELECT leadPhone, messageHistory FROM conversation_sessions
-    WHERE leadPhone IN (${sql.join(phones.map((phone) => sql`${phone}`), sql`, `)})`));
+    WHERE leadPhone IN (${sql.join(phones.map((phone) => sql`${phone}`), sql`, `)}) AND ${samePhone10(phones)}`));
   const byPhone = new Map<string, Array<{ content: string; ts: number }>>();
   for (const row of rows) {
     let history: unknown;

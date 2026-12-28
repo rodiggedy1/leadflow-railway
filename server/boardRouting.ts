@@ -21,6 +21,7 @@ import { opsChatMessages } from "../drizzle/schema";
 import { NATIVE_VISIT_TEAM_ONLY_FROM } from "./cleanerPortalOwnership";
 import { CLAUDE_CUSTOMER_TASK_ACTION, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
 import { broadcastOpsUpdate } from "./sseBroadcast";
+import { samePhone10 } from "./leads/phone10";
 
 export const COMMAND_BOARD = "command" as const;
 export const SAME_DAY_BOARD = "same-day-operations" as const;
@@ -609,7 +610,7 @@ export async function closeHandledFlag(db: any, key: string, flagAtMs: number, n
 export async function conversationText(db: any, job: SortJob): Promise<string> {
   const lines: string[] = [];
   if (job.key.startsWith("phone:")) {
-    const sessions = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(job.key).map((v) => sql`${v}`), sql`, `)})
+    const sessions = rowsOf(await db.execute(sql`SELECT messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(job.key).map((v) => sql`${v}`), sql`, `)}) AND ${samePhone10(phoneVariants(job.key))}
       ORDER BY updatedAt DESC LIMIT 2`));
     const messages: Array<{ role: string; content: string; ts: number }> = [];
     for (const session of sessions) {
@@ -674,7 +675,7 @@ export function escalatedByAiName(by: string): boolean {
 }
 
 async function savedName(db: any, key: string): Promise<string | null> {
-  const [row] = rowsOf(await db.execute(sql`SELECT leadName FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(key).map((v) => sql`${v}`), sql`, `)})
+  const [row] = rowsOf(await db.execute(sql`SELECT leadName FROM conversation_sessions WHERE leadPhone IN (${sql.join(phoneVariants(key).map((v) => sql`${v}`), sql`, `)}) AND ${samePhone10(phoneVariants(key))}
     AND leadName IS NOT NULL ORDER BY updatedAt DESC LIMIT 1`));
   return clip(typeof row?.leadName === "string" ? row.leadName : null, 80);
 }

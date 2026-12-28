@@ -31,6 +31,7 @@ import { leadPhoneKey, NEW_LEAD_SOURCES } from "../leads/leadCallStore";
 import { readLeadReviewInput, reviewLead, type LeadReviewRow, type ReviewLeadInput } from "../leads/leadReview";
 import { isThumbtackRelayNotice } from "../leads/conversationThread";
 import { LOST_REASON_LABEL, type LostReason } from "../leads/leadLostStore";
+import { samePhone10 } from "../leads/phone10";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -271,7 +272,7 @@ export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts>
   const claims = new Map<string, string>();
   if (phones.length) {
     for (const row of rowsOf(await db.execute(sql`SELECT leadPhone, assignedAgentName, createdAt FROM conversation_sessions
-        WHERE leadPhone IN (${sql.join(phoneVariants(phones).map((p) => sql`${p}`), sql`, `)}) AND assignedAgentName IS NOT NULL AND assignedAgentName <> ''
+        WHERE leadPhone IN (${sql.join(phoneVariants(phones).map((p) => sql`${p}`), sql`, `)}) AND ${samePhone10(phoneVariants(phones))} AND assignedAgentName IS NOT NULL AND assignedAgentName <> ''
         AND createdAt >= ${new Date(since - SALES_DEFAULTS.openDays * DAY)} ORDER BY createdAt ASC`))) {
       const key = leadPhoneKey(row.leadPhone), name = text(row.assignedAgentName);
       if (key && name) claims.set(key, name);
@@ -285,7 +286,7 @@ export async function loadSalesFacts(db: Db, nowMs: number): Promise<SalesFacts>
   const withConversation = new Set<string>();
   if (quotePhones.length) {
     for (const row of rowsOf(await db.execute(sql`SELECT DISTINCT leadPhone FROM conversation_sessions
-        WHERE leadPhone IN (${sql.join(phoneVariants(quotePhones).map((p) => sql`${p}`), sql`, `)})`))) {
+        WHERE leadPhone IN (${sql.join(phoneVariants(quotePhones).map((p) => sql`${p}`), sql`, `)}) AND ${samePhone10(phoneVariants(quotePhones))}`))) {
       const key = leadPhoneKey(row.leadPhone);
       if (key) withConversation.add(key);
     }

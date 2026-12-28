@@ -340,7 +340,7 @@ export async function loadQualityFacts(db: Db, nowMs: number, checks: Set<Qualit
   const textPhones = Array.from(new Set([...complaints.filter((complaint) => complaint.reportedAtMs >= nowMs - 30 * DAY || complaint.status === "open").map((complaint) => complaint.phone10),
     ...ratings.map((rating) => rating.phone10)].filter((phone): phone is string => Boolean(phone))));
   if (textPhones.length && (checks.has("new_complaints") || checks.has("open_complaints") || checks.has("low_ratings"))) {
-    for (const row of await rowsOf(db, sql`SELECT leadPhone, messageHistory FROM conversation_sessions WHERE ${PHONE10(sql`leadPhone`)} IN (${inList(textPhones)})
+    for (const row of await rowsOf(db, sql`SELECT leadPhone, messageHistory FROM conversation_sessions WHERE leadPhone10 IN (${inList(textPhones)})
         ORDER BY updatedAt DESC`)) {
       const phone10 = digits10(row.leadPhone);
       const history = json(row.messageHistory);

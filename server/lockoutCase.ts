@@ -16,6 +16,7 @@
  */
 import { sql } from "drizzle-orm";
 import type { getDb } from "./db";
+import { samePhone10 } from "./leads/phone10";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 const rowsOf = (result: unknown): Record<string, any>[] => { const value = (result as any)?.[0]; return Array.isArray(value) ? value : []; };
@@ -145,7 +146,7 @@ async function optedOut(db: Db, phone: string): Promise<boolean> {
   const forms = [`+1${digits}`, digits, `1${digits}`, `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`, `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`];
   const list = sql.join(forms.map(form => sql`${form}`), sql`, `);
   if (rowsOf(await db.execute(sql`SELECT id FROM sms_opt_outs WHERE phone IN (${list}) LIMIT 1`)).length) return true;
-  return rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions WHERE smsOptOut = 1 AND leadPhone IN (${list}) LIMIT 1`)).length > 0;
+  return rowsOf(await db.execute(sql`SELECT id FROM conversation_sessions WHERE smsOptOut = 1 AND leadPhone IN (${list}) AND ${samePhone10(forms)} LIMIT 1`)).length > 0;
 }
 
 /**

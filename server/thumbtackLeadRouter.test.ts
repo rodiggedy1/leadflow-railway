@@ -10,6 +10,7 @@ vi.mock("./_core/trpc", async () => {
 vi.mock("./db", () => ({ getDb: vi.fn() }));
 import { getDb } from "./db";
 import { resetNativeLeadPayloadCacheForTests, thumbtackLeadRouter } from "./thumbtackLeadRouter";
+import { resetCommandChatInboxSharedForTests } from "./commandChatInboxShared";
 
 const dialect = new MySqlDialect();
 const phone = "+13015550123";
@@ -32,7 +33,7 @@ function offline(options: { nativePhone?: string | null; messages?: ReturnType<t
     if (compiled.sql.includes("FROM ops_chat_messages")) return [options.messages ?? []];
     if (compiled.sql.includes("FROM conversation_sessions")) {
       // Database cost (2026-12-28): every real phone in one lookup, each row with its last 10 digits.
-      if (compiled.sql.includes("REGEXP_REPLACE")) {
+      if (compiled.sql.includes("leadPhone10 IN")) {
         return [sessions.map(row => ({ ...row, phone10: row.leadPhone.replace(/\D/g, "").slice(-10) })).filter(row => compiled.params.includes(row.phone10))];
       }
       return [sessions.filter(row => row.id === compiled.params[0]).slice(0, 1)];
@@ -43,7 +44,7 @@ function offline(options: { nativePhone?: string | null; messages?: ReturnType<t
   return { queries, execute, list: () => thumbtackLeadRouter.createCaller({} as never).listNative() };
 }
 
-beforeEach(() => { vi.clearAllMocks(); resetNativeLeadPayloadCacheForTests(); });
+beforeEach(() => { vi.clearAllMocks(); resetNativeLeadPayloadCacheForTests(); resetCommandChatInboxSharedForTests(); });
 describe("native Thumbtack identity linkage — mocked only", () => {
   it("prioritizes the actual canonical phone session over newer loose-name and placeholder email linkage", async () => {
     const work = offline({ messages: [message(100, "+13015559999", 80), message(99, phone, 81, "Synthetic Customer", "Synthetic claimer")],
@@ -51,7 +52,7 @@ describe("native Thumbtack identity linkage — mocked only", () => {
     expect(await work.list()).toMatchObject([{ phone, messageId: 99, sessionId: 82, claimedBy: "Synthetic claimer", isBooked: true, bookedByAgentName: "Synthetic staff" }]);
     const phoneLookup = work.queries.filter(query => query.sql.includes("FROM conversation_sessions"));
     expect(phoneLookup).toHaveLength(1);
-    expect(phoneLookup[0].sql).toContain("WHERE RIGHT(REGEXP_REPLACE(leadPhone, '[^0-9]', ''), 10) IN (?)");
+    expect(phoneLookup[0].sql).toContain("WHERE leadPhone10 IN (?)");
     expect(phoneLookup[0].params).toEqual(["3015550123"]);
   });
 

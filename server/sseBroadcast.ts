@@ -25,7 +25,7 @@
  */
 
 import type { Response } from "express";
-import { markCommandChatInboxChanged } from "./commandChatInboxShared";
+import { markCommandChatInboxChanged, markSharedChanged } from "./commandChatInboxShared";
 
 export type OpsEventType =
   | "new_message"
@@ -87,6 +87,8 @@ export function broadcastOpsUpdate(
 ): void {
   // A new text or call makes the shared Command Chat text list out of date (owner, 2026-12-28: database cost).
   if (type === "lead_update") markCommandChatInboxChanged();
+  // Any other board signal (a post, card, reaction, task...) refreshes the shared board lists (owner, 2026-12-28).
+  else if (type !== "ping" && type !== "agent_status") markSharedChanged("board");
   if (clients.size === 0) return; // no-op when nobody is connected
 
   const event: OpsEvent = { type, ts: Date.now(), ...extra };
