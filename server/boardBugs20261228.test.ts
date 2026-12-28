@@ -95,7 +95,9 @@ describe("3. @Grant in a Command Chat task thread", () => {
     expect(taggedThreadTeammates(row(3, { body: "@Grant ok", authorRole: "agent", authorName: "Felix" }), find)).toEqual([]);
     expect(taggedThreadTeammates(row(3, { body: "@Grant ok", authorRole: "system" }), find)).toEqual([]);
     expect(taggedThreadTeammates(row(3, { body: "@Grant ok", threadParentId: null }), find)).toEqual([]);
-    expect(taggedThreadTeammates(row(3, { body: "@Grant ok", channel: "schedule" }), find)).toEqual([]);
+    // A board's thread answers too now (owner, 2026-12-28, "if i mention grant nothing happens"); a channel that is no board does not.
+    expect(names(taggedThreadTeammates(row(3, { body: "@Grant ok", channel: "schedule" }), find))).toEqual([["Grant", "schedule"]]);
+    expect(taggedThreadTeammates(row(3, { body: "@Grant ok", channel: "not-a-board" }), find)).toEqual([]);
     expect(taggedThreadTeammates(row(3, { body: "@Grant ok", channel: null, dmThread: "a::b" }), find)).toEqual([]);
     expect(taggedThreadTeammates(row(3, { body: "a@grant.test" }), find)).toEqual([]);
   });
@@ -107,10 +109,11 @@ describe("3. @Grant in a Command Chat task thread", () => {
   });
   it("the step runs after the card-thread step; 'Add teammate' on a Command Chat card accepts board teammates, who then answer", () => {
     const chat = read("server/maya/chat.ts");
-    expect(chat).toContain("if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => handoffTeammate(name) ?? anyBoardTeammate(name));");
+    expect(chat).toContain("if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => boardChatTeammates(message.channel).find((mate) => mate.name === name) ?? handoffTeammate(name) ?? anyBoardTeammate(name));");
     expect(chat).toContain("? (event.name === MAYA_NAME ? MAYA_TEAMMATE : anyBoardTeammate(event.name))");
     const router = read("server/opsChatRouter.ts");
-    expect(router).toContain('? Array.from(new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]))');
+    expect(router).toContain("const everyBoardMate = Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name));");
+    expect(router).toContain('? Array.from(new Set(["Maya", ...everyBoardMate]))');
   });
 });
 

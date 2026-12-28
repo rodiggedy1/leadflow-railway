@@ -132,7 +132,9 @@ export function cardThreadTeammate(message: ChatRow, threadRows: ChatRow[] | und
  * their own tools and limits. Maya is left to mayaShouldAnswer. `find` gives the teammate for a name.
  */
 export function taggedThreadTeammates(message: ChatRow, find: (name: string) => Teammate | null): Teammate[] {
-  if ((message.channel ?? COMMAND) !== COMMAND || !message.threadParentId) return [];
+  // Any board's thread too (owner, 2026-12-28): a teammate from another board @'d there answers.
+  if (!message.threadParentId) return [];
+  if ((message.channel ?? COMMAND) !== COMMAND && !BOARD_TEAM_ROSTER[message.channel ?? ""]) return [];
   if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
     || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim() || !tagsSomeone(message.body)) return [];
   const found: Teammate[] = [];
@@ -142,6 +144,29 @@ export function taggedThreadTeammates(message: ChatRow, find: (name: string) => 
     if (mate && mate.name !== MAYA_NAME && !found.some((other) => other.name === mate.name)) found.push(mate);
   }
   return found;
+}
+
+/**
+ * Who in a thread answers a message with no @ (owner, 2026-12-28: "if i mention grant nothing happens… do i need an @ in
+ * threads"): every AI teammate in the thread counts, whichever board they come from (Maya too, in Command Chat), and only
+ * one answers: the one who spoke there last. Null when the message @'s someone, is not a person's thread message, or no
+ * AI teammate is in the thread. The name only; the caller finds the teammate.
+ */
+export function threadSpeaker(message: ChatRow, threadRows: ChatRow[] | undefined): string | null {
+  if (!message.threadParentId || !threadRows?.length) return null;
+  const channel = message.channel ?? COMMAND;
+  if (channel !== COMMAND && !BOARD_TEAM_ROSTER[channel]) return null;
+  if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
+    || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim() || tagsSomeone(message.body)) return null;
+  const names = channel === COMMAND ? [MAYA_NAME, ...BOARD_TEAMMATE_NAMES]
+    : Array.from(new Set([...(BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name), ...BOARD_TEAMMATE_NAMES]));
+  const members = threadMembers(threadRows.map(memberRow), names);
+  if (!members.length) return null;
+  for (let index = threadRows.length - 1; index >= 0; index -= 1) {
+    const row = threadRows[index];
+    if (row.authorRole === "agent" && members.includes(row.authorName)) return row.authorName;
+  }
+  return members[members.length - 1];
 }
 
 /** Every board teammate's name (Maya excluded), once each. */
@@ -869,6 +894,22 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     threadSoFar = [...(threadParent ? [threadParent] : []), ...earlier];
   }
   let teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread, threadRows: threadSoFar });
+  // A thread's AI teammates from any board answer with no @, the last one to speak (owner, 2026-12-28). A quote-reply to
+  // a teammate's message, or an @, keeps the choice above.
+  const speaker = threadSpeaker(message, threadSoFar);
+  const speakerMate = async () => {
+    if (!speaker) return null;
+    if (speaker === MAYA_NAME) return MAYA_TEAMMATE;
+    const own = boardChatTeammates(message.channel).find((mate) => mate.name === speaker);
+    if (own) return own;
+    const { handoffTeammate } = await import("./handoffs");
+    return handoffTeammate(speaker) ?? anyBoardTeammate(speaker);
+  };
+  const quoted = repliedTo && repliedTo.authorRole === "agent";
+  if (speaker && !quoted && teammates.length === 1 && teammates[0].name !== speaker) {
+    const mate = await speakerMate();
+    if (mate) teammates = [mate];
+  }
   if (!teammates.length) {
     const planMate = await planFollowUpTeammate(db, message).catch(() => null);
     if (planMate) teammates = [planMate];
@@ -878,7 +919,8 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     const cardMate = cardThreadTeammate(message, threadSoFar, handoffTeammate);
     if (cardMate) teammates = [cardMate];
     // A board teammate @'d in a Command Chat thread answers (owner, 2026-12-28); their home board's tools and limits.
-    if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => handoffTeammate(name) ?? anyBoardTeammate(name));
+    if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => boardChatTeammates(message.channel).find((mate) => mate.name === name) ?? handoffTeammate(name) ?? anyBoardTeammate(name));
+    if (!teammates.length) { const mate = await speakerMate(); if (mate) teammates = [mate]; }
   }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";
@@ -903,7 +945,7 @@ export async function answerThreadJoin(db: Db, lineId: number, deps: MayaDeps): 
   // On a Command Chat card a board teammate can be added too (owner, 2026-12-28).
   const teammate = parent.channel === COMMAND
     ? (event.name === MAYA_NAME ? MAYA_TEAMMATE : anyBoardTeammate(event.name))
-    : boardChatTeammates(parent.channel).find((mate) => mate.name === event.name) ?? null;
+    : boardChatTeammates(parent.channel).find((mate) => mate.name === event.name) ?? anyBoardTeammate(event.name);
   if (!teammate) return "skipped";
   const spoken = [parent, ...(await threadRows(db, parent.id)).filter((row) => row.id < line.id && !threadTeammateEvent(row.metadata))];
   const last = spoken[spoken.length - 1];

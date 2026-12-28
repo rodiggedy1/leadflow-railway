@@ -38,3 +38,5 @@
 .ma-stack .ma-away-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 16px;border:0;border-top:1px solid #eee;background:#fff;text-align:left}
 .ma-away-foot{padding:12px 16px;border-top:1px solid #eee}
 @media (prefers-reduced-motion:reduce){.ma-card,.ma-row{animation:none}}
+/* Thread follow cards (owner, 2026-12-28): a new reply in a thread you follow, no @ needed. */
+.ma-follow .ma-follow-where{display:block;font-size:12px;color:#6f706b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

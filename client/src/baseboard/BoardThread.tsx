@@ -35,7 +35,10 @@ function useMenu() {
   return { open, setOpen, ref };
 }
 
-export function BoardThreadHeader({ title, boardName, replyCount, team, members, pinned, onTeammate, onCopyLink, onPin, onClose }: {
+export function BoardThreadHeader({ title, boardName, replyCount, team, members, pinned, following = null, onFollow, onTeammate, onCopyLink, onPin, onClose }: {
+  /** Slack-style Follow (owner, 2026-12-28): followed threads show a small card for every new reply, no @ needed. */
+  following?: boolean | null;
+  onFollow?: (following: boolean) => void;
   title: string;
   boardName: string;
   replyCount: number;
@@ -64,12 +67,18 @@ export function BoardThreadHeader({ title, boardName, replyCount, team, members,
             {inThread.map((member) => <img key={member.name} src={member.photo} alt="" title={`${member.name} is in this thread`} />)}
           </span>
         )}
+        {following !== null && onFollow && (
+          <button type="button" className={`bb-thread-follow${following ? " is-on" : ""}`} aria-pressed={following}
+            title={following ? "You get a card for every new reply. Click to stop." : "Get a card for every new reply, no @ needed"}
+            onClick={() => onFollow(!following)}>{following ? "Following" : "Follow"}</button>
+        )}
         {team.length > 0 && onTeammate && (
           <div className="bb-thread-menuwrap" ref={add.ref}>
             <button type="button" className="bb-thread-add" aria-haspopup="menu" aria-expanded={add.open} onClick={() => add.setOpen(!add.open)}><UserPlus />Add teammate</button>
             {add.open && (
-              <div className="bb-thread-menu bb-thread-team-menu" role="menu" aria-label="AI teammates on this board">
-                <p>AI teammates on {boardName}</p>
+              <div className="bb-thread-menu bb-thread-team-menu" role="menu" aria-label="AI teammates">
+                {/* Every board's AI teammates, this board's first (owner, 2026-12-28). */}
+                <p>AI teammates</p>
                 {team.map((member) => {
                   const here = members.includes(member.name);
                   return (

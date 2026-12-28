@@ -271,7 +271,8 @@ describe("Threads page wiring (source checks)", () => {
     expect(block).toContain("teammate.mutate({ parentId, name, action, authorName: callerName || \"MIB Team\" }");
     expect(block).not.toMatch(/deleteMessage|editMessage/);
     // the board page itself still uses the same ThreadPanel as before
-    expect(live).toContain("threadId !== null ? <ThreadPanel thread={threadDetail}");
+    // The pane shows the first message at once (owner, 2026-12-28), then the replies.
+    expect(live).toContain("threadId !== null ? <ThreadPanel thread={threadShown} loadingReplies={!threadDetail}");
   });
 
   it("the router checks the thread exists before saving a mark, and uses the caller's own id", () => {

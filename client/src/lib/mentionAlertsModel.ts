@@ -96,3 +96,15 @@ export function writeHandled(storage: Pick<Storage, "setItem"> | null, key: stri
 export const handledKey = (callerName: string) => `mention_cards_done_${callerName}`;
 export const MENTION_SOUND_KEY = "mention_card_sounded";
 export const SUPER_ALERT_SOUND_KEY = "super_alert_sounded";
+
+// Thread follow cards (owner, 2026-12-28: "does a post in a thread give a notification without an @ … see what Slack
+// does"): like Slack, a new reply in a thread you follow (you started it, replied in it, were @'d in it, or pressed
+// Follow) shows a small card, without a sound. Replies that @ you get the @ card instead (the server leaves them out).
+export type FollowedReply = { parentId: number; channel: string; boardHref: string; title: string; replyId: number; from: string; ai: boolean; body: string; ts: number; newCount: number };
+export const followHandledKey = (callerName: string) => `thread_follow_cards_done_${callerName}`;
+/** Cards to show: replies that came in after LeadFlow opened (`known` holds what was already there), not dismissed. */
+export function findFollowAlerts(replies: readonly FollowedReply[], known: ReadonlySet<number>, handled: ReadonlySet<number>): FollowedReply[] {
+  return replies.filter((reply) => reply.replyId > 0 && !known.has(reply.replyId) && !handled.has(reply.replyId))
+    .sort((a, b) => b.replyId - a.replyId)
+    .slice(0, MENTION_CARDS_SHOWN);
+}

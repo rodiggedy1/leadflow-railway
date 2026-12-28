@@ -559,7 +559,7 @@ describe("Customer task additive integration and style contract", () => {
     expect(pageSource).toContain('useState<"leads" | "tasks">("leads")');
     expect(pageSource).toContain('hidden={rightPanelTab !== "leads"}><LeadQueue title="All leads"');
     expect(pageSource).toContain("leads={allLeads}");
-    expect(pageSource).toContain('threadId !== null ? <ThreadPanel thread={threadDetail}');
+    expect(pageSource).toContain('threadId !== null ? <ThreadPanel thread={threadShown}');
   });
 
   it("adds no SSE connection, timers, fuzzy customer lookup, sender, booking writes, or identity inputs", () => {

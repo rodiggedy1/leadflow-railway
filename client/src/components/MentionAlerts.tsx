@@ -19,7 +19,7 @@ import { MENTION_SOUND_ON, SUPER_ALERT_SOUND_ON } from "@/lib/alertSounds";
 import { BOARD_HREF, initialsOf, mentionSeenKey } from "@/baseboard/utilityModel";
 import { showBoard } from "@/baseboard/boardNav";
 import {
-  MENTION_CARDS_SHOWN, MENTION_SOUND_KEY, OPEN_MENTION_EVENT, SUPER_ALERT_SOUND_KEY, awayGroup, claimSound, findMentionAlerts, handledKey,
+  MENTION_CARDS_SHOWN, MENTION_SOUND_KEY, OPEN_MENTION_EVENT, SUPER_ALERT_SOUND_KEY, awayGroup, claimSound, findFollowAlerts, findMentionAlerts, followHandledKey, handledKey, type FollowedReply,
   mentionTabTitle, mentionWhen, nextSeenId, readHandled, writeHandled, type FeedMessage, type MentionAlert, type OpenMentionDetail,
 } from "@/lib/mentionAlertsModel";
 import "./mention-alerts.css";
@@ -88,6 +88,8 @@ export function MentionAlertLayer() {
   const profile = trpc.opsChat.getMyProfile.useQuery(undefined, { ...QUIET, refetchOnWindowFocus: false, staleTime: 5 * 60_000, enabled: signedIn });
   const feed = trpc.opsChat.listChannelMessages.useQuery({ channel: "command" }, { ...QUIET, enabled: signedIn, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { ...QUIET, refetchOnWindowFocus: false, staleTime: 5 * 60_000, enabled: signedIn });
+  // Followed threads' new replies: the same request as the sidebar's Threads number (one request for both).
+  const followed = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...QUIET, enabled: signedIn, staleTime: 30_000, refetchInterval: 30_000 });
   const superAlerts = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { ...QUIET, enabled: signedIn, staleTime: 0, refetchInterval: 10_000 });
 
   const callerName = (me.data as { name?: string } | null | undefined)?.name || "MIB Team";
@@ -127,6 +129,25 @@ export function MentionAlertLayer() {
     try { if (seen > (readSeen(seenKey) ?? 0)) window.localStorage.setItem(seenKey, String(seen)); } catch { /* browser storage is optional */ }
     setVersion((value) => value + 1);
   }, [alerts, doneKey, seenKey]);
+
+  // Thread follow cards: only replies that come in after LeadFlow opened; Open or Dismiss hides them in this browser.
+  const followDoneKey = followHandledKey(callerName);
+  const followKnown = useRef<Set<number> | null>(null);
+  const followedList = ((followed.data as { replies?: FollowedReply[] } | undefined)?.replies) ?? [];
+  if (followKnown.current === null && followed.isFetched) followKnown.current = new Set(followedList.map((reply) => reply.replyId));
+  const followDone = useMemo(() => readHandled(storage(), followDoneKey), [followDoneKey, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const followAlerts = signedIn && followKnown.current ? findFollowAlerts(followedList, followKnown.current, followDone) : [];
+  const finishFollow = (ids: readonly number[]) => {
+    const next = new Set(readHandled(storage(), followDoneKey));
+    ids.forEach((id) => next.add(id));
+    writeHandled(storage(), followDoneKey, next);
+    setVersion((value) => value + 1);
+  };
+  const openFollow = (reply: FollowedReply) => {
+    finishFollow([reply.replyId]);
+    if (reply.channel === "command") openMention({ id: reply.replyId, parentId: reply.parentId });
+    else showBoard(reply.boardHref, navigate);
+  };
 
   // New mentions: one sound per batch. "While you were away": two or more that arrived while the tab was in the
   // background, or were waiting when LeadFlow opened.
@@ -202,7 +223,7 @@ export function MentionAlertLayer() {
 
   const open = (alert: MentionAlert) => { finish([alert.id]); openMention(alert); };
   const photoFor = (name: string) => photoMap[name] ?? null;
-  if (!signedIn || (!lead && !away.length)) return null;
+  if (!signedIn || (!lead && !away.length && !followAlerts.length)) return null;
 
   const oldestAway = away.length ? Math.min(...away.map((alert) => alert.ts)) : 0;
   return (
@@ -248,6 +269,19 @@ export function MentionAlertLayer() {
             <span className="ma-row-text"><span className="ma-row-top"><strong>{alert.from}</strong><small>{mentionWhen(alert.ts, now)}</small></span><span className="ma-row-body">{alert.text}</span></span>
           </button>
           <button type="button" className="ma-x" aria-label={`Dismiss ${alert.from}'s mention`} onClick={() => finish([alert.id])}><XIcon /></button>
+        </div>
+      ))}
+      {followAlerts.map((reply) => (
+        <div className="ma-row ma-follow" key={`follow-${reply.replyId}`}>
+          <button type="button" className="ma-row-open" aria-label={`Open the thread ${reply.from} replied in`} onClick={() => openFollow(reply)}>
+            <Face name={reply.from} photo={photoFor(reply.from)} small />
+            <span className="ma-row-text">
+              <span className="ma-row-top"><strong>{reply.from} replied in a thread</strong><small>{mentionWhen(reply.ts, now)}</small></span>
+              <span className="ma-follow-where">{reply.title}</span>
+              <span className="ma-row-body">{reply.body}</span>
+            </span>
+          </button>
+          <button type="button" className="ma-x" aria-label={`Dismiss ${reply.from}'s reply`} onClick={() => finishFollow([reply.replyId])}><XIcon /></button>
         </div>
       ))}
       {more ? (

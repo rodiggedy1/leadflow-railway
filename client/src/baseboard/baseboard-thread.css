@@ -42,7 +42,7 @@
 .bb-root .bb-board-side .bb-thread-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: #242522; font-size: 14px; text-align: left; }
 .bb-root .bb-board-side .bb-thread-menu > button:hover { background: #f4f4f1; }
 .bb-root .bb-board-side .bb-thread-menu > button > svg { width: 16px; height: 16px; color: #555651; }
-.bb-root .bb-board-side .bb-thread-team-menu { width: 290px; }
+.bb-root .bb-board-side .bb-thread-team-menu { width: 290px; max-height: min(420px, 70vh); overflow-y: auto; }
 .bb-root .bb-board-side .bb-thread-team-menu img { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; object-fit: cover; }
 .bb-root .bb-board-side .bb-thread-team-menu span { flex: 1 1 auto; min-width: 0; }
 .bb-root .bb-board-side .bb-thread-team-menu b { display: block; font-size: 14px; font-weight: 600; }
@@ -169,3 +169,39 @@
   .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host .bb-delivered-tools:has(.ccc-live-reaction-grid) { opacity: 1; pointer-events: auto; transform: none; }
   .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:hover, .bb-root .bb-board.ccc-live.ccc-widget-app .bb-card-host:focus-within { z-index: 9; }
 }
+
+/* Thread open (owner, 2026-12-28: "threads squeeze the middle column … put 3 people photos and then +4"): the board's
+   header becomes one short line, three small photos, "+N" and the board name with its people line beside it. */
+.bb-root .bb-faces-more { display: none; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board-head { flex-wrap: nowrap; justify-content: flex-start; gap: 12px; padding: 10px 18px 6px; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-presence.ccc-live-header-presence { flex-wrap: nowrap; gap: 0; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-header-presence > :nth-child(n+4),
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-roomfaces > .bb-roomface:nth-child(n+4) { display: none; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent,
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-trigger { width: 40px; height: 40px; border-radius: 50%; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-trigger { padding: 2px; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent + .ccc-live-presence-agent { margin-left: -8px !important; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait,
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-presence-portrait img { border-radius: 50% !important; font-size: 13px !important; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board.ccc-live.ccc-widget-app .ccc-live-presence-agent > i { right: 0; bottom: 0; width: 10px; height: 10px; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-roomfaces { gap: 0; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-roomface { width: 40px; height: 40px; padding: 2px; border-radius: 50%; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-roomface + .bb-roomface { margin-left: -8px; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-roomface img { border-radius: 50%; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-face-doing { display: none; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-faces-more { display: inline-grid; place-items: center; flex: 0 0 auto; min-width: 40px; height: 40px; margin-left: -8px; padding: 0 6px; box-sizing: border-box; border: 2px solid #fafaf9; border-radius: 999px; background: #ecece8; color: #4b4c48; font-size: 13px; font-weight: 650; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board-pill { flex-direction: row; align-items: baseline; gap: 8px; min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; white-space: nowrap; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board-pill small { overflow: hidden; margin-top: 0; text-overflow: ellipsis; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-board-pill small::before { content: "· "; }
+
+/* A softer left edge (owner, 2026-12-28): the thread sits on the board as a rounded card with a light shadow, not a hard line. */
+@media (min-width: 721px) {
+  .bb-root:has(> .bb-board-side .bb-thread-panel) { background: #fafaf9; }
+  .bb-root .bb-board-side:has(.bb-thread-panel) { height: auto; align-self: stretch; margin: 8px 8px 8px 0; border-left: 0; border-radius: 16px; box-shadow: -10px 0 30px rgba(20, 20, 18, .07), 0 0 0 1px rgba(20, 20, 18, .05); }
+  .bb-root .bb-board-side:has(.bb-thread-panel) .bb-thread-header { border-bottom-color: #f1f1ee; }
+}
+
+/* Follow / Following in the thread header (owner, 2026-12-28, like Slack). */
+.bb-root .bb-board-side .bb-thread-follow { height: 34px; padding: 0 12px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #242522; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-follow.is-on { border-color: #cfe0d6; background: #eef5f0; color: #315a49; }
+.bb-root .bb-board-side .bb-thread-loading-replies { padding: 12px 0; font-size: 13px; }

@@ -34,6 +34,8 @@ type Props = {
   /** The top bar search's "Search board messages" row opens this board's message search with the typed words. */
   onSearchMessages: (words: string) => void;
   presenceFaces: ReactNode;
+  /** How many photos presenceFaces holds: with a thread open the header shows three and "+N" (owner, 2026-12-28). */
+  faceCount?: number;
   conversationTop: ReactNode;
   conversationStream: ReactNode;
   quickActions: ReactNode;
@@ -62,6 +64,13 @@ type Props = {
 };
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+
+/** "+N" after the first three header photos; shown only while a thread is open (baseboard-thread.css). */
+export const HEADER_FACES_WITH_THREAD = 3;
+function FacesMore({ count }: { count: number }) {
+  const more = count - HEADER_FACES_WITH_THREAD;
+  return more > 0 ? <span className="bb-faces-more" title={`${more} more`}>+{more}</span> : null;
+}
 
 export function CommandBoardLayout(props: Props) {
   return (
@@ -153,6 +162,7 @@ function BoardBody(props: Props) {
                     </span>
                   );
                 })}
+                <FacesMore count={team.length} />
               </div>
               <div className="bb-board-pill">
                 <strong>{room.label}</strong>
@@ -164,6 +174,7 @@ function BoardBody(props: Props) {
               <div className="bb-board-faces" aria-label="Team on this board">
                 {/* Same faces as Command Chat: click one for that person's performance. */}
                 {props.presenceFaces}
+                <FacesMore count={props.faceCount ?? 0} />
               </div>
               <div className="bb-board-pill">
                 <strong>{BOARD_NAME}</strong>
