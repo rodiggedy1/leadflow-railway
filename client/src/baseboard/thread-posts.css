@@ -79,3 +79,6 @@
 .bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-meta strong { color: #242522; font-size: 15px; font-weight: 650; }
 .bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-meta time { color: #8a8a85; font-size: 12px; }
 .bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-line { margin: 0; color: #292a28; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+/* A real task card in that first spot: its own dark card background is cleared, as in the board feed (owner, 2026-12-28:
+   the dark box hid Maya's name and line). */
+.bb-root .ccc-live-thread-entry.is-task-root .cct-card.bb-task-delivered { width: 100%; max-width: 760px; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; }

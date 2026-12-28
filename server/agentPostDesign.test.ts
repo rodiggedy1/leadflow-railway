@@ -106,7 +106,9 @@ describe("in a thread: the done list as its own message", () => {
       metadata: meta([{ tool: "text_team", ok: true, summary: 'Texted Rosa: "See you at 1"', sent: "See you at 1." },
         { tool: "set_reminder", ok: true, summary: 'Reminder: "Check on Dana"' }]) }));
     expect(html).toContain("bb-done-msg");
-    expect(html).toContain("<strong>Maya</strong><em class=\"bb-ai-tag\">AI</em><time>");
+    // No purple AI tag in threads (owner, 2026-12-28).
+    expect(html).toContain("<strong>Maya</strong><time>");
+    expect(html).not.toContain("bb-ai-tag");
     expect(html).toContain("Here&#x27;s everything I&#x27;ve done so far:");
     expect(html).toContain("Done · 2 steps");
     expect(html).toContain("<em>by Maya</em>");
@@ -194,7 +196,7 @@ describe("in a thread: an agent reply in parts", () => {
     expect(page).toContain(": <AgentActionLines metadata={metadata} author={from} repliedAt={ts} />)");
     // The thread.
     expect(page).toContain("agentPostView(entry, extras.mentionPattern, extras.onQuickReply) ?? <TeamChatText");
-    expect(page).toContain('{entry.role === "agent" && <em className="bb-ai-tag">AI</em>}');
+    expect(page).not.toContain('bb-ai-tag'); // no purple AI tag in threads (owner, 2026-12-28)
     expect(page).toContain("metadata={entry.metadata ?? null} ts={entry.ts} inThread /></section>");
     expect(page).toContain("{agent && (inThread ? <AgentDoneMessage metadata={metadata} author={from} repliedAt={ts} />");
     expect(page.match(/onQuickReply: quickReply,/g)).toHaveLength(2);

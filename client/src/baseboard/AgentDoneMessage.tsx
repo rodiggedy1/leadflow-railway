@@ -36,7 +36,7 @@ export function AgentDoneMessage({ metadata, author, repliedAt = null }: { metad
   return <div className="bb-done-msg">
     {author ? <header className="bb-done-msg-head">
       <span className="bb-done-msg-face">{photo ? <img src={photo} alt="" /> : name.slice(0, 1)}</span>
-      <strong>{name}</strong><em className="bb-ai-tag">AI</em>{repliedAt ? <time>{clock(repliedAt)}</time> : null}
+      <strong>{name}</strong>{repliedAt ? <time>{clock(repliedAt)}</time> : null}
     </header> : null}
     {author ? <p className="bb-done-msg-intro">Here's everything I've done so far:</p> : null}
     <section className="bb-done-box" aria-label="What was done">

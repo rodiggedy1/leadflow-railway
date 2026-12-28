@@ -65,6 +65,12 @@ describe("2. a task card's thread starts with Maya and the card", () => {
     expect(css).toContain(".bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-avatar { position: relative; display: grid; place-items: center; width: 42px; height: 42px;");
     expect(css).toContain(".bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-avatar img { position: absolute; inset: 0;");
   });
+  it("a real task card in a thread has no dark box behind Maya, and threads show no AI tag (owner, 2026-12-28)", () => {
+    const css = read("client/src/baseboard/thread-posts.css");
+    expect(css).toContain(".bb-root .ccc-live-thread-entry.is-task-root .cct-card.bb-task-delivered { width: 100%; max-width: 760px; margin: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important;");
+    expect(read("client/src/pages/CommandChatExactLive.tsx")).not.toContain('<em className="bb-ai-tag">AI</em>');
+    expect(read("client/src/baseboard/AgentDoneMessage.tsx")).not.toContain("bb-ai-tag");
+  });
 });
 
 describe("3. @Grant in a Command Chat task thread", () => {
