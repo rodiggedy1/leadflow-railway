@@ -7,10 +7,11 @@
  * The server (server/commandChatSlack.ts) enforces every rule; this file only shows what the server allows.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { inferRouterOutputs } from "@trpc/server";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import { Loader2, Lock, MessageSquare, Paperclip, Pencil, Reply, Search, Send, Trash2, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import type { AppRouter } from "../../../server/routers";
+import { BOARD_TEAM_ROSTER } from "@shared/boardTeams";
 import { StaffCallButton } from "./StaffCalls";
 import { CHAT_ATTACH_ACCEPT, CHAT_GROUP_WINDOW_MS, ChatFileList, FormattedChatBody, PendingAttachment, ReactionPicker, TypingLine, firstUnreadMessageId, isChatFileUrl, useChatAttachmentUpload, useTypers, useTypingSender } from "./CommandChatSlackExtras";
 import "./dm-panel.css";
@@ -18,6 +19,8 @@ import "./dm-panel.css";
 type Outputs = inferRouterOutputs<AppRouter>["opsChat"];
 export type ChatIdentityView = Outputs["chatIdentity"];
 export type TeamChatSearchResult = Outputs["searchTeamChat"][number];
+/** A department board's room key (server/boardRooms.ts BOARD_ROOM_KEYS). */
+type BoardRoomKey = NonNullable<inferRouterInputs<AppRouter>["opsChat"]["searchTeamChat"]["board"]>;
 export type DirectInboxPerson = Outputs["directMessageInbox"][number];
 type DirectConversation = Outputs["directMessageConversation"];
 type DirectMessageRow = DirectConversation["messages"][number];
@@ -318,7 +321,8 @@ function whenLabel(ts: number) {
 }
 
 /** `title` / `subtitle`: the Baseboard board shows the panel as the prototype's "Search" side panel (owner, 2026-12-18). */
-export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, startWords = "" }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string; /** Words typed in the top bar search before opening this (command bar, 2026-12-22). */ startWords?: string }) {
+export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, startWords = "", board = null }: { onClose: () => void; onOpenResult: (result: TeamChatSearchResult) => void; title?: string; subtitle?: string; /** Words typed in the top bar search before opening this (command bar, 2026-12-22). */ startWords?: string;
+  /** The board the search runs on (owner, 2026-12-28): its own messages are searched too. Null on Command Chat. */ board?: BoardRoomKey | null }) {
   const [query, setQuery] = useState(startWords);
   const [term, setTerm] = useState(startWords.trim());
   useEffect(() => {
@@ -326,7 +330,7 @@ export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, st
     return () => clearTimeout(timer);
   }, [query]);
   const ready = term.length >= 2;
-  const { data: results = [], isFetching, isError } = trpc.opsChat.searchTeamChat.useQuery({ query: term }, { enabled: ready, staleTime: 15_000, trpc: { context: { batch: "none" } } });
+  const { data: results = [], isFetching, isError } = trpc.opsChat.searchTeamChat.useQuery(board ? { query: term, board } : { query: term }, { enabled: ready, staleTime: 15_000, trpc: { context: { batch: "none" } } });
   return <section className={`ccc-live-team-search${title ? " is-panel" : ""}`} role="dialog" aria-label="Search team chat">
     {title && <div className="ccc-live-team-search-title"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>}
     <header>
@@ -334,17 +338,23 @@ export function TeamChatSearchPanel({ onClose, onOpenResult, title, subtitle, st
       <button type="button" aria-label="Close search" onClick={onClose}><X /></button>
     </header>
     <div className="ccc-live-team-search-results">
-      {!ready ? <p className="ccc-live-team-search-note">Type at least 2 letters. Searches the command channel, its threads and your own private messages.</p>
+      {!ready ? <p className="ccc-live-team-search-note">{board ? "Type at least 2 letters. Searches this board, Command Chat, their threads and your own private messages." : "Type at least 2 letters. Searches the command channel, its threads and your own private messages."}</p>
         : isError ? <p className="ccc-live-team-search-note">Search isn&apos;t available right now. Please try again.</p>
         : isFetching && !results.length ? <p className="ccc-live-team-search-note"><Loader2 className="animate-spin" />Searching…</p>
         : !results.length ? <p className="ccc-live-team-search-note">No messages match “{term}”.</p>
         : results.map((result) => <button type="button" className="ccc-live-team-search-result" key={`${result.kind}-${result.id}`} onClick={() => onOpenResult(result)}>
-          <span className="ccc-live-team-search-where">{result.kind === "dm" ? <><Lock />Private · {result.dmWithName ?? "Direct message"}</> : result.kind === "thread" ? <><MessageSquare />Thread reply</> : <><MessageSquare />Command channel</>}</span>
+          <span className="ccc-live-team-search-where">{result.kind === "dm" ? <><Lock />Private · {result.dmWithName ?? "Direct message"}</> : result.kind === "thread" ? <><MessageSquare />Thread reply{board ? ` · ${searchRoomLabel(result.channel)}` : ""}</> : <><MessageSquare />{board ? searchRoomLabel(result.channel) : "Command channel"}</>}</span>
           <span className="ccc-live-team-search-meta"><strong>{result.from}</strong><time>{whenLabel(result.ts)}</time></span>
           <p>{highlightSearchTerm(searchSnippet(result.body, term), term)}</p>
         </button>)}
     </div>
   </section>;
+}
+
+/** Which board a search result is on (owner, 2026-12-28): "Command Chat", or the board's name. */
+export function searchRoomLabel(channel: string | null | undefined): string {
+  if (!channel || channel === "command") return "Command Chat";
+  return BOARD_TEAM_ROSTER[channel]?.label ?? "Command Chat";
 }
 
 // ── Private messages ────────────────────────────────────────────────────────────────────────────────────────

@@ -79,7 +79,7 @@ import { SMS_SEEN_STORAGE_KEY, loadSmsSeenStore, markSmsSeen, newIncomingTexts, 
 import AiConcierge from "@/components/AiConcierge";
 import { CommandBoardLayout } from "@/baseboard/CommandBoardLayout";
 import { openTextConversation, readOpenText, withoutOpenText, type BoardTextConversation } from "@/baseboard/boardTextsModel";
-import { useSearch } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { usePreloadTextHistory } from "@/baseboard/textHistory";
 import { phoneKey } from "@/baseboard/boardTasksModel";
 import { BoardRouteStrip } from "@/baseboard/BoardRouteStrip";
@@ -121,6 +121,8 @@ import { AgentDoneMessage } from "@/baseboard/AgentDoneMessage";
 import { answerThreadId, paragraphs, postPartsFrom } from "@/baseboard/agentPostModel";
 import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
+import { readOpenMessage, searchResultLink, withoutOpenMessage } from "@/baseboard/boardSearchModel";
+import { showBoard } from "@/baseboard/boardNav";
 import { readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
 import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, agentPlanFromMetadata } from "@/baseboard/AgentPlanSteps";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
@@ -132,7 +134,7 @@ import { readBoardCardState } from "@shared/boardCardState";
 import { SMS_TRANSLATE_MAX_CHARS, looksSpanish } from "@shared/smsTranslate";
 import { customerProfileHref, telHref } from "@/baseboard/BoardCustomerButtons";
 import { boardDayLabel, callIntroLine, confirmationIntro, displayMentionPattern, displayPhone, visitClock, easternDay, phoneFromKey, superAlertParagraphs, visitDay, visitLine, type ProfileVisit } from "@/baseboard/cardContext";
-import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage, useHasCustomerTasks } from "@/components/ClaudeCustomerTasks";
+import { ClaudeCustomerTasksProvider, ClaudeCustomerTasksQueue, ClaudeCustomerTaskStreamCard, ClaudeSmsConversationTasks, customerSmsTaskMessageAnchors, customerTaskIdFromMessage, useHasCustomerTasks, useOptionalCustomerTasks } from "@/components/ClaudeCustomerTasks";
 import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { getCsInboxReplyPhoneNumberIdForSelectedConversation } from "@shared/csInboxPhoneNumberRouting";
 import { claudeSmsAlternativeGenerateInputSchema, claudeSmsAlternativeResultSchema, type ClaudeSmsAlternativeGenerateInput, type ClaudeSmsAlternativeResult } from "@shared/claudeSmsAlternative";
@@ -1867,15 +1869,37 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     window.addEventListener(OPEN_MENTION_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_MENTION_EVENT, onOpen);
   }, [boardKey, openThreadAt, focusCommandMessage]);
+  const [, navigate] = useLocation();
+  // A search result picked on another board (owner, 2026-12-28) arrives as ?message=<id>: once this board's messages have
+  // loaded, the message is scrolled to and flashed (or opened in the side panel if it is older); the link's words then go.
+  const locationSearchForMessage = useSearch();
+  const boardLoaded = layout === "board" && feedQuery.isSuccess && (!roomChannel || roomMessagesQuery.isSuccess);
+  useEffect(() => {
+    const messageId = readOpenMessage(locationSearchForMessage);
+    if (!messageId || !boardLoaded) return;
+    // The board draws its messages just after they load: wait for this one (up to 2 seconds), scroll to it, then take the
+    // words off the address (changing the address re-runs this and would cancel the timer).
+    let tries = 0, timer = 0;
+    const attempt = () => {
+      if (!document.getElementById(`ccc-command-message-${messageId}`) && ++tries < 20) { timer = window.setTimeout(attempt, 100); return; }
+      focusCommandMessage(messageId);
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${withoutOpenMessage(window.location.search)}${window.location.hash}`);
+    };
+    timer = window.setTimeout(attempt, 120);
+    return () => window.clearTimeout(timer);
+  }, [locationSearchForMessage, boardLoaded, focusCommandMessage]);
   const openSearchResult = useCallback((result: TeamChatSearchResult) => {
     setTeamSearchOpen(false);
+    // Board search (owner, 2026-12-28): a result from another board opens on that board.
+    const elsewhere = layout === "board" ? searchResultLink(result, roomChannel ?? COMMAND_BOARD_KEY) : null;
+    if (elsewhere) { showBoard(elsewhere, navigate); return; }
     if (result.kind === "dm") {
       if (result.dmWithKey) { setLeftRailTab("direct"); openDirectMessage(result.dmWithKey, result.id); }
       return;
     }
     if (result.kind === "thread" && result.threadParentId) { openThreadAt(result.threadParentId, result.id); return; }
     focusCommandMessage(result.id);
-  }, [focusCommandMessage, openDirectMessage, openThreadAt]);
+  }, [focusCommandMessage, layout, navigate, openDirectMessage, openThreadAt, roomChannel]);
   const desktopAlerts = useDesktopAlerts(showNotice);
   // New-text alerts (owner-approved 2026-12-24): texts not yet opened on this computer are counted on the SMS tab and in the
   // browser tab title, like Quo's blue dot. Opening the conversation clears it; other open tabs follow.
@@ -2744,7 +2768,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // where staff have their presence dot, and a thin line before the team.
   const presenceFaces = <div className="ccc-presence ccc-live-header-presence" aria-label="Active command participants">{commandAiTeam.map((member) => { const working = workingLabel(member.name, commandTypers.agents, commandTypers.doing); return <span className={`ccc-live-presence-agent bb-ai-face${working ? " is-working" : ""}`} key={`ai-${member.name}`} title={working ? `${member.name} · ${working}` : `${member.name} · ${member.role}`} style={{ "--bb-agent-c": agentColor(member.name) } as CSSProperties}>{working && <span className="bb-face-doing" role="status">{working}</span>}<button type="button" className="ccc-live-presence-trigger" aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}><img src={member.photo} alt={member.name} className="ccc-presence-portrait" /></button><i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i></span>; })}{commandAiTeam.length > 0 && <span className="bb-ai-face-divider" aria-hidden="true" />}{headerAgentPresence.map((agent, index) => <span className={`ccc-live-presence-agent ccc-live-presence-${agent.presence}`} key={agent.id} title={`${agent.name} — ${agent.presence === "on-call" ? "on a call" : agent.presence}`} style={{ zIndex: headerAgentPresence.length - index }}><button type="button" className="ccc-live-presence-trigger" aria-label={`View ${agent.name} performance`} aria-expanded={selectedAgentPerformanceId === agent.id} onClick={() => setSelectedAgentPerformanceId((current) => current === agent.id ? null : agent.id)}><Avatar name={agent.name} photoUrl={agent.photoUrl} className="ccc-presence-portrait" /></button><i aria-hidden="true" /></span>)}</div>;
   const conversationTop = <>
-              {teamSearchOpen && <TeamChatSearchPanel key={teamSearchWords} startWords={teamSearchWords} onClose={() => { setTeamSearchOpen(false); setTeamSearchWords(""); }} onOpenResult={openSearchResult} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
+              {teamSearchOpen && <TeamChatSearchPanel key={teamSearchWords} startWords={teamSearchWords} onClose={() => { setTeamSearchOpen(false); setTeamSearchWords(""); }} onOpenResult={openSearchResult} board={roomChannel as BoardRoomChannel | null} {...(layout === "board" ? { title: "Search", subtitle: "Find a message" } : {})} />}
               {commandPins.length > 0 ? <PinsBar pins={commandPins as ChatPin[]} removingId={removeCommandPin.isPending ? removeCommandPin.variables?.pinId ?? null : null} onJump={focusCommandMessage} onRemove={(pinId) => removeCommandPin.mutate({ pinId })} /> : activePin && <div className="ccc-pin"><Pin /><div><strong>Pinned by {activePin.authorName}</strong><span>{activePin.body}</span></div><button type="button" aria-label="Remove pinned note" disabled={dismissPin.isPending} onClick={() => dismissPin.mutate({ channel })}><X /></button></div>}
             </>;
   const conversationStream = <>
@@ -4846,6 +4870,23 @@ function ThreadRootCard({ entry }: { entry: ThreadEntryLike }) {
   return null;
 }
 
+/**
+ * A customer-task card's thread (owner, 2026-12-28: "first post should probably be Maya introducing the card and then
+ * continuing on"): the card as in the board feed, which Maya delivers herself. If the task isn't in the list (or the list
+ * isn't here), Maya with the thread's title instead, never an empty post.
+ */
+function TaskThreadRoot({ entry }: { entry: ThreadEntryLike & { id: number } }) {
+  const tasks = useOptionalCustomerTasks();
+  const boardLook = Boolean(useTaskPopupLook()["data-cct-look"]);
+  const taskId = customerTaskIdFromMessage(threadEntryMessage(entry));
+  const task = tasks && taskId !== null ? tasks.tasks.find((record) => record.id === taskId) ?? null : null;
+  const card = tasks && (task || tasks.loading) ? <ClaudeCustomerTaskStreamCard taskId={taskId} /> : null;
+  const title = firstLine(entry.body).trim() || "A customer task";
+  // The board look's card shows Maya delivering it; the dark look has no such frame, so Maya is drawn above it.
+  if (card && boardLook) return card;
+  return <BoardDelivered name={BOARD_PERSONAS.maya.name} photo={BOARD_PERSONAS.maya.photo} time={feedTime(entry.ts)} line={card ? null : title}>{card}</BoardDelivered>;
+}
+
 function threadRootHasCard(entry: ThreadEntryLike): boolean {
   if (entry.id === undefined) return false;
   const message = threadEntryMessage({ ...entry, id: entry.id });
@@ -4865,6 +4906,11 @@ function LiveThreadEntry({ entry, mine, photo, root = false }: { entry: ThreadEn
   // Command Chat (owner-approved 2026-12-12): "(edited)", deleted replies, and Edit/Delete on your own replies.
   const deleted = chatMessageFlags(entry.metadata).deleted;
   const changeable = entry.id !== undefined ? { id: entry.id, from: entry.from, role: entry.role ?? null, quickAction: entry.quickAction ?? null, metadata: entry.metadata ?? null } : null;
+  // A customer-task card's thread starts with Maya and the card (owner, 2026-12-28), not an "Instinct" post.
+  if (root && entry.id !== undefined && entry.quickAction === CLAUDE_CUSTOMER_TASK_ACTION && !deleted) {
+    const taskEntry = { ...entry, id: entry.id };
+    return <article id={`ccc-thread-entry-${entry.id}`} className="ccc-live-thread-entry is-root is-task-root"><div><section className="bb-thread-root-card"><TaskThreadRoot entry={taskEntry} /></section>{entry.id > 0 && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} /></div>}</div></article>;
+  }
   return <article id={entry.id !== undefined ? `ccc-thread-entry-${entry.id}` : undefined} className={`ccc-live-thread-entry ${mine ? "is-mine" : ""} ${root ? "is-root" : ""}`}><Avatar name={entry.from} photoUrl={photo} className="ccc-group-avatar" /><div><div><strong>{entry.from}</strong>{entry.role === "agent" && <em className="bb-ai-tag">AI</em>}{entry.role === "agent" && <HandoffChip metadata={entry.metadata} />}<time>{formatTime(entry.ts)}</time><ChatEditedMark metadata={entry.metadata} /></div>{deleted ? <ChatDeletedBody from={entry.from} metadata={entry.metadata} /> : editing && changeable ? <ChatMessageEditor messageId={changeable.id} initialBody={entry.body} onDone={() => setEditing(false)} /> : rootCard ? <div className="bb-thread-root-card"><ThreadRootCard entry={entry} /></div> : agentPlanBody(entry.body, entry.metadata ?? null, extras.mentionPattern) ?? agentPostView(entry, extras.mentionPattern, extras.onQuickReply) ?? <TeamChatText mentionPattern={extras.mentionPattern}><p>{renderMessageBody(entry.body)}</p></TeamChatText>}{!deleted && <section className="ccc-thread-cards"><MessageCards id={entry.id} from={entry.from} role={entry.role} metadata={entry.metadata ?? null} ts={entry.ts} inThread /></section>}{!deleted && photos.length > 0 && <div className="ccc-live-message-media">{photos.map((url) => <button type="button" key={url} onClick={() => extras.onOpenPhoto(url, photos)} aria-label="Open command attachment"><img src={commandAttachmentUrl(url)} alt="Command attachment" /></button>)}</div>}{!deleted && files.length > 0 && <ChatFileList urls={files} />}{entry.id !== undefined && entry.id > 0 && !editing && !deleted && <div className="ccc-live-thread-tools"><ReactionRow reactions={extras.reactionsByMessage[entry.id] ?? {}} onReaction={(emoji) => extras.onReaction(entry.id!, emoji)} />{changeable && <ChatMessageChangeTools message={changeable} scope="channel" onEdit={() => setEditing(true)} />}</div>}{extras.threadSeenBy && extras.threadSeenBy.messageId === entry.id && <SeenByLine names={extras.threadSeenBy.names} />}</div></article>;
 }
 

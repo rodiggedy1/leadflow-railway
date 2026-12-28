@@ -338,7 +338,8 @@ export const opsChatRouter = router({
       return { id: changed.id };
     })),
   searchTeamChat: opsChatProcedure
-    .input(z.object({ query: z.string().max(100) }))
+    // `board` (owner, 2026-12-28): the board the search was started on, so its own messages are found too.
+    .input(z.object({ query: z.string().max(100), board: z.enum(boardRooms.BOARD_ROOM_KEYS).optional() }))
     .query(({ ctx, input }) => slackChatAction(async () => {
       const { db, identity } = await slackChatContext(ctx);
       return slackChat.searchTeamChat(db, identity, input);
@@ -1080,7 +1081,10 @@ export const opsChatRouter = router({
         .from(opsChatMessages).where(eq(opsChatMessages.id, input.parentId)).limit(1);
       if (!parent || parent.threadParentId || parent.cleanerJobId != null || parent.dmThread) throw new TRPCError({ code: "BAD_REQUEST", message: "That thread was not found." });
       const channel = parent.channel ?? "";
-      const team = channel === "command" ? ["Maya"] : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
+      // Command Chat cards (owner, 2026-12-28): Maya, and any board teammate (Grant, Kai, Sofia, …) can be added too.
+      const team = channel === "command"
+        ? Array.from(new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]))
+        : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
       const name = team.find((member) => member.toLowerCase() === input.name.trim().toLowerCase());
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: `${input.name} is not on this board.` });
       const [insertResult] = await db.insert(opsChatMessages).values({

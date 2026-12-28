@@ -153,6 +153,11 @@ export function useHasCustomerTasks() {
   return useContext(TaskContext) !== null;
 }
 
+/** The task list where there is one, else null (a thread's top card falls back to Maya and the title, owner 2026-12-28). */
+export function useOptionalCustomerTasks() {
+  return useContext(TaskContext);
+}
+
 export function useCustomerTasks() {
   const value = useContext(TaskContext);
   if (!value) throw new Error("Customer tasks require the authenticated Command Chat task provider.");

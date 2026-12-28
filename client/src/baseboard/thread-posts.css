@@ -65,3 +65,17 @@
 
 /* Mentions as chips in threads (owner-approved 2026-12-27). */
 .bb-root .bb-board-side .ccc-live-thread-entry .ccc-live-mention { padding: 1px 6px; border-radius: 6px; background: #e8f1fb; color: #0b5cad; }
+
+/* A task card's thread starts with Maya and the card, no "Instinct" face or name (owner, 2026-12-28): one column. */
+.bb-root .ccc-live-thread-entry.is-task-root,
+.bb-root .bb-board-side .ccc-live-thread-entry.is-task-root { grid-template-columns: minmax(0, 1fr); }
+/* Maya's post in that first spot: the same small rounded face, name, time and line as in the board feed (in threads the
+   feed's own styles don't reach, so without this the photo filled the whole width). */
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered { box-sizing: border-box; display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 12px; width: 100%; margin: 0; padding: 0; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-avatar { position: relative; display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border-radius: 12px; background: #e9ece6; color: #315a49; font-size: 14px; font-weight: 650; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-avatar img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-body { display: grid; gap: 6px; min-width: 0; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-meta { display: flex; align-items: baseline; gap: 8px; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-meta strong { color: #242522; font-size: 15px; font-weight: 650; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-meta time { color: #8a8a85; font-size: 12px; }
+.bb-root .ccc-live-thread-entry.is-task-root .bb-delivered-line { margin: 0; color: #292a28; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }

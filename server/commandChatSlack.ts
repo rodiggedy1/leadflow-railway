@@ -291,19 +291,27 @@ export type ChatSearchResult = {
   threadParentId: number | null;
   dmWithKey: string | null;
   dmWithName: string | null;
+  /** The chat room the message is in ("command" for Command Chat, else the board's key); null for a private message. */
+  channel: string | null;
 };
 
 const SEARCH_LIMIT = 40;
 
-export async function searchTeamChat(db: Db, identity: ChatIdentity, input: { query: string }): Promise<ChatSearchResult[]> {
+/**
+ * Board search (owner, 2026-12-28: "Searching boards when you click nothing happens"): on a board, its own messages are
+ * searched too, as well as Command Chat (task cards and their threads live there) and your private messages.
+ * Read only. `board` is a board's room key, checked by the router.
+ */
+export async function searchTeamChat(db: Db, identity: ChatIdentity, input: { query: string; board?: string | null }): Promise<ChatSearchResult[]> {
   const query = input.query.trim();
   if (query.length < 2) return [];
   const pattern = `%${escapeLike(query.slice(0, 100))}%`;
   const columns = { ...messageColumns, createdAt: opsChatMessages.createdAt };
   const typed = and(isNull(opsChatMessages.quickAction), isNull(opsChatMessages.cleanerJobId), like(opsChatMessages.body, pattern));
+  const rooms = Array.from(new Set([COMMAND_CHANNEL, ...(input.board ? [input.board] : [])]));
   const [channelRows, dmRows] = await Promise.all([
     db.select(columns).from(opsChatMessages)
-      .where(and(eq(opsChatMessages.channel, COMMAND_CHANNEL), typed))
+      .where(and(rooms.length === 1 ? eq(opsChatMessages.channel, COMMAND_CHANNEL) : inArray(opsChatMessages.channel, rooms), typed))
       .orderBy(desc(opsChatMessages.createdAt), desc(opsChatMessages.id)).limit(SEARCH_LIMIT + 20),
     db.select(columns).from(opsChatMessages)
       .where(and(isNull(opsChatMessages.channel), isNotNull(opsChatMessages.dmThread), typed, myDmThreadCondition(identity)))
@@ -311,7 +319,7 @@ export async function searchTeamChat(db: Db, identity: ChatIdentity, input: { qu
   ]);
   const rows = ([...channelRows, ...dmRows] as Array<ChatMessageRow & { createdAt: Date }>)
     .filter((row) => !chatMessageFlags(row.metadata).deleted)
-    .filter((row) => row.channel === COMMAND_CHANNEL || isDmParticipant(row.dmThread, identity))
+    .filter((row) => (row.channel !== null && rooms.includes(row.channel)) || isDmParticipant(row.dmThread, identity))
     .filter((row) => row.authorRole === "office" || row.authorRole === "agent")
     .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id - left.id)
     .slice(0, SEARCH_LIMIT);
@@ -327,6 +335,7 @@ export async function searchTeamChat(db: Db, identity: ChatIdentity, input: { qu
       threadParentId: row.threadParentId ?? null,
       dmWithKey: otherKey ? names.keyFor(otherKey) : null,
       dmWithName: otherKey ? names.nameFor(otherKey) : null,
+      channel: row.dmThread ? null : row.channel ?? null,
     };
   });
 }

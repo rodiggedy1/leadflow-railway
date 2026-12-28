@@ -10,6 +10,8 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { trpc } from "@/lib/trpc";
 import { BbShell } from "@/baseboard/BbShell";
+import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
+import { taskConversationHref } from "@/baseboard/utilityModel";
 import { BOARD_PERSONAS } from "@/baseboard/BoardDelivered";
 import { BOARD_TEAMS, teammatePhoto } from "@/baseboard/boardRoom";
 import { THREADS_TABS, boardTone, filterThreads, groupThreads, pickOpenThread, replyLabel, shortAgo, type ThreadItem, type ThreadsTab } from "@/baseboard/threadsModel";
@@ -17,6 +19,12 @@ import "@/baseboard/baseboard-board.css";
 import "@/baseboard/threads-page.css";
 
 // The boards' thread pane (client/src/pages/CommandChatExactLive.tsx), loaded with the page's first open thread.
+/** A task's "open conversation" from a task card here: that customer's messages (or Emails), as from the tasks panel. */
+function openTaskConversation(task: Parameters<typeof taskConversationHref>[0]) {
+  const href = taskConversationHref(task);
+  if (href) window.location.href = href;
+}
+
 const StandaloneBoardThread = lazy(() => import("@/pages/CommandChatExactLive").then((module) => ({ default: module.StandaloneBoardThread })));
 
 const QUIET = { retry: false, refetchOnWindowFocus: false } as const;
@@ -314,7 +322,10 @@ export default function BaseboardThreads() {
             {clickedId === open.parentId ? <ReadMarker parentId={open.parentId} onChanged={refresh} /> : null}
             <ThreadBar thread={open} onFollow={() => toggleFollow(open)} onUnread={() => markUnread(open)} />
             <Suspense fallback={<div className="th-empty"><span>Loading the thread…</span></div>}>
-              <StandaloneBoardThread parentId={open.parentId} channel={open.channel} callerName={myName || "MIB Team"} onClose={() => { autoOpen.current = false; openThread(null); }} onChanged={refresh} />
+              {/* Task-card threads (owner, 2026-12-28): the card at the top needs the task list, as on the boards. */}
+              <ClaudeCustomerTasksProvider callerId="" onOpenConversation={openTaskConversation}>
+                <StandaloneBoardThread parentId={open.parentId} channel={open.channel} callerName={myName || "MIB Team"} onClose={() => { autoOpen.current = false; openThread(null); }} onChanged={refresh} />
+              </ClaudeCustomerTasksProvider>
             </Suspense>
           </div>
         ) : (

@@ -124,6 +124,39 @@ export function cardThreadTeammate(message: ChatRow, threadRows: ChatRow[] | und
   return mate;
 }
 
+/**
+ * Board teammates in Command Chat threads (owner, 2026-12-28: "Tried to message grant in a task and nothing happened"): a
+ * person's message in a Command Chat thread that @'s a board teammate (Grant, Kai, Sofia, …) is answered by them, with
+ * their own tools and limits. Maya is left to mayaShouldAnswer. `find` gives the teammate for a name.
+ */
+export function taggedThreadTeammates(message: ChatRow, find: (name: string) => Teammate | null): Teammate[] {
+  if ((message.channel ?? COMMAND) !== COMMAND || !message.threadParentId) return [];
+  if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
+    || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim() || !tagsSomeone(message.body)) return [];
+  const found: Teammate[] = [];
+  for (const name of BOARD_TEAMMATE_NAMES) {
+    if (!tagsTeammate(message.body, name)) continue;
+    const mate = find(name);
+    if (mate && mate.name !== MAYA_NAME && !found.some((other) => other.name === mate.name)) found.push(mate);
+  }
+  return found;
+}
+
+/** Every board teammate's name (Maya excluded), once each. */
+const BOARD_TEAMMATE_NAMES = Array.from(new Set(Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))))
+  .filter((name) => name !== MAYA_NAME);
+
+/** A board teammate by name, from the first board whose team has them (Maya excluded), or null. */
+export function anyBoardTeammate(name: string): Teammate | null {
+  const key = name.trim().replace(/^@/, "").toLowerCase();
+  if (!key || key === MAYA_NAME.toLowerCase()) return null;
+  for (const channel of Object.keys(BOARD_TEAM_ROSTER)) {
+    const mate = boardChatTeammates(channel).find((member) => member.name.toLowerCase() === key);
+    if (mate) return mate;
+  }
+  return null;
+}
+
 /** The AI teammates on a board's chat (none for Command Chat, which has Maya, or an unknown channel). */
 export function boardChatTeammates(channel: string | null | undefined): Teammate[] {
   const board = channel ? BOARD_TEAM_ROSTER[channel] : undefined;
@@ -813,6 +846,8 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     const { handoffTeammate } = await import("./handoffs");
     const cardMate = cardThreadTeammate(message, threadSoFar, handoffTeammate);
     if (cardMate) teammates = [cardMate];
+    // A board teammate @'d in a Command Chat thread answers (owner, 2026-12-28); their home board's tools and limits.
+    if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => handoffTeammate(name) ?? anyBoardTeammate(name));
   }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";
@@ -834,8 +869,9 @@ export async function answerThreadJoin(db: Db, lineId: number, deps: MayaDeps): 
   if (!line || !event || event.action !== "joined" || !line.threadParentId) return "skipped";
   const parent = await readRow(db, line.threadParentId);
   if (!parent || parent.cleanerJobId != null || parent.dmThread) return "skipped";
+  // On a Command Chat card a board teammate can be added too (owner, 2026-12-28).
   const teammate = parent.channel === COMMAND
-    ? (event.name === MAYA_NAME ? MAYA_TEAMMATE : null)
+    ? (event.name === MAYA_NAME ? MAYA_TEAMMATE : anyBoardTeammate(event.name))
     : boardChatTeammates(parent.channel).find((mate) => mate.name === event.name) ?? null;
   if (!teammate) return "skipped";
   const spoken = [parent, ...(await threadRows(db, parent.id)).filter((row) => row.id < line.id && !threadTeammateEvent(row.metadata))];

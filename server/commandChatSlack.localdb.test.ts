@@ -208,6 +208,18 @@ run("Command Chat Slack-style basics on a real local database", () => {
     expect((await chat.searchTeamChat(db, ann, { query: "50%_" })).map((row) => row.id)).toEqual([MSG + 1]);
     expect(await chat.searchTeamChat(db, ann, { query: "z" })).toEqual([]);
   });
+  it("board search (owner, 2026-12-28): with a board, that board's messages and threads too, each with its room; never other boards", async () => {
+    await insertMessage({ id: MSG + 1, authorName: "Ann Example", body: "omega fridge on command" });
+    await insertMessage({ id: MSG + 2, channel: "schedule", authorName: "Bob Sample", body: "omega fridge moved to 2" });
+    await insertMessage({ id: MSG + 3, channel: "schedule", authorName: "Ann Example", body: "omega fridge thread reply", threadParentId: MSG + 2 });
+    await insertMessage({ id: MSG + 4, channel: "payments", authorName: "Ann Example", body: "omega fridge on payments" });
+    const ann = await asAgent(people.ann);
+    const rows = (found: Awaited<ReturnType<typeof chat.searchTeamChat>>) => found.filter((row) => row.id >= MSG).map((row) => [row.id, row.kind, row.channel]);
+    // Without a board (Command Chat itself): as before, Command Chat only.
+    expect(rows(await chat.searchTeamChat(db, ann, { query: "omega" }))).toEqual([[MSG + 1, "channel", "command"]]);
+    // On the Schedule board: Schedule and Command Chat, newest first; Payments never.
+    expect(rows(await chat.searchTeamChat(db, ann, { query: "omega", board: "schedule" }))).toEqual([[MSG + 3, "thread", "schedule"], [MSG + 2, "channel", "schedule"], [MSG + 1, "channel", "command"]]);
+  });
   // ── Part 2 (owner-approved 2026-12-12) ─────────────────────────────────────────────────────────────────────
   it("keeps each person's place in the channel (forward only) and lists everyone else's for Seen by", async () => {
     const ann = await asAgent(people.ann), bob = await asAgent(people.bob);
