@@ -42,8 +42,12 @@
 .bb-root .bb-board-side .bb-thread-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 38px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: #242522; font-size: 14px; text-align: left; }
 .bb-root .bb-board-side .bb-thread-menu > button:hover { background: #f4f4f1; }
 .bb-root .bb-board-side .bb-thread-menu > button > svg { width: 16px; height: 16px; color: #555651; }
-.bb-root .bb-board-side .bb-thread-team-menu { width: 290px; max-height: min(420px, 70vh); overflow-y: auto; }
-.bb-root .bb-board-side .bb-thread-team-menu img { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board-side .bb-thread-team-menu { width: 290px; max-height: min(480px, 72vh); overflow-y: auto; color-scheme: light; scrollbar-width: thin; scrollbar-color: #dcdcd7 transparent; }
+.bb-root .bb-board-side .bb-thread-team-menu::-webkit-scrollbar { width: 8px; }
+.bb-root .bb-board-side .bb-thread-team-menu::-webkit-scrollbar-track { background: transparent; }
+.bb-root .bb-board-side .bb-thread-team-menu::-webkit-scrollbar-thumb { border: 2px solid #ffffff; border-radius: 8px; background: #dcdcd7; }
+.bb-root .bb-board-side .bb-thread-team-menu > button { min-height: 0; padding: 6px 10px; }
+.bb-root .bb-board-side .bb-thread-team-menu img { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; object-fit: cover; }
 .bb-root .bb-board-side .bb-thread-team-menu span { flex: 1 1 auto; min-width: 0; }
 .bb-root .bb-board-side .bb-thread-team-menu b { display: block; font-size: 14px; font-weight: 600; }
 .bb-root .bb-board-side .bb-thread-team-menu small { display: block; color: #6f706b; font-size: 12px; }
@@ -202,6 +206,26 @@
 }
 
 /* Follow / Following in the thread header (owner, 2026-12-28, like Slack). */
-.bb-root .bb-board-side .bb-thread-follow { height: 34px; padding: 0 12px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #242522; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.bb-root .bb-board-side .bb-thread-follow { display: inline-flex; flex: 0 0 auto; align-items: center; width: auto; min-width: max-content; height: 34px; padding: 0 12px; border: 1px solid #deded9; border-radius: 9px; background: #ffffff; color: #242522; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .bb-root .bb-board-side .bb-thread-follow.is-on { border-color: #cfe0d6; background: #eef5f0; color: #315a49; }
 .bb-root .bb-board-side .bb-thread-loading-replies { padding: 12px 0; font-size: 13px; }
+
+/* @ list in a thread (owner, 2026-12-28: "@mention is dark and ugly"): the same light card as the board's typing box,
+   AI teammates with their photo and job first, then people. */
+.bb-root .bb-board-side .bb-thread-composer .ccc-live-mention-picker.bb-mention-picker { display: block; width: min(320px, calc(100% - 40px)); min-width: 0; max-width: none; max-height: min(360px, 55vh); overflow-x: hidden; overflow-y: auto; padding: 6px; border: 1px solid #e5e5e1; border-radius: 14px; background: #ffffff; box-shadow: 0 14px 34px rgba(36, 37, 34, .13), 0 2px 6px rgba(36, 37, 34, .06); color-scheme: light; scrollbar-width: thin; scrollbar-color: #dcdcd7 transparent; }
+.bb-root .bb-board-side .bb-mention-picker .bb-mention-group { padding: 8px 10px 4px; color: #9a9a95; font-size: 10.5px; font-weight: 650; letter-spacing: .45px; text-transform: uppercase; }
+.bb-root .bb-board-side .bb-mention-picker > button { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 0; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: #242522; text-align: left; box-shadow: none; }
+.bb-root .bb-board-side .bb-mention-picker > button:hover { background: #f6f6f3; color: #242522; }
+.bb-root .bb-board-side .bb-mention-picker > button.active { background: #f5f8f5; color: #242522; box-shadow: inset 0 0 0 1px #dce7dc; }
+.bb-root .bb-board-side .bb-mention-picker > button > span:not(.bb-mention-avatar) { overflow: hidden; color: #242522; font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board-side .bb-mention-picker > button small { overflow: hidden; color: #777777; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-board-side .bb-mention-picker .bb-mention-avatar { display: grid; place-items: center; width: 30px; height: 30px; overflow: hidden; border: 0; border-radius: 50%; background: #eeefed; color: #315a49; font-size: 11px; font-weight: 650; object-fit: cover; }
+.bb-root .bb-board-side .bb-mention-picker .bb-mention-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-board-side .bb-mention-picker > button.active small { color: #315a49; }
+
+/* With a thread open, the board's grey scroll marker stays out of sight beside the soft edge (owner, 2026-12-28: "ugly
+   grey scroll thing"): it shows only while the board is being scrolled or the marker is dragged. */
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-pill { opacity: 0; }
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-pill-root.is-scrolling .bb-scroll-pill,
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-track:hover .bb-scroll-pill,
+.bb-root:has(> .bb-board-side .bb-thread-panel) .bb-scroll-pill.is-dragging { opacity: .45; }
