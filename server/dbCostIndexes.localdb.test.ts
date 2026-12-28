@@ -1,7 +1,7 @@
 // Database cost indexes (owner-approved 2026-12-28) on a REAL local TiDB. Runs only when AGENT_PLANS_TEST_DB points at a
 // local throwaway database (mysql://root@127.0.0.1:<port>/<db>); it works in its own scratch database next to it.
 // Proves, with the exact migration files and the real migration runner:
-//  - migrations 0103-0106 apply once, then skip on the next deploy, and recover if a deploy stopped half way;
+//  - migrations 0103-0108 apply once, then skip on the next deploy, and recover if a deploy stopped half way;
 //  - the runner refuses an index of the same name with other columns (no silent drift);
 //  - the phone column gives exactly what the old phone expression gives, for every phone format;
 //  - the UNCHANGED query texts in the app pick up the new indexes (phone search, lead list, board cards, minute checks).
@@ -28,6 +28,8 @@ const IDS = [
   "0106_add_conversation_sessions_phone10_index",
   // Thread speed (owner-approved 2026-12-28, "Staging and index"): a thread's replies by parent.
   "0107_add_ops_chat_messages_thread_parent_index",
+  // Scheduled-job status check (owner-approved 2026-12-28, separate release): a job's newest log row by name and time.
+  "0108_add_cron_heartbeats_job_ran_index",
 ];
 const migrations = path.resolve(process.cwd(), "server", "versioned-migrations");
 const quiet = { info: () => undefined, error: () => undefined };
@@ -52,7 +54,7 @@ async function indexNames(table: string): Promise<string[]> {
   return Array.from(new Set(rows.map((row: any) => String(row.Key_name)))).sort() as string[];
 }
 async function freshTables() {
-  for (const table of ["webhook_events", "ops_chat_messages", "conversation_sessions", "app_versioned_migration_ledger"]) await pool.query(`DROP TABLE IF EXISTS \`${table}\``);
+  for (const table of ["webhook_events", "ops_chat_messages", "conversation_sessions", "cron_heartbeats", "app_versioned_migration_ledger"]) await pool.query(`DROP TABLE IF EXISTS \`${table}\``);
   // webhook_events is not in the base schema (production made it by hand): the indexes the owner listed from production.
   await pool.query(`CREATE TABLE webhook_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, source VARCHAR(32), event_type VARCHAR(64),
     event_id VARCHAR(255), from_phone VARCHAR(32), to_phone VARCHAR(32), raw_payload LONGTEXT, processed TINYINT DEFAULT 0,
@@ -63,6 +65,7 @@ async function freshTables() {
     await pool.query(`CREATE INDEX \`${name}\` ON \`ops_chat_messages\` (\`${columns}\`)`);
   }
   await pool.query(await tableFromBaseSchema("conversation_sessions"));
+  await pool.query(await tableFromBaseSchema("cron_heartbeats"));
 }
 run("database cost indexes on a real local TiDB", () => {
   beforeAll(async () => {
@@ -96,6 +99,7 @@ run("database cost indexes on a real local TiDB", () => {
       "idx_ocm_channel", "idx_ocm_channel_created_at", "idx_ocm_created_at", "idx_ocm_job",
       "ix_ocm_author_role_created", "ix_ocm_card_status", "ix_ocm_channel_quick_action", "ix_ocm_thread_parent_created"]));
     expect(await indexNames("conversation_sessions")).toContain("ix_conversation_sessions_phone10");
+    expect(await indexNames("cron_heartbeats")).toEqual(["PRIMARY", "ix_cron_heartbeats_job_ran"]);
   });
 
   it("recovers without re-running SQL when a deploy stopped after the indexes were made", async () => {
@@ -160,5 +164,20 @@ run("database cost indexes on a real local TiDB", () => {
     // Opening a thread (getThreadReplies) reads its replies by parent, oldest first: now through the new index.
     expect(await plan("SELECT * FROM ops_chat_messages WHERE threadParentId = ? ORDER BY createdAt", [17]))
       .toContain("ix_ocm_thread_parent_created");
+
+    // Scheduled-job status: the watchdog, the health check, Sync Health and the field-jobs badge all read a job's newest
+    // log row (unchanged query). Five jobs, 30,000 rows kept (nothing deleted): it now reads one index entry, not the table.
+    const names = ["field-mgmt", "eta-call-trigger", "native-field-jobs", "nightly-sync", "silence-followup"];
+    await pool.query("INSERT INTO cron_heartbeats (jobName, resultSummary, didWork, ranAt) VALUES ?",
+      [Array.from({ length: 30000 }, (_, n) => [names[n % 5], `tick ${n}`, n % 2, new Date(Date.UTC(2026, 11, 1) + n * 60_000)])]);
+    await pool.query("ANALYZE TABLE cron_heartbeats");
+    const newestSql = "SELECT ranAt, resultSummary FROM cron_heartbeats WHERE jobName = ? ORDER BY ranAt DESC LIMIT 1";
+    expect(await plan(newestSql, ["eta-call-trigger"])).toContain("ix_cron_heartbeats_job_ran");
+    const [newest]: any = await pool.query(newestSql, ["eta-call-trigger"]);
+    const [byScan]: any = await pool.query("SELECT ranAt, resultSummary FROM cron_heartbeats IGNORE INDEX (ix_cron_heartbeats_job_ran) WHERE jobName = ? ORDER BY ranAt DESC LIMIT 1", ["eta-call-trigger"]);
+    expect(newest).toEqual(byScan);
+    expect(newest[0].resultSummary).toBe("tick 29996");
+    const [count]: any = await pool.query("SELECT COUNT(*) AS n FROM cron_heartbeats");
+    expect(Number(count[0].n)).toBe(30000);
   });
 });

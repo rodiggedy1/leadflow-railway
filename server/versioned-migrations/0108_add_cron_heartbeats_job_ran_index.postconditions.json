@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "table": "cron_heartbeats",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_cron_heartbeats_job_ran",
+      "unique": false,
+      "columns": [
+        "jobName",
+        "ranAt"
+      ]
+    }
+  ]
+}

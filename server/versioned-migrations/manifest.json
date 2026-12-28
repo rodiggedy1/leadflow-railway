@@ -815,6 +815,14 @@
       "sha256": "ece49650b95de5ab4134a56e15a4b7d4a49255f948b5a38531d34d8344713699",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0107_add_ops_chat_messages_thread_parent_index.postconditions.json"
+    },
+    {
+      "id": "0108_add_cron_heartbeats_job_ran_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0108_add_cron_heartbeats_job_ran_index.sql",
+      "sha256": "666218066726c7a5e45747ce209e5ee91fd859076c77ec38c728af71071aee39",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0108_add_cron_heartbeats_job_ran_index.postconditions.json"
     }
   ]
 }
