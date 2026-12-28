@@ -178,6 +178,23 @@ export function threadsCounts(threads: readonly ThreadSummary[]): ThreadsInboxCo
   };
 }
 
+export type FollowedReply = { parentId: number; channel: string; boardHref: string; title: string; replyId: number; from: string; ai: boolean; body: string; ts: number; newCount: number };
+/**
+ * Followed threads with a new reply from someone else (owner, 2026-12-28, "does a post in a thread give a notification
+ * without an @ … see what Slack does"): the newest reply of each, for the small "replied in a thread you follow" card.
+ * Replies that @ you are left out: the @ card already shows them.
+ */
+export function followedReplies(threads: readonly ThreadSummary[], viewer: Viewer, limit = 10): FollowedReply[] {
+  return threads
+    .filter((thread) => thread.following && thread.unread && thread.lastReply && !isMe(thread.lastReply.from, viewer) && !mentionsMe(thread.lastReply.body, viewer))
+    .slice(0, limit)
+    .map((thread) => ({
+      parentId: thread.parentId, channel: thread.channel, boardHref: thread.boardHref, title: thread.title,
+      replyId: thread.lastReply!.id, from: thread.lastReply!.from, ai: thread.lastReply!.ai, body: thread.lastReply!.body, ts: thread.lastReply!.ts,
+      newCount: thread.newCount,
+    }));
+}
+
 function workingIn(parentId: number, now: number): ThreadWorking {
   const typing = typersFor(readKey(parentId), "", now);
   const name = typing.agents[0];

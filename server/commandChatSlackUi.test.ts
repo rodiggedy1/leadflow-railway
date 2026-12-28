@@ -339,7 +339,7 @@ describe("the page keeps everything it had", () => {
     // The private/thread panel is built once (sidePanel) and shown beside the feed (shared with the Baseboard board).
     expect(page).toContain("const sidePanel = dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey}");
     expect(page).toContain("{sidePanel ?? <>");
-    expect(page).toContain(': threadId !== null ? <ThreadPanel thread={threadDetail}');
+    expect(page).toContain(': threadId !== null ? <ThreadPanel thread={threadShown}');
     expect(page).toContain("<CommandChatSlackProvider identity={chatIdentity} onNotice={showNotice}>");
     expect(page).toContain('{!editing && <ChatMessageChangeTools message={message} scope="channel" onEdit={() => setEditing(true)} />}');
     expect(page).toContain("if (chatMessageFlags(message.metadata).deleted) return <DeletedLiveMessage");

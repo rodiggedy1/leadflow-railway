@@ -60,7 +60,7 @@ import { reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as staffCalls from "./staffCalls";
-import { THREADS_MAX_WINDOW_DAYS, allReadMarks, followKey, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
+import { THREADS_MAX_WINDOW_DAYS, allReadMarks, followKey, followedReplies, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
 import * as boardRooms from "./boardRooms";
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { THREAD_TEAMMATE_KEY, threadTeammateLine } from "../shared/threadTeammates";
@@ -1082,9 +1082,12 @@ export const opsChatRouter = router({
       if (!parent || parent.threadParentId || parent.cleanerJobId != null || parent.dmThread) throw new TRPCError({ code: "BAD_REQUEST", message: "That thread was not found." });
       const channel = parent.channel ?? "";
       // Command Chat cards (owner, 2026-12-28): Maya, and any board teammate (Grant, Kai, Sofia, …) can be added too.
+      // Every board's thread too (owner, 2026-12-28: "if i mention grant nothing happens"): its own teammates first, then any
+      // other board's (Maya stays Command Chat's).
+      const everyBoardMate = Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name));
       const team = channel === "command"
-        ? Array.from(new Set(["Maya", ...Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))]))
-        : (BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name);
+        ? Array.from(new Set(["Maya", ...everyBoardMate]))
+        : BOARD_TEAM_ROSTER[channel] ? Array.from(new Set([...(BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name), ...everyBoardMate])) : [];
       const name = team.find((member) => member.toLowerCase() === input.name.trim().toLowerCase());
       if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: `${input.name} is not on this board.` });
       const [insertResult] = await db.insert(opsChatMessages).values({
@@ -1472,11 +1475,12 @@ export const opsChatRouter = router({
       return loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] }, { days: input?.days });
     }),
 
-  /** The sidebar's Threads number: followed threads with new replies. Read-only. */
+  /** The sidebar's Threads number: followed threads with new replies, and their newest replies for the follow card. Read-only. */
   threadsUnreadCount: opsChatProcedure.query(async ({ ctx }) => {
     const { db, identity } = await slackChatContext(ctx);
-    const { counts } = await loadThreadsInbox(db, { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] });
-    return { count: counts.unread };
+    const viewer = { readerId: ctx.opsCaller.id, names: [...identity.names, ctx.opsCaller.name] };
+    const { threads, counts } = await loadThreadsInbox(db, viewer);
+    return { count: counts.unread, replies: followedReplies(threads, viewer) };
   }),
 
   /** Follow / unfollow a thread for this person only. */
@@ -1488,6 +1492,17 @@ export const opsChatRouter = router({
       if ((await latestReplyId(db, input.parentId)) === null) throw new TRPCError({ code: "NOT_FOUND", message: "That thread was not found." });
       await saveThreadMark(db, { readerId: ctx.opsCaller.id, name: ctx.opsCaller.name }, followKey(input.parentId), input.following ? 1 : 0);
       return { ok: true as const };
+    }),
+
+  /** This person's own Follow choice for one thread (1 / 0), or null when they never pressed Follow. Read-only. */
+  threadFollowState: opsChatProcedure
+    .input(z.object({ parentId: z.number().int().positive() }))
+    .query(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) return { mark: null };
+      const rows: Array<{ value: number }> = await db.select({ value: opsChatReads.lastReadMessageId }).from(opsChatReads)
+        .where(and(eq(opsChatReads.callerId, ctx.opsCaller.id), eq(opsChatReads.channel, followKey(input.parentId)), isNull(opsChatReads.cleanerJobId)));
+      return { mark: rows.length ? (rows.some((row) => row.value === 1) ? 1 : 0) : null };
     }),
 
   /** Mark a thread read or unread, for this person only (like Slack; owner, 2026-12-24). Moves their own thread:<id> mark. */

@@ -125,7 +125,7 @@ import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
 import { readOpenMessage, searchResultLink, withoutOpenMessage } from "@/baseboard/boardSearchModel";
 import { showBoard } from "@/baseboard/boardNav";
-import { readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
+import { mentionPatternFor, readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
 import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, agentPlanFromMetadata } from "@/baseboard/AgentPlanSteps";
 import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
@@ -1317,6 +1317,13 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
   const { data: superAlertMessageIds = [] } = trpc.opsChat.getSuperAlertMessageIds.useQuery({ channel }, { enabled: backgroundReady, staleTime: 0, refetchInterval: 60_000, ...background });
   const { data: threadDetail } = trpc.opsChat.getThreadReplies.useQuery({ parentId: threadId ?? 0 }, { enabled: isAuthenticated && threadId !== null });
+  // Threads open at once (owner, 2026-12-28: "threads taking a little long to load even with one message"): the first
+  // message is already on the board, so the pane shows it straight away and the replies fill in when they arrive.
+  const threadShown = useMemo(() => {
+    if (threadDetail || threadId === null) return threadDetail;
+    const first = channelMessages.find((message) => message.id === threadId) ?? roomMessages.find((message) => message.id === threadId);
+    return first ? { parent: { id: first.id, ts: first.ts, from: first.from, role: first.role, body: first.body, mediaUrl: first.mediaUrl, quickAction: first.quickAction, threadParentId: null, metadata: first.metadata }, replies: [] } : undefined;
+  }, [channelMessages, roomMessages, threadDetail, threadId]);
   const { data: smsInboxData, isLoading: smsInboxLoading } = trpc.commandCenter.listCommandChatInbox.useQuery(
     undefined,
     { enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000, ...ownRequest },
@@ -2800,8 +2807,8 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
                 onNotice={showNotice}
               />
   );
-  const sidePanel = dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} lastSeenAt={dmOpenPerson ? headerAgentPresence.find((agent) => agent.id === dmOpenPerson.agentId)?.lastSeenAt ?? null : null} myPhotoUrl={profile?.photoUrl ?? null} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadDetail} doneInfo={threadDetail?.parent ? followThroughCards.get(threadDetail.parent.id) ?? null : null} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }}
-    {...(layout === "board" ? { boardName: roomChannel ? boardLabel(roomChannel) : "Command Chat", aiTeam: commandAiTeam, onTeammate: changeThreadTeammate } : {})} /> : null;
+  const sidePanel = dmOpenKey ? <DirectMessagePanel withKey={dmOpenKey} person={dmOpenPerson} presence={dmOpenPerson ? presenceByAgentId.get(dmOpenPerson.agentId) ?? "offline" : "offline"} lastSeenAt={dmOpenPerson ? headerAgentPresence.find((agent) => agent.id === dmOpenPerson.agentId)?.lastSeenAt ?? null : null} myPhotoUrl={profile?.photoUrl ?? null} focusMessageId={dmFocusId} mediaDisplayUrl={commandAttachmentUrl} onClose={closeDirectMessage} onOpenPhoto={setLightboxUrl} onNotice={showNotice} /> : threadId !== null ? <ThreadPanel thread={threadShown} loadingReplies={!threadDetail} doneInfo={threadShown?.parent ? followThroughCards.get(threadShown.parent.id) ?? null : null} callerName={callerName} draft={threadDraft} pending={sendThreadMessage.isPending} photoMap={photoMap} onDraft={setThreadDraft} onSend={submitThreadReply} onClose={() => { setThreadId(null); setThreadDraft(""); }}
+    {...(layout === "board" ? { boardName: roomChannel ? boardLabel(roomChannel) : "Command Chat", aiTeam: threadAiTeam(commandAiTeam), onTeammate: changeThreadTeammate } : {})} /> : null;
   const overlays = <>
       {selectedSmsConversation && <SmsConversationDrawer conversation={selectedSmsConversation} conversations={smsInbox} callerName={callerName} callerPhotoUrl={profile?.photoUrl ?? null} photoMap={smsPhotoMap} businessDate={todayDateStr} leadCardPhone={selectedLeadCardPhone} leadDraft={selectedLeadCardDraft} leadCardSnapshot={selectedLeadCardSnapshot} lead={selectedConversationLead} onNotice={showNotice} onOpenLeadDetails={setSelectedLeadDetail} onSessionResolved={(sessionId) => { setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedSmsConversation((current) => current ? { ...current, id: sessionId } : current); }} onClose={() => { setSelectedSmsConversation(null); setSelectedLeadCardPhone(null); setSelectedLeadCardDraft(null); setSelectedLeadCardSnapshot(null); setSelectedLeadDetail(null); }} />}
       {selectedLeadDetail && <LeadDetailPanel lead={selectedLeadDetail} onClose={() => setSelectedLeadDetail(null)} onClaim={claimLeadFromQueue} onUnclaim={unclaimLeadFromQueue} claimPending={claimCommandLead.isPending || unclaimCommandLead.isPending} bookingPending={markLeadBookedMutation.isPending || unbookLeadMutation.isPending} onMarkBooked={requestLeadBooked} onUnbook={unbookLeadFromQueue} onOpenSms={openSmsDrawerFromLead} onTestBridge={testBridgeFromQueue} bridgePending={testBridgeMutation.isPending} onCopyPhone={(phone) => { void navigator.clipboard?.writeText(phone); }} />}
@@ -2849,7 +2856,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       {showNewMessage && <LiveNewMessageModal close={() => setShowNewMessage(false)} refresh={() => { void utils.commandCenter.listCommandChatInbox.invalidate(); }} />}
     </>;
   if (layout === "board") return <BoardPeople.Provider value={boardPeople}><CommandBoardLayout callerId={String(agentMe.id)} openTask={openSmsDrawerFromTask} openPipelineLead={openPipelineLead} chatIdentity={chatIdentity} showNotice={showNotice} chatExtras={chatExtras}
-    headerMetrics={headerMetrics} onSearchMessages={searchBoardMessages} presenceFaces={presenceFaces} working={commandTypers} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
+    headerMetrics={headerMetrics} onSearchMessages={searchBoardMessages} presenceFaces={presenceFaces} faceCount={commandAiTeam.length} working={commandTypers} onAskTeammate={(name) => setAiMentionRequest({ name, at: Date.now() })} people={headerAgentPresence}
     conversationTop={conversationTop} conversationStream={conversationStream} quickActions={quickActions} commandComposer={commandComposer} sidePanel={sidePanel} overlays={overlays}
     unreadCount={jumpUnreadOpen ? unreadSinceCount : 0} onJumpToUnread={jumpToUnread} boardKey={boardKey ?? COMMAND_BOARD_KEY} teamPhones={teamPhones}
     texts={{ conversations: smsInbox, onOpen: openSmsFromBoardTexts, portraitFor: customerPortraitFor, newTexts: { unreadIds: smsUnreadIds, arrivals: smsArrivals } }} /></BoardPeople.Provider>;
@@ -3425,7 +3432,24 @@ function BoardConfirmationReply({ alert, timestamp, messageId, metadata }: { ale
   </BoardDelivered>;
 }
 
-function ThreadPanel({ thread, doneInfo = null, callerName, draft, pending, photoMap, onDraft, onSend, onClose, boardName = "", aiTeam = NO_AI_TEAM, onTeammate }: { boardName?: string; aiTeam?: readonly AiTeammate[]; onTeammate?: (name: string, action: "joined" | "left") => void; doneInfo?: FollowThroughInfo | null; thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
+/**
+ * A thread's AI teammates (owner, 2026-12-28: "if i mention grant nothing happens"): the board's own first, then every other
+ * board's, so any of them can be @'d or added in any thread. Nothing is added where the board has no AI teammates.
+ */
+const THREAD_TEAM_CACHE = new WeakMap<readonly AiTeammate[], readonly AiTeammate[]>();
+function threadAiTeam(own: readonly AiTeammate[]): readonly AiTeammate[] {
+  if (!own.length) return own;
+  // The same list each time for the same board, so screens that remember it don't redraw for nothing.
+  const cached = THREAD_TEAM_CACHE.get(own);
+  if (cached) return cached;
+  const seen = new Set(own.map((member) => member.name));
+  const rest = Object.values(BOARD_TEAMS).flat().filter((member) => !seen.has(member.name) && Boolean(seen.add(member.name)));
+  const team = [...own, ...rest];
+  THREAD_TEAM_CACHE.set(own, team);
+  return team;
+}
+
+function ThreadPanel({ thread, loadingReplies = false, doneInfo = null, callerName, draft, pending, photoMap, onDraft, onSend, onClose, boardName = "", aiTeam = NO_AI_TEAM, onTeammate }: { loadingReplies?: boolean; boardName?: string; aiTeam?: readonly AiTeammate[]; onTeammate?: (name: string, action: "joined" | "left") => void; doneInfo?: FollowThroughInfo | null; thread: { parent: { id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null } | null; replies: Array<{ id: number; ts: number; from: string; role: string; body: string; mediaUrl: string | null; quickAction: string | null; threadParentId: number | null; metadata?: string | null }> } | undefined; callerName: string; draft: string; pending: boolean; photoMap: Record<string, string | null>; onDraft: (value: string) => void; onSend: () => void; onClose: () => void }) {
   // Command Chat part 2 (owner-approved 2026-12-12): photos and files, @mention suggestions, "Typing…" and reactions in threads.
   const extras = useCommandChatExtras();
   const parentId = thread?.parent?.id ?? 0;
@@ -3447,6 +3471,22 @@ function ThreadPanel({ thread, doneInfo = null, callerName, draft, pending, phot
   const replyRows = thread?.replies ?? [];
   const members = useMemo(() => thread?.parent ? threadMembers([thread.parent, ...(thread.replies ?? [])], teamNames) : [], [thread, teamNames]);
   const loaded = Boolean(thread?.parent);
+  // Follow (owner, 2026-12-28, like Slack): you follow a thread you started, replied in or were @'d in, unless you pressed
+  // Unfollow; Follow / Following in the header saves your own choice (the same mark the Threads page uses).
+  const utils = trpc.useUtils();
+  const followState = trpc.opsChat.threadFollowState.useQuery({ parentId }, { enabled: boardLook && parentId > 0, staleTime: 30_000, retry: false });
+  const setFollow = trpc.opsChat.setThreadFollow.useMutation({
+    onSuccess: () => { void Promise.all([utils.opsChat.threadFollowState.invalidate({ parentId }), utils.opsChat.threadsUnreadCount.invalidate(), utils.opsChat.threadsInbox.invalidate()]); },
+    onError: () => extras.onNotice("Follow could not be saved. Try again."),
+  });
+  const inThread = useMemo(() => {
+    if (!thread?.parent) return false;
+    const mine = (name: string) => name === callerName;
+    const pattern = mentionPatternFor([callerName]);
+    return [thread.parent, ...(thread.replies ?? [])].some((row) => mine(row.from) || (!mine(row.from) && Boolean(pattern?.test(row.body ?? ""))));
+  }, [callerName, thread]);
+  const following = !boardLook || !followState.isFetched ? null : setFollow.isPending && setFollow.variables ? setFollow.variables.following
+    : followState.data?.mark === null || followState.data?.mark === undefined ? inThread : followState.data.mark === 1;
   // The thread opens at its newest reply, and follows new replies while you are at the bottom.
   useLayoutEffect(() => {
     if (!boardLook || !loaded) return;
@@ -3502,12 +3542,14 @@ function ThreadPanel({ thread, doneInfo = null, callerName, draft, pending, phot
     const jump = () => { const list = listRef.current; if (list) list.scrollTo({ top: list.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
     return <section className="ccc-live-thread-panel bb-thread-panel" aria-label="Thread">
       <BoardThreadHeader title={parent ? threadTitle(parent.body, parent.from, parentPhotos.length > 0) : "Thread"} boardName={boardName} replyCount={realReplies.length} team={aiTeam} members={members}
+        following={parent ? following : null} onFollow={(next) => { if (parentId > 0) setFollow.mutate({ parentId, following: next }); }}
         pinned={Boolean(pinId)} onTeammate={parent ? onTeammate : undefined} onCopyLink={copyLink} onPin={() => { if (!parent) return; if (pinId) extras.onUnpin(pinId); else extras.onPinMessage(parent.id); }} onClose={onClose} />
       <div className="bb-thread-scrollwrap">
         <div className="ccc-live-thread-messages" ref={listRef} onScroll={(event) => { const list = event.currentTarget; setAtBottom(list.scrollHeight - list.scrollTop - list.clientHeight < 80); }}>
           {!parent ? <div className="ccc-live-empty"><Loader2 className="animate-spin" />Loading thread…</div> : <>
             <LiveThreadEntry entry={parent} mine={parent.from === callerName} photo={aiPostPhoto(parent) ?? photoMap[parent.from] ?? null} root />
             <ThreadRepliesDivider count={realReplies.length} />
+            {loadingReplies && <div className="ccc-live-empty bb-thread-loading-replies"><Loader2 className="animate-spin" />Loading replies…</div>}
             {replyRows.map((entry) => {
               const event = threadTeammateEvent(entry.metadata ?? null);
               return event ? <ThreadTeammateLine key={entry.id} text={threadTeammateLine(event.name, event.action)} photo={teammatePhoto(event.name)} />
@@ -3547,7 +3589,7 @@ function ThreadPanel({ thread, doneInfo = null, callerName, draft, pending, phot
  */
 export function StandaloneBoardThread({ parentId, channel, callerName, onClose, onChanged }: { parentId: number; channel: string; callerName: string; onClose: () => void; onChanged?: () => void }) {
   const utils = trpc.useUtils();
-  const aiTeam: readonly AiTeammate[] = channel === "command" ? COMMAND_AI_TEAM : boardTeam(channel);
+  const aiTeam: readonly AiTeammate[] = threadAiTeam(channel === "command" ? COMMAND_AI_TEAM : boardTeam(channel));
   const { data: thread } = trpc.opsChat.getThreadReplies.useQuery({ parentId }, { refetchInterval: 8_000, refetchOnWindowFocus: true });
   const { data: photosData } = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { retry: false, staleTime: 5 * 60 * 1000 });
   const photoMap = useMemo(() => ({ ...(photosData?.photos ?? {}), ...Object.fromEntries(aiTeam.map((member) => [member.name, member.photo])) }), [aiTeam, photosData?.photos]);
