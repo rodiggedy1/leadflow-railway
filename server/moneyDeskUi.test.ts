@@ -106,10 +106,14 @@ describe("Money Desk board wiring", () => {
     expect(feed).toContain('{agent && moneyDeskCardFromMetadata(metadata) && <MoneyDeskCard metadata={metadata} />}');
     expect(feed.match(/<MessageCards id=\{(message|entry)\.id\}/g)).toHaveLength(2); // the feed and threads
   });
-  it("the 7 AM job posts the lists into the board after building them", () => {
+  // Cohorts (owner-approved 2026-12-28): the 7 AM job still builds the four lists (the Reports tab), rebuilds the cohorts
+  // and Maya posts one short line in place of the five list posts.
+  it("the 7 AM job builds the lists, rebuilds the cohorts and posts one short line", () => {
     const cron = read("server/internalCron.ts");
     const job = cron.slice(cron.indexOf("refreshMoneyDesk(db"), cron.indexOf('recordHeartbeat("money-desk"'));
-    expect(job).toContain("postMoneyDeskBoard(db, snapshot");
+    expect(job).toContain("refreshCohorts(db, nowMs)");
+    expect(job).toContain("postCohortMorningLine(db, cohorts, store.day");
+    expect(job).not.toContain("postMoneyDeskBoard(");
   });
   it("sends only through the existing sends, only from the Send button, and only on today's lists", () => {
     expect(card).toContain("trpc.leads.sendWorkspaceMessage.useMutation()");

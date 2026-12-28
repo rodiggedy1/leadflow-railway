@@ -86,10 +86,15 @@ export function firstNameFor(name: string): string {
   const clean = name.replace(/^\s*team\s+/i, "").trim();
   return clean.split(/\s+/)[0] || clean || name;
 }
-/** The text one person gets: Spanish when they speak Spanish and there is a Spanish text, with {name} filled in. */
-export function textFor(group: Pick<GroupTextRow, "textEn" | "textEs">, person: Pick<RecipientRow, "name" | "language">): string {
+/** The first "$215" in a person's note: what {price} becomes (Money Desk cohorts put "Quoted $215" there). */
+export function priceInNote(note: string | null | undefined): string | null {
+  return note?.match(/\$\s?\d[\d,]*(?:\.\d{2})?/)?.[0]?.replace(/\s/g, "") ?? null;
+}
+/** The text one person gets: Spanish when they speak Spanish and there is a Spanish text, with {name} filled in, and
+ * {price} from the person's note (owner-approved 2026-12-28, Money Desk cohorts). */
+export function textFor(group: Pick<GroupTextRow, "textEn" | "textEs">, person: Pick<RecipientRow, "name" | "language"> & { note?: string | null }): string {
   const base = person.language?.toLowerCase().startsWith("es") && group.textEs?.trim() ? group.textEs : group.textEn;
-  return base.replace(/\{\s*name\s*\}/gi, firstNameFor(person.name)).trim();
+  return base.replace(/\{\s*name\s*\}/gi, firstNameFor(person.name)).replace(/\{\s*price\s*\}/gi, () => priceInNote(person.note) ?? "").trim();
 }
 
 /** A reply, as Yes, No or Other (the card's filters). Anything not clearly yes or no is Other, for a person to read. */

@@ -419,11 +419,16 @@ export function startInternalCron(): void {
       if (!db) return;
       const { refreshMoneyDesk } = await import("./money/moneyDesk");
       const snapshot = await refreshMoneyDesk(db, Date.now());
-      // Owner, 2026-12-25: the lists are posted into the Money Desk board (messages only; no texts are sent).
-      const { postMoneyDeskBoard } = await import("./money/moneyDeskBoard");
+      // Cohorts (owner-approved 2026-12-28): the board is the cohort studio; the cohorts are rebuilt (new people tagged)
+      // and Maya posts one short line. The four lists stay on the board's Reports tab. Sends no texts.
+      const { refreshCohorts, cohortSummaries, postCohortMorningLine } = await import("./money/moneyCohorts");
+      const { readTextedMarks } = await import("./money/moneyDesk");
       const { broadcastOpsUpdate } = await import("./sseBroadcast");
-      const board = await postMoneyDeskBoard(db, snapshot, (event, data) => broadcastOpsUpdate(event as never, data as never));
-      const summary = `${snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ")}; board posts: ${board.posted}`;
+      const nowMs = Date.now();
+      const { people, store } = await refreshCohorts(db, nowMs);
+      const cohorts = cohortSummaries(people, store, await readTextedMarks(db), nowMs);
+      const board = await postCohortMorningLine(db, cohorts, store.day, (event, data) => broadcastOpsUpdate(event as never, data as never));
+      const summary = `${snapshot.cards.map(card => `${card.key}: ${card.count}`).join(", ")}; cohorts: ${cohorts.map(item => `${item.key} ${item.count} (+${item.newCount})`).join(", ")}; board line: ${board.posted}`;
       console.log(`[InternalCron] MoneyDesk — ${summary}`);
       await recordHeartbeat("money-desk", summary, true);
     } catch (err) {

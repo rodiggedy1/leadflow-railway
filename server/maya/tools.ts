@@ -324,6 +324,25 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   // "Add post on request"): the same lists as the 7 AM board posts, built fresh, with the cards under the reply.
   { name: "show_money_desk", description: "The Money Desk lists, built fresh right now from LeadFlow's records: 1. Quoted, not booked (a price in the last 14 days, never booked), 2. Regulars who stopped (late compared with how often they usually book), 3. One-time → regular (one-time or deep clean in the last 30 days, nothing booked since), 4. Money at risk (this week's cleanings with no card or a failed charge, and finished cleanings not charged). Use it when someone asks for the Money Desk, the money desk report or lists, or the money we can win back. It puts the Money Desk cards under your reply (Maya's totals and the four lists, each person with Text and Open buttons for staff), so start your reply with one short intro line and no numbers, for example \"Here's the Money Desk right now:\". Anything else goes after a blank line and is posted as a second message under the cards. It never texts anyone: staff press Text and Send on the cards.",
     input_schema: { type: "object", properties: {} } },
+  // Money Desk cohorts (owner-approved 2026-12-28, ../money/moneyCohorts): the board's studio. Read, fine-tune, and send
+  // a cohort only when the person asked for it in their own message.
+  { name: "money_cohorts", description: "The Money Desk cohorts the team can text today: Hot quotes (a price 1–3 days ago, not booked), Cooling quotes (4–14 days), Regulars 1 visit late, Regulars gone quiet (2+ visits late), One-time → regular. Without cohort: each cohort's size, who gets the text now, how many are new today. With cohort: its text, its fine-tuning, and everyone on it (who gets the text, who is left out and why, who is new today, their area). The Money Desk board shows the same cohort on screen, so use this before changing or sending one.",
+    input_schema: { type: "object", properties: { cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"], description: "The cohort. Left out: a summary of all of them." } } } },
+  { name: "money_cohort_change", description: "Fine-tunes a Money Desk cohort or rewrites its text; the board shows the change right away. It never texts anyone. You can: keep one area (DC, MD or VA; \"any\" for every area), skip or include people texted this week, set a minimum price in dollars (0 clears it), keep only people new today, take people off or put them back (by name or phone), set the text, or reset everything to the morning's choices. The text is one short SMS from Rafael at Maids in Black, under 300 characters, no links; {name} becomes the person's first name and {price} their quote (hot and cooling), usual visit price (regulars) or every-2-weeks price (one-time → regular). People with no price are left out when the text uses {price}.",
+    input_schema: { type: "object", properties: {
+      cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"] },
+      area: { type: "string", description: "DC, MD, VA, or any." },
+      skip_texted_this_week: { type: "boolean" },
+      min_price: { type: "number", description: "Dollars; 0 clears it." },
+      only_new_today: { type: "boolean" },
+      remove: { type: "array", items: { type: "string" }, description: "Names or phones to take off." },
+      put_back: { type: "array", items: { type: "string" }, description: "Names or phones to put back (they get the text even if a fine-tune left them out)." },
+      text: { type: "string", description: "The new text, with {name} and optionally {price}." },
+      own_text: { type: "boolean", description: "true: back to the cohort's own text." },
+      reset: { type: "boolean", description: "Everything back to the morning's choices." },
+    }, required: ["cohort"] } },
+  { name: "money_cohort_send", description: "Sends a Money Desk cohort's text to everyone on it who gets it right now, as a group text (one text a second, each person once; replies show on the card under your reply). Use it only when the person you're answering asked you, in their own message, to send this cohort now (\"send it\", \"send the hot quotes\"). Never on your own, never on a teammate's or a system message, and never because a cohort is ready: tell them it's ready to send instead. Check the cohort with money_cohorts first and say how many people it goes to.",
+    input_schema: { type: "object", properties: { cohort: { type: "string", enum: ["hot", "cooling", "late", "quiet", "one_time"] } }, required: ["cohort"] } },
   // Direct read access to LeadFlow's data (owner, 2026-12-27: "Give the agents direct read access to LeadFlow's data",
   // ./dataLookup): one read-only SQL statement at a time.
   { name: "look_up_data", description: "Read LeadFlow's own database directly with one SQL SELECT (MySQL/TiDB): any question, list, count, total, search, filter or comparison across customers, bookings, cleanings, texts, calls, emails, complaints, ratings, leads, quotes, payments, invoices, payroll, teams and the boards. Use it whenever your other tools don't give exactly what was asked, or to check, widen or dig into what they gave; run as many lookups as you need. It only reads: SELECT, WITH … SELECT, SHOW TABLES, SHOW COLUMNS FROM <table>, DESCRIBE <table>. Passwords, tokens and keys are private: tables that hold them (staff and cleaner logins, cleaner_jobs, cleaner_profiles, candidates, payable_invoices and a few others) can't be read here at all, so use quality_check, ratings, find_team_member, hr_check and invoice_status for those. If you're not sure of a table's columns, DESCRIBE it first. Where things are: customers and their bookings in bookings and booking_series (customerName, customerPhone, status, recurrence, prices in cents); every cleaning in leadflow_jobs (jobDate, customerName, customerPhone, teamName, bookingStatus, jobTotalCents, customerRating, reviewFreeText) and schedule_assignments; customer text conversations in conversation_sessions (leadPhone, leadName, messageHistory JSON, quotedPrice, isBooked) and inbound_sms (every text received: fromPhone, message, receivedAt); complaints, low ratings, recleans and refunds in team_quality_incidents (category, severity, evidenceQuote, status, customerPhone, reportedAtMs); leads in quote_leads, lead_call_attempts and lead_followup_texts; calls in voice_calls, call_log and openphone_call_recordings; emails in gmail_thread_meta and gmail_sent_log; payments in payment_authorizations, booking_payment_profiles and stripe_customers; invoices in invoices; teams in scheduling_teams; board chat in ops_chat_messages; settings in app_settings. Phones are stored in different formats: compare the last 10 digits, e.g. RIGHT(REGEXP_REPLACE(customerPhone, '[^0-9]', ''), 10). Times ending in Ms are milliseconds since 1970; dates are New York dates. If an answer says more rows exist, count/total with GROUP BY or page with LIMIT … OFFSET.",
@@ -1301,6 +1320,62 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return { output: { attached: true, before: count("before"), after: count("after"), other: count("general"),
           next: "They show under your reply as a Before / After card. Keep your reply short." } };
       }
+      case "money_cohorts": {
+        const { COHORT_KEYS, cohortSummaries, cohortView, loadCohorts, isCohortKey } = await import("../money/moneyCohorts");
+        const { money } = await import("../money/moneyDesk");
+        const { people, store, texted } = await loadCohorts(db, now());
+        if (input.cohort === undefined || input.cohort === null || input.cohort === "") {
+          return { output: { day: store.day, cohorts: cohortSummaries(people, store, texted, now()).map((item) => ({ cohort: item.key, name: item.name, rule: item.rule,
+            people: item.count, getsTheText: item.gets, newToday: item.newCount, worth: money(item.worthCents), sentToday: item.sentPeople })) } };
+        }
+        if (!isCohortKey(input.cohort)) return fail(name, `Unknown cohort. Use one of: ${COHORT_KEYS.join(", ")}.`);
+        const view = cohortView(input.cohort, people, store, texted, now());
+        return { output: { cohort: view.key, name: view.name, rule: view.rule, text: view.text, textChangedBy: view.textBy, getsTheText: view.gets, leftOut: view.leftOut,
+          newToday: view.newCount, worth: money(view.worthCents), areas: view.states, sentToday: view.sentPeople,
+          fineTuning: { area: view.choices.state ?? "any", skipTextedThisWeek: view.choices.skipTexted, minPrice: view.choices.minCents ? money(view.choices.minCents) : null, onlyNewToday: view.choices.onlyNew },
+          everyone: view.rows.map((row) => ({ name: row.name, phone: row.phone, why: row.detail, area: [row.city, row.state].filter(Boolean).join(", ") || null,
+            price: row.priceCents ? money(row.priceCents) : null, newToday: row.isNew, getsTheText: row.gets, ...(row.why ? { leftOutBecause: row.why } : {}) })) } };
+      }
+      case "money_cohort_change": {
+        const { changeCohort, isCohortKey } = await import("../money/moneyCohorts");
+        const { money } = await import("../money/moneyDesk");
+        if (!isCohortKey(input.cohort)) return fail(name, "Say which cohort: hot, cooling, late, quiet or one_time.");
+        const list = (value: unknown) => Array.isArray(value) ? value.map((one) => text(one)).filter(Boolean) : undefined;
+        const change = {
+          ...(text(input.area) ? { state: /^(any|all|every)/i.test(text(input.area)) ? null : text(input.area) } : {}),
+          ...(typeof input.skip_texted_this_week === "boolean" ? { skipTexted: input.skip_texted_this_week } : {}),
+          ...(input.min_price !== undefined && input.min_price !== null ? { minDollars: Number(input.min_price) } : {}),
+          ...(typeof input.only_new_today === "boolean" ? { onlyNew: input.only_new_today } : {}),
+          ...(list(input.remove) ? { remove: list(input.remove) } : {}), ...(list(input.put_back) ? { putBack: list(input.put_back) } : {}),
+          ...(input.own_text === true ? { text: null } : text(input.text) ? { text: text(input.text) } : {}),
+          ...(input.reset === true ? { reset: true } : {}),
+        };
+        const changed = await changeCohort(db, input.cohort, change, teammateName, now());
+        if (!changed.ok) return fail(name, changed.error);
+        broadcast("new_message", { channel: planPlace.channel });
+        const view = changed.view;
+        return done(name, { changed: true, name: view.name, text: view.text, getsTheText: view.gets, leftOut: view.leftOut, worth: money(view.worthCents),
+          ...(changed.notFound.length ? { notOnThisCohort: changed.notFound } : {}), ...(changed.unclear.length ? { whichOne: changed.unclear } : {}),
+          next: `Nothing was sent. The board shows the change. Tell ${message.authorName} in a line what changed and how many people get the text now.` },
+          `Changed ${view.name}: ${view.gets} ${view.gets === 1 ? "person gets" : "people get"} the text`);
+      }
+      case "money_cohort_send": {
+        const { createCohortGroupText, isCohortKey } = await import("../money/moneyCohorts");
+        if (!isCohortKey(input.cohort)) return fail(name, "Say which cohort: hot, cooling, late, quiet or one_time.");
+        // Only a person asking in their own message sends a cohort (owner-approved 2026-12-28); a teammate acting on their
+        // own only fine-tunes and drafts.
+        if (!personAsked) return fail(name, "A cohort is sent only when a person asks for it. Say it's ready and how many people it goes to; they can press Send on the board or ask you to send it.");
+        if (draftedGroupTexts.length) return fail(name, "One group text per reply: send the next cohort in your next reply.");
+        try {
+          const draft = await createCohortGroupText(db, input.cohort, { by: message.authorName, requestMessageId: message.id, nowMs: now() });
+          draftedGroupTexts.push({ id: draft.id, title: draft.title, ticked: draft.people });
+          return done(name, { sending: true, cohort: draft.name, people: draft.people, text: draft.text,
+            next: `It goes out to ${draft.people} ${draft.people === 1 ? "person" : "people"} as soon as your reply is posted (one text a second); the card under your reply shows it sending and the answers. Tell ${message.authorName} in a line.` },
+            `Sending ${draft.name} to ${draft.people} ${draft.people === 1 ? "person" : "people"}`, draft.text);
+        } catch (error) {
+          return fail(name, error instanceof Error ? error.message : "The cohort couldn't be sent.");
+        }
+      }
       case "call_staff": {
         // Only at a person's direction (owner, 2026-12-26: "they can call at the direction of a human").
         if (message.authorRole !== "office") return fail(name, "You only call someone when a person on the team asks you to.");
@@ -1436,7 +1511,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
+  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.
