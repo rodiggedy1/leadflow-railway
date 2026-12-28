@@ -767,6 +767,14 @@
       "sha256": "a3467e3b4294902f0d1a8e6421b1d432fd2aca20569b3ee1424a1195c9ab6adb",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0101_create_customer_email_reminder_optouts.postconditions.json"
+    },
+    {
+      "id": "0102_create_ai_usage",
+      "mode": "create-table",
+      "sqlFile": "0102_create_ai_usage.sql",
+      "sha256": "968d386158f5478d89031a86840bf9fc763c3fa41745614deffa178c202eb6f0",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0102_create_ai_usage.postconditions.json"
     }
   ]
 }

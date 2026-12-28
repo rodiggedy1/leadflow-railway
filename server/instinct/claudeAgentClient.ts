@@ -539,6 +539,9 @@ export interface InitialLeadDraftOptions {
   /** Texts (owner-approved 2026-12-02): the answer's JSON shape, enforced by the Claude API (structured outputs). Direct
    * connection only. If the API ever rejects the schema itself, the same request runs once without it (read leniently). */
   readonly outputSchema?: Record<string, unknown>;
+  /** AI cost recording (owner-approved 2026-12-28): what this request is for, saved in ai_usage with its token counts.
+   * A label only; it never changes the request. */
+  readonly usageKind?: string;
 }
 
 /** Which connection runInitialLeadDraft uses. ROLLBACK: set to "managed_agents" and release;
@@ -562,6 +565,15 @@ export interface MessagesApiUsageLog {
   stopReason: string | null;
   durationMs: number;
 }
+/** AI cost recording (owner-approved 2026-12-28): told the token counts of each direct request (counts and the caller's
+ * label only; never prompt, reply or customer text). Set once by server/aiUsage.ts; null = nothing is told. */
+export type MessagesApiUsageListener = (entry: { kind: string | null; model: string; inputTokens: number; cacheReadTokens: number;
+  cacheWriteTokens: number; outputTokens: number }) => void;
+let usageListener: MessagesApiUsageListener | null = null;
+export function setMessagesApiUsageListener(listener: MessagesApiUsageListener | null): void {
+  usageListener = listener;
+}
+
 function logMessagesApiUsage(entry: MessagesApiUsageLog): void {
   try { console.info(`[claude-usage] ${JSON.stringify(entry)}`); } catch { /* logging never changes the outcome */ }
 }
@@ -618,6 +630,12 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
       cacheCreation1hTokens: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
       cacheReadTokens: usage.cache_read_input_tokens ?? 0, outputTokens: usage.output_tokens ?? 0,
       stopReason: message.stop_reason ?? null, durationMs: Date.now() - started });
+    // AI cost recording (owner-approved 2026-12-28): counts only, handed to the listener; never changes the reply.
+    try {
+      usageListener?.({ kind: options.usageKind ?? null, model: String(message.model), inputTokens: usage.input_tokens ?? 0,
+        cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
+        outputTokens: usage.output_tokens ?? 0 });
+    } catch { /* recording never changes the outcome */ }
     await options.onTrace?.({ stage: "http_response", method: "POST", path: "/v1/messages", status: 200, sessionId: messageId });
     // Thinking blocks are ignored; anything other than thinking and text is unexpected with no tools.
     if (message.content.some(block => !["text", "thinking", "redacted_thinking"].includes(block.type))) {

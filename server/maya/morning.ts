@@ -438,6 +438,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const result = await runMayaTurn({
     client, model: deps.model, system: `${system}\n\n${morningSystem(boardActions)}`, tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
+    usageTag: { source: "morning", kind: "update", agent: teammate.name },
     runTool: async (name, input) => {
       if (name === MORNING_REPORT_TOOL.name) {
         const cleaned = cleanReport(input);
@@ -528,6 +529,7 @@ export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "mo
   const result = await runMayaTurn({
     client, model: deps.model, system: OPENING_SYSTEM, tools: [MEETING_OPENING_TOOL],
     conversation: [{ role: "user", content: openingRequest(person, reports, missed, now()) }],
+    usageTag: { source: "morning", kind: "meeting_opening", agent: MAYA_TEAMMATE.name },
     runTool: async (name, input) => {
       if (name !== MEETING_OPENING_TOOL.name) return { output: { error: "Only meeting_opening here." } };
       const text = sayDatesAndTimes(clip(input.spoken, 800));

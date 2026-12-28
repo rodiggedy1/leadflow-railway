@@ -27,6 +27,7 @@ import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { doingLabel } from "./doingLabels";
 import { readPostParts } from "./postParts";
 import type { Report } from "./reportCard";
+import { recordAiUsage, tokensOf, type AiUsageSource } from "../aiUsage";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -349,9 +350,15 @@ export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
+/** Token counts for a whole request (owner-approved 2026-12-28, AI cost recording): fresh input, reused (cache read),
+ * newly cached (cache write) and written (output). */
+export type MayaTurnUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 export type MayaTurnResult =
-  | { ok: true; text: string; steps: number; actions: MayaActionRecord[]; usage: { inputTokens: number; outputTokens: number } }
-  | { ok: false; reason: string; steps: number; actions: MayaActionRecord[] };
+  | { ok: true; text: string; steps: number; actions: MayaActionRecord[]; usage: MayaTurnUsage }
+  | { ok: false; reason: string; steps: number; actions: MayaActionRecord[]; usage: MayaTurnUsage };
+
+/** What a teammate's AI session is recorded as in ai_usage (counts and labels only). */
+export type MayaUsageTag = { source: AiUsageSource; kind?: string | null; agent?: string | null; refId?: number | null };
 
 function textOf(message: Anthropic.Message): string {
   return message.content.filter((block): block is Anthropic.TextBlock => block.type === "text").map((block) => block.text).join("\n").trim();
@@ -382,17 +389,30 @@ export function isTemporaryAiError(error: unknown): boolean {
 
 /** One request: the AI reads, calls tools, and writes Maya's reply. At most MAYA_MAX_STEPS AI calls that use tools; past that,
  * a tool call is answered "step limit reached" and the next call has tools switched off so she writes what she has. */
-export async function runMayaTurn(input: { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
+type MayaTurnInput = { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
   conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number;
   /** Wait before the one extra try after a temporary AI error (default AI_RETRY_WAIT_MS; tests pass 0). */
   retryWaitMs?: number;
   /** Told each tool just before it runs (owner-approved 2026-12-23: "Grant is checking the schedule…"). Display only. */
-  onTool?: (name: string, input: Record<string, unknown>) => void }): Promise<MayaTurnResult> {
+  onTool?: (name: string, input: Record<string, unknown>) => void;
+  /** Owner-approved 2026-12-28: the session's tokens are recorded in ai_usage under this label (after the work; never
+   * changes, delays or blocks it). Left out: nothing is recorded. */
+  usageTag?: MayaUsageTag };
+
+export async function runMayaTurn(input: MayaTurnInput): Promise<MayaTurnResult> {
+  const result = await runMayaTurnLoop(input);
+  if (input.usageTag) {
+    recordAiUsage({ ...input.usageTag, model: input.model, ok: result.ok, aiCalls: result.steps, ...result.usage });
+  }
+  return result;
+}
+
+async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
   const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
   const messages = input.conversation.slice();
   const actions: MayaActionRecord[] = [];
-  const usage = { inputTokens: 0, outputTokens: 0 };
-  if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions };
+  const usage: MayaTurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions, usage };
   const system: Anthropic.TextBlockParam[] = [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }];
   const fixedSize = input.system.length + JSON.stringify(input.tools).length;
   let atSizeLimit = false;
@@ -416,16 +436,19 @@ export async function runMayaTurn(input: { client: MayaClient; model: string; sy
         response = await request();
       }
     } catch (error) {
-      return { ok: false, reason: `AI call failed: ${error instanceof Error ? error.message : String(error)}`, steps: step, actions };
+      return { ok: false, reason: `AI call failed: ${error instanceof Error ? error.message : String(error)}`, steps: step, actions, usage };
     }
-    usage.inputTokens += response.usage?.input_tokens ?? 0;
-    usage.outputTokens += response.usage?.output_tokens ?? 0;
+    const tokens = tokensOf(response.usage);
+    usage.inputTokens += tokens.inputTokens;
+    usage.outputTokens += tokens.outputTokens;
+    usage.cacheReadTokens += tokens.cacheReadTokens;
+    usage.cacheWriteTokens += tokens.cacheWriteTokens;
     const calls = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
     if (!calls.length || response.stop_reason !== "tool_use") {
       const text = textOf(response);
-      if (response.stop_reason === "refusal") return { ok: false, reason: "the AI declined to answer", steps: step + 1, actions };
-      if (response.stop_reason === "max_tokens") return { ok: false, reason: "the answer was cut off", steps: step + 1, actions };
-      if (!text) return { ok: false, reason: "the AI wrote no answer", steps: step + 1, actions };
+      if (response.stop_reason === "refusal") return { ok: false, reason: "the AI declined to answer", steps: step + 1, actions, usage };
+      if (response.stop_reason === "max_tokens") return { ok: false, reason: "the answer was cut off", steps: step + 1, actions, usage };
+      if (!text) return { ok: false, reason: "the AI wrote no answer", steps: step + 1, actions, usage };
       return { ok: true, text, steps: step + 1, actions, usage };
     }
     messages.push({ role: "assistant", content: response.content });
@@ -934,7 +957,8 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run, onTool: showDoing(stopTyping) });
+  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run, onTool: showDoing(stopTyping),
+    usageTag: { source: "board_answer", agent: teammate.name, refId: message.id } });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await tools.placeGroupTexts?.(null); await after(); return failed; }
@@ -968,7 +992,8 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
     else turns.push({ role: "user", content: note });
     const tools = await deps.tools(message, teammate);
-    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping) });
+    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping),
+      usageTag: { source: "plan_step", agent: teammate.name, refId: message.id } });
     const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) {
       console.warn(`${who} could not carry on after the call: ${result.reason}`);
