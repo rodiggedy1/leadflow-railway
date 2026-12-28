@@ -194,7 +194,7 @@ async function loadConversation(primaryHistory: unknown[], siblingHistory: unkno
   const { sql } = await import("drizzle-orm");
   runInNewContext(code, { exports, getDb: async () => db, projectAcceptedCustomerSmsSenders, sql,
     conversationSessions: { id: "id", leadPhone: "phone", leadSource: "source", messageHistory: "history", updatedAt: "updatedAt" },
-    eq: () => null, and: () => null, or: () => null, console: { log: vi.fn(), error: vi.fn() }, Date });
+    eq: () => null, and: () => null, or: () => null, samePhone10: () => null, console: { log: vi.fn(), error: vi.fn() }, Date });
   const result = await exports.run({ input: { sessionId: 42 } });
   expect(db.update).not.toHaveBeenCalled();
   return JSON.parse(result.messageHistory) as Array<Record<string, unknown>>;

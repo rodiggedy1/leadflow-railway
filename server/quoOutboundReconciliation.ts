@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { samePhone10 } from "./leads/phone10";
 import { conversationSessions } from "../drizzle/schema";
 import { getDb } from "./db";
 import { syncAllOutboundMessages } from "./webhooks";
@@ -51,7 +52,7 @@ export async function reconcileDeliveredCsOutbound(leadPhone: string): Promise<{
     .select({ id: conversationSessions.id })
     .from(conversationSessions)
     .where(and(
-      eq(conversationSessions.leadPhone, leadPhone),
+      eq(conversationSessions.leadPhone, leadPhone), samePhone10([leadPhone]),
       isNull(conversationSessions.csResolvedAt),
       or(...CS_INBOX_LEAD_SOURCES.map(source => eq(conversationSessions.leadSource, source))),
     ))

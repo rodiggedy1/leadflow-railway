@@ -122,7 +122,7 @@ function query(db: any) {
   const code = ts.transpileModule(`exports.run = ${candidates[0].getText(ast)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   runInNewContext(code, { exports, getDb: async () => db, projectAcceptedCustomerSmsSenders, sql,
     conversationSessions: { id: "id", leadPhone: "phone", leadSource: "source", messageHistory: "history", updatedAt: "updatedAt" },
-    eq: () => null, and: () => null, or: () => null, console: { log: vi.fn(), error: vi.fn() }, Date });
+    eq: () => null, and: () => null, or: () => null, samePhone10: () => null, console: { log: vi.fn(), error: vi.fn() }, Date });
   return exports.run({ input: { sessionId: 42 } });
 }
 describe("actual getCsConversation display projection", () => {

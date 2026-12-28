@@ -14,6 +14,7 @@
  * claims it once, so a customer is never answered twice. Logged as [InstinctNoStaffReply].
  */
 import { sql } from "drizzle-orm";
+import { samePhone10 } from "../leads/phone10";
 import type { CustomerSmsInput } from "./claudeCustomerSms";
 import { customerSmsTurnAfter } from "./customerSmsFreshness";
 import { maskPhone } from "./conversationPause";
@@ -57,7 +58,7 @@ const affected = (result: any): number => Number((Array.isArray(result) ? result
 /** The customer's latest unanswered text across their recent conversations, when its time passes `fits`. */
 async function latestUnansweredText(db: Executor, phone: string, fits: (ts: number) => boolean): Promise<WaitingText | null> {
   const sessions = rows(await db.execute(sql`SELECT id, messageHistory, lastInboundPhoneNumberId FROM conversation_sessions
-    WHERE leadPhone = ${phone} ORDER BY updatedAt DESC LIMIT 5`));
+    WHERE leadPhone = ${phone} AND ${samePhone10([phone])} ORDER BY updatedAt DESC LIMIT 5`));
   let best: WaitingText | null = null;
   for (const session of sessions) {
     const text = unansweredCustomerText(session.messageHistory);

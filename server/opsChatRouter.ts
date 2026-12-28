@@ -46,6 +46,7 @@ import {
 } from "../drizzle/schema";
 import { retrySmsDraft } from "./madisonSmsAgent";
 import { and, desc, eq, getTableColumns, gte, inArray, isNull, isNotNull, like, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { samePhone10 } from "./leads/phone10";
 import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { orderChannelFeed } from "./opsChannelFeedOrder";
 import { transcribeAudio } from "./_core/voiceTranscription";
@@ -1332,7 +1333,9 @@ export const opsChatRouter = router({
         authorName: opsChatMessages.authorName,
         createdAt: opsChatMessages.createdAt,
       })
-      .from(opsChatMessages)
+      // Database cost (owner, 2026-12-28): TiDB reads the whole channel for this unless told to use the thread index
+      // (migration 0107, already on production). Same rows, same order.
+      .from(opsChatMessages, { useIndex: ["ix_ocm_thread_parent_created"] })
       .where(
         and(
           eq(opsChatMessages.channel, "command"),
@@ -3566,7 +3569,7 @@ export const opsChatRouter = router({
         .from(conversationSessions)
         .where(
           and(
-            eq(conversationSessions.leadPhone, e164),
+            eq(conversationSessions.leadPhone, e164), samePhone10([e164]),
             isNull(conversationSessions.csResolvedAt),
           )
         )
@@ -3593,7 +3596,7 @@ export const opsChatRouter = router({
       // 4. Other sessions with same phone that have a name
       if (!resolvedName) {
         const [r] = await db.select({ leadName: conversationSessions.leadName }).from(conversationSessions)
-          .where(and(eq(conversationSessions.leadPhone, e164), sql`${conversationSessions.leadName} IS NOT NULL AND ${conversationSessions.leadName} != '' AND ${conversationSessions.leadName} != ${e164}`))
+          .where(and(eq(conversationSessions.leadPhone, e164), samePhone10([e164]), sql`${conversationSessions.leadName} IS NOT NULL AND ${conversationSessions.leadName} != '' AND ${conversationSessions.leadName} != ${e164}`))
           .orderBy(desc(conversationSessions.updatedAt)).limit(1);
         if (r?.leadName) resolvedName = r.leadName;
       }

@@ -10,6 +10,7 @@
  * Only the caller's own number is used (never a number Madison passes). Logged as [CallInstinct].
  */
 import { sql } from "drizzle-orm";
+import { samePhone10 } from "../leads/phone10";
 import type { getDb } from "../db";
 import type { ClaudeCustomerSmsGenerationBinding } from "./claudeCustomerSmsGeneration";
 import { CALL_ETA_TITLE, CALL_SOURCE_PREFIX, CS_LINE_NUMBER, type EtaRequestDeps, type EtaRequestOutcome } from "./etaRequest";
@@ -39,7 +40,7 @@ async function callerNumber(phone: string | null | undefined): Promise<string | 
  * conversation yet gets one, the same way a first text does (customer service; the Teams queue for one of our cleaners).
  */
 export async function callerSession(db: Db, phone: string, cleaner: boolean): Promise<{ id: number; name: string | null }> {
-  const [found] = rows(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} ORDER BY createdAt DESC, id DESC LIMIT 1`));
+  const [found] = rows(await db.execute(sql`SELECT id, leadName FROM conversation_sessions WHERE leadPhone = ${phone} AND ${samePhone10([phone])} ORDER BY createdAt DESC, id DESC LIMIT 1`));
   if (found) return { id: Number(found.id), name: typeof found.leadName === "string" && found.leadName.trim() ? found.leadName : null };
   const { conversationSessions } = await import("../../drizzle/schema");
   const { ENV } = await import("../_core/env");

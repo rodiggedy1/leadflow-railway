@@ -12,7 +12,7 @@
  */
 
 import { z } from "zod";
-import { sharedCommandChatInbox } from "./commandChatInboxShared";
+import { sharedCommandChatInbox, sharedRead } from "./commandChatInboxShared";
 import { adminAgentProcedure, agentPageProcedure, agentProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
@@ -570,7 +570,10 @@ export const commandCenterRouter = router({
    */
   listInboundTeamSmsEvents: agentProcedure
     .input(z.object({ sessionIds: z.array(z.number().int().positive()).max(500) }))
-    .query(async ({ input }) => {
+    // Database cost (owner, 2026-12-28): one shared copy per set of conversations for every open board and tab (the events
+    // do not depend on who asks or on the order of the ids; the access check above still runs for each request). Fresh for
+    // at most 15 seconds, rebuilt at once after any new text, call, board signal or staff change.
+    .query(({ input }) => sharedRead("board", `commandCenter.listInboundTeamSmsEvents:${Array.from(new Set(input.sessionIds)).sort((a, b) => a - b).join(",")}`, async () => {
       const db = await getDb();
       const sessionIds = Array.from(new Set(input.sessionIds));
       if (!db || sessionIds.length === 0) return [];
@@ -604,7 +607,7 @@ export const commandCenterRouter = router({
         .sort((left, right) => right.ts - left.ts)
         .slice(0, 500)
         .reverse();
-    }),
+    })),
 
   /**
    * Read-only data contract for Leads CRM. The existing leads-page permission
