@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "table": "conversation_sessions",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_conversation_sessions_phone10",
+      "unique": false,
+      "columns": [
+        "leadPhone10"
+      ]
+    }
+  ]
+}

@@ -206,9 +206,12 @@ describe("migration 0102", () => {
     const varchars = [...sql.matchAll(/VARCHAR\((\d+)\)/g)].map((m) => Number(m[1]));
     expect(Math.max(...varchars)).toBeLessThanOrEqual(64);
   });
-  it("is the last entry in the migration list, with the file's hash and matching checks", () => {
+  // Later migrations (0103+, database cost indexes) follow it; it stays in place, right after 0101, unchanged.
+  it("is in the migration list after 0101, with the file's hash and matching checks", () => {
     const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
-    const last = manifest.migrations[manifest.migrations.length - 1];
+    const at = manifest.migrations.findIndex((entry: { id: string }) => entry.id === "0102_create_ai_usage");
+    expect(manifest.migrations[at - 1].id).toMatch(/^0101_/);
+    const last = manifest.migrations[at];
     expect(last).toEqual({ id: "0102_create_ai_usage", mode: "create-table", sqlFile: "0102_create_ai_usage.sql",
       sha256: createHash("sha256").update(sql).digest("hex"), replayMode: "verified-idempotent", postconditionsFile: "0102_create_ai_usage.postconditions.json" });
     const post = JSON.parse(read("server/versioned-migrations/0102_create_ai_usage.postconditions.json"));

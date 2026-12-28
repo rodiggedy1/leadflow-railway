@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "table": "ops_chat_messages",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_ocm_card_status",
+      "unique": false,
+      "columns": [
+        "quickAction",
+        "cardStatus",
+        "channel"
+      ]
+    },
+    {
+      "name": "ix_ocm_channel_quick_action",
+      "unique": false,
+      "columns": [
+        "channel",
+        "quickAction"
+      ]
+    },
+    {
+      "name": "ix_ocm_author_role_created",
+      "unique": false,
+      "columns": [
+        "authorRole",
+        "createdAt"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "table": "conversation_sessions",
+  "columns": [
+    {
+      "name": "leadPhone10",
+      "columnType": "varchar(30)",
+      "nullable": true
+    }
+  ],
+  "indexes": []
+}

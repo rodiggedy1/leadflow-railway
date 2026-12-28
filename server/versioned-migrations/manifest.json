@@ -775,6 +775,38 @@
       "sha256": "968d386158f5478d89031a86840bf9fc763c3fa41745614deffa178c202eb6f0",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0102_create_ai_usage.postconditions.json"
+    },
+    {
+      "id": "0103_add_webhook_events_source_type_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0103_add_webhook_events_source_type_index.sql",
+      "sha256": "5526ad28d2971f77c43dbe72063268af798b0546bb84248bbaedeb4b58383871",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0103_add_webhook_events_source_type_index.postconditions.json"
+    },
+    {
+      "id": "0104_add_ops_chat_messages_lookup_indexes",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0104_add_ops_chat_messages_lookup_indexes.sql",
+      "sha256": "c1af429a42937d2e85b0c5a13f16db2c325b433b66134ce1a345ce3ce741eff9",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0104_add_ops_chat_messages_lookup_indexes.postconditions.json"
+    },
+    {
+      "id": "0105_add_conversation_sessions_phone10",
+      "mode": "additive-columns-existing-table",
+      "sqlFile": "0105_add_conversation_sessions_phone10.sql",
+      "sha256": "2671722ebdae09cf1cd03dbd7110c71f5161e06b93a6bbf4d107212417d6d265",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0105_add_conversation_sessions_phone10.postconditions.json"
+    },
+    {
+      "id": "0106_add_conversation_sessions_phone10_index",
+      "mode": "additive-indexes-existing-table",
+      "sqlFile": "0106_add_conversation_sessions_phone10_index.sql",
+      "sha256": "dcdc3cc3f005c082eb33affcb5456c757bcf9dfecb095f145c7412f0ff827f35",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0106_add_conversation_sessions_phone10_index.postconditions.json"
     }
   ]
 }

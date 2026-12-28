@@ -10,7 +10,8 @@ export interface ManagedMigration {
   mode?:
     | "create-table"
     | "additive-columns-existing-table"
-    | "owned-schedule-existing-table-schema";
+    | "owned-schedule-existing-table-schema"
+    | "additive-indexes-existing-table";
 }
 
 export interface ManagedMigrationManifest {

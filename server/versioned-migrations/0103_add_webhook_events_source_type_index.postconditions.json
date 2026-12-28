@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "table": "webhook_events",
+  "columns": [],
+  "indexes": [
+    {
+      "name": "ix_webhook_events_source_type",
+      "unique": false,
+      "columns": [
+        "source",
+        "event_type"
+      ]
+    }
+  ]
+}
