@@ -9,6 +9,9 @@ import { signAgentSession, verifyAgentSession } from "./_core/agentAuth";
 import { z } from "zod";
 import { customerSmsDraftHidesUnanswered } from "./instinct/claudeCustomerSmsFailure";
 import { and, desc, eq, gte, inArray, isNull, isNotNull, like, lte, ne, notInArray, or, sql, SQL } from "drizzle-orm";
+import { sharedRead } from "./commandChatInboxShared";
+import { samePhone10 } from "./leads/phone10";
+import { readOpenCsSessions } from "./leads/openCsSessions";
 import { sameCleanerPhone } from "./cleanerPhoneMatch";
 import { getDb, getAgentByEmail, getAgentById, getAllAgents, createAgent, setAgentActive } from "./db";
 import { quoteLeads, conversationSessions, nurtureEnrollments, leadCallLogs, callOutcomes, pageViews, voiceCalls, completedJobs, openphoneCallRecordings, opsChatMessages, agents, cleanerJobs, cleanerProfiles, followUps, leadAssignments, callLog, smsCampaignRecipients, smsCampaigns, reactivationContacts, reactivationCampaigns } from "../drizzle/schema";
@@ -3716,7 +3719,7 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
           .from(conversationSessions)
           .where(
             and(
-              eq(conversationSessions.leadPhone, phone),
+              eq(conversationSessions.leadPhone, phone), samePhone10([phone]),
               or(
                 eq(conversationSessions.leadSource, "cs-inbound"),
                 eq(conversationSessions.leadSource, "cs-inbound-cleaner"),
@@ -3862,24 +3865,13 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
      * Used for the MIB Chat bubble badge and AdminHeader badge.
      * Returns urgentCount (>1h), warningCount (15min–1h), and total count.
      */
-    getUnansweredCsCount: opsChatProcedure.query(async () => {
+    // Database cost (owner, 2026-12-28): one shared copy for every open board and tab (the badge does not depend on who
+    // asks; the access check above still runs for each request). Fresh for at most 15 seconds, rebuilt at once after any
+    // new text, call, board signal or staff change.
+    getUnansweredCsCount: opsChatProcedure.query(() => sharedRead("board", "leads.getUnansweredCsCount", async () => {
       const db = await getDb();
       if (!db) return { count: 0, urgentCount: 0, warningCount: 0, sessions: [] };
-      const sourceFilter = or(
-        eq(conversationSessions.leadSource, "cs-inbound"),
-        eq(conversationSessions.leadSource, "cs-inbound-cleaner"),
-        eq(conversationSessions.leadSource, "cs_initiated")
-      );
-      const sessions = await db
-        .select({
-          id: conversationSessions.id,
-          leadName: conversationSessions.leadName,
-          leadPhone: conversationSessions.leadPhone,
-          messageHistory: conversationSessions.messageHistory,
-          lastCustomerReplyAt: conversationSessions.lastCustomerReplyAt,
-        })
-        .from(conversationSessions)
-        .where(and(sourceFilter, isNull(conversationSessions.csResolvedAt)));
+      const sessions = await readOpenCsSessions(db); // same rows and columns as before, read through the index
       const sessionIds = sessions.map(s => s.id);
       const draftRows = sessionIds.length
         ? await db
@@ -3998,7 +3990,7 @@ When the customer gives you their address, ALWAYS confirm it back verbatim befor
       // Sort by age ascending (most recent / shortest wait first)
       unansweredSessions.sort((a, b) => a.ageMs - b.ageMs);
       return { count, urgentCount, warningCount, sessions: unansweredSessions };
-    }),
+    })),
     /**
      * resolveSession — marks a CS inbox session as resolved (archived).
      * Sets csResolvedAt to the current timestamp and clears the notification
@@ -4367,7 +4359,7 @@ If fewer than 3 conversations need attention, return fewer. Return [] if none ar
               .select({ leadName: conversationSessions.leadName })
               .from(conversationSessions)
               .where(and(
-                eq(conversationSessions.leadPhone, phone),
+                eq(conversationSessions.leadPhone, phone), samePhone10([phone]),
                 sql`${conversationSessions.leadName} IS NOT NULL AND ${conversationSessions.leadName} != ''`
               ))
               .orderBy(desc(conversationSessions.updatedAt))
@@ -6326,11 +6318,11 @@ Return JSON with exactly these fields:
         const sessions = await db
           .select()
           .from(conversationSessions)
-          .where(or(
+          .where(and(or(
             eq(conversationSessions.leadPhone, input.phone),
             norm ? eq(conversationSessions.leadPhone, norm) : sql`0`,
             sql`REGEXP_REPLACE(${conversationSessions.leadPhone}, '[^0-9]', '') LIKE ${`%${digits}`}`
-          ))
+          ), digits.length === 10 ? samePhone10([input.phone, norm ?? input.phone, digits]) : undefined))
           .orderBy(conversationSessions.createdAt);
 
         // Canonical session for replies: most recent non-review/non-hiring session

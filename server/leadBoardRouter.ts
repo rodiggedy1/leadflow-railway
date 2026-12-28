@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { adminAgentProcedure, agentProcedure, router } from "./_core/trpc";
+import { sharedRead } from "./commandChatInboxShared";
 import { getDb } from "./db";
 import {
   CALL_RESULTS, isOfficeOpen, leadBoardState, actNowRank,
@@ -148,7 +149,10 @@ export const leadBoardRouter = router({
     const { readLeadHistory } = await import("./leads/leadHistory");
     return readLeadHistory(await database(), input, Date.now());
   }),
-  board: agentProcedure.input(boardInput).query(async ({ input }) => {
+  // Database cost (owner, 2026-12-28): one shared copy per lead list for every open board and tab (the board does not depend
+  // on who asks; the access check above still runs for each request). Fresh for at most 15 seconds, rebuilt at once after
+  // any new text, call, board signal or staff change (claims, results, follow-ups).
+  board: agentProcedure.input(boardInput).query(({ input }) => sharedRead("board", `leadBoard.board:${JSON.stringify(input)}`, async () => {
     const db = await database();
     const now = Date.now();
     const leads = input.leads;
@@ -209,7 +213,7 @@ export const leadBoardRouter = router({
       };
     }).filter(entry => entry.group !== "done"); // closed leads that were never on the list stay off it
     return { serverNow: now, officeOpen: isOfficeOpen(now), states, unlisted: unlistedEntries.sort((a, b) => actNowRank(a) - actNowRank(b) || b.receivedAtMs - a.receivedAtMs) };
-  }),
+  })),
 
   saveResult: agentProcedure.input(z.object({
     phone: z.string().min(7).max(40),

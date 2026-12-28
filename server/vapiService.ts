@@ -21,6 +21,7 @@ import { sendSms } from "./openphone";
 import { getDb } from "./db";
 import { voiceCalls, conversationSessions, quoteLeads, callbackTasks, opsChatMessages, fieldMgmtCalls, confirmationCalls } from "../drizzle/schema";
 import { eq, desc, and, ne, or } from "drizzle-orm";
+import { samePhone10 } from "./leads/phone10";
 import { notifyOwner } from "./_core/notification";
 import { invokeLLM } from "./_core/llm";
 
@@ -1085,7 +1086,7 @@ export async function handleCreateLead(args: {
       .from(conversationSessions)
       .where(
         and(
-          eq(conversationSessions.leadPhone, normalizedPhone),
+          eq(conversationSessions.leadPhone, normalizedPhone), samePhone10([normalizedPhone]),
           ne(conversationSessions.stage, "RESOLVED" as any)
         )
       )
@@ -1629,7 +1630,7 @@ Return ONLY a JSON object with these 4 keys. No markdown, no explanation.`,
     const sessions = await db
       .select({ id: conversationSessions.id })
       .from(conversationSessions)
-      .where(eq(conversationSessions.leadPhone, normalizedPhone))
+      .where(and(eq(conversationSessions.leadPhone, normalizedPhone), samePhone10([normalizedPhone])))
       .orderBy(desc(conversationSessions.createdAt))
       .limit(1);
     return sessions.length > 0 ? sessions[0].id : null;

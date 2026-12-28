@@ -13,7 +13,7 @@ import {
   CALL_RESULTS, classifyBridgeCall, classifyQuoCall,
   type CallOutcome, type CallResult, type LeadCallAttempt,
 } from "./leadFollowUpRules";
-import { samePhone10 } from "./phone10";
+import { PHONE10_INDEX_HINT, samePhone10 } from "./phone10";
 
 interface Executor { execute(query: any): Promise<any> }
 
@@ -93,7 +93,7 @@ export function quoCallAttempt(call: QuoCallLike, eventType: string): null | {
 export async function recordQuoCallEvent(db: Executor, call: QuoCallLike, eventType: string, now = Date.now()): Promise<boolean> {
   const attempt = quoCallAttempt(call, eventType);
   if (!attempt) return false;
-  const sessions = rowsOf(await db.execute(sql`SELECT id, leadPhone FROM conversation_sessions
+  const sessions = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} id, leadPhone FROM conversation_sessions
     WHERE leadPhone IN (${sql.join(phoneVariants(attempt.leadPhones).map(v => sql`${v}`), sql`, `)}) AND ${samePhone10(phoneVariants(attempt.leadPhones))}
     ORDER BY updatedAt DESC LIMIT 50`));
   // The first candidate number that belongs to a lead wins ("to" before "from" when Quo did not give a direction).
@@ -262,7 +262,7 @@ export async function readLeadSessions(db: Executor, input: { sessionIds: number
   }
   const phones = Array.from(new Set(input.phones.map(leadPhoneKey).filter((p): p is string => p !== null))).slice(0, 1000);
   if (phones.length) {
-    const rows = rowsOf(await db.execute(sql`SELECT ${SESSION_COLUMNS} FROM conversation_sessions
+    const rows = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} ${SESSION_COLUMNS} FROM conversation_sessions
       WHERE leadPhone IN (${sql.join(phoneVariants(phones).map(p => sql`${p}`), sql`, `)}) AND ${samePhone10(phoneVariants(phones))} ORDER BY updatedAt DESC LIMIT 3000`));
     for (const row of rows) {
       const facts = sessionFacts(row);
@@ -305,7 +305,7 @@ export async function findUnlistedLeads(db: Executor, input: { sinceMs: number; 
   }
   if (!candidates.length) return [];
   const firstSeen = new Map<string, number>();
-  const history = rowsOf(await db.execute(sql`SELECT leadPhone, MIN(createdAt) AS firstAt FROM conversation_sessions
+  const history = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} leadPhone, MIN(createdAt) AS firstAt FROM conversation_sessions
     WHERE leadPhone IN (${sql.join(phoneVariants(candidates.map(c => leadPhoneKey(c.leadPhone)!)).map(p => sql`${p}`), sql`, `)}) AND ${samePhone10(phoneVariants(candidates.map(c => leadPhoneKey(c.leadPhone)!)))} GROUP BY leadPhone`));
   for (const row of history) {
     const key = leadPhoneKey(row.leadPhone), at = msOf(row.firstAt);
