@@ -117,7 +117,7 @@ export function validateCleanerNotice(raw: unknown, input: { inboundText: string
 export type CleanerNoticeRunner = (request: { systemPrompt: string; userPrompt: string; outputSchema: Record<string, unknown> }) => Promise<string>;
 const defaultRunner: CleanerNoticeRunner = async request => {
   const { runInitialLeadDraft } = await import("./claudeAgentClient");
-  return (await runInitialLeadDraft({ ...request, signal: AbortSignal.timeout(20_000) })).finalSmsText;
+  return (await runInitialLeadDraft({ ...request, signal: AbortSignal.timeout(20_000), usageKind: "cleaner_notice" })).finalSmsText;
 };
 
 /** The model's view of today and the next three weeks (to turn "Tuesday" into a date). */

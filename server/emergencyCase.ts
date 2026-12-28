@@ -242,7 +242,7 @@ const sendDefault: NonNullable<EmergencyDeps["send"]> = async (to, body) => (awa
 const broadcastDefault = () => { void import("./sseBroadcast").then(m => m.broadcastOpsUpdate("new_message", { channel: "command" })).catch(() => {}); };
 const readDefault: EmergencyReadRunner = async request => {
   const { runInitialLeadDraft } = await import("./instinct/claudeAgentClient");
-  return (await runInitialLeadDraft({ ...request, signal: AbortSignal.timeout(20_000) })).finalSmsText;
+  return (await runInitialLeadDraft({ ...request, signal: AbortSignal.timeout(20_000), usageKind: "emergency" })).finalSmsText;
 };
 const avoidedDefault: NonNullable<EmergencyDeps["avoided"]> = async (db, bookingIds) => (await import("./teams/teamPreferences")).readAvoidedTeams(db, bookingIds);
 const escalateDefault: NonNullable<EmergencyDeps["escalate"]> = async (db, phone, reason, now) => {

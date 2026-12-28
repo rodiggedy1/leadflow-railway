@@ -26,7 +26,7 @@ async function liveDraftRunner(): Promise<DraftRunner | null> {
   if (!process.env.ANTHROPIC_API_KEY?.trim()) return null;
   const { runInitialLeadDraft } = await import("./instinct/claudeAgentClient");
   return async ({ systemPrompt, userPrompt, outputSchema }) =>
-    (await runInitialLeadDraft({ systemPrompt, userPrompt, outputSchema: outputSchema ?? DRAFT_OUTPUT_SCHEMA, signal: AbortSignal.timeout(DRAFT_TIMEOUT_MS) })).finalSmsText;
+    (await runInitialLeadDraft({ systemPrompt, userPrompt, outputSchema: outputSchema ?? DRAFT_OUTPUT_SCHEMA, signal: AbortSignal.timeout(DRAFT_TIMEOUT_MS), usageKind: "money_desk" })).finalSmsText;
 }
 
 export const moneyDeskRouter = router({

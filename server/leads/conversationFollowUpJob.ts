@@ -461,7 +461,7 @@ export async function productionNudgeDeps(db: Executor): Promise<NudgeDeps> {
   ]);
   return {
     writer: async ({ systemPrompt, userPrompt, outputSchema }) =>
-      (await runInitialLeadDraft({ systemPrompt, userPrompt, outputSchema, cacheTtl: "1h", signal: AbortSignal.timeout(WRITER_TIMEOUT_MS) })).finalSmsText,
+      (await runInitialLeadDraft({ systemPrompt, userPrompt, outputSchema, cacheTtl: "1h", signal: AbortSignal.timeout(WRITER_TIMEOUT_MS), usageKind: "follow_up" })).finalSmsText,
     sendSms: ({ to, content }) => sendSms({ to, content }),
     appendToConversation: ({ phone, name, message, sentAtMs, messageId }) => appendCsOutboundMessage({
       db: db as any, recipientPhone: phone, recipientName: name ?? undefined, message, senderName: FOLLOW_UP_SENDER_NAME, sentAt: sentAtMs, openPhoneMessageId: messageId,
