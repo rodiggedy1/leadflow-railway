@@ -61,11 +61,12 @@ export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; boar
   post_start_overdue: { name: "Felix", board: "same-day-operations" },
   eta_call_result: { name: "Felix", board: "same-day-operations" },
   lockout_case: { name: "Felix", board: "same-day-operations" },
-  // Payments (Elena), ratings (Marcus), sales (Bloom), hiring (Amara).
+  // Payments (Elena), ratings (Marcus), hiring (Amara).
+  // Not new_lead (owner-approved 2026-12-28): the salesperson AI texts every new lead and Bloom's instructions for it
+  // were "nothing to do", so each new lead cost a full AI turn for nothing. The card still shows on the Sales board.
   payment_recovery: { name: "Elena", board: "payments" },
   low_rating: { name: "Marcus", board: "renewals" },
   review_confirmed: { name: "Marcus", board: "renewals" },
-  new_lead: { name: "Bloom", board: "sales" },
   new_application: { name: "Amara", board: "outbound-sales" },
 };
 

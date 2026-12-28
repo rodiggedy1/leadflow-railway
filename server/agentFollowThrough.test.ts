@@ -43,6 +43,13 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("possible_noshow", { boardCard: { doneBy: "Jo Park", doneAt: 1, v: 1 } }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "claimed" }))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", { status: "done" }))).toBe(false);
+    // Owner-approved 2026-12-28: a new lead no longer wakes Bloom (the salesperson AI texts the lead; nothing for him to do).
+    expect(needsFollowThrough(card("new_lead"))).toBe(false);
+    expect(followThroughTeammate("new_lead")).toBeNull();
+    expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("new_lead");
+    // Every other kind still wakes its teammate, as before.
+    expect(needsFollowThrough(card("new_application"))).toBe(true);
+    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
   });
   it("task cards in their real format ({ taskId, task }): only unclaimed ones Instinct hasn't already handled", () => {
     const task = (status: string, items: unknown[]) => ({ taskId: 5, task: { id: 5, status, items } });
