@@ -90,7 +90,13 @@ describe("how agents write: parts only in threads, emoji as before", () => {
     expect(MAYA_INSTRUCTIONS).toContain("An occasional 🙌 when it's sorted or 🙏 when asking for help.");
     expect(grant).toContain("at most one emoji.");
     const main = execSync("git show 27f93bbd:server/boardAgentLines.ts", { encoding: "utf8" });
-    expect(read("server/boardAgentLines.ts")).toBe(main);
+    // The only change since (owner, 2026-12-28): Mabel asks "text them the card link?" on a declined Booking CRM card.
+    const lines = read("server/boardAgentLines.ts");
+    const mabelQuestion = /\n\n\/\*\* Owner, 2026-12-28: on a declined Booking CRM hold[\s\S]*?\n}\n(?=\nasync function readTask)/;
+    expect(lines).toMatch(mabelQuestion);
+    expect(lines.replace(mabelQuestion, "\n").replace("    ...paymentLinkQuestion(row, details),\n", "")
+      .replace("Angela's card was declined 😕 Want me to text her a link to update her card?",
+        "Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.")).toBe(main);
     const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });
     const start = (text: string) => text.slice(text.indexOf("export const MAYA_INSTRUCTIONS"), text.indexOf("].join(\"\\n\");", text.indexOf("export const MAYA_INSTRUCTIONS")));
     // The one line added since (owner, 2026-12-28: tables by default, PDFs only when asked) is the only difference.

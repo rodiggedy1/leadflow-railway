@@ -146,10 +146,10 @@ run("after the card, on a real local TiDB", () => {
   });
 
   it("when the AI fails, the card is left for a person and says so; not retried", async () => {
-    const id = await card("payment_recovery", 2 * 60_000);
+    const id = await card("low_rating", 2 * 60_000);
     failAi = true;
     expect(await followThroughCard(db, await cardRow(id), deps)).toBe("failed");
-    expect((await thread(id))[0]).toMatchObject({ authorName: "Elena", body: "I couldn't finish this one, so it's waiting for a person.", activeDedupKey: `follow:${id}` });
+    expect((await thread(id))[0]).toMatchObject({ authorName: "Marcus", body: "I couldn't finish this one, so it's waiting for a person.", activeDedupKey: `follow:${id}` });
     expect(await cardRow(id)).toBeNull();
   });
 

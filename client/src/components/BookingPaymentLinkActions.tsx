@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Link2, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -21,7 +21,10 @@ const cardLabel = (data: LinkState | undefined) => {
 
 // look="panel": the Booking CRM drawer's look (owner-approved demo v2, 2026-12-27): its own panel, Send by text first and
 // solid when there is no usable card, and the review in a message box. Same buttons, same steps; the board cards keep the default.
-export function BookingPaymentLinkActions({ bookingId, look }: { bookingId: number; look?: "panel" }) {
+// startWithText (owner, 2026-12-28): the Payment declined card's "Yes, text … the link" opens straight onto the same review
+// as Send by text. Nothing is sent until Confirm & send.
+export function BookingPaymentLinkActions({ bookingId, look, startWithText }: { bookingId: number; look?: "panel"; startWithText?: boolean }) {
+  const started = useRef(false);
   const state = trpc.bookingPaymentLink.state.useQuery({ bookingId }, { retry: false, staleTime: 15_000 });
   const create = trpc.bookingPaymentLink.create.useMutation({ onError: error => toast.error(error.message) });
   const send = trpc.bookingPaymentLink.send.useMutation({ onError: error => toast.error(error.message) });
@@ -41,6 +44,11 @@ export function BookingPaymentLinkActions({ bookingId, look }: { bookingId: numb
     setReview(link);
     setMessage(link.message);
   };
+  useEffect(() => {
+    if (!startWithText || started.current) return;
+    started.current = true;
+    startText().catch(() => undefined); // the same review as Send by text; an error shows as the usual toast
+  }, [startWithText]); // eslint-disable-line react-hooks/exhaustive-deps
   const confirmSend = async () => {
     if (!review) return;
     const result = await send.mutateAsync({ bookingId, token: review.token, message, confirmed: true });

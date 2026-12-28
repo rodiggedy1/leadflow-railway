@@ -23,7 +23,7 @@ describe("which teammate picks up which card (the approved list)", () => {
     }
     expect(followThroughTeammate("possible_noshow")).toMatchObject({ name: "Felix", channel: "same-day-operations" });
     expect(followThroughTeammate("customer_portal_reschedule_request")).toMatchObject({ name: "Grant", channel: "schedule" });
-    expect(followThroughTeammate("payment_recovery")).toMatchObject({ name: "Elena", channel: "payments" });
+    expect(followThroughTeammate("low_rating")).toMatchObject({ name: "Marcus", channel: "renewals" });
     expect(followThroughTeammate("claude_customer_task")).toMatchObject({ name: "Maya", channel: "command" });
     expect(followThroughTeammate("madison_sms_draft")).toBeNull();
     expect(followThroughTeammate(null)).toBeNull();
@@ -49,7 +49,15 @@ describe("which cards are picked up", () => {
     expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("new_lead");
     // Every other kind still wakes its teammate, as before.
     expect(needsFollowThrough(card("new_application"))).toBe(true);
-    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
+    expect(needsFollowThrough(card("low_rating"))).toBe(true);
+  });
+  it("Payment declined cards no longer wake Elena (owner-approved 2026-12-28): Mabel asks and the card's button sends", () => {
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "visit", bookingId: 3, jobId: 4 }, newCard: null }))).toBe(false);
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "payments_page", customerPhone: "+15550100" } }))).toBe(false);
+    expect(followThroughTeammate("payment_recovery")).toBeNull();
+    expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("payment_recovery");
+    // Elena stays on the payments board for people to ask.
+    expect(boardChatTeammates("payments").map((m) => m.name)).toContain("Elena");
   });
   it("task cards in their real format ({ taskId, task }): only unclaimed ones Instinct hasn't already handled", () => {
     const task = (status: string, items: unknown[]) => ({ taskId: 5, task: { id: 5, status, items } });
@@ -69,9 +77,9 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("claude_customer_task", withSource("launch27-change:812")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("payment-recovery:44")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("MSG-from-quo-123")))).toBe(true);
-    // The cards themselves are still picked up by Grant and Elena.
+    // The Launch27 card itself is still picked up by Grant; the payment card by nobody (owner, 2026-12-28).
     expect(needsFollowThrough(card("launch27_change"))).toBe(true);
-    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
+    expect(needsFollowThrough(card("payment_recovery"))).toBe(false);
   });
   it("one card at a time per server", () => {
     expect(FOLLOW_THROUGH_BATCH).toBe(1);

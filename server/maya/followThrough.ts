@@ -61,10 +61,11 @@ export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; boar
   post_start_overdue: { name: "Felix", board: "same-day-operations" },
   eta_call_result: { name: "Felix", board: "same-day-operations" },
   lockout_case: { name: "Felix", board: "same-day-operations" },
-  // Payments (Elena), ratings (Marcus), hiring (Amara).
+  // Ratings (Marcus), hiring (Amara).
+  // Not payment_recovery (owner-approved 2026-12-28): Elena could only draft the card-link text and ask for an OK, a second
+  // AI session on a card Mabel already posts. Mabel's line now asks "text them the link?" and the card's button sends it.
   // Not new_lead (owner-approved 2026-12-28): the salesperson AI texts every new lead and Bloom's instructions for it
   // were "nothing to do", so each new lead cost a full AI turn for nothing. The card still shows on the Sales board.
-  payment_recovery: { name: "Elena", board: "payments" },
   low_rating: { name: "Marcus", board: "renewals" },
   review_confirmed: { name: "Marcus", board: "renewals" },
   new_application: { name: "Amara", board: "outbound-sales" },
@@ -127,7 +128,8 @@ export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata"
 export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
   const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown; sourceMessageId?: unknown };
   if (task.status !== "unclaimed") return false;
-  // The task copy of a "Changed in Launch27" or "Payment declined" card: the card's own agent (Grant, Elena) works it.
+  // The task copy of a "Changed in Launch27" or "Payment declined" card: Grant works the Launch27 card; the payment card is
+  // answered by its own button (no AI follow-through, owner 2026-12-28).
   // Owner, 2026-12-22: one Launch27 change got Grant on the card, Maya on its task and a third card Maya made.
   if (isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) return false;
   const items = Array.isArray(task.items) ? task.items as Array<{ completedBy?: { id?: unknown } | null; completedAt?: unknown }> : [];
