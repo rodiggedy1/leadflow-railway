@@ -26,6 +26,8 @@ const IDS = [
   "0104_add_ops_chat_messages_lookup_indexes",
   "0105_add_conversation_sessions_phone10",
   "0106_add_conversation_sessions_phone10_index",
+  // Thread speed (owner-approved 2026-12-28, "Staging and index"): a thread's replies by parent.
+  "0107_add_ops_chat_messages_thread_parent_index",
 ];
 const migrations = path.resolve(process.cwd(), "server", "versioned-migrations");
 const quiet = { info: () => undefined, error: () => undefined };
@@ -92,7 +94,7 @@ run("database cost indexes on a real local TiDB", () => {
     expect(await indexNames("webhook_events")).toEqual(["PRIMARY", "idx_created_at", "idx_event_id", "idx_from_phone", "idx_processed", "ix_webhook_events_source_type"]);
     expect(await indexNames("ops_chat_messages")).toEqual(expect.arrayContaining([
       "idx_ocm_channel", "idx_ocm_channel_created_at", "idx_ocm_created_at", "idx_ocm_job",
-      "ix_ocm_author_role_created", "ix_ocm_card_status", "ix_ocm_channel_quick_action"]));
+      "ix_ocm_author_role_created", "ix_ocm_card_status", "ix_ocm_channel_quick_action", "ix_ocm_thread_parent_created"]));
     expect(await indexNames("conversation_sessions")).toContain("ix_conversation_sessions_phone10");
   });
 
@@ -119,7 +121,7 @@ run("database cost indexes on a real local TiDB", () => {
 
   it("phone column equals the old phone expression for every format, and the unchanged queries use the indexes", async () => {
     await freshTables();
-    expect((await migrate()).map(result => result.outcome)).toEqual(["applied", "applied", "applied", "applied"]);
+    expect((await migrate()).map(result => result.outcome)).toEqual(IDS.map(() => "applied"));
     const phones = ["+15555550101", "(555) 555-0102", "555.555.0103", "15555550104", "5550105", "", "thumbtack-sms-1766590000",
       "+1 555 555 0106 ext 9", "+447700900123", "555-555-0107 "];
     const many = Array.from({ length: 3000 }, (_, n) => `+1555${String(1000000 + n).slice(-7)}`);
@@ -142,6 +144,8 @@ run("database cost indexes on a real local TiDB", () => {
       [Array.from({ length: 20000 }, (_, n) => [n % 3 ? "command" : "sales", n % 2 ? "agent" : "staff", "Test", "x",
         n % 50 === 0 ? "new_lead" : n % 50 === 1 ? "lockout_card" : n % 10 === 2 ? "madison_sms_draft" : null, n % 40 ? "dismissed" : "active"])]);
     await pool.query("ANALYZE TABLE webhook_events");
+    // One reply in ten is in a thread (200 threads), like the board.
+    await pool.query("UPDATE ops_chat_messages SET threadParentId = id % 200 + 1 WHERE id % 10 = 3");
     await pool.query("ANALYZE TABLE ops_chat_messages");
     expect(await plan("SELECT id FROM webhook_events WHERE source = 'thumbtack' AND event_type = 'NegotiationCreatedV4' ORDER BY id DESC LIMIT 100"))
       .toContain("ix_webhook_events_source_type");
@@ -153,5 +157,8 @@ run("database cost indexes on a real local TiDB", () => {
       .toContain("ix_ocm_card_status");
     expect(await plan("SELECT id FROM ops_chat_messages WHERE authorRole = 'agent' AND metadata LIKE '%\"agentFollowThrough\"%' AND createdAt >= NOW() - INTERVAL 7 DAY AND createdAt <= NOW() - INTERVAL 15 MINUTE ORDER BY id ASC LIMIT 20"))
       .toContain("ix_ocm_author_role_created");
+    // Opening a thread (getThreadReplies) reads its replies by parent, oldest first: now through the new index.
+    expect(await plan("SELECT * FROM ops_chat_messages WHERE threadParentId = ? ORDER BY createdAt", [17]))
+      .toContain("ix_ocm_thread_parent_created");
   });
 });
