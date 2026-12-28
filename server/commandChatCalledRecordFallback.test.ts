@@ -14,8 +14,8 @@ const source = fs.readFileSync(
 );
 const start = source.indexOf("listCommandChatInbox: agentProcedure");
 const bodyStart =
-  source.indexOf(".query(async () => {", start) + ".query(async () => {".length;
-const bodyEnd = source.indexOf("\n    }),", bodyStart);
+  source.indexOf(".query(() => sharedCommandChatInbox(async () => {", start) + ".query(() => sharedCommandChatInbox(async () => {".length;
+const bodyEnd = source.indexOf("\n    })),", bodyStart);
 const body = source.slice(bodyStart, bodyEnd);
 // Execute the real query handler without importing unrelated router side effects.
 function handlerFactory(handlerBody: string) {

@@ -12,6 +12,7 @@
  */
 
 import { z } from "zod";
+import { sharedCommandChatInbox } from "./commandChatInboxShared";
 import { adminAgentProcedure, agentPageProcedure, agentProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
@@ -306,7 +307,8 @@ export const commandCenterRouter = router({
     .mutation(async ({ input }) => startTwilioLeadBridge(input)),
 
   listCommandChatInbox: agentProcedure
-    .query(async () => {
+    // One shared copy for every open board (owner, 2026-12-28: database cost); see ./commandChatInboxShared.
+    .query(() => sharedCommandChatInbox(async () => {
       // Temporary Production mitigation: pause only the two retained lead-card recording reads.
       // Set this local flag to false to restore them; other environments remain unchanged.
       const pauseRetainedCallReadsInProduction = true;
@@ -475,7 +477,7 @@ export const commandCenterRouter = router({
           teamName: teamNameByPhone.get(normalizePhone(session.leadPhone ?? "")) ?? null,
         }))
         .sort((left, right) => right.lastMsgTs - left.lastMsgTs);
-    }),
+    })),
 
   /**
    * Extract only explicit quote facts from the current SMS/lead context.

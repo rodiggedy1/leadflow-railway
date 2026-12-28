@@ -4,6 +4,7 @@ import cors from "cors";
 import { createServer } from "http";
 import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import { commandChatInboxResponseMeta } from "../commandChatInboxShared";
 import { registerOAuthRoutes } from "./oauth";
 import { registerWebhookRoutes } from "../webhooks";
 import { registerTwilioLeadBridgeRoutes } from "../twilioLeadBridge";
@@ -1882,6 +1883,8 @@ async function startServer() {
       router: appRouter,
       createContext,
       allowMethodOverride: true,
+      // A staff change (send, resolve, rename, read...) refreshes the shared Command Chat text list (owner, 2026-12-28: database cost).
+      responseMeta: commandChatInboxResponseMeta,
     })
   );
   // development mode uses Vite, production mode uses static files

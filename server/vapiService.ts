@@ -26,6 +26,7 @@ import { invokeLLM } from "./_core/llm";
 
 import { buildCallBookingQuoteToolDefinitions, callBookingQuoteServerToken, upcomingCallDays, withCallBookingQuoteInstructions } from "./instinct/callBookingQuote";
 import { callBookingChangesOn, callChangeToolMessage, callNewBookingsOn, withCallerBookingDetails, withMadisonBookingChangeLines, withMadisonNewBookingLines } from "./instinct/callBookingChanges";
+import { markCommandChatInboxChanged } from "./commandChatInboxShared";
 
 const VAPI_API_BASE = "https://api.vapi.ai";
 
@@ -1576,6 +1577,7 @@ Return ONLY a JSON object with these 4 keys. No markdown, no explanation.`,
         endedReason,
         successEvaluation: null,
       }).catch(() => {}); // ignore duplicate key if already inserted
+      markCommandChatInboxChanged(); // the shared Command Chat text list shows the new call (owner, 2026-12-28: database cost)
     }
     await notifyOwner({
       title: `📵 Missed call from ${normalizedMissed}`,
@@ -1725,6 +1727,7 @@ Return ONLY a JSON object with these 4 keys. No markdown, no explanation.`,
       console.error("[Vapi] Failed to create minimal session for call card:", err);
     }
   }
+  markCommandChatInboxChanged(); // the shared Command Chat text list shows the new call (owner, 2026-12-28: database cost)
 
   // Send a follow-up SMS only when the mid-call sendSms tool did NOT already run.
   // When leadCreated=true, Madison called sendSms mid-call (Step 9 in system prompt),

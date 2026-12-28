@@ -25,6 +25,7 @@
  */
 
 import type { Response } from "express";
+import { markCommandChatInboxChanged } from "./commandChatInboxShared";
 
 export type OpsEventType =
   | "new_message"
@@ -84,6 +85,8 @@ export function broadcastOpsUpdate(
   type: OpsEventType,
   extra?: Omit<OpsEvent, "type" | "ts">
 ): void {
+  // A new text or call makes the shared Command Chat text list out of date (owner, 2026-12-28: database cost).
+  if (type === "lead_update") markCommandChatInboxChanged();
   if (clients.size === 0) return; // no-op when nobody is connected
 
   const event: OpsEvent = { type, ts: Date.now(), ...extra };
