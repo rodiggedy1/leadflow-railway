@@ -718,14 +718,9 @@ export const cleanerRouter = router({
         const dismissActions = input.status === "arrived"
           ? ["noshow_alert", "stale_eta"]
           : ["noshow_alert"];
-        // Delete ops_chat_messages cards (UI dismissal)
-        db.delete(opsChatMessages)
-          .where(
-            and(
-              eq(opsChatMessages.cleanerJobId, input.cleanerJobId),
-              inArray(opsChatMessages.quickAction as any, dismissActions)
-            )
-          )
+        // Mark the cards done with the reason and keep them (owner-approved 2026-12-29; they used to be deleted)
+        import("./selfClosing")
+          .then(({ closeArrivalCardsFor }) => closeArrivalCardsFor(db, [input.cleanerJobId]))
           .then(() => {
             import("./sseBroadcast").then(({ broadcastOpsUpdate }) => {
               broadcastOpsUpdate("new_message", { channel: "command" });

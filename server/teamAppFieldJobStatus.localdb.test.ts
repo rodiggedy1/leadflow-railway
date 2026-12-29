@@ -164,14 +164,18 @@ run("team app status reaches the field job; completed appointments reach Complet
     expect((await db.select().from(cleanerJobs).where(eq(cleanerJobs.bookingId, 5550101)))[0]).toMatchObject({ jobStatus: "in_progress" });
   });
 
-  it("the no-show card disappears when the team goes on the way or arrives, as with the retired status route", async () => {
+  it("the no-show card is marked done and kept when the team goes on the way or arrives (owner-approved 2026-12-29)", async () => {
     const a = await visit({ startsInMinutes: 90 }), b = await visit({ startsInMinutes: 90 });
     await fieldCheck();
     for (const id of [a, b]) await db.insert(opsChatMessages).values({ channel: "command", from: "System", authorName: "System", authorRole: "system", body: "no check-in (fictional)", cleanerJobId: (await fieldJob(id)).id, quickAction: "noshow_alert" } as any);
     const app = await teamApp();
     await app.progress.setEta({ portalJobKey: key(a), minutes: 30 });
     await app.progress.markArrived({ portalJobKey: key(b) });
-    for (const id of [a, b]) expect(await db.select().from(opsChatMessages).where(and(eq(opsChatMessages.cleanerJobId, (await fieldJob(id)).id), eq(opsChatMessages.quickAction, "noshow_alert")))).toEqual([]);
+    for (const [id, proof] of [[a, "team on the way"], [b, "team arrived"]] as const) {
+      const cards = await db.select().from(opsChatMessages).where(and(eq(opsChatMessages.cleanerJobId, (await fieldJob(id)).id), eq(opsChatMessages.quickAction, "noshow_alert")));
+      expect(cards).toHaveLength(1);
+      expect(JSON.parse(cards[0].metadata).boardCard).toMatchObject({ doneBy: "LeadFlow", note: expect.stringContaining(`Closed by LeadFlow: ${proof}`) });
+    }
   });
 
   it("customers get one ETA text: the team app's own, never repeated, and no automated ETA text on top", async () => {

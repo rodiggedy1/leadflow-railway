@@ -738,6 +738,15 @@ export function startInternalCron(): void {
     } catch (err) {
       console.error("[InternalCron] Group texts check failed:", err);
     }
+    // Self-closing cards (owner-approved 2026-12-29, server/selfClosing.ts): open cards the records prove are handled are
+    // marked done with the reason. Reads records and marks cards only: no texts, calls, charges, booking changes or AI.
+    try {
+      const { closeHandledCardsLive } = await import("./selfClosing");
+      const closed = await closeHandledCardsLive();
+      if (closed > 0) console.log(`[InternalCron] Cards LeadFlow closed: ${closed}`);
+    } catch (err) {
+      console.error("[InternalCron] Self-closing cards failed:", err);
+    }
   }, { timezone: "America/New_York" });
 
   // ── Ops Reminder fire: every minute ────────────────────────────────────────
@@ -866,12 +875,15 @@ export function startInternalCron(): void {
           .limit(1);
         if (claimed.length === 0) continue; // shouldn't happen, but be safe
         // Guard: only post the opsChatMessages if none already exists for this job+action
+        const { stillOpenForLeadFlow } = await import("./selfClosing");
         const existingMsg = await db
           .select({ id: opsChatMessages.id })
           .from(opsChatMessages)
           .where(and(
             eq(opsChatMessages.cleanerJobId, job.id),
-            eq(opsChatMessages.quickAction as any, "stale_eta")
+            eq(opsChatMessages.quickAction as any, "stale_eta"),
+            // One LeadFlow already closed (kept since 2026-12-29) doesn't stop a new one, as when it was deleted.
+            stillOpenForLeadFlow
           ))
           .limit(1);
         if (existingMsg.length > 0) continue; // message already posted
@@ -962,8 +974,10 @@ export function startInternalCron(): void {
       // Clean up any lingering job_alerts and ops_chat_messages for these jobs
       for (const id of zombieIds) {
         await db.delete(jobAlerts).where(and(eq(jobAlerts.cleanerJobId, id), eq(jobAlerts.alertType, "stale_eta")));
-        await db.delete(opsChatMessages).where(and(eq(opsChatMessages.cleanerJobId, id), eq(opsChatMessages.quickAction, "stale_eta")));
       }
+      // The late-ETA cards are marked done with the reason and kept (owner-approved 2026-12-29; they used to be deleted).
+      const { closeLateEtaCardsOvernight } = await import("./selfClosing");
+      await closeLateEtaCardsOvernight(db, zombieIds);
       const summary = `closed ${zombies.length} zombie jobs: [${zombieIds.join(",")}]`;
       console.log(`[InternalCron] ZombieJobCleanup — ${summary}`);
       await recordHeartbeat("zombie-job-cleanup", summary, true);

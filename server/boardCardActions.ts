@@ -56,3 +56,24 @@ export async function applyBoardCardAction(db: any, input: { messageId: number; 
   }
   return { ok: false, reason: "busy", state: null };
 }
+
+/**
+ * Marks a card done because the records prove it is handled (owner-approved 2026-12-29, ./selfClosing). One write: whoever
+ * claimed the card stays on it as claimed, and `closer` is who closed it. A card already done is left as it is, and of two
+ * servers checking at the same moment only one wins (the same `v` counter as above). Returns whether THIS call closed it.
+ */
+export async function closeBoardCardOnProof(db: any, input: { messageId: number; closer: string; note: string }, now = Date.now()): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const [row] = rowsOf(await db.execute(sql`SELECT authorRole, quickAction, metadata FROM ops_chat_messages WHERE id = ${input.messageId} LIMIT 1`));
+    if (!row || !isBoardCardMessage(row) || !metadataIsJsonOrEmpty(row.metadata)) return false;
+    const current = readBoardCardState(row.metadata);
+    if (current.doneBy) return false;
+    const json = JSON.stringify({ ...current, doneBy: input.closer, doneAt: now, note: input.note.slice(0, MAX_BOARD_CARD_NOTE), v: current.v + 1 });
+    const updated = await db.execute(sql`UPDATE ops_chat_messages
+      SET metadata = JSON_SET(CASE WHEN metadata IS NOT NULL AND JSON_VALID(metadata) THEN metadata ELSE '{}' END, '$.boardCard', CAST(${json} AS JSON))
+      WHERE id = ${input.messageId}
+        AND COALESCE(CASE WHEN metadata IS NOT NULL AND JSON_VALID(metadata) THEN JSON_EXTRACT(metadata, '$.boardCard.v') END, 0) = ${current.v}`);
+    if (Number((Array.isArray(updated) ? updated[0] : updated)?.affectedRows ?? (updated as any)?.rowsAffected ?? 0) > 0) return true;
+  }
+  return false;
+}

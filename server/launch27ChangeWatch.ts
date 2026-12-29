@@ -682,8 +682,9 @@ async function completeChangeTask(db: Db, taskId: number, actor: { id: string; n
 }
 
 /** "seen" (owner, 2026-12-16): staff saw a new Launch27 booking card ("Got it"). */
-export type Launch27ChangeOutcome = "moved" | "cancelled" | "kept" | "seen";
-const RESOLUTION_NOTE: Record<Launch27ChangeOutcome, string> = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen" };
+/** "matched" (owner-approved 2026-12-29): LeadFlow now shows the same thing, so the card closed by itself (./selfClosing). */
+export type Launch27ChangeOutcome = "moved" | "cancelled" | "kept" | "seen" | "matched";
+const RESOLUTION_NOTE: Record<Launch27ChangeOutcome, string> = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen", matched: "LeadFlow now matches Launch27" };
 
 /** Marks a card done after staff used one of its buttons (the change itself is made by the existing Booking CRM action),
  * and closes its task. A task that can't be closed is left for staff (the card is still marked done). */

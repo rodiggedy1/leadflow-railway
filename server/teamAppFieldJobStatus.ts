@@ -4,12 +4,12 @@
  * no-show alert, ETA call, mid-job check-in text, completion) read cleaner_jobs. This copies each tap onto the visit's
  * cleaner_jobs row with the same values the retired status route wrote, so those automations see the team's real status.
  * - Field values as the retired route: On the way -> on_the_way + ETA; Arrived and Start -> in_progress (ETA cleared);
- *   Complete -> completed (job and booking status, completedAt). The no-show / late-ETA cards are dismissed the same way.
+ *   Complete -> completed (job and booking status, completedAt). The no-show / late-ETA cards are marked done and kept.
  * - Sends nothing: the team app already texts the customer itself; the retired route's texts are not used.
  * - Never fails the team's tap: problems are logged only.
  */
 import { and, eq, inArray } from "drizzle-orm";
-import { cleanerJobs, jobAlerts, opsChatMessages } from "../drizzle/schema";
+import { cleanerJobs, jobAlerts } from "../drizzle/schema";
 import { getDb } from "./db";
 import type { leadflowJobs } from "../drizzle/schema";
 
@@ -50,7 +50,9 @@ export async function mirrorTeamAppStatus(visit: Visit, status: TeamAppStatus, i
     await db.update(cleanerJobs).set(fieldJobValues(status, input)).where(inArray(cleanerJobs.id, ids));
     if (status === "on_the_way" || status === "arrived" || status === "in_progress") {
       const dismiss = status === "on_the_way" ? ["noshow_alert"] : ["noshow_alert", "stale_eta"];
-      await db.delete(opsChatMessages).where(and(inArray(opsChatMessages.cleanerJobId, ids), inArray(opsChatMessages.quickAction as any, dismiss)));
+      // Marked done with the reason and kept (owner-approved 2026-12-29; they used to be deleted).
+      const { closeArrivalCardsFor } = await import("./selfClosing");
+      await closeArrivalCardsFor(db, ids);
       if (status !== "on_the_way") await db.delete(jobAlerts).where(and(inArray(jobAlerts.cleanerJobId, ids), inArray(jobAlerts.alertType, dismiss)));
       const { broadcastOpsUpdate } = await import("./sseBroadcast");
       broadcastOpsUpdate("new_message", { channel: "command" });

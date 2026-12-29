@@ -12,7 +12,7 @@ type CardMeta = {
   /** "new_booking" (owner, 2026-12-16): a new Launch27 booking by a customer not in LeadFlow (no LeadFlow booking: bookingId 0). */
   kind: "moved" | "cancelled" | "added" | "new_booking"; bookingId: number; publicBookingNumber: string; customerName: string;
   from: VisitAt | null; to: VisitAt | null; leadflowJobId: number | null; launch27Key?: string; newCustomer?: boolean;
-  resolution?: { outcome: "moved" | "cancelled" | "kept" | "seen"; by: string; at: number };
+  resolution?: { outcome: "moved" | "cancelled" | "kept" | "seen" | "matched"; by: string; at: number };
 };
 type CardMessage = { id: number; body?: string | null; metadata?: string | null; createdAt?: string | Date | number | null };
 
@@ -23,7 +23,7 @@ const timeLabel = (time: string | null) => {
   return `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
 };
 export const launch27ChangeWhen = (at: VisitAt) => `${dayLabel(at.date)}${at.time ? ` at ${timeLabel(at.time)}` : ""}`;
-export const LAUNCH27_OUTCOME = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen" } as const;
+export const LAUNCH27_OUTCOME = { moved: "LeadFlow visit moved", cancelled: "LeadFlow visit cancelled", kept: "Kept LeadFlow as is", seen: "Seen", matched: "LeadFlow now matches" } as const;
 
 export function parseLaunch27ChangeMeta(metadata: string | null | undefined): CardMeta | null {
   try {
