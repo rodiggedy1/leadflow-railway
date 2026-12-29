@@ -98,7 +98,7 @@ const close = (db: Db, card: Card, proof: string, now: number) => closeBoardCard
 const jobIdOf = (card: Card) => card.cleanerJobId ?? (Number(metaOf(card).cleanerJobId) || null);
 
 /** What the team marked on these field jobs, from the team app and from the older cleaner page. */
-async function teamProgress(db: Db, jobIds: number[]): Promise<Map<number, TeamProgress>> {
+export async function teamProgress(db: Db, jobIds: number[]): Promise<Map<number, TeamProgress>> {
   const out = new Map<number, TeamProgress>();
   for (const ids of chunks(jobIds)) {
     const jobs = await db.select({ id: cleanerJobs.id, bookingId: cleanerJobs.bookingId, jobDate: cleanerJobs.jobDate, jobStatus: cleanerJobs.jobStatus, etaTimestamp: cleanerJobs.etaTimestamp })
