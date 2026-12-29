@@ -259,8 +259,8 @@ export async function chainOutcome(db: Db, cardId: number): Promise<"going" | "h
  * A task nobody claimed (owner, 2026-12-26: "the things the agent does they just close them") is claimed and closed in the
  * name of the teammate who did the work (`names[0]`, the card's own teammate).
  */
-export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quickAction">, names: string[]): Promise<"closed" | "left"> {
-  if (card.quickAction !== "claude_customer_task") return "left";
+export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quickAction">, names: string[], ok?: ApprovedText): Promise<"closed" | "left"> {
+  if (card.quickAction !== "claude_customer_task") return closeHandledBoardCard(db, card, names, ok);
   try {
     const store = (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never);
     const task = await store.get(card.id);
@@ -271,14 +271,45 @@ export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quick
       // A person who claims it at the same moment wins: the claim then fails and the task is left open.
       await store.claimTask(card.id, owner);
     }
-    if (!owner || !/^[a-z]+-ai$/.test(owner.id)) return "left";
+    // The person who gave the OK may have claimed the task themselves: their OK closes it in their name.
+    if (!owner || (!/^[a-z]+-ai$/.test(owner.id) && !(ok && owner.name === ok.by))) return "left";
     const closer = owner;
-    const others = names.filter((name) => name !== closer.name);
-    const note = others.length ? `Closed after ${listNames(others)} finished ${others.length > 1 ? "their parts" : "their part"}.` : undefined;
+    const note = closingNote(names, closer.name, ok);
     await store.completeTask(card.id, note, { id: closer.id, name: closer.name });
     return "closed";
   } catch (error) {
     console.error("[Hand-off] task left open:", error instanceof Error ? error.message : error);
+    return "left";
+  }
+}
+
+/** A person's OK in the card's thread, after which the message went out (./followThrough closeAfterApprovedText). */
+export type ApprovedText = { by: string };
+
+function closingNote(names: string[], closer: string, ok?: ApprovedText): string | undefined {
+  if (ok) return `The message ${ok.by} OK'd went out.`;
+  const others = names.filter((name) => name !== closer);
+  return others.length ? `Closed after ${listNames(others)} finished ${others.length > 1 ? "their parts" : "their part"}.` : undefined;
+}
+
+/** Board cards that are done when an AI teammate finished them (owner-approved 2026-12-29, "Finished means done"). */
+export const CLOSED_WHEN_HANDLED: ReadonlySet<string> = new Set(["customer_portal_message", "unanswered_alarm", "checkin_availability", "schedule_escalation_flag", "low_rating", "review_confirmed"]);
+/** Closed by the records when handled (../selfClosing), and also once the message a person OK'd went out. The no check-in,
+ * late and overdue cards, missed calls, booking-change cards and system cards are on neither list: only their own proof
+ * closes them. A new application is a person's decision. */
+export const CLOSED_AFTER_OK: ReadonlySet<string> = new Set([...Array.from(CLOSED_WHEN_HANDLED), "customer_portal_reschedule_request", "customer_portal_add_extras_request", "sms_undelivered"]);
+
+/** Marks a board card done in the name of the teammate who finished it. A card a person claimed stays with them, unless
+ * they are the one who gave the OK. */
+async function closeHandledBoardCard(db: Db, card: Pick<ChatRow, "id" | "quickAction">, names: string[], ok?: ApprovedText): Promise<"closed" | "left"> {
+  const closer = names[0];
+  if (!closer || !card.quickAction || !(ok ? CLOSED_AFTER_OK : CLOSED_WHEN_HANDLED).has(card.quickAction)) return "left";
+  try {
+    const { closeBoardCardOnProof } = await import("../boardCardActions");
+    const closed = await closeBoardCardOnProof(db, { messageId: card.id, closer, note: closingNote(names, closer, ok) ?? "", onlyIfFreeOr: [...names, ...(ok ? [ok.by] : [])] });
+    return closed ? "closed" : "left";
+  } catch (error) {
+    console.error("[After the card] card left open:", error instanceof Error ? error.message : error);
     return "left";
   }
 }
