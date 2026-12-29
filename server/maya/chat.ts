@@ -1041,6 +1041,8 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   await tools.placeGroupTexts?.(replyId, { send: true });
   armReplyTimers(deps, replyId, timers);
   await after();
+  // Your OK closes the card (owner-approved 2026-12-29): the message a person just OK'd in a card's thread went out.
+  if (message.threadParentId && result.actions.length) await (await import("./followThrough")).closeAfterApprovedText(db, message, teammate, result.actions, deps);
   console.info(`${who} answered message ${message.id} in ${Date.now() - startedAt} ms (${result.steps} AI calls, ${result.actions.length} actions, ${result.usage.inputTokens} in / ${result.usage.outputTokens} out tokens)`);
   return "answered";
 }
