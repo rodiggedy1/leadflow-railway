@@ -18,6 +18,7 @@ import {
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
+import { isStaffWarning, settleChangeCard } from "./changeParts";
 import { SCHEDULE_NOTICE } from "../bookingVisitChangeService";
 
 type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -36,6 +37,7 @@ export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   teamChangeAskedByPerson?: boolean;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
+export { isStaffWarning };
 type SmsTask = Extract<CustomerTask, { sessionId: number }>;
 const AI = LEADFLOW_AI_ACTOR;
 const rowsOf = (result: unknown): Array<Record<string, any>> => {
@@ -168,39 +170,14 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     else remaining.push("The customer confirmation was not sent: send it from the card.");
   }
 
-  // 6. Anything else the customer asked for becomes its own staff task (owner, 2026-12-01: Instinct does its part, the rest is
-  // a separate task), so this card shows as handled. The task is then closed below unless a warning keeps it open.
-  try {
-    const moved = await actions.moveLeftoverItemsToNewTask(db, taskId, AI);
-    if (moved) done.push((moved.addedToOpenTask ? `The customer's other requests were added to their open task (#${moved.id}): ${moved.titles.join("; ")}`
-      : `The customer's other requests are in a separate task (#${moved.id}): ${moved.titles.join("; ")}`).slice(0, 300));
-  } catch (error) {
-    console.error("[BookingAutopilot] other requests not moved:", messageOf(error));
-    const fresh = await actions.readBookingTask(db, taskId);
-    for (const item of fresh.items) if (!item.completedBy) remaining.push(`Still to do: ${item.title}`);
-  }
+  // 6. Anything else the customer asked for stays on this same card as its open steps (owner-approved 2026-12-29: one request,
+  // one card, one owner): the card stays open until every part is done.
   const outcome = await finish(remaining.length ? "open" : "resolved", done, remaining, remaining.length ? null : Date.now());
   // Fully done (owner, 2026-12-23: "approved and cards with warnings stay open"): the task is marked done by the AI, the same
   // as Mark done. A possible fee, a possible schedule conflict or money on a cancelled booking keeps it open for staff.
-  if (outcome === "resolved" && !done.some(isStaffWarning)) await closeFinishedTask(db, taskId, deps.closer ?? AI);
+  // Several requests on the card: only once all of them are done (./changeParts).
+  if (outcome === "resolved") await settleChangeCard(db, taskId, deps.closer ?? AI);
   return outcome;
-}
-
-/** Lines that keep a finished change's task open for staff (the warnings listed above). */
-export function isStaffWarning(line: string): boolean {
-  return /^(Fee check:|Possible schedule conflict:|Money on this booking)/.test(line);
-}
-/** Claim and mark done, as the AI. Someone who claimed it meanwhile keeps it: nothing is closed then. */
-async function closeFinishedTask(db: BookingActionDb, taskId: number, actor: { id: string; name: string }): Promise<void> {
-  try {
-    const store = (await import("./claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never);
-    const task = await store.claimTask(taskId, { id: actor.id, name: actor.name });
-    if (task.status === "done") return;
-    if (task.owner?.id !== actor.id) return;
-    await store.completeTask(taskId, undefined, { id: actor.id, name: actor.name });
-  } catch (error) {
-    console.error("[BookingAutopilot] task left open:", messageOf(error));
-  }
 }
 
 /** What the card shows staff before they approve the same instructions (the server checks it again). */

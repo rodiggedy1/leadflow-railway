@@ -231,23 +231,31 @@ export function taskReceipt(task: ReceiptTask, input: {
   /** The board teammate who delivered the card (Maya by default). */
   announcer: string;
   record: BookingActionRecord | null;
+  /** The card's other booking changes (one request, one card; owner-approved 2026-12-29). */
+  otherRecords?: readonly BookingActionRecord[];
   followThrough: ReceiptFollowThrough | null;
   /** Instinct handled it without a booking change (null otherwise). */
   handledAt: number | null;
   first: string; quote: string | null; source: "text" | "call" | "email";
 }): TaskReceipt | null {
   const { record, followThrough, handledAt } = input;
-  const byInstinct = Boolean(record?.execution && record.status !== "proposed" && record.autopilot?.outcome === "resolved");
+  const made = [record, ...(input.otherRecords ?? [])].filter((one): one is BookingActionRecord => Boolean(one?.execution && one.status !== "proposed"));
+  const byInstinct = made.some(one => one.autopilot?.outcome === "resolved");
   const agentClosed = task.status === "done" && isAgentActorId(task.completedBy?.id);
   const followed = followThrough && ["handled", "checked", "needs_you"].includes(followThrough.state) ? followThrough : null;
   if (!byInstinct && !followed && handledAt === null && !agentClosed) return null;
+  // The booking change is made but the customer asked for more: the card is not finished until every part is done.
+  if (byInstinct && !followed && task.status !== "done" && task.items.some(item => item.completedAt === null)) return null;
   const agentName = followed?.name ?? (agentClosed && task.completedBy && task.completedBy.id !== "leadflow-ai" ? task.completedBy.name : input.announcer);
   const done = task.status === "done";
   const state: TaskReceipt["state"] = done ? "closed" : followed?.state === "needs_you" ? "you" : "handled";
   const closer = done && task.completedBy && !isAgentActorId(task.completedBy.id) ? firstWords(task.completedBy.name, 1) : null;
   let steps: DoneStep[];
-  if (byInstinct && record) steps = bookingChangeSteps(record, { ...task, source: input.source }, input.first, input.quote);
-  else {
+  if (byInstinct) {
+    steps = made.flatMap((one, index) => bookingChangeSteps(one, { ...task, source: input.source }, input.first, input.quote).slice(index ? 1 : 0, -1));
+    if (followed) steps.push(...followThroughSteps(followed.actions, followed.at, followed.summary).filter(step => step.kind !== "closing"));
+    steps.push(state === "you" ? { text: followed?.summary || "Something is left for you", at: followed?.at ?? null, kind: "you" } : closingStep(task));
+  } else {
     const who = input.first || "the customer";
     steps = [{ text: input.source === "call" ? `Listened to ${who}'s call` : input.source === "email" ? `Read ${who}'s email` : `Read ${who}'s text`,
       detail: input.quote ? `“${input.quote}”` : null, at: task.receivedAt, kind: "done" }];
@@ -256,7 +264,7 @@ export function taskReceipt(task: ReceiptTask, input: {
     if (state === "you") { if (followed?.summary) steps.push({ text: followed.summary, at: followed.at, kind: "you" }); }
     else steps.push(closingStep(task));
   }
-  const headline = record && byInstinct ? bookingChangeHeadline(record, input.first) : null;
+  const headline = made.length === 1 && byInstinct ? bookingChangeHeadline(made[0]!, input.first) : null;
   const summary = followed && followed.state !== "needs_you" && followed.summary && followed.summary.length <= 90 ? followed.summary : null;
   return { agent: agentName, state, title: state === "you" ? task.title : headline ?? summary ?? task.title, steps,
     startedAt: task.receivedAt, closedAt: done ? task.completedAt : null, closer,

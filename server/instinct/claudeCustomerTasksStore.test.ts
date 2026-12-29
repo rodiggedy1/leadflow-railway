@@ -747,13 +747,13 @@ describe("one task per person — later texts join the open task", () => {
     expect(await h.store.prepare(c2, later)).toBe(true);
     expect(h.state().cards).toHaveLength(2); expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
   });
-  it("a task with a booking change never receives other work", async () => {
+  it("a task with a booking change receives the person's other work too (one request, one card; owner-approved 2026-12-29)", async () => {
     const h = port(); await h.prepared(); const first = h.task();
     h.state().cards.push({ id: 999, activeDedupKey: `claude-booking-action:v1:${first.id}`, quickAction: "other", channel: "command" });
     const c2 = (await h.store.claim(laterText(h, "inbound-2", "Also please leave the parking pass out")))!;
     expect(await h.store.prepare(c2, later)).toBe(true);
-    expect(h.state().cards.filter((row: any) => row.quickAction === action)).toHaveLength(2);
-    expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(2);
+    expect(h.state().cards.filter((row: any) => row.quickAction === action)).toHaveLength(1);
+    expect(JSON.parse(h.state().cards[0].metadata).task.items).toHaveLength(3);
   });
   it("another person's open task is never used", async () => {
     const h = port(); await h.prepared(); h.state().cards[0].sessionId = 8;

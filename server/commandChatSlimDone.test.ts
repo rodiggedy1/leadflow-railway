@@ -6,7 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 (globalThis as any).React = React;
 
-vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false }) }));
+vi.mock("@tanstack/react-query", () => ({ useQueries: () => [], useQuery: () => ({ data: undefined, isLoading: false, isError: false, isFetching: false }) }));
 vi.mock("@/lib/trpc", () => {
   const mutation = () => ({ useMutation: () => ({ mutateAsync: async () => ({}) }) });
   const query = (data: unknown) => ({ useQuery: () => ({ data, isLoading: false, isError: false }) });

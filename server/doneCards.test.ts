@@ -217,7 +217,8 @@ describe("Instinct closes a fully finished booking change (owner, 2026-12-23)", 
     const tools = fs.readFileSync(path.resolve(__dirname, "maya/tools.ts"), "utf8");
     expect(tools).toContain("senderName: ACTOR.name, closer: { ...ACTOR } });");
     const card = fs.readFileSync(path.resolve(__dirname, "../client/src/components/ClaudeCustomerTasks.tsx"), "utf8");
-    expect(card).toContain('bookingChangeStatus(booking.data, task.status === "done", task.status === "done" && /^[a-z]+-ai$/.test(task.completedBy?.id ?? ""));');
+    expect(card).toContain('const closedByAi = done && /^[a-z]+-ai$/.test(task.completedBy?.id ?? "");');
+    expect(card).toContain("bookingChangeStatus(view, done, closedByAi)");
   });
 });
 

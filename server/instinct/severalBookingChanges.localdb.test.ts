@@ -18,6 +18,10 @@ import { createAlternativeSessionReader } from "./claudeSmsAlternativeSessionRea
 import { runBookingAutopilotInBackground, type AutopilotDeps } from "./bookingAutopilot";
 import { fromStructuredAnswer } from "./structuredAnswer";
 import * as actions from "./claudeBookingActions";
+import { changesNeedStaff } from "./changeParts";
+import { changePartIds, taskLaterMessages } from "../../shared/claudeCustomerTasks";
+import { cardsToFollowThrough } from "../maya/followThrough";
+import { closeHandledTask } from "../maya/handoffs";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -65,7 +69,7 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; vi.spyOn(console, "log").mockImplementation(() => undefined); return () => vi.restoreAllMocks(); });
 
-  it("\"Move it to two days later and add inside fridge\": two tasks, extras first then the move, both done, verified and confirmed from the actual results", async () => {
+  it("\"Move it to two days later and add inside fridge\": one card, extras first then the move, both done, verified and confirmed from the actual results", async () => {
     const c = await oneTimeCustomer(), newDate = addDays(c.date, 2), id = `MU-msg-${Date.now()}`;
     const body = "Can you move my cleaning two days later, same time? And please add inside the fridge.";
     const ts = Date.now();
@@ -99,10 +103,12 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect({ outcome, failures }).toMatchObject({ outcome: { outcome: "accepted" }, failures: [] });
     expect(sent).toEqual(["Done! Moving your cleaning and adding inside fridge now. You'll get confirmations in a moment."]);
 
-    // Two tasks: the main one keeps the move; the fridge change has its own task and checklist item.
+    // One card with both steps (owner-approved 2026-12-29); the fridge change is made by its own hidden row, which the card names.
     const tasks = rows(await pool.query("SELECT id, metadata, activeDedupKey FROM ops_chat_messages WHERE quickAction = 'claude_customer_task' AND sessionId = ? ORDER BY id", [sessionId]))
       .map(row => ({ id: Number(row.id), key: row.activeDedupKey, task: (typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata).task }));
-    expect(tasks.map(t => t.task.items.map((item: any) => item.title))).toEqual([[`Move the ${c.date} cleaning to ${newDate}`], ["Add inside fridge"]]);
+    expect(tasks.map(t => t.task.items.map((item: any) => item.title))).toEqual([[`Move the ${c.date} cleaning to ${newDate}`, "Add inside fridge"], ["Add inside fridge"]]);
+    expect(tasks[0].task.items.map((item: any) => item.id)).toEqual(["item-1", `change-${tasks[1].id}`]);
+    expect((await createClaudeCustomerTasksStore(db).list()).filter(task => task.sessionId === sessionId).map(task => task.id)).toEqual([tasks[0].id]);
     expect(tasks[1].key).toBe(`${tasks[0].key}:change-2`);
     const proposals = await Promise.all(tasks.map(async t => (await actions.getBookingActionView(db, t.id))!.record));
     expect(proposals.map(p => [p.request.type, p.request.visitDate, p.itemId])).toEqual([["reschedule_visit", c.date, "item-1"], ["update_instructions", c.date, "item-1"]]);
@@ -139,6 +145,7 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect(texts.filter(t => t.to === "+13025550911")).toEqual([]);
     expect(records[1].teamNotice ?? null).toBeNull();
     expect(records[1].autopilot!.done).toContain(TEAM_TEXT_NOT_TODAY_NOTE);
+    await vi.waitFor(async () => expect((await createClaudeCustomerTasksStore(db).get(tasks[0].id))!).toMatchObject({ status: "done", completedBy: { name: "LeadFlow AI" } }), { timeout: 10_000 });
   });
 
   it("\"Skip the next one and move the one after\" (weekly): the skip confirmation's next cleaning is the MOVED date", async () => {
@@ -186,6 +193,184 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
     expect(customerTexts[0]).toContain(`your cleaning on ${formatBookingDate(c.next)} has been skipped. Your next cleaning is ${formatBookingDate(moveTo)} at 10:00 AM.`);
     expect(customerTexts.join(" ")).not.toContain(`Your next cleaning is ${formatBookingDate(c.next2)}`);
     expect(customerTexts[1]).toContain(`moved to ${formatBookingDate(moveTo)}`);
+  });
+});
+
+// ───────────── One request, one card, one agent (owner-approved 2026-12-29, "Build both fixes") ─────────────
+type Ask = { title: string; quote: string; action?: Record<string, unknown> };
+const visible = async (sessionId: number) => (await createClaudeCustomerTasksStore(db).list()).filter(task => task.sessionId === sessionId);
+const texts: Array<{ to: string; content: string }> = [];
+const autopilotDeps: AutopilotDeps = { readSetting: async key => ON[key] ?? "false", sendSms: async (msg: any) => { texts.push(msg); return { success: true, messageId: `OC-c-${++seq}` }; } };
+const confirmations = (phone: string) => texts.filter(text => text.to === phone).length;
+/** The changes waiting to run for one text, then every run finished. */
+async function runAll(sessionId: number, providerMessageId: string) {
+  const mine = rows(await pool.query("SELECT id, metadata FROM ops_chat_messages WHERE quickAction = 'claude_customer_task' AND sessionId = ?", [sessionId]))
+    .filter(row => JSON.parse(row.metadata).task.sourceMessageId === providerMessageId).map(row => Number(row.id));
+  runBookingAutopilotInBackground({ sessionId, providerMessageId }, autopilotDeps);
+  await vi.waitFor(async () => {
+    for (const id of mine) {
+      const view = await actions.getBookingActionView(db, id);
+      expect(!view || view.record.autopilot).toBeTruthy();
+    }
+  }, { timeout: 60_000, interval: 200 });
+  await new Promise(resolve => setTimeout(resolve, 400)); // the card is brought up to date right after the last run
+}
+/** One customer text through the real reply service: the reply, the card and its changes. */
+async function textIn(phone: string, body: string, title: string, asks: Ask[], sessionId?: number): Promise<{ sessionId: number; messageId: string }> {
+  const ts = Date.now(), messageId = `OC-msg-${ts}-${++seq}`;
+  const entry = { role: "user", content: body, ts, opMsgId: messageId };
+  if (!sessionId) sessionId = Number(((await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, leadSource, stage, lastInboundPhoneNumberId, messageHistory, smsOptOut, createdAt, updatedAt) VALUES (?, 'Cora Fictional', 'cs-inbound', 'OPEN', ?, ?, 0, NOW(), NOW())",
+    [phone, LINE, JSON.stringify([entry])])) as any)[0].insertId);
+  else await pool.query("UPDATE conversation_sessions SET messageHistory = JSON_ARRAY_APPEND(messageHistory, '$', CAST(? AS JSON)) WHERE id = ?", [JSON.stringify(entry), sessionId]);
+  const structured = JSON.stringify({ replyText: "Got it! You'll get a confirmation in a moment.", task: { title,
+    items: asks.map(ask => ({ title: ask.title, evidenceQuote: ask.quote, bookingAction: ask.action ? { ...NONE, ...ask.action, evidenceQuote: ask.quote } : null })) },
+    bookingQuote: null, quotePresentationLanguage: "none", qualityComplaint: null });
+  const reader = createAlternativeSessionReader({ getDatabase: async () => db });
+  const failures: unknown[] = [];
+  const service = createClaudeCustomerSmsService({ config: () => ({ startAt: ts - 60_000, allowedPhone: "", testCustomerOverride: false }),
+    readSession: async (sid: number) => {
+      const context = await reader(sid); if (!context) return null;
+      const [r] = rows(await db.execute(sql`SELECT leadSource, smsOptOut, csQueue FROM conversation_sessions WHERE id = ${sid}`));
+      return { ...context, leadSource: r.leadSource, smsOptOut: r.smsOptOut, csQueue: r.csQueue };
+    },
+    readReceivingLine: async () => BUSINESS, generate: async (binding: any) => { const { replyText, task } = fromStructuredAnswer(structured, binding.inboundText)!.value as any; return { replyText, task }; },
+    store: createClaudeCustomerTasksStore(db), send: async () => ({ success: true, messageId: `OC-out-${++seq}` }), onFailure: async (detail: unknown) => { failures.push(detail); }, onTaskChange: async () => undefined });
+  const outcome = await service({ sessionId, providerMessageId: messageId, fromPhone: phone, receivingPhoneNumberId: LINE, inboundText: body,
+    createdAt: new Date(ts).toISOString(), receivedAt: ts, isCleaner: false, direction: "incoming" });
+  expect({ outcome, failures }).toMatchObject({ outcome: { outcome: "accepted" }, failures: [] });
+  return { sessionId, messageId };
+}
+const skip = (date: string): Ask => ({ title: `Skip ${date}`, quote: `skip ${date}`, action: { type: "skip_visit", visitDate: date } });
+/** What the AI teammates would pick up by themselves for this customer. */
+const pickedUp = async (sessionId: number) => {
+  // Two minutes old, in UTC as the app stores it (this local database's own clock is Eastern time).
+  await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE quickAction = 'claude_customer_task' AND sessionId = ?",
+    [new Date(Date.now() - 120_000).toISOString().slice(0, 19).replace("T", " "), sessionId]);
+  const mine = new Set(rows(await pool.query("SELECT id FROM ops_chat_messages WHERE quickAction = 'claude_customer_task' AND sessionId = ?", [sessionId])).map(row => Number(row.id)));
+  return (await cardsToFollowThrough(db, Date.now())).map(card => card.id).filter(id => mine.has(id));
+};
+
+run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000 }, () => {
+  const ana = { id: "11", name: "Ana Example" };
+  beforeAll(async () => {
+    pool = mysql.createPool({ uri: url! });
+    db = drizzle(pool);
+    if (!rows(await pool.query("SELECT id FROM scheduling_teams WHERE name = 'Equipo Multi (Fictional)'")).length) await db.insert(schedulingTeams).values({ name: "Equipo Multi (Fictional)", launch27TeamId: 880901 } as any);
+  });
+  afterAll(async () => { await pool?.end(); });
+  beforeEach(() => { process.env.DATABASE_URL = url; vi.spyOn(console, "log").mockImplementation(() => undefined); return () => vi.restoreAllMocks(); });
+
+  it("two skips, one of them can't be made: one card that stays open for staff, no teammate picks up a second one; staff finish it", async () => {
+    const c = await weeklyCustomer(), noCleaning = addDays(c.next, 2);
+    const { sessionId, messageId } = await textIn(c.phone, `Please skip ${c.next} and skip ${noCleaning}`, "Skip two cleanings", [skip(c.next), skip(noCleaning)]);
+    await runAll(sessionId, messageId);
+    const [card, ...others] = await visible(sessionId);
+    expect(others).toEqual([]);
+    expect(card).toMatchObject({ status: "unclaimed", title: "Skip two cleanings" });
+    expect(card.items.map(item => [item.title, Boolean(item.completedBy)])).toEqual([[`Skip ${c.next}`, true], [`Skip ${noCleaning}`, false]]);
+    expect(rows(await pool.query("SELECT bookingStatus FROM leadflow_jobs WHERE id = ?", [c.jobs.next]))[0].bookingStatus).toBe("cancelled");
+    expect(confirmations(c.phone)).toBe(1);
+    expect(await pickedUp(sessionId)).toEqual([]);
+    expect(await changesNeedStaff(db, card)).toBe(true);
+    // Marked done by a person: its hidden part ends with it.
+    const store = createClaudeCustomerTasksStore(db);
+    await store.claimTask(card.id, ana);
+    await store.completeTask(card.id, undefined, ana);
+    expect((await store.get(changePartIds(card)[0]))!).toMatchObject({ status: "done", completedBy: ana });
+  });
+
+  it("two skips that both work: one card, closed by LeadFlow AI once both are made; each confirmed once", async () => {
+    const c = await weeklyCustomer();
+    const { sessionId, messageId } = await textIn(c.phone, `Please skip ${c.next} and skip ${c.next2}`, "Skip two cleanings", [skip(c.next), skip(c.next2)]);
+    await runAll(sessionId, messageId);
+    const cards = await visible(sessionId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ status: "done", completedBy: { name: "LeadFlow AI" } });
+    expect(cards[0].items.every(item => item.completedBy)).toBe(true);
+    expect(confirmations(c.phone)).toBe(2);
+  });
+
+  it("the same request again joins the open card: nothing is made twice, nothing is texted twice, on a later day too", async () => {
+    const c = await weeklyCustomer();
+    const first = await textIn(c.phone, `Please skip ${c.next}. Also send me the receipt`, "Skip and receipt", [skip(c.next), { title: "Send the receipt", quote: "send me the receipt" }]);
+    await runAll(first.sessionId, first.messageId);
+    const [card] = await visible(first.sessionId);
+    expect(card.status).toBe("unclaimed");
+    const again = await textIn(c.phone, `Did you get my text? skip ${c.next}`, "Skip the cleaning", [skip(c.next)], first.sessionId);
+    await runAll(first.sessionId, again.messageId);
+    // The next day (the card is from an earlier Eastern day).
+    const [row] = rows(await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [card.id])), meta = JSON.parse(row.metadata);
+    for (const entry of meta.task.activity) entry.at -= 30 * 3_600_000;
+    await pool.query("UPDATE ops_chat_messages SET metadata = ?, createdAt = ? WHERE id = ?", [JSON.stringify(meta), new Date(Date.now() - 30 * 3_600_000), card.id]);
+    const third = await textIn(c.phone, `Hi again, skip ${c.next}`, "Skip the cleaning", [skip(c.next)], first.sessionId);
+    await runAll(first.sessionId, third.messageId);
+    const cards = await visible(first.sessionId);
+    expect(cards.map(task => task.id)).toEqual([card.id]);
+    expect(cards[0].items.map(item => [item.title, Boolean(item.completedBy)])).toEqual([[`Skip ${c.next}`, true], ["Send the receipt", false],
+      [`Asked again: Skip ${c.next}`, true], [`Asked again: Skip ${c.next}`, true]]);
+    expect(taskLaterMessages(cards[0]).map(entry => entry.text)).toEqual([`Did you get my text? skip ${c.next}`, `Hi again, skip ${c.next}`]);
+    expect(confirmations(c.phone)).toBe(1);
+  });
+
+  it("another change in a later text goes on the open card, is made, and the card closes only when the rest is done", async () => {
+    const c = await weeklyCustomer(), moveTo = addDays(c.next2, 3);
+    const first = await textIn(c.phone, `Please skip ${c.next}. Also send me the receipt`, "Skip and receipt", [skip(c.next), { title: "Send the receipt", quote: "send me the receipt" }]);
+    await runAll(first.sessionId, first.messageId);
+    const later = await textIn(c.phone, `And move ${c.next2} to ${moveTo}`, "Move a cleaning", [{ title: `Move ${c.next2}`, quote: `move ${c.next2} to ${moveTo}`,
+      action: { type: "reschedule_visit", visitDate: c.next2, newDate: moveTo } }], first.sessionId);
+    await runAll(first.sessionId, later.messageId);
+    const cards = await visible(first.sessionId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].status).toBe("unclaimed");
+    expect(cards[0].items.map(item => [item.title, Boolean(item.completedBy)])).toEqual([[`Skip ${c.next}`, true], ["Send the receipt", false], [`Move ${c.next2}`, true]]);
+    expect(rows(await pool.query("SELECT jobDate FROM leadflow_jobs WHERE id = ?", [c.jobs.next2]))[0].jobDate).toBe(moveTo);
+    expect(confirmations(c.phone)).toBe(2);
+    // Every change is made and one request is left: one teammate picks up this one card, does it and closes it.
+    expect(await pickedUp(first.sessionId)).toEqual([cards[0].id]);
+    expect(await closeHandledTask(db, { id: cards[0].id, quickAction: "claude_customer_task" }, ["Maya"])).toBe("closed");
+    expect((await visible(first.sessionId))[0]).toMatchObject({ status: "done", completedBy: { name: "Maya" } });
+  });
+
+  it("a change made with something for staff to check (the team is already booked then): a teammate never closes the card", async () => {
+    const other = await weeklyCustomer(), c = await weeklyCustomer(), moveTo = addDays(c.next2, 2);
+    for (const [customer, more] of [[other, ""], [c, ". Also send me the receipt"]] as const) {
+      const asks: Ask[] = [{ title: "Move the cleaning", quote: `move ${customer.next2} to ${moveTo}`, action: { type: "reschedule_visit", visitDate: customer.next2, newDate: moveTo } }];
+      if (more) asks.push({ title: "Send the receipt", quote: "send me the receipt" });
+      const sent = await textIn(customer.phone, `Please move ${customer.next2} to ${moveTo}${more}`, "Move the cleaning", asks);
+      await runAll(sent.sessionId, sent.messageId);
+      if (!more) continue;
+      const [card] = await visible(sent.sessionId);
+      expect(card.items.map(item => Boolean(item.completedBy))).toEqual([true, false]);
+      expect(await changesNeedStaff(db, card)).toBe(true);
+      expect(await closeHandledTask(db, { id: card.id, quickAction: "claude_customer_task" }, ["Maya"])).toBe("left");
+      expect((await visible(sent.sessionId))[0].status).toBe("unclaimed");
+    }
+  });
+
+  it("a change LeadFlow couldn't make, asked again: tried again on the same step of the same card", async () => {
+    const c = await weeklyCustomer(), noCleaning = addDays(c.next, 2);
+    const first = await textIn(c.phone, `Please skip ${noCleaning}`, "Skip a cleaning", [skip(noCleaning)]);
+    await runAll(first.sessionId, first.messageId);
+    const second = await textIn(c.phone, `Any news? skip ${noCleaning}`, "Skip a cleaning", [skip(noCleaning)], first.sessionId);
+    await runAll(first.sessionId, second.messageId);
+    const cards = await visible(first.sessionId);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].items.map(item => [item.title, Boolean(item.completedBy)])).toEqual([[`Skip ${noCleaning}`, false]]);
+    expect(changePartIds(cards[0])).toHaveLength(1);
+    expect((await actions.getBookingActionView(db, changePartIds(cards[0])[0]))!.record.autopilot).toMatchObject({ outcome: expect.stringMatching(/open|not_run/) });
+    expect(confirmations(c.phone)).toBe(0);
+  });
+
+  it("staff approve one of the card's changes: its step is ticked and the card is theirs", async () => {
+    const c = await weeklyCustomer();
+    const { sessionId } = await textIn(c.phone, `Please skip ${c.next} and skip ${c.next2}`, "Skip two cleanings", [skip(c.next), skip(c.next2)]);
+    const [card] = await visible(sessionId), [part] = changePartIds(card);
+    const view = (await actions.getBookingActionView(db, part))!;
+    await actions.executeBookingAction(db, part, { revision: view.record.revision, jobId: view.assessment!.visit!.jobId, availabilityConfirmed: true } as never, ana);
+    await actions.verifyBookingAction(db, part, ana);
+    const [after] = await visible(sessionId);
+    expect(after).toMatchObject({ status: "claimed", owner: ana });
+    expect(after.items.map(item => Boolean(item.completedBy))).toEqual([false, true]);
   });
 });
 
