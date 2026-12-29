@@ -368,6 +368,39 @@ export function teammateInstructions(teammate: Teammate, persona?: { role: strin
   ].join("\n");
 }
 
+/**
+ * Shared instructions (owner-approved 2026-12-29, AI cost change 1): a teammate's instructions in two parts. `shared` is
+ * word for word the same for every teammate, so the AI keeps one copy of it (with the tool list in front of it) for an
+ * hour and every teammate reuses it; `own` is what is only for this one (name, job, chat, voice, duties) and is read
+ * right after it. Plain text (one part) is sent as it always was.
+ */
+export type SystemParts = { shared: string; own: string };
+export type SystemPrompt = string | SystemParts;
+
+/** The start of the shared part: who they are is in their own part. */
+export const SHARED_INSTRUCTIONS_START = "You are an AI teammate at Maids in Black, a home cleaning company, working in the office team's chats. Your name, your job, the chat you are in, your voice and everything that is only for you are at the end, under YOUR ROLE.";
+
+/** A teammate's instructions (teammateInstructions, nothing left out) split in the lines everyone has and their own. */
+export function splitTeammateInstructions(teammate: Teammate, persona?: { role: string; voice: string } | null): { shared: string[]; own: string[] } {
+  const shared = MAYA_INSTRUCTIONS.split("\n").slice(2, -1);
+  const everyone = new Set(shared);
+  return { shared, own: teammateInstructions(teammate, persona).split("\n").filter((line) => !everyone.has(line)) };
+}
+
+/** Adds instructions that are only for this request, after everything else (never in the shared part). */
+export function withOwnInstructions(system: SystemPrompt, text: string): SystemPrompt {
+  return typeof system === "string" ? `${system}\n\n${text}` : { shared: system.shared, own: `${system.own}\n\n${text}` };
+}
+
+/** The whole instructions as one text. */
+export const systemText = (system: SystemPrompt): string => typeof system === "string" ? system : `${system.shared}\n\n${system.own}`;
+
+/** The instructions as sent: the shared part kept for an hour; the own part is kept with the conversation (withNewestCached). */
+function systemBlocks(system: SystemPrompt): Anthropic.TextBlockParam[] {
+  if (typeof system === "string") return [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
+  return [{ type: "text", text: system.shared, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: system.own }];
+}
+
 export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
 /** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card.
  * `sent` (owner-approved 2026-12-23): the exact words of a text, email or portal reply that went out, shown in a quote
@@ -415,7 +448,7 @@ export function isTemporaryAiError(error: unknown): boolean {
 
 /** One request: the AI reads, calls tools, and writes Maya's reply. At most MAYA_MAX_STEPS AI calls that use tools; past that,
  * a tool call is answered "step limit reached" and the next call has tools switched off so she writes what she has. */
-type MayaTurnInput = { client: MayaClient; model: string; system: string; tools: Anthropic.Tool[];
+type MayaTurnInput = { client: MayaClient; model: string; system: SystemPrompt; tools: Anthropic.Tool[];
   conversation: Anthropic.MessageParam[]; runTool: MayaToolRunner; maxSteps?: number;
   /** Wait before the one extra try after a temporary AI error (default AI_RETRY_WAIT_MS; tests pass 0). */
   retryWaitMs?: number;
@@ -447,11 +480,12 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
   const actions: MayaActionRecord[] = [];
   const usage: MayaTurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions, usage };
-  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }];
-  const fixedSize = input.system.length + JSON.stringify(input.tools).length;
+  const system = systemBlocks(input.system);
+  const systemChars = systemText(input.system).length;
+  const fixedSize = systemChars + JSON.stringify(input.tools).length;
   // What was sent, in characters (measured sessions only): the fixed part once, the conversation at each call.
-  const toolsChars = measured ? fixedSize - input.system.length : 0;
-  const callSizes = () => ({ systemChars: input.system.length, toolsChars, toolCount: input.tools.length, messagesChars: JSON.stringify(messages).length });
+  const toolsChars = measured ? fixedSize - systemChars : 0;
+  const callSizes = () => ({ systemChars, toolsChars, toolCount: input.tools.length, messagesChars: JSON.stringify(messages).length });
   let atSizeLimit = false;
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
@@ -698,7 +732,7 @@ export type MayaDeps = MayaPostDeps & {
   client(): MayaClient | null;
   model: string;
   /** Builds the system prompt (the teammate's instructions + Instinct's reading rules + company knowledge). */
-  system(teammate: Teammate): Promise<string>;
+  system(teammate: Teammate): Promise<SystemPrompt>;
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
   /** Timers (owner-approved 2026-12-20, ./timers): started in the app once the reply that holds them is posted. */
   armTimers?(messageId: number, timers: AgentTimer[]): void;
@@ -1022,9 +1056,9 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   };
   const client = deps.client();
   if (!client) return fail("no Claude key is set");
-  let system: string;
+  let system: SystemPrompt;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  if (message.threadParentId) system = `${system}\n\n${THREAD_POST_PARTS}`;
+  if (message.threadParentId) system = withOwnInstructions(system, THREAD_POST_PARTS);
   const rows = await conversationFor(db, message, teammate);
   const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;

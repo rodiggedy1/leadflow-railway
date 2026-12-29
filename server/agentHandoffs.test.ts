@@ -35,13 +35,15 @@ describe("the rules", () => {
     expect(readAnswerKey("answer:77")).toBe(77);
     expect(readAnswerKey("follow:77")).toBeNull();
   });
-  it("the tool lists the others with their areas, never the asker", () => {
-    const tool = askTeammateTool("Felix");
+  // One list for every teammate since 2026-12-29 (AI cost change 1); asking yourself is refused in code (sharedInstructions.test.ts).
+  it("the tool lists everyone with their areas and says never yourself", () => {
+    const tool = askTeammateTool();
     expect(tool.name).toBe("ask_teammate");
     const schema = tool.input_schema as any;
-    expect(schema.properties.teammate.enum).toEqual(HANDOFF_NAMES.filter(name => name !== "Felix"));
+    expect(schema.properties.teammate.enum).toEqual(HANDOFF_NAMES);
+    expect(schema.properties.teammate.description).toContain("never yourself");
     expect(tool.description).toContain("Grant: the schedule");
-    expect(tool.description).not.toContain("Felix:");
+    expect(tool.description).toContain("nobody already on this card (you included) can be asked.");
   });
   it("reads an ask back from its saved message", () => {
     const metadata = JSON.stringify({ agentHandoff: { cardId: 41, from: "Felix", to: "Grant", request: "push the 12:30", hop: 1, askedAt: T0 } });

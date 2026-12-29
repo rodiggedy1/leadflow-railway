@@ -20,7 +20,7 @@ import { and, desc, eq, gte, like } from "drizzle-orm";
 import { appSettings, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { morningSpeech, sayDatesAndTimes } from "../../shared/morningVoice";
-import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type Teammate } from "./chat";
+import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, withOwnInstructions, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type SystemPrompt, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
 import { documentsMedia, type DocumentStore, type StoredDocument } from "./documents";
 import { CARD_PICK_SCHEMA, cleanCardPicks, MAX_CARDS, type CardPick } from "./meetingCards";
@@ -401,7 +401,7 @@ export type MorningDeps = MayaPostDeps & {
   switchOn(): Promise<boolean>;
   client(): MayaClient | null;
   model: string;
-  system(teammate: Teammate): Promise<string>;
+  system(teammate: Teammate): Promise<SystemPrompt>;
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
   /** The spoken clip, stored: its link and length, or null when there is none (no key, or it failed). */
   speak(text: string, teammate: Teammate, date: string): Promise<{ url: string; seconds: number } | null>;
@@ -436,7 +436,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];
   const boardActions = tools.definitions.map((tool) => tool.name).filter((name) => !MORNING_LOOKUPS.includes(name));
   const result = await runMayaTurn({
-    client, model: deps.model, system: `${system}\n\n${morningSystem(boardActions)}`, tools: definitions,
+    client, model: deps.model, system: withOwnInstructions(system, morningSystem(boardActions)), tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
     usageTag: { source: "morning", kind: "update", agent: teammate.name },
     runTool: async (name, input) => {

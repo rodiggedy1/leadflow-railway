@@ -3,7 +3,7 @@
  * effort and token limit), Instinct's reading rules and company knowledge, the live chat update and phone notification.
  * Started in the background after a Command Chat message is saved; never throws.
  */
-import { answerAsMaya, answerThreadJoin, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, teammateInstructions, type MayaDeps, type Teammate } from "./chat";
+import { answerAsMaya, answerThreadJoin, boardChatTeammates, continueAfterCall, MAYA_TEAMMATE, mayaSwitchOn, readChatRow, SHARED_INSTRUCTIONS_START, splitTeammateInstructions, withOwnInstructions, type MayaDeps, type SystemParts, type Teammate } from "./chat";
 import { armTimer, fireDueTimers, fireTimer, timerWakeNote, type TimerRow, type TimerWake } from "./timers";
 import { createMayaTools } from "./tools";
 import { startAgentTyping, startAgentWorking } from "../chatTyping";
@@ -12,25 +12,33 @@ import { pagesLine } from "./pageAccess";
 import { recentBoardActivity } from "./boardMemory";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
- * Instinct's records and Instinct's rules, then the company knowledge. */
-export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Promise<string> {
+ * Instinct's records and Instinct's rules, then the company knowledge. In two parts (owner-approved 2026-12-29, AI cost
+ * change 1, ./chat SystemParts): `shared` never names a teammate, a chat or a time, so it is the same for all of them;
+ * put anything that differs between teammates in `own`. */
+export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Promise<SystemParts> {
   const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules, { AGENT_PERSONAS }] = await Promise.all([
     import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines")]);
   const [readingRules, knowledge] = await Promise.all([instinctReadingRules(null), instinctKnowledge().catch(() => null)]);
-  return [
-    teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null),
-    // Pages by board (owner-approved 2026-12-21, ./pageAccess).
-    pagesLine(teammate.channel), "",
+  const instructions = splitTeammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null);
+  const shared = [
+    SHARED_INSTRUCTIONS_START, ...instructions.shared, "",
     "=== CUSTOMER RECORDS (read_customer) ===",
     AGENT_CONTEXT_INSTRUCTIONS,
     "", "=== HOW INSTINCT READS THESE RECORDS AND MAKES BOOKING CHANGES ===",
-    `Read a customer's records the same way Instinct does. Where these rules talk about the CURRENT incomingMessage, for you that is the team's request in ${teammate.place}. Where they describe bookingAction, that is the format of your change_booking tool's bookingAction; replyText, task and the other answer fields are Instinct's, not yours: you act with your tools and answer the team in the chat.`,
+    `Read a customer's records the same way Instinct does. Where these rules talk about the CURRENT incomingMessage, for you that is the team's request in the chat you are in (YOUR ROLE names it). Where they describe bookingAction, that is the format of your change_booking tool's bookingAction; replyText, task and the other answer fields are Instinct's, not yours: you act with your tools and answer the team in the chat.`,
     readingRules,
     "", rules.SMS_BOOK_AGAIN_INSTRUCTIONS,
     ...(knowledge ? ["", "=== COMPANY KNOWLEDGE AND HOW INSTINCT WRITES TO CUSTOMERS ===",
       "This is the prompt Instinct uses to text customers. Use it for what you know about the company, and write your texts to customers (text_customer) the same way.",
       knowledge] : []),
   ].join("\n");
+  const own = [
+    "=== YOUR ROLE ===", ...instructions.own,
+    // Pages by board (owner-approved 2026-12-21, ./pageAccess).
+    pagesLine(teammate.channel),
+    `The CURRENT incomingMessage in Instinct's rules is, for you, the team's request in ${teammate.place}.`,
+  ].join("\n");
+  return { shared, own };
 }
 
 /** Called after a Command Chat or board message is saved (opsChat.sendMessage): Maya in Command Chat, a board's AI
@@ -74,7 +82,7 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
     system: async (teammate) => {
       const [base, duties] = await Promise.all([mayaSystemPrompt(teammate), dutiesFor(db, teammate).catch(() => null)]);
       const section = dutiesInstructions(duties);
-      return section ? `${base}\n\n${section}` : base;
+      return section ? withOwnInstructions(base, section) : base;
     },
     // A call in a running plan wakes the teammate when it ends (owner-approved 2026-12-19, ./plans).
     tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push },

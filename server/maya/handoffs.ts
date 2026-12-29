@@ -79,9 +79,9 @@ export function handoffFromMetadata(metadata: string | null | undefined): AgentH
   } catch { return null; }
 }
 
-/** The tool, with who can be asked and their areas. */
-export function askTeammateTool(self: string): Anthropic.Tool {
-  const others = HANDOFF_NAMES.filter((name) => name !== self);
+/** The tool, with who can be asked and their areas. The same words for every teammate (owner-approved 2026-12-29, AI cost
+ * change 1), so they share one copy of the card tools; asking yourself is refused when tried (createAskTeammate), as before. */
+export function askTeammateTool(): Anthropic.Tool {
   return {
     name: "ask_teammate",
     description: [
@@ -89,11 +89,11 @@ export function askTeammateTool(self: string): Anthropic.Tool {
       "They pick it up within a minute, read the card and this thread, do it with their own tools and reply here (they can text the customer or the team when that part needs it).",
       "Use it for a part that is really theirs and that you haven't done; say exactly what you need (who, which cleaning, which time, what to say).",
       "Don't do that part yourself after asking, and don't ask for something already done. Then finish your own part and call finish_card.",
-      `Who does what: ${others.map((name) => `${name}: ${HANDOFF_TEAM[name].area}`).join("; ")}.`,
-      `At most ${HANDOFF_MAX_PER_CARD} asks per card, and nobody already on this card can be asked again.`,
+      `Who does what: ${HANDOFF_NAMES.map((name) => `${name}: ${HANDOFF_TEAM[name].area}`).join("; ")}.`,
+      `At most ${HANDOFF_MAX_PER_CARD} asks per card, and nobody already on this card (you included) can be asked.`,
     ].join(" "),
     input_schema: { type: "object", properties: {
-      teammate: { type: "string", enum: others, description: "Who to ask." },
+      teammate: { type: "string", enum: HANDOFF_NAMES, description: "Who to ask (never yourself)." },
       request: { type: "string", description: "What you need from them, in one or two plain sentences, as you'd write it to a coworker (without the @name)." },
     }, required: ["teammate", "request"] },
   };

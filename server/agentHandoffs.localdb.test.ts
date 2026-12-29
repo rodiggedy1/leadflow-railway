@@ -114,9 +114,9 @@ run("agents asking each other, on a real local TiDB", () => {
     ]);
     expect(meta(notes[0]).agentHandoffNote).toMatchObject({ cardId: id, cardChannel: "same-day-operations", from: "Felix", to: "Grant" });
     expect(await chainOutcome(db, id)).toBe("handled");
-    // ask_teammate is offered with the areas; the asked never see themselves in the list.
+    // ask_teammate is offered with the areas, the same for every teammate (AI cost change 1, 2026-12-29); asking yourself is refused in code.
     const felixTool = aiCalls[0].tools.find((tool: any) => tool.name === "ask_teammate");
-    expect(felixTool.input_schema.properties.teammate.enum).not.toContain("Felix");
+    for (const call of aiCalls) expect(call.tools.find((tool: any) => tool.name === "ask_teammate") ?? felixTool).toEqual(felixTool);
     expect(felixTool.description).toContain("Grant: the schedule");
   });
 

@@ -28,7 +28,7 @@ describe("1. never says it can't call or text", () => {
     expect(morningSystem([])).not.toContain("On your board you also have");
     const source = read("server/maya/morning.ts");
     expect(source).toContain("const boardActions = tools.definitions.map((tool) => tool.name).filter((name) => !MORNING_LOOKUPS.includes(name));");
-    expect(source).toContain("system: `${system}\\n\\n${morningSystem(boardActions)}`");
+    expect(source).toContain("system: withOwnInstructions(system, morningSystem(boardActions))");
     // Still only lookups (and the report) are offered in the check: nothing is sent while nobody is watching.
     expect(source).toContain("const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];");
     for (const action of ["text_customer", "call_person", "text_team", "change_booking", "book_cleaning", "send_payment_link"]) expect(MORNING_LOOKUPS).not.toContain(action);

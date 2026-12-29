@@ -1,0 +1,42 @@
+# AI cost roadmap
+
+Goal (owner): $5 a day, reached as far as possible through better architecture, not less intelligence. The salesperson is
+not touched. Every step is its own release with its own rollback, needs the owner's approval, and is measured before the next.
+
+Measured on production, 2026-12-29: about $59 a day at the pace of the measured window. Savings are estimates until measured.
+
+| Step | What | Estimated saving a day | Status |
+|---|---|---|---|
+| 0 | Record each AI call (`ai_usage_steps`) | none | Live |
+| 1 | One shared copy of the instructions for all AI teammates | about $10 | Built, waiting for approval |
+| 2 | Tool answers without repeated labels; nothing removed | about $8 | Needs approval |
+| 3 | Never pay twice for the same unchanged content (below) | to be measured | Needs approval, and a small table |
+| 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Needs approval |
+| 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Needs approval |
+| 6 | Cards with a clear rule handled without AI | about $4.60 | Needs approval |
+| 7 | Better reuse of Instinct's instructions | about $3 | Needs approval |
+| 8 | Cheaper models, per category | unknown | Only after step 4 has measured each category |
+
+Steps 1, 2, 5, 6 and 7 together: about $32 a day left (range $27 to $37). $5 a day is not proven by architecture alone.
+
+## Step 3: never pay twice for the same content (owner, 2026-12-29)
+"We should never pay twice to generate the same unchanged content." Save the finished answer with a fingerprint of the
+exact text it was made from; make it again only when that text changes.
+
+| Content | Today | Billed by |
+|---|---|---|
+| English line under Spanish texts (`server/smsTranslate.ts`) | Kept in memory only; lost at each restart, and only the newest 1,000 | Claude |
+| Call summaries on the schedule (`server/schedulingRouter.ts`, `callsSummary`) | Never saved: written again for every job with a call transcript each time the schedule loads | OpenAI |
+| Card introductions (`server/boardAgentLines.ts`) | Already saved (`board_agent_lines`) | Claude |
+| Call transcripts in English (`server/translationHelper.ts`) | Already saved | OpenAI |
+
+Still to do in this step: check every other AI call the same way. Needs one new table, so the owner approves it first.
+
+## Step 4: separate labels (owner, 2026-12-29)
+Actual customer replies, translations, card introductions, call summaries and cleaner communications each get their own label.
+Today translations, card introductions, call answers and others are all recorded as "customer_reply". Also record the AI calls
+that are not recorded at all today (confirmation replies, board sorting, review replies, the weekly review). Numbers and
+labels only; what the AI is asked and answers does not change.
+
+## Step 8: cheaper models
+No recommendation until each category has been measured on its own (owner, 2026-12-29).

@@ -140,7 +140,7 @@ describe("wiring", () => {
     expect(read("./settingsRouter.ts")).toContain('label: "AI: Maya and the board teammates answer in chat"');
   });
   it("their persona comes from the board personas where written", () => {
-    expect(read("./maya/live.ts")).toContain("teammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null)");
+    expect(read("./maya/live.ts")).toContain("splitTeammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null)");
   });
   it("the board's @ list and clickable faces are that board's teammates", () => {
     const page = read("../client/src/pages/CommandChatExactLive.tsx");
