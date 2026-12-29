@@ -21,7 +21,7 @@ import {
 } from "../../shared/claudeBookingActions";
 import { getPublicBookingArrivalPreference } from "../../shared/publicBookingPricing";
 import { isCustomerPortalRescheduleWithin24Hours } from "../../shared/customerPortalScheduleRequest";
-import { CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
+import { CHANGE_PART_CHANNEL, CLAUDE_CUSTOMER_TASK_ACTION, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
 import { looksLikeBookingChange } from "../../shared/bookingChangeClaims";
 import { authorizedScopeSchema, type ExtractionAction, type VerifiedIdentity } from "../../shared/instinct";
 import { cancelCanonicalBookingInTransaction } from "../bookingCancellationService";
@@ -451,7 +451,7 @@ export const BOOKING_SOURCES_LIMIT = 300;
  * the imported visits, and two indexed reads per distinct customer phone, never one burst per card. Read-only. */
 export async function taskBookingSources(db: Db, today = getEasternBusinessDate()): Promise<Record<string, TaskBookingSource>> {
   const withRecord = new Set(Object.keys(await bookingActionVersions(db)));
-  const rows = rowsOf(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} AND channel = 'command' ORDER BY id DESC`));
+  const rows = rowsOf(await db.execute(sql`SELECT * FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} AND channel IN ('command', ${CHANGE_PART_CHANNEL}) ORDER BY id DESC`));
   const open: CustomerTask[] = [];
   for (const row of rows) {
     let task: CustomerTask;
@@ -979,7 +979,7 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
   if (found.record.status === "verified" || found.record.status === "closed") return found.record;
   const task = await readTask(db, taskId);
   const check = await checkStoredState(db, task, found.record, options);
-  return db.transaction(async tx => {
+  const saved = await db.transaction(async tx => {
     const current = await lockRecord(tx, taskId) ?? fail("NOT_FOUND", "Booking change not found.");
     const { rowId, record } = current;
     if (record.status !== "executed" && record.status !== "verification_failed") return record;
@@ -1020,6 +1020,9 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
     await saveRecord(tx, rowId, next);
     return next;
   });
+  // One card for the whole request: its step for this change is ticked, and it belongs to who approved the change.
+  await (await import("./changeParts")).settleChangeCard(db, taskId);
+  return saved;
 }
 
 /** Several changes from one customer text (owner, 2026-12-02): this change's texts wait until the others are made, then the
@@ -1434,55 +1437,6 @@ async function applyExtrasChange(tx: Tx, input: { booking: BookingRow; job: JobR
   return { items, jobId: job.id, date: job.jobDate, beforeCents: before, afterCents: after, method };
 }
 
-/** Several requests in one text (owner, 2026-12-01): once Instinct has done its part, the customer's other requests move to
- * a separate staff task (same customer, conversation and reply), marked on this task as moved by LeadFlow AI, so this card
- * shows as handled. Once only per task (its own unique key); returns the new task's ID, or null when nothing is left. */
-export async function moveLeftoverItemsToNewTask(db: Db, taskId: number, actor: TaskActor): Promise<{ id: number; titles: string[]; addedToOpenTask?: boolean } | null> {
-  return db.transaction(async tx => {
-    // The conversation is locked before the task (the order Instinct's reply uses), as the person's open card may take these.
-    const [peek] = rowsOf(await tx.execute(sql`SELECT sessionId FROM ops_chat_messages WHERE id = ${taskId} AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} LIMIT 1`));
-    const sessionId = Number(peek?.sessionId);
-    if (Number.isSafeInteger(sessionId) && sessionId > 0) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${sessionId} FOR UPDATE`);
-    const task = persistence().parseTask(await persistence().taskRow(tx, taskId));
-    if (!canChangeBookings(task) || task.status === "done") return null;
-    const leftover = task.items.filter(item => !item.completedBy);
-    if (!leftover.length) return null;
-    const title = leftover.length === 1 ? leftover[0].title : `${leftover[0].title} (+${leftover.length - 1} more)`;
-    // A call's other requests stay a call task (same call, transcript and recording) (owner, 2026-12-03).
-    const call = "call" in task && task.call.provider === "vapi" ? task.call : undefined;
-    // One card per person (owner, 2026-12-27): the person's open card from today takes the other requests, if there is one.
-    if (!call && task.sessionId) {
-      const { openTaskForConversation, addToOpenTask } = await import("./claudeCustomerTasksStore");
-      const open = await openTaskForConversation(tx, task.sessionId, Date.now(), task.sourceMessageId);
-      if (open && open.id !== task.id) {
-        const now = Date.now();
-        const id = await addToOpenTask(tx, open, { key: `claude-task-secondary:${taskId}`, sourceMessageId: task.sourceMessageId, text: task.sourceText,
-          itemPrefix: "leftover", items: leftover.map(item => ({ title: item.title })) }, now);
-        const moved = new Set(leftover.map(item => item.id));
-        await persistence().saveTask(tx, { ...task,
-          items: task.items.map(item => moved.has(item.id) ? { ...item, completedBy: actor, completedAt: now } : item),
-          activity: [...task.activity, ...leftover.map(item => ({ action: "item_completed" as const, actor, at: now, note: `Moved to task #${id}: ${item.title}`.slice(0, 300) }))] } as CustomerTask);
-        return { id, titles: leftover.map(item => item.title), addedToOpenTask: true };
-      }
-    }
-    const id = await persistence().createTask(tx, { ...(call ? { call } : {}), sessionId: task.sessionId, customerName: task.customerName, customerPhone: task.customerPhone,
-      sourceMessageId: task.sourceMessageId, sourceText: task.sourceText, receivedAt: task.receivedAt,
-      receivingPhoneNumberId: task.receivingPhoneNumberId, receivingPhoneNumber: task.receivingPhoneNumber },
-      { replyText: task.reply.text, task: { title, items: leftover.map(item => ({ title: item.title, evidenceQuote: item.evidenceQuote })) } },
-      `claude-task-secondary:${taskId}`);
-    if (!id) return null;
-    const now = Date.now();
-    const created = persistence().parseTask(await persistence().taskRow(tx, id));
-    if (!canChangeBookings(created)) return fail("CONFLICT", "The separate task could not be created.");
-    await persistence().saveTask(tx, { ...created, reply: task.reply,
-      activity: [{ action: "created", actor: null, at: now, note: `The customer's other requests from task #${taskId}, where Instinct made the booking change.` }] } as CustomerTask);
-    const moved = new Set(leftover.map(item => item.id));
-    await persistence().saveTask(tx, { ...task,
-      items: task.items.map(item => moved.has(item.id) ? { ...item, completedBy: actor, completedAt: now } : item),
-      activity: [...task.activity, ...leftover.map(item => ({ action: "item_completed" as const, actor, at: now, note: `Moved to task #${id}: ${item.title}`.slice(0, 300) }))] } as CustomerTask);
-    return { id, titles: leftover.map(item => item.title) };
-  });
-}
 /** Record what LeadFlow AI did on its own and what staff still need to do (shown on the card and in the history). */
 export async function saveAutopilot(db: Db, taskId: number, autopilot: Autopilot, actor: TaskActor): Promise<BookingActionRecord> {
   return db.transaction(async tx => {

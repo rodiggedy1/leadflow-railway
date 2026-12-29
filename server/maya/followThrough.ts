@@ -20,11 +20,11 @@
  * - No new table and no change to the cards themselves: the state lives in the teammate's thread message.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { and, asc, eq, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, like, lte, ne, or, sql } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
-import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
-import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
+import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
+import { CHANGE_PART_CHANNEL, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
@@ -110,8 +110,10 @@ function parse(metadata: string | null | undefined): Record<string, unknown> {
 }
 
 /** Whether a card still needs picking up: a known kind, not dismissed, nobody has claimed or finished it, not a finished task. */
-export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata" | "dmThread" | "threadParentId"> & { cardStatus?: string | null }): boolean {
+export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata" | "dmThread" | "threadParentId"> & { cardStatus?: string | null; channel?: string | null }): boolean {
   if (!row.quickAction || !FOLLOW_THROUGH_AGENTS[row.quickAction] || row.dmThread) return false;
+  // Another booking change of a card (one request, one card): never picked up on its own.
+  if (row.channel === CHANGE_PART_CHANNEL) return false;
   // A later portal message on the booking's open card (one card per booking) is picked up too; other thread messages aren't.
   if (row.threadParentId && row.quickAction !== "customer_portal_message") return false;
   if (row.cardStatus === "dismissed") return false;
@@ -375,6 +377,7 @@ export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardR
   const kinds = Object.keys(FOLLOW_THROUGH_AGENTS);
   const rows = await db.select(ROW).from(opsChatMessages).where(and(
     inArray(opsChatMessages.quickAction, kinds), isNull(opsChatMessages.dmThread),
+    or(isNull(opsChatMessages.channel), ne(opsChatMessages.channel, CHANGE_PART_CHANNEL)),
     gte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MAX_AGE_MS)),
     lte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MIN_AGE_MS)),
     or(isNull(opsChatMessages.threadParentId), eq(opsChatMessages.quickAction, "customer_portal_message")),
@@ -387,13 +390,12 @@ export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardR
   )) as Array<{ key: string | null }>;
   const done = new Set((Array.isArray(taken) ? taken : []).map((row) => readFollowKey(row.key)).filter((id): id is number => typeof id === "number"));
   const left = candidates.filter((row) => !done.has(row.id));
-  // A task with a booking change of its own (waiting for Approve, or already made by autopilot) stays with that flow.
-  const taskIds = left.filter((row) => row.quickAction === "claude_customer_task").map((row) => row.id);
-  if (!taskIds.length) return left;
-  const changes = await db.select({ key: opsChatMessages.activeDedupKey }).from(opsChatMessages)
-    .where(inArray(opsChatMessages.activeDedupKey, taskIds.map(bookingActionKey))) as Array<{ key: string | null }>;
-  const withChange = new Set((Array.isArray(changes) ? changes : []).map((row) => row.key));
-  return left.filter((row) => row.quickAction !== "claude_customer_task" || !withChange.has(bookingActionKey(row.id)));
+  // A task with a booking change still waiting (for Approve, for staff, or running) stays with that flow. Once every change on
+  // the card is made, one teammate picks up what else the customer asked for on it (owner-approved 2026-12-29).
+  const tasks = left.filter((row) => row.quickAction === "claude_customer_task");
+  if (!tasks.length) return left;
+  const ready = await (await import("../instinct/changeParts")).leftoversReady(db, tasks);
+  return left.filter((row) => row.quickAction !== "claude_customer_task" || ready.has(row.id));
 }
 
 function insertId(result: unknown): number {

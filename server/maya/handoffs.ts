@@ -267,6 +267,8 @@ export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quick
     const store = (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never);
     const task = await store.get(card.id);
     if (!task) return "left";
+    // A booking change on the card still needs a person (a possible fee, a schedule conflict, not made): it stays open.
+    if (!ok && task.status !== "done" && await (await import("../instinct/changeParts")).changesNeedStaff(db, task)) return "left";
     let owner = task.status === "claimed" ? task.owner : null;
     if (task.status === "unclaimed" && !task.owner && names[0]) {
       owner = (await import("./tools")).teammateIdentity({ name: names[0], channel: "" }).actor;

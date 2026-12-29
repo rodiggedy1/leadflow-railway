@@ -4,7 +4,7 @@ import { z } from "zod";
 import { madisonSmsDrafts, opsChatMessages } from "../../drizzle/schema";
 import {
   CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability,
-  CLAUDE_CUSTOMER_TASK_ACTION as action,
+  CLAUDE_CUSTOMER_TASK_ACTION as action, CHANGE_PART_CHANNEL,
   customerReplyPlanSchema, customerTaskSchema, taskActorSchema,
   type CustomerReplyPlan, type CustomerTask, type TaskActor,
 } from "../../shared/claudeCustomerTasks";
@@ -82,15 +82,13 @@ export interface ClaudeCustomerTasksStore {
 
 type TaskCreator = ReturnType<typeof createClaudeCustomerTaskPersistence>["createTask"];
 /** Saves the customer's task with its booking changes. Shared by texts and AI phone calls (owner, 2026-12-03: one piece of
- * code, so every improvement reaches both). Several booking changes in one message (owner, 2026-12-02): the first stays on
- * this task; each other one moves, with its own checklist item, to a task of its own, so every change is made and confirmed
- * on its own. One change: as before. */
+ * code, so every improvement reaches both). Several booking changes in one message (owner, 2026-12-02): every change is made
+ * and confirmed on its own. One request, one card (owner-approved 2026-12-29): they all stay on this one card, the first on
+ * the card itself and each other one as a hidden part of it (./changeParts). One change: as before. */
 export async function createTaskWithBookingChanges(tx: Tx, createTask: TaskCreator, identity: Parameters<TaskCreator>[1], plan: CustomerReplyPlan,
   taskKey: string, sourceText: string): Promise<number | null> {
   const several = Array.isArray(plan.task?.bookingAction) ? plan.task!.bookingAction as Array<{ itemIndex: number; action: unknown }> : null;
-  const moved = new Set((several ?? []).slice(1).map(entry => entry.itemIndex));
-  const kept = plan.task ? plan.task.items.map((item, index) => ({ item, index })).filter(entry => !moved.has(entry.index)) : [];
-  const mainPlan = plan.task && several ? { ...plan, task: { title: plan.task.title, items: kept.map(entry => entry.item) } } : plan;
+  const mainPlan = plan.task && several ? { ...plan, task: { title: plan.task.title, items: plan.task.items } } : plan;
   const id = await createTask(tx, identity, mainPlan, taskKey);
   // Optional booking-change proposal in its own private record; an unusable one is ignored (task stays manual).
   if (id !== null && plan.task && !several) await attachProposedBookingAction(tx, { id, items: plan.task.items.map((item, index) => ({ id: `item-${index + 1}`,
@@ -101,13 +99,11 @@ export async function createTaskWithBookingChanges(tx: Tx, createTask: TaskCreat
       const item = plan.task.items[entry.itemIndex];
       if (!item) continue;
       if (n === 0) {
-        const position = kept.findIndex(keptEntry => keptEntry.index === entry.itemIndex);
-        await attachProposedBookingAction(tx, { id, items: [{ id: `item-${position + 1}`, evidenceQuote: item.evidenceQuote }] }, entry.action, sourceText);
+        await attachProposedBookingAction(tx, { id, items: [{ id: `item-${entry.itemIndex + 1}`, evidenceQuote: item.evidenceQuote }] }, entry.action, sourceText);
         continue;
       }
-      const changeId = await createTask(tx, identity, { replyText: plan.replyText, task: { title: item.title, items: [item] } },
-        `${taskKey}:change-${n + 1}`);
-      if (changeId !== null) await attachProposedBookingAction(tx, { id: changeId, items: [{ id: "item-1", evidenceQuote: item.evidenceQuote }] }, entry.action, sourceText);
+      await (await import("./changeParts")).addChangePart(tx, id, { identity, replyText: plan.replyText, item, change: entry.action, sourceText,
+        key: `${taskKey}:change-${n + 1}`, stepId: `item-${entry.itemIndex + 1}` });
     }
   }
   return id;
@@ -119,7 +115,7 @@ export function createClaudeCustomerTaskPersistence() {
     try {
       const envelope = envelopeSchema.parse(decode(row.metadata));
       const task = envelope.task;
-      if (row.quickAction !== action || row.channel !== "command" || envelope.taskId !== Number(row.id)
+      if (row.quickAction !== action || (row.channel !== "command" && row.channel !== CHANGE_PART_CHANNEL) || envelope.taskId !== Number(row.id)
         || task.id !== Number(row.id) || (task.sessionId === null ? row.sessionId !== null : task.sessionId !== Number(row.sessionId))
         || (task.status === "unclaimed" && (task.owner !== null || task.claimedAt !== null))
         || (task.status !== "unclaimed" && (!task.owner || task.claimedAt === null))
@@ -140,10 +136,12 @@ export function createClaudeCustomerTaskPersistence() {
       lastActivityAt = ${Date.now()} WHERE id = ${task.id} AND quickAction = ${action}`));
     if (changed.affectedRows !== 1) fail("CONFLICT", "Customer task could not be saved.");
   }
-  async function createTask(tx: Tx, identity: Pick<CustomerTask, "sessionId" | "customerName" | "customerPhone" | "sourceMessageId" | "sourceText" | "receivedAt" | "receivingPhoneNumberId" | "receivingPhoneNumber"> & { email?: Extract<CustomerTask, { email: unknown }>['email']; call?: Extract<CustomerTask, { call: unknown }>['call'] }, plan: CustomerReplyPlan, activeDedupKey: string): Promise<number | null> {
+  async function createTask(tx: Tx, identity: Pick<CustomerTask, "sessionId" | "customerName" | "customerPhone" | "sourceMessageId" | "sourceText" | "receivedAt" | "receivingPhoneNumberId" | "receivingPhoneNumber"> & { email?: Extract<CustomerTask, { email: unknown }>['email']; call?: Extract<CustomerTask, { call: unknown }>['call'] }, plan: CustomerReplyPlan, activeDedupKey: string,
+    /** A booking change of another card (./changeParts): never shown as a card of its own. */
+    partOf?: number): Promise<number | null> {
     if (!plan.task) return null;
     const id = Number(header(await tx.insert(opsChatMessages).values({
-      channel: "command", authorName: "Instinct", authorRole: "system", body: plan.task.title,
+      ...(partOf ? { channel: CHANGE_PART_CHANNEL, replyToId: partOf } : { channel: "command" }), authorName: "Instinct", authorRole: "system", body: plan.task.title,
       quickAction: action, sessionId: identity.sessionId, cardStatus: "active",
       activeDedupKey, lastActivityAt: Date.now(),
     })).insertId);
@@ -167,12 +165,14 @@ export function createClaudeCustomerTaskPersistence() {
  * tasks"; "no time limit needed"). While someone's text conversation has an open task (unclaimed, or claimed and not done),
  * the work from their later texts is added to it instead of a new card: Instinct's staff steps, "Handled by Instinct" work
  * and team availability (ticked when LeadFlow already did it). The card moves to the bottom of the board and shows their
- * newest text, and keeps its one AI line. These stay their own card and never receive other work: booking changes (their
- * Approve flow), "Changed in Launch27" and "Payment declined" tasks, phone-call and email tasks.
- * Never into a card made on an earlier day, and a cleaner's text only into the card from that same text (owner, 2026-12-27).
+ * newest text, and keeps its one AI line. These stay their own card and never receive other work: "Changed in Launch27" and
+ * "Payment declined" tasks, phone-call and email tasks. A card with a booking change takes later work too, and a later
+ * booking change goes on the open card (owner-approved 2026-12-29: one request, one card, one agent).
+ * Never into a card made on an earlier day, and a cleaner's text only into the card from that same text (owner, 2026-12-27);
+ * except the very same booking change asked again (`change`): it joins the open card that already has it.
  */
 export async function openTaskForConversation(tx: Tx, sessionId: number | null | undefined, now: number = Date.now(),
-  sourceMessageId?: string): Promise<CustomerTask | null> {
+  sourceMessageId?: string, change?: unknown): Promise<CustomerTask | null> {
   if (!sessionId) return null;
   // Owner, 2026-12-27: a team's text about today's customer was added to yesterday's card about another customer, and Maya
   // mixed the two up. A cleaner or team phone texts about a different customer each job, so a cleaner's text only joins the
@@ -182,7 +182,6 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
   const cleanerPhone = digits.length === 10 && rows(await tx.execute(sql`SELECT id FROM cleaner_profiles
     WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) = ${digits} LIMIT 1`)).length > 0;
   const { isLaunch27ChangeTask, isPaymentRecoveryTask } = await import("../../shared/claudeCustomerTasks");
-  const { bookingActionKey } = await import("../../shared/claudeBookingActions");
   const { parseTask } = createClaudeCustomerTaskPersistence();
   const found = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${action}
     AND sessionId = ${sessionId} ORDER BY id DESC LIMIT 50 FOR UPDATE`));
@@ -193,10 +192,12 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
     // New day, new card (owner, 2026-12-27): a card made on an earlier day (Eastern time) never takes today's texts.
     if (easternDay(taskCreatedAt(task, row)) !== easternDay(now)) continue;
     if (cleanerPhone && (!sourceMessageId || task.sourceMessageId !== sourceMessageId)) continue;
-    if (rows(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1`)).length) continue;
     return task;
   }
-  return null;
+  if (change === undefined || change === null || cleanerPhone) return null;
+  return (await import("./changeParts")).openCardWithChange(tx, found.flatMap(row => {
+    try { return [parseTask(row)]; } catch { return []; }
+  }).filter(task => task.status !== "done" && !("email" in task) && !isLaunch27ChangeTask(task) && !isPaymentRecoveryTask(task)), change);
 }
 
 const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -365,7 +366,11 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
     const actor = taskActorSchema.parse(rawActor);
     return db.transaction(async tx => {
       const task = parseTask(await taskRow(tx, id));
-      if (change(task, actor)) await saveTask(tx, task);
+      if (change(task, actor)) {
+        await saveTask(tx, task);
+        // The card's other booking changes end with it.
+        if (task.status === "done") await (await import("./changeParts")).finishParts(tx, task, actor);
+      }
       return task;
     });
   }
@@ -412,10 +417,11 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
         receivedAt: claim.binding.receivedAt, receivingPhoneNumberId: claim.binding.receivingPhoneNumberId,
         receivingPhoneNumber: claim.binding.receivingPhoneNumber,
       };
-      // One task per person (owner, 2026-12-19): a staff task without a booking change goes into the person's open task.
+      // One task per person (owner, 2026-12-19; booking changes too, owner-approved 2026-12-29): the work goes into the person's open task.
       // The reply receipt then has no task of its own (taskId null), so the open task's own reply record is never touched.
-      const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId) : null;
-      if (open && plan.task) await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: identity.sourceMessageId,
+      const open = plan.task ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId, plan.task.bookingAction) : null;
+      if (open && plan.task?.bookingAction != null) await (await import("./changeParts")).addRequestToOpenCard(tx, open, { identity, plan, key: taskKeyFor(claim.binding) });
+      else if (open && plan.task) await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: identity.sourceMessageId,
         text: identity.sourceText, items: plan.task.items.map(item => ({ title: item.title })) });
       // Otherwise the task and its booking changes (one or several), shared with AI phone calls.
       const id = open ? null : await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);

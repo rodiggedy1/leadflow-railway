@@ -401,54 +401,23 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(g.texts).toHaveLength(1);
   });
 
-  // Owner, 2026-12-01 (#8): Instinct does its part; the customer's other requests become a separate staff task, and this
-  // card shows as handled.
-  it("several requests: the booking change is done and confirmed; the other requests move to a separate staff task", async () => {
+  // One request, one card (owner-approved 2026-12-29; before that the other requests became a separate task): the change is
+  // made and confirmed, and the card stays open with what is left.
+  it("several requests: the booking change is done and confirmed; the other requests stay open on the same card", async () => {
     const c = await customer(), quote = "Can we skip that cleaning?";
     const { id, sessionId } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time", "Send me last month's receipt"]);
     const f = fakes();
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
-    const run = (await view(id)).record.autopilot!;
-    expect(run).toMatchObject({ outcome: "resolved", remaining: [] });
-    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
-    expect(row).toBeTruthy();
-    expect(run.done.join(" ")).toContain(`separate task (#${row.id}): Add fridge cleaning next time; Send me last month's receipt`);
-    const secondary = await taskOf(Number(row.id)), main = await taskOf(id);
-    expect(secondary).toMatchObject({ status: "unclaimed", sessionId, customerPhone: c.phone, sourceMessageId: main.sourceMessageId,
-      title: "Add fridge cleaning next time (+1 more)", reply: main.reply });
-    expect(secondary.items.map(item => [item.title, item.completedBy])).toEqual([["Add fridge cleaning next time", null], ["Send me last month's receipt", null]]);
-    expect(main.items.every(item => item.completedBy !== null)).toBe(true);
-    expect(main.items.slice(1).every(item => item.completedBy?.name === "LeadFlow AI")).toBe(true);
-    expect(main.status).toBe("done"); // the booking part is done; the other requests are open in their own task
+    expect((await view(id)).record.autopilot!).toMatchObject({ outcome: "resolved", remaining: [] });
+    const card = await taskOf(id);
+    expect(card.status).toBe("unclaimed");
+    expect(card.items.map(item => Boolean(item.completedBy))).toEqual([true, false, false]);
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE quickAction = 'claude_customer_task' AND sessionId = ?", [sessionId])) as any)[0][0].n).toBe(1);
     expect(f.texts).toHaveLength(1);
-    // Once only: running again creates nothing more.
-    expect(await actions.moveLeftoverItemsToNewTask(db as any, id, { id: "leadflow-ai", name: "LeadFlow AI" })).toBeNull();
-    expect(((await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE activeDedupKey LIKE 'claude-task-secondary:%'")) as any)[0][0].n).toBe(1);
-  });
-
-  // One card per person per day (owner, 2026-12-27): when the person already has an open card today, the other requests
-  // go on that card instead of a second one.
-  it("several requests, and the person already has an open card today: the other requests are added to it, no second card", async () => {
-    const c = await customer(), quote = "Can we skip that cleaning?";
-    const { id, sessionId } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) }, ["Add fridge cleaning next time", "Send me last month's receipt"]);
-    const persistence = createClaudeCustomerTaskPersistence();
-    const openId = await db.transaction(async tx => persistence.createTask(tx, { sessionId, customerName: "Nora Fictional", customerPhone: c.phone,
-      sourceMessageId: `AU-open-${sessionId}`, sourceText: "Can you bring a ladder?", receivedAt: Date.now(), receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" },
-      { replyText: "Sure.", task: { title: "Ladder", items: [{ title: "Bring a ladder", evidenceQuote: "Can you bring a ladder?" }] } }, `au-open:${sessionId}`));
-    const f = fakes();
-    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
-    const run = (await view(id)).record.autopilot!;
-    expect(run.done.join(" ")).toContain(`added to their open task (#${openId}): Add fridge cleaning next time; Send me last month's receipt`);
-    expect(((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0]).toHaveLength(0);
-    const open = await taskOf(openId!), main = await taskOf(id);
-    expect(open.items.map(item => [item.title, item.completedBy])).toEqual([["Bring a ladder", null], ["Add fridge cleaning next time", null], ["Send me last month's receipt", null]]);
-    expect(open.items.slice(1).every(item => item.id.startsWith("leftover-"))).toBe(true);
-    expect(main.status).toBe("done");
-    expect(main.items.slice(1).every(item => item.completedBy?.name === "LeadFlow AI")).toBe(true);
-    expect(f.texts).toHaveLength(1);
-    // Once only.
-    expect(await actions.moveLeftoverItemsToNewTask(db as any, id, { id: "leadflow-ai", name: "LeadFlow AI" })).toBeNull();
-    expect((await taskOf(openId!)).items).toHaveLength(3);
+    // Staff do the rest on that card, and it closes with it.
+    const store = createClaudeCustomerTasksStore(db as any), ana = { id: "11", name: "Ana" };
+    await store.claimTask(id, ana);
+    expect(await store.completeTask(id, undefined, ana)).toMatchObject({ status: "done", completedBy: ana });
   });
 
   it("failures stop and stay open: confirmation refused (staff can send it), confirmation uncertain (never resent), staff already edited it (AI stays out)", async () => {
@@ -552,9 +521,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   });
 
   // Owner, 2026-12-16: "can't make it" with no new date → that cleaning comes off the schedule (any upcoming cleaning), the
-  // customer is told, and staff get a separate task to rebook. Within 24 hours the possible fee is noted; it still goes ahead.
+  // customer is told, and the card stays open to rebook. Within 24 hours the possible fee is noted; it still goes ahead.
   const REBOOK = "Ask the customer for a new date and rebook";
-  it("CAN'T MAKE IT, one-time cleaning tomorrow: cancelled and confirmed; a separate staff task to rebook; fee noted when within 24 hours; nothing charged", async () => {
+  it("CAN'T MAKE IT, one-time cleaning tomorrow: cancelled and confirmed; the card stays open to rebook; fee noted when within 24 hours; nothing charged", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 1, time: "00:30" });
     const quote = "I'm sorry I will have to reschedule for another day. The apartment is not fully empty.";
     const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) }, [REBOOK]);
@@ -564,15 +533,14 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     const run = (await view(id)).record.autopilot!;
     if (businessLocalDateTimeToUtcMs(c.nextDate, "00:30", "America/New_York") - Date.now() < 86_400_000)
       expect(run.done.join(" ")).toContain("Fee check: Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
-    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
-    const rebook = await taskOf(Number(row.id));
-    expect(rebook).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
-    expect(rebook.items.map(item => [item.title, item.completedBy])).toEqual([[REBOOK, null]]);
+    const card = await taskOf(id);
+    expect(card).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
+    expect(card.items.filter(item => !item.completedBy).map(item => item.title)).toEqual([REBOOK]);
     expect(f.texts).toHaveLength(1); // the one confirmation to the customer
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
 
-  it("CAN'T MAKE IT, a recurring cleaning: only that cleaning is skipped, the regular schedule continues; a separate staff task to rebook", async () => {
+  it("CAN'T MAKE IT, a recurring cleaning: only that cleaning is skipped, the regular schedule continues; the card stays open to rebook", async () => {
     const c = await customer({ nextInDays: 4 }), quote = "Can't make it this time, something came up. I'll let you know a new day";
     const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) }, [REBOOK]);
     expect((await view(id)).record.request.type).toBe("skip_visit");
@@ -580,8 +548,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
     expect((await jobOf(c.next)).bookingStatus).toBe("cancelled");
     expect((await db.select().from(bookings).where(eq(bookings.id, c.b)))[0].status).not.toBe("cancelled");
-    const [row] = ((await pool.query("SELECT id FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-task-secondary:${id}`])) as any)[0];
-    expect((await taskOf(Number(row.id))).items.map(item => item.title)).toEqual([REBOOK]);
+    const card = await taskOf(id);
+    expect(card).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
+    expect(card.items.filter(item => !item.completedBy).map(item => item.title)).toEqual([REBOOK]);
     expect(f.texts).toHaveLength(1);
   });
 });

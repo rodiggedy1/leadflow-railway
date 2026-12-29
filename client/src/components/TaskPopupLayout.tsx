@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, CheckCircle2, ChevronDown, CircleAlert, CircleX, CreditCard, FileText, Hash, ListPlus, MapPin, Receipt, Repeat, Sparkles, Users } from "lucide-react";
 import { formatBookingTime } from "@shared/claudeBookingActions";
@@ -14,6 +14,13 @@ export const PopupFooterSlot = createContext<HTMLElement | null>(null);
 export function FooterActions({ children }: { children: ReactNode }) {
   const slot = useContext(PopupFooterSlot);
   return slot ? createPortal(children, slot) : <div className="tp-actions">{children}</div>;
+}
+/** Several booking changes on one card (owner-approved 2026-12-29): each keeps its main button right under it, looking as in
+ * the footer. */
+export function OwnActions({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return <><PopupFooterSlot.Provider value={slot}>{children}</PopupFooterSlot.Provider>
+    <div className="cct-popup-actions"><span className="cct-popup-slot" ref={setSlot} /></div></>;
 }
 
 const longDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00.000Z`));

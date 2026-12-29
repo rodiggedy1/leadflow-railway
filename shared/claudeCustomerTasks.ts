@@ -77,6 +77,19 @@ export type ProposedCustomerTask = z.infer<typeof proposedCustomerTaskSchema>;
  * reads it unchanged (rolling back needs no database step). */
 export const ADDED_STEP_ID = /^([a-z]+)-([0-9a-f]{10})-(\d{1,16})-\d+$/;
 export const addedStepId = (kind: string, keyHash: string, at: number, n: number) => `${kind}-${keyHash.slice(0, 10)}-${Math.max(0, Math.round(at))}-${n}`;
+/** One request, one card (owner-approved 2026-12-29, "Build both fixes"): a card can hold several booking changes. The first
+ * keeps its record on the card itself; each other one is made by its own hidden row (a "part": this channel, replyToId = the
+ * card), and the card's step for it names that row in its id. The stored card keeps exactly the shape above. */
+export const CHANGE_PART_CHANNEL = "instinct_change_part" as const;
+const CHANGE_PART_STEP_ID = /^change-(?:[0-9a-f]{10}-\d{1,16}-)?(\d{1,15})$/;
+/** The step id for a part: plain when it came with the card's own message, an added step's id when a later text asked for it. */
+export const changePartStepId = (partId: number, later?: { keyHash: string; at: number }) => later ? addedStepId("change", later.keyHash, later.at, partId) : `change-${partId}`;
+export function changePartIdOf(stepId: string): number | null {
+  const id = Number(CHANGE_PART_STEP_ID.exec(stepId)?.[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+export const changePartIds = (task: { items: ReadonlyArray<{ id: string }> }): number[] =>
+  task.items.map(item => changePartIdOf(item.id)).filter((id): id is number => id !== null);
 /** The person's later texts on a task (from its added steps), oldest first; the text that started the task is not repeated. */
 export function taskLaterMessages(task: { sourceText: string; items: Array<{ id: string; evidenceQuote: string }> }): Array<{ text: string; at: number }> {
   const byText = new Map<string, number>();

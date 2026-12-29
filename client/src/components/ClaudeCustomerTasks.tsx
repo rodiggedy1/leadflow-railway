@@ -20,10 +20,10 @@ import { ClosedBy, DoneCard } from "@/baseboard/DoneReceipt";
 import { taskReceipt } from "@/baseboard/doneReceiptModel";
 import { CardFold } from "@/baseboard/CardFold";
 import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, NoLineYet } from "@/baseboard/BoardCard";
-import { BoardBookingChange } from "@/baseboard/BoardBookingChange";
-import { ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useManualBookingChange } from "./ClaudeBookingChangePanel";
+import { BoardBookingChange, BoardChangePart } from "@/baseboard/BoardBookingChange";
+import { ChangePartPanels, ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useChangeParts, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
-import { PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
+import { OwnActions, PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
 
 export type CustomerTaskView = "open" | "mine" | "done";
 export type CustomerTaskActions = {
@@ -439,6 +439,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const editable = task.status === "claimed" && mine;
   const canComplete = editable;
   const booking = useBookingChange(task, expanded);
+  // One request, one card (owner-approved 2026-12-29): the card's other booking changes, each with its own state.
+  const parts = useChangeParts(task);
   const update = async (request: () => Promise<void>) => {
     if (busy || busyRef.current) return;
     busyRef.current = true;
@@ -455,13 +457,19 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const done = task.status === "done";
   // Launch27 or unclear booking: always "Manual action required", never an automated or verified status.
   const manual = useManualBookingChange(task, booking.data);
-  const status = manual ? manualBookingStatus(manual) : bookingChangeStatus(booking.data, task.status === "done", task.status === "done" && /^[a-z]+-ai$/.test(task.completedBy?.id ?? ""));
+  const closedByAi = done && /^[a-z]+-ai$/.test(task.completedBy?.id ?? "");
   const record = booking.data?.record ?? null;
+  // Something else on the card is still open (another change, or another request): it is never shown as handled.
+  const openSteps = done ? [] : task.items.filter((item) => !item.completedBy && item.id !== record?.itemId);
+  const moreToDo = openSteps.length > 0 && (parts.length > 0 || record?.autopilot?.outcome === "resolved");
+  const changeStatuses = [booking.data, ...parts.map((entry) => entry.data)].flatMap((view) => bookingChangeStatus(view, done, closedByAi) ?? []);
+  const status = manual ? manualBookingStatus(manual) : changeStatuses.find((entry) => entry.tone === "warning") ?? changeStatuses.find((entry) => entry.tone === "pending")
+    ?? (moreToDo ? { tone: "pending" as const, text: `Booking change made · still to do: ${openSteps[0]!.title}${openSteps.length > 1 ? ` (+${openSteps.length - 1} more)` : ""}` } : changeStatuses[0] ?? null);
   // Instinct handled it (fully or partly) or couldn't: its own compact card while collapsed (display only, same data).
-  const instinct = manual || !booking.data ? null : instinctOutcome(task, booking.data);
+  const instinct = manual || !booking.data || moreToDo ? null : instinctOutcome(task, booking.data);
   const compactInstinct = instinct && instinct.tone !== "failed" && !expanded;
   // Instinct handled it without a booking change (cleaner texts, YES confirmations; owner 2026-12-05): same green card.
-  const handledAt = !booking.sms || booking.versions.data !== undefined ? (booking.hasRecord ? null : instinctHandledAt(task)) : null;
+  const handledAt = !booking.sms || booking.versions.data !== undefined ? (booking.hasRecord || parts.length ? null : instinctHandledAt(task)) : null;
   const compactWork = handledAt !== null && !expanded;
   // A task staff finished, in the Command Chat feed: the slim two-line card (owner chose option B, 2026-12-12); Details opens the popup.
   const slimDone = placement === "stream" && done && !inline && !expanded && !compactInstinct && !compactWork;
@@ -483,6 +491,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     ...(done ? [{ at: task.completedAt ?? created, text: `Marked done · ${task.completedBy?.name || "Staff"}${task.completionNote ? ` · ${task.completionNote}` : ""}` }] : []),
     ...bookingChangeHistory(record),
     ...(booking.dismissed ?? []).flatMap((dismissed) => bookingChangeHistory(dismissed)),
+    ...parts.flatMap((entry) => bookingChangeHistory(entry.data.record)),
   ].sort((a, b) => a.at - b.at);
   const canOpenConversation = !call && Boolean(onOpenConversation) && ("email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0);
   // Claim / Take over / Mark done: the same buttons on the card and in the popup footer (owner, 2026-12-07: never removed).
@@ -547,13 +556,13 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
           onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</CardButton>}
       </div>;
   const boardFoot = done ? <DoneLine name={task.completedBy?.name || "Staff"} at={task.completedAt} note={task.completionNote} />
-    : waitingForOk ? null
+    : waitingForOk && !parts.length ? null
     : <>{instinctDone && !bookingView?.record.execution ? <DoneLine label="Handled" name={announcer.name} agent photo={announcer.photo} at={handledAt ?? instinct?.record.execution?.at ?? null} /> : null}
       {footButtons}</>;
   // Done cards (owner-approved demo, 2026-12-23): when an AI teammate did the work, the card becomes the done card: what
   // happened as the title, "What Maya did" step by step, and who closed it. Same buttons while the task is still open.
   const cardIcon = call ? <Phone aria-hidden="true" /> : "email" in task ? <GmailIcon /> : <TextBubbleIcon />;
-  const receipt = boardFeed && !waitingForOk ? taskReceipt(task, { announcer: announcer.name, record: bookingView?.record ?? null,
+  const receipt = boardFeed && !waitingForOk ? taskReceipt(task, { announcer: announcer.name, record: bookingView?.record ?? null, otherRecords: parts.map((entry) => entry.data.record),
     followThrough, handledAt, first, quote: excerpt ? (excerpt.length > 180 ? `${excerpt.slice(0, 177)}…` : excerpt) : null,
     source: call ? "call" : "email" in task ? "email" : "text" }) : null;
   const receiptPhoto = receipt && receipt.agent === announcer.name ? announcer.photo : undefined;
@@ -592,6 +601,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       </CardPanel>}
       {manual && !bookingView && status ? <p className="bcd-fine">{status.text}</p> : null}
       {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
+      {parts.map((entry) => <BoardChangePart key={entry.part.id} part={entry.part} view={entry.data} onEdit={open} />)}
+      {moreToDo && openSteps.filter((item) => !parts.some((entry) => entry.part.items[0]!.id === item.id)).map((item) => <p key={item.id} className="bcd-fine">Still to do: {item.title}</p>)}
       {boardFoot}
     </BoardCard>
     <FollowThroughLine cardId={task.id} /></>}
@@ -641,7 +652,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
           lines={done && task.completionNote ? [task.completionNote] : []}>{checklist}</PopupCallout>
       </>}
       {manual && <ManualBookingNotice task={task} manual={manual} />}
-      {(!call || call.provider === "vapi") && !("email" in task) && <ClaudeBookingChangePanel task={task} manual={manual} />}
+      {(!call || call.provider === "vapi") && !("email" in task) && (parts.length > 0
+        ? <OwnActions><ClaudeBookingChangePanel task={task} manual={manual} /></OwnActions> : <ClaudeBookingChangePanel task={task} manual={manual} />)}
+      {parts.length > 0 && <ChangePartPanels parts={parts} />}
       {bookingLed && task.items.length > 1 && <section className="cct-block"><h5>Everything in this request</h5>{checklist}</section>}
       <details className="cct-details cct-activity"><summary><span><History aria-hidden="true" />Activity ({history.length})</span><ChevronDown /></summary>
         <div className="cct-activity-body">

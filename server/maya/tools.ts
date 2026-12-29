@@ -675,7 +675,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const title = text(input.title) || "Booking change";
         if (!phone) return fail(name, "That isn't a US phone number.");
         if (!input.bookingAction || typeof input.bookingAction !== "object") return fail(name, "No change was given.");
-        const [{ createClaudeCustomerTaskPersistence }, { attachProposedBookingAction, getBookingActionView }, { sourceFromBinding }, { runBookingAutopilot }] = await Promise.all([
+        const [{ createClaudeCustomerTaskPersistence, openTaskForConversation }, { attachProposedBookingAction, getBookingActionView }, { sourceFromBinding }, { runBookingAutopilot }] = await Promise.all([
           import("../instinct/claudeCustomerTasksStore"), import("../instinct/claudeBookingActions"), import("../instinct/etaRequest"), import("../instinct/bookingAutopilot")]);
         const source = sourceFromBinding(await binding(phone, "booking"));
         const persistence = createClaudeCustomerTaskPersistence();
@@ -701,8 +701,21 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           const asked = Array.from(avoided.values()).flat().find((one) => one.teamId === team!.id);
           if (asked) headsUp = `Heads up: this customer is tagged don't send ${team.name}${asked.quote ? ` ("${asked.quote}")` : ""}.`;
         }
-        let attached = false;
+        let attached = false, already = false;
+        // One request, one card (owner-approved 2026-12-29): on the customer's open card when there is one, `changeId` being
+        // the change there; otherwise a card of its own, as before.
+        let changeId: number | null = null;
+        const { sql } = await import("drizzle-orm");
         const taskId = await db.transaction(async (tx: Db) => {
+          if (source.sessionId) await tx.execute(sql`SELECT id FROM conversation_sessions WHERE id = ${source.sessionId} FOR UPDATE`);
+          const open = await openTaskForConversation(tx, source.sessionId, now(), source.sourceMessageId, action);
+          if (open) {
+            const added = await (await import("../instinct/changeParts")).addChangePart(tx, open.id, { identity: source, replyText: "No reply was sent for this message.",
+              item: { title, evidenceQuote: source.sourceText }, change: action, sourceText: source.sourceText, key: source.sourceMessageId.slice(0, 128), runAgain: true,
+              options: { ...(team ? { team } : {}), preferenceBy: { source: "agent", setBy: ACTOR.name } } });
+            attached = added.outcome === "added"; already = added.outcome === "already"; changeId = added.partId;
+            return open.id;
+          }
           const id = await persistence.createTask(tx, source, { replyText: "No reply was sent for this message.", task: { title, items: [{ title, evidenceQuote: source.sourceText }] } },
             `${source.sourceMessageId}`.slice(0, 128));
           if (id === null) return null;
@@ -710,17 +723,20 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
             { ...(team ? { team } : {}), preferenceBy: { source: "agent", setBy: ACTOR.name } });
           const task = persistence.parseTask(await persistence.taskRow(tx, id));
           await persistence.saveTask(tx, { ...task, reply: { text: "No reply was sent for this message.", status: "suppressed", providerMessageId: null } } as never);
+          changeId = id;
           return id;
         });
         if (taskId === null) return fail(name, "The task could not be created.");
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
-        if (!attached) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
+        if (already) return done(name, { taskId, changed: false, why: "This same change is already on the customer's open card, made or being handled there. Nothing new was made: look at that card." },
+          `Task #${taskId} "${title}": already on the customer's card`);
+        if (!attached || changeId === null) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, taskId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
+        const outcome = await runBookingAutopilot(db, changeId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
           readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
         // Booking CRM and the schedule show the change straight away (owner, 2026-12-25), the same signal Instinct's changes send.
         if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
-        const view = await getBookingActionView(db, taskId).catch(() => null);
+        const view = await getBookingActionView(db, changeId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}) };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
