@@ -13,6 +13,8 @@
  *   the unchanged visit (same team, notes, time and the price the recurrence worker would use), and the chosen visit
  *   claims its next occurrence, so the end-of-day worker never copies the one-off change forward or creates a second
  *   next visit. This is the same rule the existing "Move only this visit" reschedule follows.
+ * - A skip always goes through (owner, 2026-12-29). When no next visit can be added (the customer already has a cleaning that
+ *   day from another booking, or the schedule has no next visit), nothing is added and `scheduleNotice` tells staff.
  */
 import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -36,6 +38,14 @@ export const isVisitChangeKind = (type: string): type is VisitChangeKind => VISI
 const INACTIVE = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
 const NOT_STARTED = new Set(["assigned", "new", "not_started"]);
 export const visitActive = (job: Pick<LeadflowJob, "bookingStatus">) => !INACTIVE.has(job.bookingStatus.trim().toLowerCase());
+/** Still on the calendar (completed included): the same rule the nightly schedule job uses. */
+const onCalendar = (job: Pick<LeadflowJob, "bookingStatus">) => visitActive(job) || job.bookingStatus.trim().toLowerCase() === "completed";
+const MAX_SKIPPED_DATES = 120; // the nightly schedule job's own hard stop
+const longDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${date}T12:00:00.000Z`));
+/** Staff only, never sent to a customer. */
+export const SCHEDULE_NOTICE = /^(This customer already has a cleaning on|This booking has no next appointment)/;
+const NO_NEXT_APPOINTMENT = "This booking has no next appointment on the schedule now.";
+const alreadyHasCleaning = (date: string) => `This customer already has a cleaning on ${longDate(date)} from another booking, so LeadFlow does not add a second one. They may have two schedules. If that other cleaning is cancelled, this booking has no next appointment.`;
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 /** New instructions are added below the existing ones; nothing is ever deleted. */
 export const appendInstructions = (existing: string | null, text: string) => existing?.trim() ? `${existing.trimEnd()}\n${text}` : text;
@@ -55,6 +65,8 @@ export interface VisitChangePlan {
   changed: LeadflowJob[];
   continuation: { date: string; time: string; existingJobId: number | null; values: typeof leadflowJobs.$inferInsert | null } | null;
   claimSelected: boolean;
+  /** Skip only: why no next visit is added. Staff see it; the skip itself still goes through. */
+  scheduleNotice: string | null;
   protectedIds: number[];
 }
 
@@ -77,46 +89,61 @@ export async function planVisitChange(q: Q, input: VisitChangeInput): Promise<Vi
 
   let continuation: VisitChangePlan["continuation"] = null;
   let claimSelected = false;
+  let scheduleNotice: string | null = null;
+  const skipping = kind === "skip_visit";
   if (recurring && scope === "visit") {
     if (job.nextOccurrenceCreatedAt !== null) {
       // The next visit was already created from this one: it must exist, and it is left exactly as it is.
       const established = bookingJobs.filter(row => row.id !== job.id && row.jobDate > job.jobDate && visitActive(row)
         && getRecurringInterval(row.frequency) === getRecurringInterval(job.frequency)).sort((a, b) => a.jobDate.localeCompare(b.jobDate) || a.id - b.id);
-      if (!established.length) manual.push("This visit's next recurring visit can't be found. Handle it manually.");
+      if (!established.length && skipping) scheduleNotice = NO_NEXT_APPOINTMENT;
+      else if (!established.length) manual.push("This visit's next recurring visit can't be found. Handle it manually.");
       else continuation = { date: established[0].jobDate, time: input.previousTime, existingJobId: established[0].id, values: null };
     } else {
       claimSelected = true;
-      const date = nextRecurringBusinessDate(job.jobDate, job.frequency);
-      if (!date) manual.push("The next recurring visit date can't be worked out. Handle it manually.");
+      let date = nextRecurringBusinessDate(job.jobDate, job.frequency);
+      // Skip: a date of this booking that was itself skipped or cancelled stays that way, and the schedule carries on
+      // after it (as in the nightly schedule job).
+      for (let guard = 0; skipping && date && guard < MAX_SKIPPED_DATES; guard++) {
+        const sameDay = bookingJobs.filter(row => row.id !== job.id && row.jobDate === date);
+        if (!sameDay.length || sameDay.some(visitActive)) break;
+        date = nextRecurringBusinessDate(date, job.frequency);
+      }
+      if (!date && skipping) scheduleNotice = NO_NEXT_APPOINTMENT;
+      else if (!date) manual.push("The next recurring visit date can't be worked out. Handle it manually.");
       else {
         // An active visit on that date wins over a cancelled/skipped one left there (owner, 2026-12-17).
         const onNextDate = bookingJobs.filter(row => row.id !== job.id && row.jobDate === date);
         const activeOnNextDate = onNextDate.filter(visitActive);
         const sameBooking = activeOnNextDate.length ? activeOnNextDate : onNextDate;
-        if (sameBooking.length > 1) manual.push("More than one visit already exists on the next recurring date. Handle it manually.");
+        if (sameBooking.length > 1 && !(skipping && activeOnNextDate.length)) manual.push("More than one visit already exists on the next recurring date. Handle it manually.");
         else if (sameBooking.length === 1 && !visitActive(sameBooking[0])) manual.push("The next recurring visit is not active. Handle it manually.");
-        else if (sameBooking.length === 1) continuation = { date, time: input.previousTime, existingJobId: sameBooking[0].id, values: null };
+        else if (sameBooking.length) continuation = { date, time: input.previousTime, existingJobId: sameBooking[0].id, values: null };
         else {
           const onDate = q.select().from(leadflowJobs).where(eq(leadflowJobs.jobDate, date));
-          const others = (input.forUpdate ? await onDate.for("update") : await onDate).filter(row => row.bookingId !== booking.id && isSameLeadflowJobIdentity(job, row));
-          if (others.length) manual.push(`Another visit for this customer and address already exists on ${date}. Handle it manually.`);
-          // The same price the end-of-day recurrence worker / "Move only this visit" would give that visit.
-          const amount = booking.manualAmountOverrides != null
-            ? effectiveNativeVisitAmount(booking, date, { firstVisit: false })
-            : booking.futureVisitTotalCents ?? job.jobTotalCents;
-          let serviceDateTime: string | null = null;
-          try { serviceDateTime = new Date(businessLocalDateTimeToUtcMs(date, input.previousTime, input.timeZone)).toISOString(); }
-          catch { manual.push("The next recurring visit time is not a valid local time."); }
-          continuation = { date, time: input.previousTime, existingJobId: null,
-            // Assigned exactly when it has a team (owner, 2026-12-10), from the shared next-visit values.
-            values: { ...buildRecurringLeadflowJobValues(job, date, amount), bookingSeriesId: job.bookingSeriesId, serviceDateTime } };
+          const others = (input.forUpdate ? await onDate.for("update") : await onDate)
+            .filter(row => row.bookingId !== booking.id && onCalendar(row) && isSameLeadflowJobIdentity(job, row));
+          if (others.length && !skipping) manual.push(`Another visit for this customer and address already exists on ${date}. Handle it manually.`);
+          if (others.length && skipping) scheduleNotice = alreadyHasCleaning(date);
+          else {
+            // The same price the end-of-day recurrence worker / "Move only this visit" would give that visit.
+            const amount = booking.manualAmountOverrides != null
+              ? effectiveNativeVisitAmount(booking, date, { firstVisit: false })
+              : booking.futureVisitTotalCents ?? job.jobTotalCents;
+            let serviceDateTime: string | null = null;
+            try { serviceDateTime = new Date(businessLocalDateTimeToUtcMs(date, input.previousTime, input.timeZone)).toISOString(); }
+            catch { manual.push("The next recurring visit time is not a valid local time."); }
+            continuation = { date, time: input.previousTime, existingJobId: null,
+              // Assigned exactly when it has a team (owner, 2026-12-10), from the shared next-visit values.
+              values: { ...buildRecurringLeadflowJobValues(job, date, amount), bookingSeriesId: job.bookingSeriesId, serviceDateTime } };
+          }
         }
       }
     }
   }
   // An existing next visit is not written, so it is protected like every other visit this change does not write.
   const touched = new Set(changed.map(row => row.id));
-  return { manual, warnings, kind, scope, recurring, wholeBooking, changed, continuation, claimSelected,
+  return { manual, warnings, kind, scope, recurring, wholeBooking, changed, continuation, claimSelected, scheduleNotice,
     protectedIds: bookingJobs.filter(row => !touched.has(row.id)).map(row => row.id).sort((a, b) => a - b) };
 }
 
@@ -143,7 +170,8 @@ export async function applyVisitChange(tx: Tx, plan: VisitChangePlan, input: {
   const { now } = input, selected = plan.changed[0];
   const guard = (row: LeadflowJob) => and(eq(leadflowJobs.id, row.id), eq(leadflowJobs.bookingStatus, row.bookingStatus));
   if (plan.kind === "skip_visit") {
-    await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", ...(selected.nextOccurrenceCreatedAt === null ? { nextOccurrenceCreatedAt: now } : {}), updatedAt: now })
+    // Without a next visit the skipped one keeps its place at the end of the schedule, so reinstating it carries the schedule on.
+    await tx.update(leadflowJobs).set({ bookingStatus: "cancelled", ...(selected.nextOccurrenceCreatedAt === null && plan.continuation ? { nextOccurrenceCreatedAt: now } : {}), updatedAt: now })
       .where(guard(selected));
   } else {
     for (const row of plan.changed) {
@@ -212,7 +240,7 @@ export async function readBackVisitChange(q: Q, bookingId: number, change: Store
     if (selected && selected.nextOccurrenceCreatedAt === null) problems.push("the chosen visit could still create a second next visit");
     if (!next || !visitActive(next) || next.jobDate !== change.continuation.date) problems.push(`the next recurring visit on ${change.continuation.date} is missing or inactive`);
     const sameDay = rows.filter(row => row.jobDate === change.continuation!.date && visitActive(row));
-    if (sameDay.length !== 1) problems.push(`${sameDay.length} active visits on ${change.continuation.date} (expected exactly 1)`);
+    if (sameDay.length !== 1 && (change.kind !== "skip_visit" || change.continuation.created)) problems.push(`${sameDay.length} active visits on ${change.continuation.date} (expected exactly 1)`);
     if (next && change.continuation.created && (next.teamId !== change.original.teamId || notesSha(next.customerNotes) !== change.original.notesSha))
       problems.push("the next recurring visit did not keep the original team and instructions");
   }
@@ -228,7 +256,7 @@ export async function readBackVisitChange(q: Q, bookingId: number, change: Store
     }
   }
   if (problems.length) return { ok: false, explanation: `Not verified: ${problems.join("; ")}.` };
-  const what = change.kind === "skip_visit" ? `The visit is skipped and the next visit is on ${change.continuation?.date}`
+  const what = change.kind === "skip_visit" ? (change.continuation ? `The visit is skipped and the next visit is on ${change.continuation.date}` : "The visit is skipped and no next visit was added")
     : change.kind === "update_instructions" ? `The instructions are on ${change.changedJobIds.length} visit(s)` : `${change.team!.name} is on ${change.changedJobIds.length} visit(s)`;
   return { ok: true, explanation: `${what}; completed visits, prices and payments are unchanged.` };
 }

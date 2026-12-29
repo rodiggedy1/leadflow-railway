@@ -112,6 +112,25 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await view(id)).record).toMatchObject({ status: "proposed", revision: 1 }); expect((await view(id)).record.autopilot).toBeUndefined();
   });
 
+  it("SKIP with another booking's cleaning on the next date: done, verified, customer told, card closed, with a note for staff (never in the customer's text)", async () => {
+    const c = await customer(), other = await customer({ nextInDays: 13 }), quote = "Can we skip that cleaning?";
+    const mine = await jobOf(c.next);
+    await db.update(leadflowJobs).set({ customerPhone: mine.customerPhone }).where(eq(leadflowJobs.id, other.next));
+    const { id } = await request(c, quote, { type: "skip_visit", ...base(c.nextDate, quote) });
+    expect((await view(id)).assessment).toMatchObject({ executable: true, manualReasons: [] });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+    expect((await jobOf(c.next)).bookingStatus).toBe("cancelled");
+    expect((await jobOf(other.next)).bookingStatus).toBe("assigned");
+    expect((await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, c.b))).length).toBe(3);
+    const done = (await view(id)).record.autopilot!.done.join(" ");
+    expect(done).toContain("Verified: The visit is skipped and no next visit was added;");
+    expect(done).toMatch(/Note: This customer already has a cleaning on .+ They may have two schedules\./);
+    expect(f.texts).toHaveLength(1);
+    expect(f.texts[0].content).toMatch(/has been skipped\. – Maids in Black$/);
+    expect((await taskOf(id))!.status).toBe("done");
+  });
+
   it("RESCHEDULE: clear date and time → rescheduled, verified, customer confirmed from the line they texted; nothing left and no warning, so Instinct marks the task done", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 6 }), newDate = addDays(c.nextDate, 3), quote = "move my cleaning three days later at 2pm";
     const { id, sessionId } = await request(c, `Hi, can we ${quote}?`, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "14:00", evidenceQuote: quote });

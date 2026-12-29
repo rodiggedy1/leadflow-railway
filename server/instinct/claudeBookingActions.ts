@@ -660,7 +660,7 @@ async function assessVisitChange(q: Q, request: BookingActionRequest, booking: B
   }
   const plan = previousTime ? await planVisitChange(q, { kind, scope: request.scope ?? "visit", booking, job, bookingJobs: jobs.filter(row => row.bookingId === booking.id),
     today, previousTime, timeZone: booking.requestedTimeZone || TIME_ZONE, instructions: request.instructions?.trim() ?? null, team, forUpdate }) : null;
-  if (plan) { manual.push(...plan.manual); warnings.push(...plan.warnings); }
+  if (plan) { manual.push(...plan.manual); warnings.push(...plan.warnings); if (plan.scheduleNotice) warnings.push(plan.scheduleNotice); }
   return { plan, team };
 }
 

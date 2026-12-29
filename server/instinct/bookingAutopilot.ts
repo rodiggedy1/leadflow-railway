@@ -18,6 +18,7 @@ import {
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
+import { SCHEDULE_NOTICE } from "../bookingVisitChangeService";
 
 type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
 export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
@@ -114,6 +115,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // Notes for staff, never a stop and never "partly handled" (owner, 2026-12-01): late fee, short gap, money, no time given.
   for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) done.push(`Fee check: ${warning}`);
   for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${warning}`);
+  // Skipped, but no next visit was added (the customer may have two schedules; owner, 2026-12-29).
+  for (const warning of assessment!.warnings) if (SCHEDULE_NOTICE.test(warning)) done.push(`Note: ${warning}`);
   // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
   for (const warning of assessment!.warnings) if (/^Money on this booking/.test(warning)) done.push(warning);
   // Instructions for a cleaning on another day: saved for the team's portal, no team text (owner, 2026-12-02).

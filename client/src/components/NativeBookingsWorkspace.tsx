@@ -1525,8 +1525,8 @@ export default function NativeBookingsWorkspace({
     if (!active || active.source !== "booking" || activeAppointmentJobId === null || skipAppointment.isPending) return;
     skipAppointment.mutate({ bookingId: active.id, jobId: activeAppointmentJobId }, {
       onSuccess: result => {
-        void result;
-        setImportSummary(null); // skipped: no green banner (owner, 2026-12-16)
+        // Skipped: no green banner (owner, 2026-12-16), except when no next visit was added (owner, 2026-12-29).
+        setImportSummary(result.scheduleNotice ? `Skipped. ${result.scheduleNotice}` : null);
         refreshBookingAndFunnelQueries();
         void appointmentsQuery.refetch();
         void dayAppointmentsQuery.refetch();

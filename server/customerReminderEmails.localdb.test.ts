@@ -207,6 +207,20 @@ run("Reminder emails and My Home changes (local database)", { timeout: 300_000 }
     expect(texts.calls.every(t => t.to === "+12028885362")).toBe(true);
   });
 
+  it("My Home Skip goes through when the customer has another booking's cleaning on the next date; only the office is told about two schedules", async () => {
+    const { skipOrCancelVisitFromPortal } = await import("./customerPortalVisitChange");
+    const mine = await customer({ first: 3 }), other = await customer({ first: 24 });
+    const last = await job(mine.visits[2]);
+    await db.update(leadflowJobs).set({ customerPhone: last.customerPhone, customerEmail: last.customerEmail, jobAddress: last.jobAddress }).where(eq(leadflowJobs.id, other.visits[0]));
+    const skipped = await skipOrCancelVisitFromPortal(db, account(mine), { jobId: mine.visits[2], reason: null });
+    expect(skipped).toEqual({ jobId: mine.visits[2], skipped: true, nextVisitDate: null });
+    expect((await job(mine.visits[2])).bookingStatus).toBe("cancelled");
+    expect((await job(other.visits[0])).bookingStatus).toBe("assigned");
+    const cards = await db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "customer_portal_visit_changed"));
+    expect(cards.filter((card: any) => card.body.includes(mine.name) && card.body.includes("They may have two schedules.")).length).toBe(1);
+    expect(texts.calls.every(t => t.to === "+12028885362")).toBe(true);
+  });
+
   it("Stop reminder emails: stored lowercase, once", async () => {
     const { optOut, isOptedOut } = await import("./customerReminderEmails");
     expect(await optOut(pool as any, ["Pat@Example.invalid", "pat@example.invalid", "not an email"], { source: "my_home", accountId: 5, now: 1 })).toBe(1);

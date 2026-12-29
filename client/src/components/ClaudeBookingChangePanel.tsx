@@ -228,7 +228,7 @@ export const plainReason = (reason: string) => /^Cancelling one visit of a recur
   : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
 /** Only the notes that matter for this action; the fields already show kept times and windows. */
 function plainNotes(warnings: string[], teamName: string | null): string[] {
-  return warnings.flatMap(warning => /^Within 24 hours|^Short gap:/.test(warning) || warning === TEAM_TEXT_NOT_TODAY_NOTE ? [warning]
+  return warnings.flatMap(warning => /^Within 24 hours|^Short gap:|^This customer already has a cleaning on|^This booking has no next appointment/.test(warning) || warning === TEAM_TEXT_NOT_TODAY_NOTE ? [warning]
     : /new team's schedule/.test(warning) ? [`Make sure ${teamName ?? "the new team"} is available.`] : []);
 }
 

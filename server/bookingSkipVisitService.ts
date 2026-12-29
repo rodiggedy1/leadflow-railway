@@ -36,6 +36,8 @@ export async function skipNativeVisit(db: Db, input: { bookingId: number; jobId:
     const outcome = await applyVisitChange(tx, plan, { booking, instructions: null, team: null, actorAgentId: input.actorAgentId, now: new Date() });
     const [after] = await tx.select({ bookingStatus: leadflowJobs.bookingStatus }).from(leadflowJobs).where(and(eq(leadflowJobs.id, job.id), eq(leadflowJobs.bookingId, booking.id)));
     if (after?.bookingStatus !== "cancelled") throw new Error("The visit could not be skipped.");
-    return { skippedJobId: job.id, skippedDate: job.jobDate, nextVisitDate: plan.continuation?.date ?? null, nextVisitJobId: outcome.continuationJobId };
+    return { skippedJobId: job.id, skippedDate: job.jobDate, nextVisitDate: plan.continuation?.date ?? null, nextVisitJobId: outcome.continuationJobId,
+      /** Why no next visit was added (the customer may have two schedules); null in the usual case. */
+      scheduleNotice: plan.scheduleNotice };
   });
 }

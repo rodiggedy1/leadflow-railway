@@ -129,7 +129,7 @@ export async function skipOrCancelVisitFromPortal(db: Db, account: Pick<Customer
   await tellOffice(db, account, { kind: recurring ? "skipped" : "cancelled", jobId: job.id, bookingId: booking!.id, lines: [
     `${recurring ? "Skipped" : "Cancelled"}: ${longDate(job.jobDate)}${visit.time ? `, ${clock(visit.time)}` : ""}`,
     `Service: ${job.serviceName || "Home cleaning"}`, job.jobAddress ? `Address: ${job.jobAddress}` : null, job.teamName ? `Team: ${job.teamName}` : null,
-    reason ? `Reason: ${reason}` : null, recurring ? (next ? `The regular schedule continues; next cleaning ${longDate(next)}.` : "The regular schedule continues.") : "This was a one-time cleaning.",
+    reason ? `Reason: ${reason}` : null, recurring ? (next ? `The regular schedule continues; next cleaning ${longDate(next)}.` : result.scheduleNotice ?? "The regular schedule continues.") : "This was a one-time cleaning.",
     result.record.paymentAttention?.length ? "Payment needs a look (see the booking's Cancelled tab)." : null] });
   return { jobId: job.id, skipped: recurring, nextVisitDate: next };
 }

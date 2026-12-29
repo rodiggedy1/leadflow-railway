@@ -60,9 +60,10 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
     if (appointment?.jobId && jobId === null) setJobId(appointment.jobId);
   }, [data?.appointment?.jobId, data?.appointment?.date, data?.recurring]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!active) return null;
-  const done = (message: string) => {
-    void message; // Done: the dialog closes; no green banner (owner, 2026-12-16).
+  const done = (message: string, notice: string | null = null) => {
+    void message; // Done: the dialog closes; no green banner (owner, 2026-12-16), except when no next visit was added.
     model.setImportSummary?.(null);
+    if (notice) model.setImportSummary?.(notice);
     model.refreshBookingAndFunnelQueries?.();
     void utils.bookings.cancelledList.invalidate();
     onClose();
@@ -99,7 +100,8 @@ export function CancelBookingDialog({ model, onClose }: { model: any; onClose: (
       const flagged = result.record.paymentAttention.length ? " Payment needs review (see the Cancelled tab)." : "";
       done(choice === "visit" && appointment
         ? `${data.customerName}'s ${dateLabel(appointment.date)} appointment was cancelled. The recurring schedule continues${result.nextVisit?.date ? ` (next: ${dateLabel(result.nextVisit.date)})` : ""}.${flagged}`
-        : `${data.customerName}'s ${data.recurring ? "recurring schedule" : "booking"} was cancelled (${count} appointment${count === 1 ? "" : "s"}).${flagged}`);
+        : `${data.customerName}'s ${data.recurring ? "recurring schedule" : "booking"} was cancelled (${count} appointment${count === 1 ? "" : "s"}).${flagged}`,
+        result.scheduleNotice ? `Cancelled. ${result.scheduleNotice}` : null);
     } catch (failure) { setError(errorText(failure)); }
   };
   return (

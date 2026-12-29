@@ -236,7 +236,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
       affected: [{ ...affectedOf(first, booking), previousStatus: "not yet scheduled" }], booking: null, series: null, created: [{ jobId: second.id, date: next }],
       paymentAttention: await paymentAttention(tx, booking, [], true), reinstates: null };
     await recordActivity(tx, record, `${input.skip ? "Skipped" : "Cancelled"} the ${booking.requestedLocalDate} appointment (first, not yet scheduled); the schedule continues on ${next}${reason ? `: ${reason}` : ""}`);
-    return { record, nextVisit: { jobId: second.id, date: next } };
+    return { record, nextVisit: { jobId: second.id, date: next }, scheduleNotice: null };
   }
   if (recurring && input.scope === "visit" && job) {
     // The existing "skip one visit" step: only this appointment; the next regular one is kept (created only if it does
@@ -254,7 +254,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
       created: applied.continuationCreated && applied.continuationJobId && plan.continuation ? [{ jobId: applied.continuationJobId, date: plan.continuation.date }] : [],
       paymentAttention: await paymentAttention(tx, booking, [job.id], firstVisit), reinstates: null };
     await recordActivity(tx, record, `${input.skip ? "Skipped" : "Cancelled"} the ${job.jobDate} appointment${reason ? `: ${reason}` : ""}`);
-    return { record, nextVisit: plan.continuation ? { jobId: applied.continuationJobId, date: plan.continuation.date } : null };
+    return { record, nextVisit: plan.continuation ? { jobId: applied.continuationJobId, date: plan.continuation.date } : null, scheduleNotice: plan.scheduleNotice };
   }
   if (input.skip) fail("BAD_REQUEST", "Only an appointment of a recurring booking can be skipped.");
 
@@ -284,7 +284,7 @@ export async function cancelByStaff(tx: Tx, input: { bookingId: number; jobId: n
     series: seriesBefore === null ? null : { previousStatus: seriesBefore, newStatus: "cancelled" },
     created: [], paymentAttention: await paymentAttention(tx, booking, affected.map(row => row.id), firstVisit || !stillUpcoming), reinstates: null };
   await recordActivity(tx, record, `${recurring ? `Cancelled the recurring schedule from ${from}` : "Cancelled the booking"} (${affected.length} appointment(s))${reason ? `: ${reason}` : ""}`);
-  return { record, nextVisit: null };
+  return { record, nextVisit: null, scheduleNotice: null };
 }
 
 // ───────────── Reinstate ─────────────
