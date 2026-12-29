@@ -18,7 +18,21 @@ in a later text, also made another card. Staff saw two cards and two agents for 
 | The same change again after LeadFlow couldn't make it | A new card | Tried once more on the same step |
 | Another change in a later text that day | A new card | Added to the open card as a new step |
 | A teammate makes a booking change for a customer with an open card | A new card | Goes on that card |
-| An AI teammate picking up the card on its own | Could pick up the second card | Waits until every booking change is made, then one teammate does what is left. If a change still needs staff, it stays with staff |
+| An AI teammate picking up the card on its own | Could pick up the second card | Waits until LeadFlow has tried every booking change, then one teammate does what is left on the one card |
+
+## No AI work is lost (corrected before release, owner 2026-12-29)
+The first version left some requests without an AI teammate that had one before. It was never released. Now:
+
+| Situation | First version | Now |
+|---|---|---|
+| "Skip Friday and next Friday, and send me the receipt", and one skip can't be made | The receipt waited for staff | A teammate does the receipt right away. The skip stays with staff on the same card, and the teammate is told not to touch it |
+| A change LeadFlow can't use (no new date, say), next to one it can | Waited for staff | A teammate works it, as before |
+| A later text without a booking change, after a teammate already took the card | Added to that card, where no teammate looked again | Its own card, which a teammate picks up, as before |
+| A later text with a change and another request, after a teammate took the card | Both added there, no teammate looked again | The change goes on the open card, the other request gets its own card and teammate |
+
+So a second card still appears when that is the only way for a teammate to start on new work. One request in one text is always
+one card. One thing is new: when the booking change itself can't be made, the other request in that text now also gets a
+teammate. Before, that whole card waited for staff.
 
 Each change is still made, checked and confirmed on its own, so the customer texts are the same as before, one for each change
 made. Not changed: customer wording, booking rules, prices, payments, switches, the incoming-text webhook, the call list and
@@ -33,7 +47,8 @@ New `server/instinct/changeParts.ts`. Changed: `server/instinct/claudeCustomerTa
 `ClaudeCustomerTasks.tsx`, `ClaudeBookingChangePanel.tsx`, `TaskPopupLayout.tsx`, `BoardBookingChange.tsx`, `doneReceiptModel.ts`.
 
 Tests: `instinct/severalBookingChanges.localdb.test.ts` (new cases on a local database: one of two changes failing, both
-working, the same request again, a later change, a retry, staff approving one part, a team clash), and the tests that described
+working, the same request again, a later change, a retry, staff approving one part, a team clash, and every row of the table
+above), and the tests that described
 the separate cards.
 
 ## How the parts are saved
