@@ -3,8 +3,10 @@
  *
  * - Only a card that is done (its green "done" receipt: handled, checked or closed) folds. "Needs you", working and
  *   failed cards never fold.
- * - A card that finished before this page was opened shows folded. One that finishes while you're on the page folds once
- *   it has been on your screen for a few seconds.
+ * - Every finished card stays open until you scroll to it, whenever it finished (owner, 2026-12-29: "all cards stay open
+ *   until you scroll past it"). Its done moment plays, then it folds. Folded once, it stays the green line.
+ * - A card that is on your screen without you scrolling (the board just opened, or it finished while you watched) stays
+ *   open until you scroll past it.
  * - Clicking the line opens the card again; clicking again folds it. That choice is kept in this browser (localStorage,
  *   per device), so a refresh doesn't undo it. Nothing is saved in the database.
  * Display only: folding hides nothing for good and changes nothing about the card.
@@ -12,10 +14,10 @@
 
 export type FoldState = "handled" | "checked" | "closed" | "needs_you" | "you" | "working" | "asked" | "failed" | string;
 
-/** How long a card that finished while you watched stays open on your screen before it folds. */
+/** How long a finished card you scrolled to stays open on your screen before it folds. */
 export const FOLD_AFTER_SEEN_MS = 3_000;
-/** A card that finished up to this long after the page opened still counts as "before" (the first load can take a moment). */
-export const PAGE_OPEN_GRACE_MS = 5_000;
+/** A scroll counts as still going this long after its last movement (a trackpad or phone glides on after your finger lifts). */
+export const SCROLL_GLIDE_MS = 250;
 
 const DONE_STATES = new Set(["handled", "checked", "closed"]);
 
@@ -23,12 +25,21 @@ export function foldable(state: FoldState | null | undefined): boolean {
   return typeof state === "string" && DONE_STATES.has(state);
 }
 
-/** Folded when the board first shows it: done, and finished before this page was opened. */
-export function startsFolded(state: FoldState | null | undefined, doneAt: number | null | undefined, pageOpenedAt: number): boolean {
-  if (!foldable(state)) return false;
-  if (typeof doneAt !== "number" || !Number.isFinite(doneAt)) return true;
-  return doneAt <= pageOpenedAt + PAGE_OPEN_GRACE_MS;
+/** What an open finished card does when it comes on or goes off the screen: "fold-soon" (you scrolled to it: play, then
+ *  fold), "fold-now" (you scrolled past it), or "stay" (it moved without you scrolling, or you haven't seen it yet). */
+export function foldStep(input: { onScreen: boolean; offScreen: boolean; seen: boolean; scrolling: boolean }): "fold-soon" | "fold-now" | "stay" {
+  if (!input.scrolling) return "stay";
+  if (input.onScreen) return "fold-soon";
+  return input.offScreen && input.seen ? "fold-now" : "stay";
 }
+
+/** Whether you are scrolling right now. `person`: your own wheel, finger, key or scroll-pill drag; the browser's own scroll
+ *  events only keep a scroll going, so the board moving by itself never counts. */
+let lastScrollAt = Number.NEGATIVE_INFINITY;
+export function noteScroll(person: boolean, now = Date.now()): void {
+  if (person || now - lastScrollAt < SCROLL_GLIDE_MS) lastScrollAt = now;
+}
+export function isScrolling(now = Date.now()): boolean { return now - lastScrollAt < SCROLL_GLIDE_MS; }
 
 /** "2 minutes", "under a minute", "1 h 5 min" (blank when the times aren't known). */
 export function tookWords(startedAt: number | null | undefined, doneAt: number | null | undefined): string {
@@ -59,7 +70,7 @@ export function foldHeadline(summary: string | null | undefined, fallback = "Don
 // ── This browser's open/fold choices ───────────────────────────────────────────────────────────────────────────────────
 
 const STORE_KEY = "bb-card-fold-v1";
-const MAX_KEPT = 300;
+const MAX_KEPT = 3_000;
 type Choices = Record<string, "open" | "folded">;
 let memory: Choices | null = null;
 

@@ -19,7 +19,7 @@ import { actionLines, chatWrapUp, savedActions } from "../client/src/baseboard/a
 import { MAYA_INSTRUCTIONS, splitDoneTitle, teammateInstructions } from "./maya/chat";
 import { AgentActionLines } from "../client/src/baseboard/AgentActionLines";
 import {
-  FOLD_AFTER_SEEN_MS, foldChoice, foldHeadline, foldSmall, foldable, resetFoldChoices, saveFoldChoice, startsFolded, tookWords,
+  FOLD_AFTER_SEEN_MS, foldChoice, foldHeadline, foldSmall, foldable, foldStep, isScrolling, noteScroll, resetFoldChoices, saveFoldChoice, SCROLL_GLIDE_MS, tookWords,
 } from "../client/src/baseboard/cardFoldModel";
 import { CardFold, WrapUpLine } from "../client/src/baseboard/CardFold";
 
@@ -165,12 +165,25 @@ describe("finished cards fold into one green line", () => {
     for (const state of ["needs_you", "you", "working", "asked", "failed", "open", null, undefined]) expect(foldable(state)).toBe(false);
   });
 
-  it("a card finished before you opened the page starts folded; one that finishes while you watch starts open", () => {
-    expect(startsFolded("handled", opened - 30 * MIN, opened)).toBe(true);
-    expect(startsFolded("handled", opened + 2_000, opened)).toBe(true);
-    expect(startsFolded("handled", opened + 60_000, opened)).toBe(false);
-    expect(startsFolded("needs_you", opened - 30 * MIN, opened)).toBe(false);
+  it("folds only once you scroll to it or past it, never by itself (owner, 2026-12-29: 'all cards stay open until you scroll past it')", () => {
+    const at = { onScreen: true, offScreen: false, seen: false, scrolling: true };
+    expect(foldStep(at)).toBe("fold-soon");
+    expect(foldStep({ ...at, onScreen: false, offScreen: true, seen: true })).toBe("fold-now");
+    // Not seen yet (just an edge of it), or still partly on screen: stays.
+    expect(foldStep({ ...at, onScreen: false, offScreen: true })).toBe("stay");
+    expect(foldStep({ ...at, onScreen: false, seen: true })).toBe("stay");
+    // The board opened on it, or other cards moved it: you didn't scroll, so it stays open.
+    for (const onScreen of [true, false]) expect(foldStep({ onScreen, offScreen: !onScreen, seen: true, scrolling: false })).toBe("stay");
     expect(FOLD_AFTER_SEEN_MS).toBe(3_000);
+  });
+
+  it("only your own scrolling counts; the board moving by itself doesn't, a trackpad's glide does", () => {
+    noteScroll(false, 1_000);
+    expect(isScrolling(1_000)).toBe(false);
+    noteScroll(true, 2_000);
+    noteScroll(false, 2_000 + SCROLL_GLIDE_MS - 1);
+    expect(isScrolling(2_000 + SCROLL_GLIDE_MS + 50)).toBe(true);
+    expect(isScrolling(2_000 + 2 * SCROLL_GLIDE_MS)).toBe(false);
   });
 
   it("the line reads the agent's own summary, the team and how long it took", () => {
@@ -197,7 +210,16 @@ describe("finished cards fold into one green line", () => {
   const fold = (props: Record<string, unknown>) => renderToStaticMarkup(React.createElement(CardFold,
     { cardKey: "card:1", info: info(), ...props } as never, React.createElement("div", { className: "the-card" }, "Full card")));
 
-  it("a card finished earlier shows only its green line, closed, with a button to open it", () => {
+  it("a finished card you haven't scrolled past is open, however long ago it finished", () => {
+    for (const doneAt of [opened - 38 * MIN, opened - 9 * 24 * 60 * MIN, null]) {
+      const html = fold({ info: info({ doneAt }) });
+      expect(html).toContain("Full card");
+      expect(html).toContain('aria-expanded="true"');
+    }
+  });
+
+  it("once you've scrolled past it: only its green line, with a button to open it", () => {
+    saveFoldChoice("card:1", "folded");
     const html = fold({});
     expect(html).not.toContain("Full card");
     expect(html).toContain("bb-fold-line");
@@ -283,6 +305,10 @@ describe("opening a green line doesn't make the page jump (owner, 2026-12-23)", 
     expect(scroll).toMatch(/if \(boardScrollHeld\(\)\) \{ nearBottomRef\.current = isNearBottom\(stream\); return; \}/);
     const component = read("client/src/baseboard/CardFold.tsx");
     expect(component).toMatch(/function toggle\(\) \{\n    holdBoardScroll\(/);
+    // Same when a card you scrolled to shows or drops its "folds in a moment" line, and when it folds by itself.
+    expect(component).toContain("holdBoardScroll();\n        setWaiting(true);");
+    expect(component).toContain("holdBoardScroll(); setWaiting(false); };");
+    expect(component).toContain("holdBoardScroll(FOLD_ANIMATION_MS + 350); foldNow();");
     // No focus ring left behind by a mouse click.
     expect(component).toContain("if (event.detail > 0) event.currentTarget.blur()");
   });

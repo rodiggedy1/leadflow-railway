@@ -1,6 +1,6 @@
 // Done cards (owner-approved demo "Done cards", 2026-12-23): when an AI teammate finishes a card it changes on the board.
 // A green "Done" pill with who closed it and how long it took, the title says what happened, "What Maya did" lists every
-// step with its time, the last line is who closed it, and a DONE stamp lands. The first time a recently finished card is
+// step with its time, the last line is who closed it, and a DONE stamp lands. The first time a finished card is
 // scrolled into view its steps tick off one by one, the stamp lands with a small burst in the teammate's colour and they
 // say a word; after that it never plays again on that browser. Cards that are not finished look different on purpose:
 // "Handled" (task still open), "Waiting" and "Over to you". Display only: no task, booking or card is changed here.
@@ -24,7 +24,7 @@ function readSeen(): Set<string> {
   catch { return new Set(); }
 }
 function markSeen(key: string) {
-  try { const list = Array.from(readSeen()).filter(item => item !== key); list.push(key); window.localStorage.setItem(SEEN_KEY, JSON.stringify(list.slice(-400))); } catch { /* private mode */ }
+  try { const list = Array.from(readSeen()).filter(item => item !== key); list.push(key); window.localStorage.setItem(SEEN_KEY, JSON.stringify(list.slice(-3000))); } catch { /* private mode */ }
 }
 const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -32,7 +32,7 @@ export type MomentPhase = "settled" | "ready" | "playing" | "slam";
 const STEP_GAP = 230;
 
 /**
- * The one-time finish moment. "ready" (steps hidden) only for a card closed in the last 12 hours that this browser has not
+ * The one-time finish moment. "ready" (steps hidden) only for a closed card this browser has not
  * seen finish; it plays when the card is mostly in view (or its top half fills the screen on a phone). Everything else, and
  * anyone with reduce motion on, is "settled" straight away, so nothing ever stays hidden.
  */

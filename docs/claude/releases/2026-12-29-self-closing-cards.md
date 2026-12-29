@@ -22,8 +22,8 @@ the first minute after release can close a batch of old ones.
 ## What it looks like
 Owner, 2026-12-29: "you should add the green line to the cards leadflow closes". On the boards, a card LeadFlow closed plays
 the same done moment as an AI teammate's card (DONE stamp), then folds into the green line with the reason: "Team arrived
-9:12 AM, closed by LeadFlow". Click the line to open the card again. Cards closed before you opened the page start as the
-line. Cards a person marks done look as before.
+9:12 AM, closed by LeadFlow". Click the line to open the card again. Follow-up the same day (owner: "all cards
+stay open until you scroll past it"): see `2026-12-29-cards-stay-open.md`. Cards a person marks done look as before.
 
 ## Files
 Screen: `client/src/baseboard/leadflowClosed.ts` (new), `DoneReceipt.tsx`, `BoardCard.tsx`, `BoardSystemCards.tsx`,

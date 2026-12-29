@@ -203,10 +203,10 @@ export function doneWord(name: string): string {
   return words[firstWords(name, 1)] ?? "Done!";
 }
 
-/** Plays the finish only for cards finished in the last 12 hours, once per card (older ones just show as done). */
+/** Plays the finish once per card on this browser, whenever it finished (owner, 2026-12-29: "all cards"). */
 export const DONE_MOMENT_WINDOW_MS = 12 * 60 * 60 * 1000;
 export function shouldCelebrate(doneAt: number | null, nowMs: number, seen: ReadonlySet<string>, key: string): boolean {
-  return typeof doneAt === "number" && Number.isFinite(doneAt) && nowMs - doneAt < DONE_MOMENT_WINDOW_MS && nowMs - doneAt > -60_000 && !seen.has(key);
+  return typeof doneAt === "number" && Number.isFinite(doneAt) && nowMs - doneAt > -60_000 && !seen.has(key);
 }
 
 /** What the task card needs to show the done card (null: keep the card as it is). */

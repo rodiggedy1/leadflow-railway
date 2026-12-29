@@ -10,7 +10,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {} }));
 import { closedNote, LEADFLOW_CLOSER } from "./selfClosingRules";
 import { ClaimFoot, ReceiptBelow } from "../client/src/baseboard/BoardCard";
 import { CardFold } from "../client/src/baseboard/CardFold";
-import { resetFoldChoices, startsFolded } from "../client/src/baseboard/cardFoldModel";
+import { resetFoldChoices, saveFoldChoice } from "../client/src/baseboard/cardFoldModel";
 import { LeadFlowDone } from "../client/src/baseboard/DoneReceipt";
 import { shouldCelebrate } from "../client/src/baseboard/doneReceiptModel";
 import { leadflowClosed, leadflowFold } from "../client/src/baseboard/leadflowClosed";
@@ -41,7 +41,8 @@ describe("on the board", () => {
   const html = (info = leadflowFold(closed)) => renderToStaticMarkup(React.createElement(CardFold, { cardKey: "card:5", info } as never,
     React.createElement("div", null, "Full card"), React.createElement(LeadFlowDone, { closed, cardId: 5 })));
 
-  it("closed before you opened the page: just the green line with the reason, and a button that opens the card", () => {
+  it("once you've scrolled past it: just the green line with the reason, and a button that opens the card", () => {
+    saveFoldChoice("card:5", "folded");
     const out = html();
     expect(out).not.toContain("Full card");
     expect(out).toContain("Team arrived 9:12 AM");
@@ -49,14 +50,12 @@ describe("on the board", () => {
     expect(out).toContain('title="Open card"');
   });
 
-  it("closed while you're here: the whole card stays with its DONE stamp, plays the done moment, then folds", () => {
-    const later = { ...closed, at: Date.now() + MIN / 2 };
-    const out = html(leadflowFold(later));
+  it("until then the whole card is open with its DONE stamp, even when it closed before you opened the page", () => {
+    const out = html();
     expect(out).toContain("Full card");
     expect(out).toContain("DONE</text>");
     expect(out).toContain('aria-expanded="true"');
-    expect(startsFolded("closed", later.at, NOW)).toBe(false);
-    expect(shouldCelebrate(NOW, NOW, new Set(), "card:5")).toBe(true);
+    expect(shouldCelebrate(closed.at, NOW, new Set(), "card:5")).toBe(true);
   });
 
   it("the card doesn't say Done twice, and a card a person closed keeps its own Done line", () => {

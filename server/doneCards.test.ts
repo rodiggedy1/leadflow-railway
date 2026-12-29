@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { BookingActionRecord } from "@shared/claudeBookingActions";
 import {
-  DONE_MOMENT_WINDOW_MS, actionStep, bookingChangeHeadline, bookingChangeSteps, closingStep, doneWord, followThroughSteps,
+  actionStep, bookingChangeHeadline, bookingChangeSteps, closingStep, doneWord, followThroughSteps,
   isAgentActorId, shouldCelebrate, taskReceipt, tookText,
 } from "../client/src/baseboard/doneReceiptModel";
 import { closedByAgent, filterClosed } from "../client/src/baseboard/boardTasksModel";
@@ -150,11 +150,11 @@ describe("which cards get a done card", () => {
 });
 
 describe("the finish moment", () => {
-  it("plays once per card, only for cards finished in the last 12 hours", () => {
+  it("plays once per card, however long ago it finished", () => {
     const now = T0 + 60_000;
     expect(shouldCelebrate(T0, now, new Set(), "task:1")).toBe(true);
     expect(shouldCelebrate(T0, now, new Set(["task:1"]), "task:1")).toBe(false);
-    expect(shouldCelebrate(now - DONE_MOMENT_WINDOW_MS - 1, now, new Set(), "task:1")).toBe(false);
+    expect(shouldCelebrate(now - 9 * 24 * 60 * 60_000, now, new Set(), "task:1")).toBe(true);
     expect(shouldCelebrate(null, now, new Set(), "task:1")).toBe(false);
   });
   it("how long it took, in plain words", () => {
