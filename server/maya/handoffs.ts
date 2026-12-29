@@ -285,9 +285,10 @@ export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quick
 
 /** A person's OK in the card's thread, after which the message went out (./followThrough closeAfterApprovedText). */
 export type ApprovedText = { by: string };
+export const approvedNote = (by: string) => `The message ${by} OK'd went out.`;
 
 function closingNote(names: string[], closer: string, ok?: ApprovedText): string | undefined {
-  if (ok) return `The message ${ok.by} OK'd went out.`;
+  if (ok) return approvedNote(ok.by);
   const others = names.filter((name) => name !== closer);
   return others.length ? `Closed after ${listNames(others)} finished ${others.length > 1 ? "their parts" : "their part"}.` : undefined;
 }
