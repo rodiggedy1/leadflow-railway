@@ -16,12 +16,12 @@ import { recentBoardActivity } from "./boardMemory";
  * change 1, ./chat SystemParts): `shared` never names a teammate, a chat or a time, so it is the same for all of them;
  * put anything that differs between teammates in `own`. */
 export async function mayaSystemPrompt(teammate: Teammate = MAYA_TEAMMATE): Promise<SystemParts> {
-  const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules, { AGENT_PERSONAS }] = await Promise.all([
-    import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines")]);
+  const [{ AGENT_CONTEXT_INSTRUCTIONS, instinctReadingRules, instinctKnowledge }, rules, { AGENT_PERSONAS }, { TABLE_ANSWERS_NOTE }] = await Promise.all([
+    import("../boardAgentContext"), import("../instinct/smsBookingQuoteGeneration"), import("../boardAgentLines"), import("./leanAnswer")]);
   const [readingRules, knowledge] = await Promise.all([instinctReadingRules(null), instinctKnowledge().catch(() => null)]);
   const instructions = splitTeammateInstructions(teammate, AGENT_PERSONAS[teammate.name] ?? null);
   const shared = [
-    SHARED_INSTRUCTIONS_START, ...instructions.shared, "",
+    SHARED_INSTRUCTIONS_START, ...instructions.shared, TABLE_ANSWERS_NOTE, "",
     "=== CUSTOMER RECORDS (read_customer) ===",
     AGENT_CONTEXT_INSTRUCTIONS,
     "", "=== HOW INSTINCT READS THESE RECORDS AND MAKES BOOKING CHANGES ===",

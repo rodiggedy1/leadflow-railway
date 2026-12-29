@@ -20,6 +20,7 @@ import { threadMembers, threadTeammateEvent } from "../../shared/threadTeammates
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
+import { leanAnswer, SAME_ANSWER_MIN_CHARS, sameAnswerNote } from "./leanAnswer";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
@@ -487,6 +488,8 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
   const toolsChars = measured ? fixedSize - systemChars : 0;
   const callSizes = () => ({ systemChars, toolsChars, toolCount: input.tools.length, messagesChars: JSON.stringify(messages).length });
   let atSizeLimit = false;
+  /** Answers already in this request, word for word, with the tool that gave them (./leanAnswer). */
+  const alreadyRead = new Map<string, string>();
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
     const callStarted = Date.now();
@@ -552,7 +555,7 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
       }
       if (result.action) actions.push({ ...result.action, at: Date.now() });
       const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
-      results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output ?? null), ...(failed ? { is_error: true } : {}) });
+      results.push({ type: "tool_result", tool_use_id: call.id, content: leanAnswer(result.output), ...(failed ? { is_error: true } : {}) });
       const row: AiUsageStep | null = measured ? { type: "tool", step, atMs: toolStarted, ok: !failed, durationMs: Date.now() - toolStarted,
         toolName: call.name, resultChars: String(results[results.length - 1]!.content ?? "").length } : null;
       toolRows.push(row);
@@ -561,13 +564,20 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
     // The size limit: lookups whose results would pass it are not added (see MAYA_REQUEST_CHAR_LIMIT).
     let size = fixedSize + JSON.stringify(messages).length;
     for (let i = 0; i < results.length; i++) {
+      const content = typeof results[i]!.content === "string" ? results[i]!.content as string : "";
+      const readBefore = content.length >= SAME_ANSWER_MIN_CHARS ? alreadyRead.get(content) : undefined;
+      if (readBefore) {
+        results[i] = { ...results[i]!, content: sameAnswerNote(readBefore) };
+        const row = toolRows[i];
+        if (row) row.resultChars = String(results[i]!.content).length;
+      }
       const length = JSON.stringify(results[i]).length;
       if (atSizeLimit || size + length > MAYA_REQUEST_CHAR_LIMIT) {
         atSizeLimit = true;
         results[i] = { type: "tool_result", tool_use_id: results[i]!.tool_use_id, is_error: true, content: SIZE_LIMIT_RESULT };
         const row = toolRows[i];
         if (row) row.sizeLimited = true;
-      }
+      } else if (content.length >= SAME_ANSWER_MIN_CHARS && !readBefore) alreadyRead.set(content, calls[i]!.name);
       size += JSON.stringify(results[i]).length;
     }
     if (atSizeLimit) console.warn(`[Maya] size limit reached after ${step + 1} steps; answering with what was read`);

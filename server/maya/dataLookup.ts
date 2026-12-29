@@ -121,6 +121,28 @@ export function plainValue(value: unknown): unknown {
   return value;
 }
 
+/** How much of one very long value is shown first when a single record is bigger than a whole answer (change 2, 2026-12-29:
+ * such a record used to pass every limit and was then never read at all). The rest is read part by part. */
+export const LONG_VALUE_PART_CHARS = 40_000;
+
+/** The first part of each very long value of a record that doesn't fit in one answer, and how to read on. */
+function firstParts(columns: string[], raw: Record<string, unknown>, hidden: string[]): { row: Record<string, unknown>; notes: string[] } {
+  const row: Record<string, unknown> = {};
+  const notes: string[] = [];
+  for (const column of columns) {
+    if (hidden.includes(column)) { row[column] = "[private]"; continue; }
+    const value = raw[column];
+    const whole = typeof value === "string" ? value : value && typeof value === "object" && !(value instanceof Date) && !Buffer.isBuffer(value) ? JSON.stringify(value) : null;
+    if (whole === null || whole.length <= LONG_VALUE_PART_CHARS) { row[column] = plainValue(value); continue; }
+    // Never half of an emoji; the database counts characters, not halves.
+    const part = whole.slice(0, LONG_VALUE_PART_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+    const shown = Array.from(part).length;
+    row[column] = scrubText(part);
+    notes.push(`${column} is ${whole.length} characters long and only its start is shown; read on with SUBSTRING(CAST(\`${column}\` AS CHAR), ${shown + 1}, ${LONG_VALUE_PART_CHARS}), and so on to the end`);
+  }
+  return { row, notes };
+}
+
 export type LookupAnswer = {
   columns: string[];
   rows: Array<Record<string, unknown>>;
@@ -136,10 +158,17 @@ export function shapeAnswer(columns: string[], rawRows: Array<Record<string, unk
   const rows: Array<Record<string, unknown>> = [];
   let size = 0;
   let cut = false;
+  let parts: string[] = [];
   for (const raw of rawRows) {
-    const row: Record<string, unknown> = {};
+    let row: Record<string, unknown> = {};
     for (const column of columns) row[column] = hidden.includes(column) ? "[private]" : plainValue(raw[column]);
-    const length = JSON.stringify(row).length + 1;
+    let length = JSON.stringify(row).length + 1;
+    if (length > ANSWER_CHARS && rows.length === 0) {
+      const first = firstParts(columns, raw, hidden);
+      row = first.row;
+      parts = first.notes;
+      length = JSON.stringify(row).length + 1;
+    }
     if (size + length > ANSWER_CHARS && rows.length > 0) { cut = true; break; }
     rows.push(row);
     size += length;
@@ -149,6 +178,7 @@ export function shapeAnswer(columns: string[], rawRows: Array<Record<string, unk
     answer.more = `${rows.length} rows fit in this answer${stoppedEarly ? " (the result is bigger than that)" : ` out of ${rawRows.length}`}. `
       + "For the rest, pick fewer columns, count or total with COUNT/SUM/GROUP BY, or page with ORDER BY … LIMIT … OFFSET.";
   }
+  if (parts.length) answer.more = [`The first record is bigger than one answer: ${parts.join("; ")}.`, ...(answer.more ? [answer.more] : [])].join(" ");
   if (hidden.length) answer.hiddenColumns = hidden;
   return answer;
 }

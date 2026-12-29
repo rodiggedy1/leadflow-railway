@@ -97,8 +97,8 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "schedule_for_day", description: "Every cleaning on the Day Board for one date (customer, time, service, team, status).",
       input_schema: { type: "object", properties: { date: string("YYYY-MM-DD (New York time).") }, required: ["date"] } },
     { name: "get_price", description: "The price of a cleaning (the salesperson's price tool).", input_schema: priceSchema },
-    { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items.",
-      input_schema: { type: "object", properties: {} } },
+    { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items. With a phone, only that customer's; without one, everyone's.",
+      input_schema: { type: "object", properties: { phone: string("A customer's phone, for only their open tasks (optional).") } } },
     { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. When the same message goes to several customers (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" instead: one card, each customer gets it once. A message that's different for each customer (their own time, address or details) is texted one by one with this tool, as many customers as needed.",
       input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
     EMAIL_CUSTOMER_TOOL,
@@ -608,7 +608,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         // The reading rules for what this customer's records hold, beyond the ones in your instructions.
         const [base, full] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
         const extra = full.startsWith(base) ? full.slice(base.length).trim() : full;
-        return { output: { customerName: context.customerName, records: context.payload, ...(extra ? { readingRulesForTheseRecords: extra } : {}) } };
+        // What is open and booked comes before the conversation (all of it, as before).
+        const { originalConversation, ...first } = context.payload;
+        return { output: { customerName: context.customerName, records: { ...first, originalConversation }, ...(extra ? { readingRulesForTheseRecords: extra } : {}) } };
       }
       case "upcoming_visits": {
         const phone = await phoneOf(input.phone);
@@ -636,6 +638,14 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
       case "open_tasks": {
         const tasks = (await (await tasksStore()).list()).filter((task) => task.status !== "done");
+        // One customer's tasks (owner-approved 2026-12-29, AI cost change 2): how many everyone has is still said.
+        const wanted = text(input.phone);
+        if (wanted) {
+          const key = wanted.replace(/\D/g, "").slice(-10);
+          if (key.length !== 10) return { output: { error: "That isn't a US phone number." } };
+          const theirs = tasks.filter((task) => String((task as { customerPhone?: unknown }).customerPhone ?? "").replace(/\D/g, "").slice(-10) === key);
+          return { output: { tasks: theirs.map((task) => taskSummary(task as never)), total: theirs.length, everyonesOpenTasks: tasks.length } };
+        }
         // Owner, 2026-12-27: "Remove the caps that hide data" — every open task, not the last 40.
         return { output: { tasks: tasks.map((task) => taskSummary(task as never)), total: tasks.length } };
       }

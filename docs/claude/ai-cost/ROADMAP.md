@@ -1,15 +1,16 @@
 # AI cost roadmap
 
 Goal (owner): $5 a day, reached as far as possible through better architecture, not less intelligence. The salesperson is
-not touched. Every step is its own release with its own rollback, needs the owner's approval, and is measured before the next.
+not touched. Every step is its own release with its own rollback. Steps 2 to 5 were approved together on 2026-12-29 and are
+measured together once all are live (owner: "Do not wait 24 hours between releases").
 
 Measured on production, 2026-12-29: about $59 a day at the pace of the measured window. Savings are estimates until measured.
 
 | Step | What | Estimated saving a day | Status |
 |---|---|---|---|
 | 0 | Record each AI call (`ai_usage_steps`) | none | Live |
-| 1 | One shared copy of the instructions for all AI teammates | about $10 | Built, waiting for approval |
-| 2 | Tool answers without repeated labels; nothing removed | about $8 | Needs approval |
+| 1 | One shared copy of the instructions for all AI teammates | about $10 | Live (2026-12-29) |
+| 2 | Tool answers without repeated labels; nothing removed | about $8 | Built, ready to release |
 | 3 | Never pay twice for the same unchanged content (below) | to be measured | Needs approval, and a small table |
 | 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Needs approval |
 | 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Needs approval |

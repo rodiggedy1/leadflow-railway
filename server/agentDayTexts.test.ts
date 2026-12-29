@@ -44,8 +44,9 @@ describe("the size limit", () => {
   });
   it("a lookup that would pass the limit is not added; the agent answers with what it has, without tools", async () => {
     const big = "x".repeat(Math.floor(MAYA_REQUEST_CHAR_LIMIT * 0.6));
+    let customer = 0;
     const client = fakeClient([toolUses(["a", "read_customer"]), toolUses(["b", "read_customer"], ["c", "read_customer"]), text("Here is what I found; I didn't get to two customers.")]);
-    const result = await runMayaTurn({ ...base, client, conversation: [{ role: "user", content: "Jo: check tomorrow's customers" }], runTool: async () => ({ output: { history: big } }) });
+    const result = await runMayaTurn({ ...base, client, conversation: [{ role: "user", content: "Jo: check tomorrow's customers" }], runTool: async () => ({ output: { customer: ++customer, history: big } }) });
     expect(result).toMatchObject({ ok: true, text: "Here is what I found; I didn't get to two customers." });
     // The first lookup fits; the next two would pass the limit, so neither is added.
     const last = client.calls[2];
