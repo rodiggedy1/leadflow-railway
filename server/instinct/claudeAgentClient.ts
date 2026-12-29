@@ -543,6 +543,10 @@ export interface InitialLeadDraftOptions {
   readonly onTrace?: RunOptions["onTrace"];
   /** How long the shared instructions stay cached on the direct connection (default 5 minutes). */
   readonly cacheTtl?: "5m" | "1h";
+  /** AI cost (owner-approved 2026-12-29): how many characters at the start of systemPrompt are the same for every request of
+   * this kind. Only that part is kept for reuse, so a paragraph that depends on the customer no longer stores everything
+   * again. The instructions sent are systemPrompt, word for word, with or without it. Direct connection only. */
+  readonly sharedSystemChars?: number;
   /** Texts (owner-approved 2026-12-02): the answer's JSON shape, enforced by the Claude API (structured outputs). Direct
    * connection only. If the API ever rejects the schema itself, the same request runs once without it (read leniently). */
   readonly outputSchema?: Record<string, unknown>;
@@ -618,6 +622,13 @@ function logMessagesApiUsage(entry: MessagesApiUsageLog): void {
   try { console.info(`[claude-usage] ${JSON.stringify(entry)}`); } catch { /* logging never changes the outcome */ }
 }
 
+/** The fixed instructions, stored for reuse up to the end of the part every request of this kind shares (all of it without one). */
+function systemBlocks(text: string, shared: number | undefined, ttl: "5m" | "1h"): Anthropic.TextBlockParam[] {
+  const cache_control = { type: "ephemeral" as const, ttl };
+  if (!shared || !Number.isSafeInteger(shared) || shared < 1 || shared >= text.length) return [{ type: "text", text, cache_control }];
+  return [{ type: "text", text: text.slice(0, shared), cache_control }, { type: "text", text: text.slice(shared) }];
+}
+
 /** Direct Messages API request: the same model, effort, instructions and customer text as the
  * saved-agent session, no tools, the SDK's automatic retries OFF (callers keep their own single
  * retry), refusal fallback off. The fixed instructions are the only cached block; the customer
@@ -637,8 +648,7 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
       model: SESSION_MODEL_ID,
       max_tokens: MESSAGES_API_MAX_TOKENS,
       output_config: { effort: MESSAGES_API_EFFORT, ...(schema ? { format: { type: "json_schema" as const, schema } } : {}) },
-      ...(options.systemPrompt ? { system: [{ type: "text" as const, text: options.systemPrompt,
-        cache_control: { type: "ephemeral" as const, ttl: cacheTtl } }] } : {}),
+      ...(options.systemPrompt ? { system: systemBlocks(options.systemPrompt, options.sharedSystemChars, cacheTtl) } : {}),
       messages: [{ role: "user", content: options.userPrompt }],
     }, options.signal ? { signal: options.signal } : undefined);
     try {

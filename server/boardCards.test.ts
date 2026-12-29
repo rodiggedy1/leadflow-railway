@@ -138,8 +138,9 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(await boardCardLine(db, { messageId: 9, agent: "Mabel", status: "Waiting for a new card" })).toEqual({ line: "Dana's card got declined 😕 Jo's on it.", pending: false });
     expect(create).toHaveBeenCalledTimes(1);
     const request = create.mock.calls[0][0];
-    // Its own instructions come first (highest priority), then Instinct's context rules and the company knowledge.
-    expect(request.system[0].text.startsWith(`${agentInstructions("Mabel")}\n`)).toBe(true);
+    // AI cost (owner-approved 2026-12-29): the rules for a line first, then what every line shares, stored once; who the agent is comes last.
+    expect(request.system[0].text.startsWith(LINE_INSTRUCTIONS)).toBe(true);
+    expect(request.system.map((block: { text: string }) => block.text).join("").endsWith(agentInstructions("Mabel").slice(LINE_INSTRUCTIONS.length).trim())).toBe(true);
     const facts: string = request.messages[0].content;
     expect(facts).toContain("Card: payment_recovery");
     expect(facts).toContain("On the board: Jo is on it");
@@ -160,7 +161,7 @@ describe("the agents write every board card's line (owner: they are AI agents)",
     expect(await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "Priya asked about renewing and her balance." })).toEqual({ line: null, pending: true });
     await settleBoardAgentLinesForTests();
     expect((await boardNoteLine({ subject: "Which board?", agent: "Felix", status: "Priya asked about renewing and her balance." })).line).toContain("Which board");
-    expect(create.mock.calls[0][0].system[0].text.startsWith(`${agentInstructions("Felix")}\n`)).toBe(true);
+    expect(create.mock.calls[0][0].system[1].text.endsWith(agentInstructions("Felix").slice(LINE_INSTRUCTIONS.length).trim())).toBe(true);
     expect(noteFacts("Lead: Replied", "See https://example.com/lead/1")).toBe("Card: Lead: Replied\n\nWhat LeadFlow shows right now: See https://example.com/lead/1");
     expect(cardFacts({ id: 1, quickAction: null, body: "Sync check", metadata: null, createdAt: NOW }, "s")).toContain("nobody has taken it yet");
   });

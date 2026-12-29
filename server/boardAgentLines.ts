@@ -380,12 +380,18 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
   facts = [facts, "", ...contextFacts(context, { nowMs, postedAt })].join("\n");
   let knowledge: string | null = null;
   try { knowledge = await instinctKnowledge(); } catch { console.warn("[board-agent-line] company knowledge unavailable; the line is written without it"); }
-  const systemPrompt = agentSystemPrompt(agentInstructions(job.agent), await instinctReadingRules(context.records), knowledge);
+  // The part every line shares comes first and is stored once; this card's rules and the agent's own voice come last
+  // (AI cost, owner-approved 2026-12-29).
+  const [sharedReadingRules, readingRules] = await Promise.all([instinctReadingRules(null), instinctReadingRules(context.records)]);
+  const { systemPrompt, sharedSystemChars } = agentSystemPrompt({ lineRules: LINE_INSTRUCTIONS,
+    whoYouAre: agentInstructions(job.agent).slice(LINE_INSTRUCTIONS.length).trim(), sharedReadingRules,
+    cardReadingRules: readingRules.slice(sharedReadingRules.length).trim(), knowledge });
   // Fix 2026-12-18 (owner: "reuse what we already have"): no line ever came back on production from this file's own call
   // (claude-haiku-5-5), while the salesperson AI works there. The line is now written by the salesperson's own call,
   // unchanged (server/instinct/claudeAgentClient.ts: same model, settings, answer format and error handling).
   const result = await runInitialLeadDraftOn("messages_api", {
     systemPrompt,
+    sharedSystemChars,
     userPrompt: facts,
     outputSchema: LINE_SCHEMA as unknown as Record<string, unknown>,
     // The instructions now carry the company knowledge, as Instinct's do: cached for an hour, like Instinct's texts.

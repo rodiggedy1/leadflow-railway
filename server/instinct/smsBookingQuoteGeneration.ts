@@ -137,6 +137,8 @@ export const SMS_CLEANER_TEXT_INSTRUCTIONS = `CLEANER TEXT (bookingContext.clean
 export const SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS = `APPOINTMENT CONFIRMATION (bookingContext.appointmentConfirmation: we texted this customer asking them to reply YES to confirm their cleaning on date (day) at time; alreadyConfirmed says whether it's already recorded). When the CURRENT incomingMessage confirms it (YES, confirmed, see you then), set confirmAppointment to true and reply "Thanks, you're confirmed for [day] at [time]!" using day and time as shown (for example "Thanks, you're confirmed for tomorrow at 10:00 AM!"). LeadFlow records the confirmation right after your reply; no task for it. Anything else in the message (a question, a change, a cancellation) is handled as usual. confirmAppointment is false otherwise.`;
 
 /** Exposed for prompt-contract tests; the existing email/shared prompts are not changed. */
+/** Above the paragraphs that apply to this customer only: the same rank as the instructions at the top, not the writing examples'. */
+export const SMS_THIS_CUSTOMER_HEADING = "\n\n=== ALSO FOR THIS CUSTOMER — HIGHEST PRIORITY, SAME AS THE INSTRUCTIONS AT THE TOP ===\n";
 export const SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS = `${SMS_BOOKING_QUOTE_INSTRUCTIONS}\n\n${TEMPLATE_INSTRUCTIONS}`;
 
 function templateNeutralText(template: string): string {
@@ -173,6 +175,19 @@ export function isExistingCustomer(records: SmsCustomerRecords | undefined): boo
  * booking couldn't be done. */
 export function usesSalesInstructions(records: SmsCustomerRecords | undefined, previous: SmsBookingQuoteState | null, answeringAgain: boolean): boolean {
   return !isExistingCustomer(records) || (previous !== null && previous.link === null) || answeringAgain;
+}
+
+/** Instinct's whole instructions for one text. */
+function instructions(sales: boolean, records: SmsCustomerRecords | undefined, base: string): { systemPrompt: string; sharedSystemChars?: number } {
+  const context = records?.bookingContext;
+  // Only what this customer's records call for.
+  const forThisCustomer = `${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${context?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${context?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${context?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${context?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}`;
+  // The sales instructions: word for word and in the order they always had (owner: leave the salesperson untouched).
+  if (sales) return { systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${isExistingCustomer(records) ? `${SMS_STAFF_OFFER_AND_PROPERTY_INSTRUCTIONS}\n\n` : ""}${forThisCustomer}${isExistingCustomer(records) ? "" : `${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n`}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${base}` };
+  // An existing customer (AI cost, owner-approved 2026-12-29): the same paragraphs, word for word, with the ones every text
+  // shares first and this customer's last. The shared part is then stored once and reused, instead of once per combination.
+  const shared = `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${SMS_STAFF_OFFER_AND_PROPERTY_INSTRUCTIONS}\n\n${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${base}`;
+  return { systemPrompt: forThisCustomer ? `${shared}${SMS_THIS_CUSTOMER_HEADING}${forThisCustomer.trimEnd()}` : shared, sharedSystemChars: shared.length };
 }
 
 /** Passive SMS-only wrapper. The caller must first verify exactConversation.
@@ -264,7 +279,7 @@ export function createSmsBookingQuoteReplyGenerator(options: SmsBookingQuoteGene
           ...(leadflowFeedback ? { leadflowFeedback } : {}),
         } };
         request = { ...runnerOptions,
-          systemPrompt: `=== SMS BOOKING QUOTE — HIGHEST PRIORITY ===\n${sales ? SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS : PRODUCTION_SMS_BOOKING_QUOTE_GENERATION_INSTRUCTIONS}\n\n${SMS_HISTORY_AND_RECORDS_INSTRUCTIONS}\n\n${SMS_ACCESS_INFO_INSTRUCTION}\n\n${isExistingCustomer(records) ? `${SMS_STAFF_OFFER_AND_PROPERTY_INSTRUCTIONS}\n\n` : ""}${records?.returningCustomer ? `${SMS_BOOK_AGAIN_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.customerCard ? `${SMS_CUSTOMER_CARD_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.todayArrival ? `${SMS_TODAY_ARRIVAL_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.cleanerToday ? `${SMS_CLEANER_TEXT_INSTRUCTIONS}\n\n` : ""}${records?.bookingContext?.appointmentConfirmation ? `${SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS}\n\n` : ""}${isExistingCustomer(records) ? "" : `${SMS_LEAD_FOLLOW_UP_INSTRUCTIONS}\n\n`}${SMS_QUALITY_COMPLAINT_INSTRUCTIONS}\n\n${runnerOptions.systemPrompt}`,
+          ...instructions(sales, records, runnerOptions.systemPrompt),
           userPrompt: JSON.stringify(indexedPayload),
           // The answer's shape is enforced by the Claude API (owner, 2026-12-02); the instructions are unchanged by it.
           outputSchema: SMS_ANSWER_SCHEMA,

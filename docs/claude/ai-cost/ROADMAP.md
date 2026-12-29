@@ -15,7 +15,7 @@ Measured on production, 2026-12-29: about $59 a day at the pace of the measured 
 | 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Built, ready to release |
 | 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Built, ready to release |
 | 6 | Cards with a clear rule handled without AI | about $4.60 | Needs approval |
-| 7 | Better reuse of Instinct's instructions | about $3 | Needs approval |
+| 7 | Better reuse of Instinct's instructions | about $3 | Built, ready to release |
 | 8 | Cheaper models, per category | unknown | Only after step 4 has measured each category |
 
 Steps 1, 2, 5, 6 and 7 together: about $32 a day left (range $27 to $37). $5 a day is not proven by architecture alone.

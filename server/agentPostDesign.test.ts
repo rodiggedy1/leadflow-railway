@@ -96,6 +96,9 @@ describe("how agents write: parts only in threads, emoji as before", () => {
     expect(lines).toMatch(mabelQuestion);
     expect(lines.replace(mabelQuestion, "\n").replace("    ...paymentLinkQuestion(row, details),\n", "")
       .replace("    usageKind: \"card_introduction\",\n", "") // the AI cost label (owner-approved 2026-12-29)
+      // The part every line shares comes first and is stored once (AI cost, owner-approved 2026-12-29).
+      .replace("    sharedSystemChars,\n", "").replace(/  \/\/ The part every line shares comes first[\s\S]*?knowledge }\);\n/,
+        "  const systemPrompt = agentSystemPrompt(agentInstructions(job.agent), await instinctReadingRules(context.records), knowledge);\n")
       .replace("Angela's card was declined 😕 Want me to text her a link to update her card?",
         "Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.")).toBe(main);
     const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });

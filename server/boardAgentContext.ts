@@ -217,17 +217,26 @@ export async function instinctKnowledge(): Promise<string> {
   return typeof knowledge === "string" && knowledge.trim() && !writingPrompt.includes(knowledge) ? `${writingPrompt}${CLAUDE_KNOWLEDGE_BASE_HEADING}${knowledge}` : writingPrompt;
 }
 
-/** The agent's whole instructions: its own (highest priority), how to read Instinct's context, Instinct's reading rules,
- * then the company knowledge and writing prompt as reference. */
-export function agentSystemPrompt(ownInstructions: string, readingRules: string, knowledge: string | null): string {
-  return [
-    ownInstructions, "",
+/**
+ * The agent's whole instructions. First the part every line shares, whichever agent writes it: the rules for a line (highest
+ * priority), how to read Instinct's context, Instinct's reading rules, the company knowledge and writing prompt as reference.
+ * Then this card's own part: the reading rules only its records call for, and who the agent is.
+ * sharedSystemChars is where the shared part ends: it is stored once and reused (AI cost, owner-approved 2026-12-29).
+ */
+export function agentSystemPrompt(input: { lineRules: string; whoYouAre: string; sharedReadingRules: string; cardReadingRules: string; knowledge: string | null }): { systemPrompt: string; sharedSystemChars: number } {
+  const shared = [
+    input.lineRules, "",
     AGENT_CONTEXT_INSTRUCTIONS, "",
     "=== HOW INSTINCT READS THESE RECORDS ===",
     "Read the records the same way Instinct does. Where these rules talk about replyText, task, bookingAction, askTeamForEta, confirmAppointment, cleanerArrivedJob or other answer fields, that is Instinct's reply to the customer, not yours: you write only your one line to the team.",
-    readingRules,
-    ...(knowledge ? ["", "=== COMPANY KNOWLEDGE AND HOW INSTINCT WRITES TO CUSTOMERS (reference only) ===",
-      "This is the prompt Instinct uses to text customers. Use it for what you know about the company. You are not texting a customer: your own instructions at the top decide what you write.",
-      knowledge] : []),
+    input.sharedReadingRules,
+    ...(input.knowledge ? ["", "=== COMPANY KNOWLEDGE AND HOW INSTINCT WRITES TO CUSTOMERS (reference only) ===",
+      "This is the prompt Instinct uses to text customers. Use it for what you know about the company. You are not texting a customer: your own instructions (at the top, and who you are at the end) decide what you write.",
+      input.knowledge] : []),
   ].join("\n");
+  const own = [
+    ...(input.cardReadingRules ? ["=== HOW INSTINCT READS THIS CUSTOMER'S RECORDS ===", input.cardReadingRules, ""] : []),
+    "=== WHO YOU ARE (highest priority, with the rules at the top) ===", input.whoYouAre,
+  ].join("\n");
+  return { systemPrompt: `${shared}\n\n${own}`, sharedSystemChars: shared.length };
 }

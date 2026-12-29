@@ -83,8 +83,8 @@ describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
     expect(request.model).toBe(SESSION_MODEL_ID);
     expect(request.max_tokens).toBe(MESSAGES_API_MAX_TOKENS);
     expect(request.output_config.effort).toBe(MESSAGES_API_EFFORT);
-    // Its own instructions come first (highest priority), then Instinct's context rules and the company knowledge.
-    expect(request.system[0].text.startsWith(`${agentInstructions("Maya")}\n`)).toBe(true);
+    // AI cost (owner-approved 2026-12-29): the rules for a line first, then what every line shares, stored once; who the agent is comes last.
+    expect(request.system.map((block: { text: string }) => block.text).join("").endsWith(agentInstructions("Maya").slice(LINE_INSTRUCTIONS.length).trim())).toBe(true);
     expect(request.system[0].text.startsWith(LINE_INSTRUCTIONS)).toBe(true);
     expect(request.output_config.format.schema).toEqual(LINE_SCHEMA);
     expect(request.messages[0].content).toContain("From: Krystle Example (one of our cleaners)");

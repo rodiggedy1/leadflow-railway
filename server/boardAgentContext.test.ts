@@ -11,7 +11,7 @@ import {
   AGENT_CONTEXT_INSTRUCTIONS, DEFAULT_CONTEXT_READERS, agentSystemPrompt, contextFacts, instinctKnowledge, instinctReadingRules,
   readAgentContext, salesMemoryForAgent, type AgentContextReaders,
 } from "./boardAgentContext";
-import { agentInstructions, boardNoteLine, resetBoardAgentLinesForTests, settleBoardAgentLinesForTests } from "./boardAgentLines";
+import { agentInstructions, LINE_INSTRUCTIONS, boardNoteLine, resetBoardAgentLinesForTests, settleBoardAgentLinesForTests } from "./boardAgentLines";
 import { nameFromMetadata } from "../client/src/baseboard/boardFeed";
 import {
   SMS_APPOINTMENT_CONFIRMATION_INSTRUCTIONS, SMS_BOOK_AGAIN_INSTRUCTIONS, SMS_CLEANER_TEXT_INSTRUCTIONS, SMS_CUSTOMER_CARD_INSTRUCTIONS,
@@ -137,7 +137,9 @@ describe("the agents get Instinct's context (all 12)", () => {
       // Nothing is hidden (owner, 2026-12-19): the customer's phone number is given to the agent.
       expect(facts).toContain("2025550177");
       const system = request.system[0].text as string;
-      expect(system.startsWith(`${agentInstructions("Maya")}\n`)).toBe(true);
+      // AI cost (owner-approved 2026-12-29): what every line shares first, stored once; who the agent is comes last.
+      expect(system.startsWith(`${LINE_INSTRUCTIONS}\n`)).toBe(true);
+      expect(request.system[1].text.endsWith(agentInstructions("Maya").slice(LINE_INSTRUCTIONS.length).trim())).toBe(true);
       expect(system).toContain(AGENT_CONTEXT_INSTRUCTIONS);
       expect(system).toContain(SMS_HISTORY_AND_RECORDS_INSTRUCTIONS);
       expect(request.system[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
@@ -210,13 +212,17 @@ describe("Instinct's rules and knowledge (items 11 and 12)", () => {
     expect(knowledge).toContain("You are a customer service agent for Maids in Black");
   });
 
-  it("the agent's own instructions stay first; Instinct's answer fields are named as Instinct's, not the agent's", () => {
-    const prompt = agentSystemPrompt("OWN", "RULES", "KNOWLEDGE");
-    expect(prompt.startsWith("OWN\n")).toBe(true);
+  it("the rules for a line stay first, who the agent is comes last; Instinct's answer fields are named as Instinct's, not the agent's", () => {
+    const parts = { lineRules: "LINE", whoYouAre: "OWN", sharedReadingRules: "RULES", cardReadingRules: "CARD", knowledge: "KNOWLEDGE" };
+    const { systemPrompt: prompt, sharedSystemChars } = agentSystemPrompt(parts);
+    expect(prompt.startsWith("LINE\n")).toBe(true);
+    expect(prompt.endsWith("=== WHO YOU ARE (highest priority, with the rules at the top) ===\nOWN")).toBe(true);
+    expect(prompt.slice(0, sharedSystemChars).endsWith("KNOWLEDGE")).toBe(true);
+    expect(prompt.indexOf("CARD")).toBeGreaterThan(sharedSystemChars);
     expect(prompt.indexOf("RULES")).toBeLessThan(prompt.indexOf("KNOWLEDGE"));
     expect(prompt).toContain("that is Instinct's reply to the customer, not yours: you write only your one line to the team.");
-    expect(prompt).toContain("You are not texting a customer: your own instructions at the top decide what you write.");
-    expect(agentSystemPrompt("OWN", "RULES", null)).not.toContain("COMPANY KNOWLEDGE");
+    expect(prompt).toContain("You are not texting a customer: your own instructions (at the top, and who you are at the end) decide what you write.");
+    expect(agentSystemPrompt({ ...parts, knowledge: null }).systemPrompt).not.toContain("COMPANY KNOWLEDGE");
   });
 });
 
