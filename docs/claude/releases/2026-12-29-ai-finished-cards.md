@@ -5,6 +5,7 @@ Owner-approved ("Approve both releases"). Goes on top of Release 1 (`2026-12-29-
 - **Your OK closes the card.** An AI teammate writes a text and asks for an OK. Once someone answers in the card's thread and
   the message has gone out, the card is marked done, if that OK was the only thing left. The teammate marks that when it
   finishes the card (one optional field), so there is no extra AI call.
+  The card takes the time it was finished, so the board still plays its done moment and then folds it into the green line.
 - **Finished means done.** Board cards an AI teammate fully handles are marked done in its name, as customer tasks already
   are: portal messages, unanswered alarms, check-in availability, schedule flags, low ratings, confirmed reviews.
 
