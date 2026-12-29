@@ -27,6 +27,7 @@ import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingA
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
+import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -299,7 +300,7 @@ export function cardPermissionNote(kind: string | null | undefined, people: read
 export const CARD_PERMISSION_NOTE = cardPermissionNote(null);
 
 /** What the teammate is told when they pick up a card. `people`: who to ask (./askPeople). */
-export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = []): string {
+export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = [], records: RecordsFirst | null = null): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
   return [
     `[A new card came in. Nobody asked you: you're picking it up on your own, as ${teammate.name}, the way a great office teammate would. The card and its blurb stay as they are; your job is what happens next.]`,
@@ -309,15 +310,16 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
     cardPermissionNote(card.quickAction, people),
-    "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act. Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
+    (records ? LOOK_FIRST_READ : LOOK_FIRST) + " Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
     "",
     FOLLOW_THROUGH_PLAYBOOK,
     "",
     FOLLOW_THROUGH_LEAVE_FOR_PERSON,
     "",
-    "A TASK CARD (Instinct's task with a checklist): claim it first (claim_task, task id = the card id), then work through each item; tick each one you finished (complete_task_item); when every item is done, complete_task. Leave the others open (a person can take the task over from you).",
+    "A TASK CARD (Instinct's task with a checklist): LeadFlow claims it for you when you start, so go straight to the work and go through each item. In finish_card, done_items is the ids of the items you really finished: LeadFlow ticks exactly those, and closes the task when you end it as handled. Leave the others out (a person can take the task over from you).",
     "ANOTHER TEAMMATE'S AREA: if a part of this card is clearly another AI teammate's area (see ask_teammate) and you haven't done it, you can ask them for that part instead of leaving it for a person. Do the rest yourself.",
-    "WHEN YOU'RE DONE: call finish_card once: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). Then write your message: it goes under the card. One to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
+    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
+    ...(records ? ["", records.note] : []),
   ].join("\n");
 }
 
@@ -342,6 +344,8 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
     outcome: { type: "string", enum: ["handled", "needs_you"], description: "handled or needs_you." },
     summary: { type: "string", description: "One short line: what you did, or what a person still needs to do." },
     only_ok_left: { type: "boolean", description: "With needs_you: true only when the one thing left is a person's OK on the message to the customer you wrote. Once it's sent, the card closes. Leave it out when anything else is left, or when you need the customer's answer." },
+    message: { type: "string", description: "Your message under the card, complete, as the team will read it. It ends your work on the card." },
+    done_items: { type: "array", items: { type: "string" }, description: "On a task card: the ids of the checklist items you really finished (item-1, …). They are ticked for you." },
   }, required: ["outcome", "summary"] },
 };
 
@@ -443,7 +447,8 @@ type Work = {
   root: CardRow;
   teammate: Teammate;
   replyId: number;
-  note: string;
+  /** What they are told, with the customer's records in it when they could be read first (./cardAdmin). */
+  note(records: RecordsFirst | null): string;
   handoff: HandoffMeta | null;
   /** Their "typing" in the thread, when shown: told what they're doing as each tool starts (display only). */
   typing?: AgentTyping;
@@ -477,14 +482,24 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
     const ask = createAskTeammate(db, root, teammate, { broadcast: deps.broadcast }, (askId) => { asks.push(askId); });
     let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null = null;
+    // The card's paperwork is done here, not by the AI (owner-approved 2026-12-29, ./cardAdmin).
+    const paperwork = createTaskPaperwork(base.run, !handoff && root.quickAction === "claude_customer_task" ? root.id : null);
+    let lastMessage: string | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     const runTool: MayaToolRunner = async (name, input) => {
       if (name === "finish_card") {
-        const outcome = input.outcome === "handled" ? "handled" : "needs_you";
+        const said = input.outcome === "handled" ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
-        finished = { outcome, summary, onlyOkLeft: outcome === "needs_you" && input.only_ok_left === true };
-        return { output: { saved: true }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
+        const { doneItems, message } = readFinish(input);
+        const notTicked = await paperwork.finish({ outcome: said, doneItems });
+        // A list that doesn't add up keeps the card open until they correct it.
+        const outcome = notTicked.length ? "needs_you" : said;
+        lastMessage = notTicked.length ? null : message || null;
+        finished = { outcome, summary, onlyOkLeft: outcome === "needs_you" && !notTicked.length && input.only_ok_left === true };
+        return { output: { saved: true, ...(notTicked.length ? { notTicked, next: "The card stays open as needs_you. Correct it with finish_card (only what is really done), or write your message saying what is left." } : {}) }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
+      const taken = await paperwork.claim(name);
+      if (taken) return { output: { error: `${taken} Nothing was done. Someone else has this task now: read the card's thread, and only do what they aren't doing, or finish the card.` } };
       if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
       if (CARD_NOT_ALLOWED.has(name)) return { output: { error: "Prices come from the salesperson AI, not from a card." }, action: { tool: name, ok: false, summary: "No prices from a card" } };
       // Ask first (owner, 2026-12-27): what texts a customer (or, on a same-day card, anyone) waits for a person's OK.
@@ -493,12 +508,18 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
-    const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${work.note}` : work.note }];
+    const records = await readRecordsFirst(base, cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata));
+    const note = work.note(records);
+    const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
     const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...askFirstDefinitions(extra.definitions, root.quickAction), ...(canAsk ? [askTeammateTool()] : []), FINISH_CARD_TOOL];
     const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}),
+      ...(records ? { alreadyRead: records.read } : {}),
+      // Their message came with finish_card, by itself: that was the last step.
+      finishedMessage: (names) => (names.length === 1 && names[0] === "finish_card" ? lastMessage : null),
       usageTag: { source: "card", kind: handoff ? "handoff" : root.quickAction ?? "ask", agent: teammate.name, refId: root.id } });
     // A group text drafted on a card keeps its own card message, as before (owner-approved 2026-12-23).
     const after = async () => { try { await base.placeGroupTexts?.(null); await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
+    result.actions.unshift(...paperwork.actions);
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
     const outcome = finished as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null;
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
@@ -535,7 +556,7 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   const people = await peopleToTag(deps);
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: followThroughNote(card, thread, teammate, people), handoff: null, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   const { state, asks } = worked;
   if (asks.length) await runHandoffs(db, deps, root.id, asks);
@@ -578,7 +599,8 @@ async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promis
     try {
       const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
       const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
-      const note = handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, cardPermissionNote(root.quickAction, await peopleToTag(deps)), FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk);
+      const permission = cardPermissionNote(root.quickAction, await peopleToTag(deps));
+      const note = (records: RecordsFirst | null) => handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, permission, FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk, records);
       const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId }, typing: stopTyping });
       return asks;
     } finally { stopTyping(); }

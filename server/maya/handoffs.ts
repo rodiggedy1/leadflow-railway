@@ -19,6 +19,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { and, eq, gte, inArray, like } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
+import { LOOK_FIRST, LOOK_FIRST_READ, type RecordsFirst } from "./cardAdmin";
 import { boardChatTeammates, MAYA_TEAMMATE, type ChatRow, type MayaToolResult, type Teammate } from "./chat";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,7 +166,7 @@ export function createAskTeammate(db: Db, card: Pick<ChatRow, "id" | "channel">,
 
 /** What the asked teammate is told. */
 export function handoffNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body">, handoff: AgentHandoff, details: string,
-  thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, permission: string, leaveForPerson: string, canAsk: boolean): string {
+  thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, permission: string, leaveForPerson: string, canAsk: boolean, records: RecordsFirst | null = null): string {
   return [
     `[${handoff.from}, another AI teammate, asked you for help on a card they're working. You're ${teammate.name}; answer them in the card's thread like a coworker would.]`,
     `${handoff.from} ASKED YOU: ${handoff.request}`,
@@ -176,11 +177,12 @@ export function handoffNote(card: Pick<ChatRow, "id" | "quickAction" | "authorNa
     ...(thread.length ? ["The card's thread so far:", ...thread.slice(-10).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
     permission,
-    "LOOK FIRST: read the customer's records (read_customer, open_tasks) and the thread before you act. Never send a text the customer already got and never make a change twice. If it's already done, say so and finish.",
+    (records ? LOOK_FIRST_READ : LOOK_FIRST) + " Never send a text the customer already got and never make a change twice. If it's already done, say so and finish.",
     "Do only what you were asked (and what that clearly needs). Don't redo what others on this card already did. If this card is a task someone else claimed, don't claim it or close it: just do your part.",
     canAsk ? "If a part of what you were asked is another teammate's area, you can ask them (ask_teammate)." : "No more teammates can be asked on this card: if something is left that you can't do, leave it for a person.",
     leaveForPerson,
-    "WHEN YOU'RE DONE: call finish_card once: \"handled\" when what you were asked is done, \"needs_you\" when a person still has to do something (say what). Then write your reply to them: one to three short sentences, starting with what you did. No greetings.",
+    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: \"handled\" when what you were asked is done, \"needs_you\" when a person still has to do something (say what). Put your reply to them in it (message); your work ends there. The reply: one to three short sentences, starting with what you did. No greetings.",
+    ...(records ? ["", records.note] : []),
   ].join("\n");
 }
 

@@ -199,11 +199,61 @@ run("after the card, on a real local TiDB", () => {
       expect((await thread(id))[0]).toMatchObject({ authorName: "Maya", body: "Saved the key note on Dana's cleaning." });
     });
 
+    it("the paperwork in code (owner-approved 2026-12-29): records read first, claimed at the first step, ticked and closed with one AI step at the end", async () => {
+      const id = await task("+13025550181");
+      script.push(toolUse("open_tasks", { phone: "+13025550181" }), toolUse("finish_card", { outcome: "handled", summary: "Saved the key note.", done_items: ["item-1"], message: "Saved the key note on Dana's cleaning." }));
+      expect(await followThroughCard(db, await cardRow(id), deps)).toBe("handled");
+      expect(aiCalls).toHaveLength(2);
+      expect(JSON.stringify(aiCalls[0].messages[0].content)).toContain("THE CUSTOMER'S RECORDS, read for you just now");
+      const done = await createClaudeCustomerTasksStore(db).get(id);
+      expect(done).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" } });
+      expect(done?.activity.map((entry) => entry.action)).toEqual(expect.arrayContaining(["claimed", "item_completed", "completed"]));
+      const [reply] = await thread(id);
+      expect(reply.body).toBe("Saved the key note on Dana's cleaning.");
+      expect(JSON.parse(reply.metadata).mayaActions.map((action: any) => action.tool)).toEqual(["claim_task", "complete_task_item", "finish_card"]);
+    });
+
+    it("part done: exactly the named items are ticked and the task stays open for a person", async () => {
+      const id = await task("+13025550182");
+      script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Which door?", message: "Which door is the key at?" }));
+      expect(await followThroughCard(db, await cardRow(id), deps)).toBe("needs_you");
+      expect(await createClaudeCustomerTasksStore(db).get(id)).toMatchObject({ status: "unclaimed", items: [{ completedBy: null }] });
+      const wrong = await task("+13025550183");
+      script.push(toolUse("finish_card", { outcome: "needs_you", summary: "x", done_items: ["item-9"], message: "Ticked it." }), said("The item I named doesn't exist."));
+      expect(await followThroughCard(db, await cardRow(wrong), deps)).toBe("needs_you");
+      expect((await thread(wrong))[0].body).toBe("The item I named doesn't exist.");
+      expect((await createClaudeCustomerTasksStore(db).get(wrong))?.items[0]?.completedBy).toBeNull();
+    });
+
+    it("\"handled\" with a list that doesn't add up: the task stays open until it is corrected", async () => {
+      const open = await task("+13025550185");
+      script.push(toolUse("finish_card", { outcome: "handled", summary: "Done.", done_items: ["item-9"], message: "All done." }), said("The key note is still to do."));
+      expect(await followThroughCard(db, await cardRow(open), deps)).toBe("needs_you");
+      expect((await createClaudeCustomerTasksStore(db).get(open))?.status).toBe("claimed");
+      const fixed = await task("+13025550186");
+      script.push(toolUse("finish_card", { outcome: "handled", summary: "Done.", done_items: ["item-9"], message: "All done." }),
+        toolUse("finish_card", { outcome: "handled", summary: "Saved it.", done_items: ["item-1"], message: "Saved the key note." }));
+      expect(await followThroughCard(db, await cardRow(fixed), deps)).toBe("handled");
+      expect((await createClaudeCustomerTasksStore(db).get(fixed))?.status).toBe("done");
+      expect((await thread(fixed))[0].body).toBe("Saved the key note.");
+    });
+
+    it("a person claims it while the teammate starts: the first step does not run, and the task stays theirs", async () => {
+      const id = await task("+13025550184");
+      const picked = await cardRow(id);
+      await createClaudeCustomerTasksStore(db).claimTask(id, { id: "agent:7", name: "Jo Park" });
+      script.push(toolUse("text_team", { text: "hi" }), toolUse("finish_card", { outcome: "needs_you", summary: "Jo has it.", message: "Jo has this one." }));
+      expect(await followThroughCard(db, picked, deps)).toBe("needs_you");
+      expect(JSON.stringify(aiCalls[1].messages.at(-1))).toContain("already claimed by Jo Park");
+      expect(fakes.sendSms).not.toHaveBeenCalled();
+      expect(await createClaudeCustomerTasksStore(db).get(id)).toMatchObject({ status: "claimed", owner: { name: "Jo Park" } });
+    });
+
     it("handled, but something didn't work (an orange line on the card): left open", async () => {
       const id = await task("+13025550172");
       script.push(toolUse("add_note", {}), toolUse("finish_card", { outcome: "handled", summary: "Done." }), said("Done."));
       expect(await followThroughCard(db, await cardRow(id), deps)).toBe("handled");
-      expect((await createClaudeCustomerTasksStore(db).get(id))?.status).toBe("unclaimed");
+      expect((await createClaudeCustomerTasksStore(db).get(id))?.status).toBe("claimed");
     });
 
     it("needs a person, or no finish_card: left open", async () => {

@@ -457,7 +457,11 @@ type MayaTurnInput = { client: MayaClient; model: string; system: SystemPrompt; 
   onTool?: (name: string, input: Record<string, unknown>) => void;
   /** Owner-approved 2026-12-28: the session's tokens are recorded in ai_usage under this label (after the work; never
    * changes, delays or blocks it). Left out: nothing is recorded. */
-  usageTag?: MayaUsageTag };
+  usageTag?: MayaUsageTag;
+  /** Answers the conversation already holds, word for word (./cardAdmin): the same answer again is pointed to, not repeated. */
+  alreadyRead?: ReadonlyArray<{ tool: string; content: string }>;
+  /** After a step's tools have run: the finished message when the work ended there (./cardAdmin), so no further AI call is made. */
+  finishedMessage?: (toolsInStep: readonly string[]) => string | null };
 
 export async function runMayaTurn(input: MayaTurnInput): Promise<MayaTurnResult> {
   // Owner-approved 2026-12-29 (AI cost monitoring): each AI call and each tool of a recorded session, as numbers only.
@@ -489,7 +493,7 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
   const callSizes = () => ({ systemChars, toolsChars, toolCount: input.tools.length, messagesChars: JSON.stringify(messages).length });
   let atSizeLimit = false;
   /** Answers already in this request, word for word, with the tool that gave them (./leanAnswer). */
-  const alreadyRead = new Map<string, string>();
+  const alreadyRead = new Map<string, string>((input.alreadyRead ?? []).filter((answer) => answer.content.length >= SAME_ANSWER_MIN_CHARS).map((answer) => [answer.content, answer.tool]));
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
     const callStarted = Date.now();
@@ -561,6 +565,8 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
       toolRows.push(row);
       if (row) noteStep(measured, () => row);
     }
+    const finishedMessage = step < maxSteps ? input.finishedMessage?.(calls.map((call) => call.name)) : null;
+    if (finishedMessage) return { ok: true, text: finishedMessage, steps: step + 1, actions, usage };
     // The size limit: lookups whose results would pass it are not added (see MAYA_REQUEST_CHAR_LIMIT).
     let size = fixedSize + JSON.stringify(messages).length;
     for (let i = 0; i < results.length; i++) {
