@@ -847,6 +847,14 @@
       "sha256": "1796e3ab1de33efec567b243095e2c9f60fb0d83f5ec090254b1e78150ba5576",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0111_add_ops_chat_messages_session_action_index.postconditions.json"
+    },
+    {
+      "id": "0112_create_ai_usage_steps",
+      "mode": "create-table",
+      "sqlFile": "0112_create_ai_usage_steps.sql",
+      "sha256": "c30cdb9a5cbde7fff5c8480f6cc7a7834de36031b06f3830a164ce3b520126aa",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0112_create_ai_usage_steps.postconditions.json"
     }
   ]
 }

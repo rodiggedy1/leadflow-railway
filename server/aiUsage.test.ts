@@ -192,7 +192,8 @@ describe("the customer-texting AI", () => {
 
   it("the salesperson records each reply after it is written (counts only)", () => {
     const live = read("server/instinct/salesAgent/live.ts");
-    expect(live).toContain(`recordAiUsage({ source: "salesperson", kind: reply.outcome, model, ok: true, aiCalls: reply.modelCalls, ...reply.usage });`);
+    // Owner-approved 2026-12-29: the same line now also passes the reply's steps (server/aiUsageSteps.test.ts).
+    expect(live).toContain(`recordAiUsage({ source: "salesperson", kind: reply.outcome, model, ok: true, aiCalls: reply.modelCalls, ...reply.usage },`);
     expect(live.indexOf("recordAiUsage(")).toBeGreaterThan(live.indexOf("current.timing.aiMs = reply.ms;"));
   });
 });

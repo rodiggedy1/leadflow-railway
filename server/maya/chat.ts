@@ -28,6 +28,7 @@ import { doingLabel } from "./doingLabels";
 import { readPostParts } from "./postParts";
 import type { Report } from "./reportCard";
 import { recordAiUsage, tokensOf, type AiUsageSource } from "../aiUsage";
+import type { AiUsageStep } from "../aiUsage";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -425,14 +426,22 @@ type MayaTurnInput = { client: MayaClient; model: string; system: string; tools:
   usageTag?: MayaUsageTag };
 
 export async function runMayaTurn(input: MayaTurnInput): Promise<MayaTurnResult> {
-  const result = await runMayaTurnLoop(input);
+  // Owner-approved 2026-12-29 (AI cost monitoring): each AI call and each tool of a recorded session, as numbers only.
+  const steps: AiUsageStep[] | undefined = input.usageTag ? [] : undefined;
+  const result = await runMayaTurnLoop(input, steps);
   if (input.usageTag) {
-    recordAiUsage({ ...input.usageTag, model: input.model, ok: result.ok, aiCalls: result.steps, ...result.usage });
+    recordAiUsage({ ...input.usageTag, model: input.model, ok: result.ok, aiCalls: result.steps, ...result.usage }, steps);
   }
   return result;
 }
 
-async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
+/** Notes one step for ai_usage_steps; never throws and never changes the session. */
+function noteStep(steps: AiUsageStep[] | undefined, step: () => AiUsageStep): void {
+  if (!steps) return;
+  try { steps.push(step()); } catch { /* measuring never changes the outcome */ }
+}
+
+async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): Promise<MayaTurnResult> {
   const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
   const messages = input.conversation.slice();
   const actions: MayaActionRecord[] = [];
@@ -440,9 +449,13 @@ async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
   if (!messages.length || messages[messages.length - 1].role !== "user") return { ok: false, reason: "nothing to answer", steps: 0, actions, usage };
   const system: Anthropic.TextBlockParam[] = [{ type: "text", text: input.system, cache_control: { type: "ephemeral" } }];
   const fixedSize = input.system.length + JSON.stringify(input.tools).length;
+  // What was sent, in characters (measured sessions only): the fixed part once, the conversation at each call.
+  const toolsChars = measured ? fixedSize - input.system.length : 0;
+  const callSizes = () => ({ systemChars: input.system.length, toolsChars, toolCount: input.tools.length, messagesChars: JSON.stringify(messages).length });
   let atSizeLimit = false;
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
+    const callStarted = Date.now();
     let response: Anthropic.Message;
     const request = () => input.client.create({
       model: input.model, max_tokens: MAX_TOKENS, system, tools: input.tools, messages: withNewestCached(messages),
@@ -461,9 +474,14 @@ async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
         response = await request();
       }
     } catch (error) {
+      noteStep(measured, () => ({ type: "call", step, atMs: callStarted, ok: false, durationMs: Date.now() - callStarted, model: input.model,
+        stopReason: "error", ...callSizes() }));
       return { ok: false, reason: `AI call failed: ${error instanceof Error ? error.message : String(error)}`, steps: step, actions, usage };
     }
     const tokens = tokensOf(response.usage);
+    noteStep(measured, () => ({ type: "call", step, atMs: callStarted, ok: true, durationMs: Date.now() - callStarted, model: input.model, ...tokens,
+      cacheWrite1hTokens: Number((response.usage as { cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null })?.cache_creation?.ephemeral_1h_input_tokens ?? 0) || 0,
+      stopReason: response.stop_reason ?? null, ...callSizes() }));
     usage.inputTokens += tokens.inputTokens;
     usage.outputTokens += tokens.outputTokens;
     usage.cacheReadTokens += tokens.cacheReadTokens;
@@ -478,10 +496,15 @@ async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
     }
     messages.push({ role: "assistant", content: response.content });
     const results: Anthropic.ToolResultBlockParam[] = [];
+    /** The tool rows of this step, by result (the size limit below may still leave an answer out). */
+    const toolRows: Array<AiUsageStep | null> = [];
     for (const call of calls) {
+      const toolStarted = Date.now();
       if (step >= maxSteps) {
         results.push({ type: "tool_result", tool_use_id: call.id, is_error: true,
           content: `Step limit reached (${maxSteps} steps for one request). Tell the team what you did and what is still left.` });
+        toolRows.push(null);
+        noteStep(measured, () => ({ type: "tool", step, atMs: toolStarted, ok: false, durationMs: 0, toolName: call.name, resultChars: 0 }));
         continue;
       }
       const raw = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
@@ -496,6 +519,10 @@ async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
       if (result.action) actions.push({ ...result.action, at: Date.now() });
       const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
       results.push({ type: "tool_result", tool_use_id: call.id, content: JSON.stringify(result.output ?? null), ...(failed ? { is_error: true } : {}) });
+      const row: AiUsageStep | null = measured ? { type: "tool", step, atMs: toolStarted, ok: !failed, durationMs: Date.now() - toolStarted,
+        toolName: call.name, resultChars: String(results[results.length - 1]!.content ?? "").length } : null;
+      toolRows.push(row);
+      if (row) noteStep(measured, () => row);
     }
     // The size limit: lookups whose results would pass it are not added (see MAYA_REQUEST_CHAR_LIMIT).
     let size = fixedSize + JSON.stringify(messages).length;
@@ -504,6 +531,8 @@ async function runMayaTurnLoop(input: MayaTurnInput): Promise<MayaTurnResult> {
       if (atSizeLimit || size + length > MAYA_REQUEST_CHAR_LIMIT) {
         atSizeLimit = true;
         results[i] = { type: "tool_result", tool_use_id: results[i]!.tool_use_id, is_error: true, content: SIZE_LIMIT_RESULT };
+        const row = toolRows[i];
+        if (row) row.sizeLimited = true;
       }
       size += JSON.stringify(results[i]).length;
     }

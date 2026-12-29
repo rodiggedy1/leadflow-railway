@@ -568,7 +568,10 @@ export interface MessagesApiUsageLog {
 /** AI cost recording (owner-approved 2026-12-28): told the token counts of each direct request (counts and the caller's
  * label only; never prompt, reply or customer text). Set once by server/aiUsage.ts; null = nothing is told. */
 export type MessagesApiUsageListener = (entry: { kind: string | null; model: string; inputTokens: number; cacheReadTokens: number;
-  cacheWriteTokens: number; outputTokens: number }) => void;
+  cacheWriteTokens: number; outputTokens: number;
+  /** Owner-approved 2026-12-29 (AI cost monitoring): the one-hour part of the cache write, how long the request took, why it
+   * stopped, and the size in characters of the fixed instructions and the customer part (sizes only, never the text). */
+  cacheWrite1hTokens?: number; durationMs?: number; stopReason?: string | null; systemChars?: number; messageChars?: number }) => void;
 let usageListener: MessagesApiUsageListener | null = null;
 export function setMessagesApiUsageListener(listener: MessagesApiUsageListener | null): void {
   usageListener = listener;
@@ -634,7 +637,9 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
     try {
       usageListener?.({ kind: options.usageKind ?? null, model: String(message.model), inputTokens: usage.input_tokens ?? 0,
         cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
-        outputTokens: usage.output_tokens ?? 0 });
+        outputTokens: usage.output_tokens ?? 0, cacheWrite1hTokens: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+        durationMs: Date.now() - started, stopReason: message.stop_reason ?? null, systemChars: options.systemPrompt?.length ?? 0,
+        messageChars: options.userPrompt.length });
     } catch { /* recording never changes the outcome */ }
     await options.onTrace?.({ stage: "http_response", method: "POST", path: "/v1/messages", status: 200, sessionId: messageId });
     // Thinking blocks are ignored; anything other than thinking and text is unexpected with no tools.

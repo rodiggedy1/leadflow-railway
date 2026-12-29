@@ -1,0 +1,135 @@
+{
+  "format": 1,
+  "table": "ai_usage_steps",
+  "columns": [
+    {
+      "name": "id",
+      "columnType": "bigint",
+      "nullable": false,
+      "autoIncrement": true
+    },
+    {
+      "name": "usageId",
+      "columnType": "bigint",
+      "nullable": false
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    },
+    {
+      "name": "stepIndex",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "rowType",
+      "columnType": "varchar(8)",
+      "nullable": false
+    },
+    {
+      "name": "model",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "toolName",
+      "columnType": "varchar(64)",
+      "nullable": true
+    },
+    {
+      "name": "ok",
+      "columnType": "tinyint",
+      "nullable": false
+    },
+    {
+      "name": "durationMs",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputFresh",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputReused",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputCached",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "inputCached1h",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "outputWritten",
+      "columnType": "int",
+      "nullable": false
+    },
+    {
+      "name": "stopReason",
+      "columnType": "varchar(32)",
+      "nullable": true
+    },
+    {
+      "name": "systemChars",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "toolsChars",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "toolCount",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "messagesChars",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "resultChars",
+      "columnType": "int",
+      "nullable": true
+    },
+    {
+      "name": "sizeLimited",
+      "columnType": "tinyint",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "id"
+      ],
+      "unique": true
+    },
+    {
+      "name": "ix_ai_usage_steps_usage",
+      "columns": [
+        "usageId"
+      ],
+      "unique": false
+    },
+    {
+      "name": "ix_ai_usage_steps_created",
+      "columns": [
+        "createdAtMs"
+      ],
+      "unique": false
+    }
+  ]
+}

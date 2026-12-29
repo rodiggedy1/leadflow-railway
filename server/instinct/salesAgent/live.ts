@@ -31,7 +31,7 @@ import { bookingPaymentProfiles, bookings, cleanerProfiles, customerPortalAccoun
 import type { CustomerReplyPlan } from "../../../shared/claudeCustomerTasks";
 import { extractUSDigits, normalizePhone } from "../../utils/phone";
 import type { ClaudeCustomerReplyInput, ClaudeCustomerSmsGenerationBinding } from "../claudeCustomerSmsGeneration";
-import { recordAiUsage } from "../../aiUsage";
+import { recordAiUsage, salespersonSteps } from "../../aiUsage";
 import { createSalesAgentClient, runSalesAgentTurn, SALES_AGENT_MODEL, type SalesAgentClient, type SalesAgentMessage, type SalesAgentReply } from "./agent";
 import { createSalesAgentBooker, type SalesAgentBooker, type SalesAgentBooking } from "./booking";
 import { bookingKey, emptyMemory, type SalesAgentMemory } from "./memory";
@@ -450,7 +450,8 @@ export function createLiveSalesAgent(db: Db, deps: LiveSalesAgentDeps = {}) {
     }
     current.timing.aiMs = reply.ms;
     // AI cost recording (owner-approved 2026-12-28): counts only, in the background; never changes the reply.
-    recordAiUsage({ source: "salesperson", kind: reply.outcome, model, ok: true, aiCalls: reply.modelCalls, ...reply.usage });
+    recordAiUsage({ source: "salesperson", kind: reply.outcome, model, ok: true, aiCalls: reply.modelCalls, ...reply.usage },
+      salespersonSteps(reply.steps, model, Date.now()));
     current.timing.modelMs = reply.steps.filter(step => step.kind === "model_call").map(step => step.ms);
     current.timing.tools = reply.steps.filter(step => step.kind === "tool_call").map(step => ({ tool: String(step.detail.tool ?? "tool"), ms: step.ms }));
     current.timing.rewrite = reply.steps.some(step => step.kind === "check" && step.detail.attempt === 2);
