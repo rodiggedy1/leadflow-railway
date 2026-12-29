@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "table": "ai_saved_answers",
+  "columns": [
+    {
+      "name": "kind",
+      "columnType": "varchar(32)",
+      "nullable": false
+    },
+    {
+      "name": "questionHash",
+      "columnType": "char(64)",
+      "nullable": false
+    },
+    {
+      "name": "answer",
+      "columnType": "mediumtext",
+      "nullable": false
+    },
+    {
+      "name": "createdAtMs",
+      "columnType": "bigint unsigned",
+      "nullable": false
+    }
+  ],
+  "indexes": [
+    {
+      "name": "PRIMARY",
+      "columns": [
+        "kind",
+        "questionHash"
+      ],
+      "unique": true
+    }
+  ]
+}

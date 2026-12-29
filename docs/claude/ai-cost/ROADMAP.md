@@ -11,7 +11,7 @@ Measured on production, 2026-12-29: about $59 a day at the pace of the measured 
 | 0 | Record each AI call (`ai_usage_steps`) | none | Live |
 | 1 | One shared copy of the instructions for all AI teammates | about $10 | Live (2026-12-29) |
 | 2 | Tool answers without repeated labels; nothing removed | about $8 | Built, ready to release |
-| 3 | Never pay twice for the same unchanged content (below) | to be measured | Needs approval, and a small table |
+| 3 | Never pay twice for the same unchanged content (below) | to be measured | Built, ready to release (new table `ai_saved_answers`) |
 | 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Needs approval |
 | 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Needs approval |
 | 6 | Cards with a clear rule handled without AI | about $4.60 | Needs approval |
@@ -24,14 +24,18 @@ Steps 1, 2, 5, 6 and 7 together: about $32 a day left (range $27 to $37). $5 a d
 "We should never pay twice to generate the same unchanged content." Save the finished answer with a fingerprint of the
 exact text it was made from; make it again only when that text changes.
 
-| Content | Today | Billed by |
+| Content | Before | Billed by |
 |---|---|---|
 | English line under Spanish texts (`server/smsTranslate.ts`) | Kept in memory only; lost at each restart, and only the newest 1,000 | Claude |
 | Call summaries on the schedule (`server/schedulingRouter.ts`, `callsSummary`) | Never saved: written again for every job with a call transcript each time the schedule loads | OpenAI |
+| Cleaners' checklist and job notes in Spanish or Portuguese (`server/cleanerRouter.ts`) | Never saved: translated again on every opening of the job | OpenAI |
 | Card introductions (`server/boardAgentLines.ts`) | Already saved (`board_agent_lines`) | Claude |
 | Call transcripts in English (`server/translationHelper.ts`) | Already saved | OpenAI |
 
-Still to do in this step: check every other AI call the same way. Needs one new table, so the owner approves it first.
+The first three are now saved in `ai_saved_answers`. Every other AI call that runs when a page opens was checked too. These are
+not saved, because the date or fresh numbers are part of the question or a person asks for a new answer: lead coaching tips,
+closing advice, the urgent-conversation list, metrics alerts, campaign insights, the interview calendar and customer context.
+They are on the OpenAI bill.
 
 ## Step 4: separate labels (owner, 2026-12-29)
 Actual customer replies, translations, card introductions, call summaries and cleaner communications each get their own label.

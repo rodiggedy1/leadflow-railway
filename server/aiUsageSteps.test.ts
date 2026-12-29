@@ -230,10 +230,9 @@ describe("migration 0112", () => {
     expect(Math.max(...varchars)).toBeLessThanOrEqual(64);
   });
 
-  it("is last in the migration list, right after 0111, with the file's hash and matching checks", () => {
+  it("is in the migration list right after 0111, with the file's hash and matching checks", () => {
     const manifest = JSON.parse(read("server/versioned-migrations/manifest.json"));
     const at = manifest.migrations.findIndex((entry: { id: string }) => entry.id === "0112_create_ai_usage_steps");
-    expect(at).toBe(manifest.migrations.length - 1);
     expect(manifest.migrations[at - 1].id).toBe("0111_add_ops_chat_messages_session_action_index");
     expect(manifest.migrations[at]).toEqual({ id: "0112_create_ai_usage_steps", mode: "create-table", sqlFile: "0112_create_ai_usage_steps.sql",
       sha256: createHash("sha256").update(sql).digest("hex"), replayMode: "verified-idempotent", postconditionsFile: "0112_create_ai_usage_steps.postconditions.json" });

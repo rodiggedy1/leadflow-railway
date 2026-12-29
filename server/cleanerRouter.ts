@@ -26,6 +26,7 @@ import { sendCompletionReviewSms } from "./trackerReviewSms";
 import { getPayRules } from "./settingsRouter";
 import { getOrCreateProxySession, closeProxySession } from "./twilioProxy";
 import { invokeLLM } from "./_core/llm";
+import { savedAiAnswer } from "./savedAiAnswers";
 import { parseChecklistEnvelope } from "./qualityRouter";
 import { calculateCleanerJobPayroll, isNewPayrollPeriod } from "./payrollCalculator";
 import { lockJobFields, notesOpenForStatus } from "./portalJobLock";
@@ -1863,37 +1864,45 @@ export const cleanerRouter = router({
       const langNames: Record<string, string> = { es: 'Spanish (Español)', pt: 'Portuguese (Português)' };
       const langName = langNames[input.lang] ?? 'English';
       try {
-        const response = await invokeLLM({
-          messages: [
-            {
-              role: 'system',
-              content:
-                `You are a professional translator. Translate the following cleaning task list into ${langName}. ` +
-                'Return ONLY a JSON object with a "tasks" array of strings in the same order as the input. ' +
-                'Do not add, remove, or reorder items. Keep each task concise and actionable.',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify(items.map(i => i.text)),
-            },
-          ],
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: 'translated_checklist',
-              strict: true,
-              schema: {
-                type: 'object',
-                properties: {
-                  tasks: { type: 'array', items: { type: 'string' } },
+        const instructions = `You are a professional translator. Translate the following cleaning task list into ${langName}. ` +
+          'Return ONLY a JSON object with a "tasks" array of strings in the same order as the input. ' +
+          'Do not add, remove, or reorder items. Keep each task concise and actionable.';
+        const source = JSON.stringify(items.map(i => i.text));
+        // Saved (owner-approved 2026-12-29): translated once, not on every opening of the job.
+        const content = await savedAiAnswer({ kind: "checklist_translation", question: `${instructions}\n\n${source}`, ask: async () => {
+          const response = await invokeLLM({
+            messages: [
+              {
+                role: 'system',
+                content: instructions,
+              },
+              {
+                role: 'user',
+                content: source,
+              },
+            ],
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                name: 'translated_checklist',
+                strict: true,
+                schema: {
+                  type: 'object',
+                  properties: {
+                    tasks: { type: 'array', items: { type: 'string' } },
+                  },
+                  required: ['tasks'],
+                  additionalProperties: false,
                 },
-                required: ['tasks'],
-                additionalProperties: false,
               },
             },
-          },
-        });
-        const content = response?.choices?.[0]?.message?.content;
+          });
+          const answer = response?.choices?.[0]?.message?.content;
+          if (typeof answer !== 'string') return null;
+          // Only a complete translation is saved.
+          const { tasks } = JSON.parse(answer) as { tasks?: string[] };
+          return Array.isArray(tasks) && tasks.length === items.length ? answer : null;
+        } });
         if (!content) return { items, sourceLang, translated: false }; // fallback
         const parsed = JSON.parse(content as string) as { tasks: string[] };
         if (!parsed.tasks || parsed.tasks.length !== items.length) return { items, sourceLang, translated: false }; // fallback
@@ -1951,34 +1960,46 @@ export const cleanerRouter = router({
         if (customerNotes) { schemaProperties.customerNotes = { type: 'string' }; schemaRequired.push('customerNotes'); }
         if (staffNotes) { schemaProperties.staffNotes = { type: 'string' }; schemaRequired.push('staffNotes'); }
 
-        const response = await invokeLLM({
-          messages: [
-            {
-              role: 'system',
-              content: `You are a professional translator. Translate the provided cleaning job notes into ${langName}. ` +
-                'Preserve all specific instructions, product names, and proper nouns exactly as written. ' +
-                'Return ONLY a JSON object with the same keys as the input, with translated values.',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify(notesToTranslate),
-            },
-          ],
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: 'translated_notes',
-              strict: true,
-              schema: {
-                type: 'object',
-                properties: schemaProperties,
-                required: schemaRequired,
-                additionalProperties: false,
+        const instructions = `You are a professional translator. Translate the provided cleaning job notes into ${langName}. ` +
+          'Preserve all specific instructions, product names, and proper nouns exactly as written. ' +
+          'Return ONLY a JSON object with the same keys as the input, with translated values.';
+        const source = JSON.stringify(notesToTranslate);
+        let incomplete: string | null = null;
+        // Saved (owner-approved 2026-12-29): translated once, not on every opening of the job.
+        const content = await savedAiAnswer({ kind: "job_notes_translation", question: `${instructions}\n\n${source}`, ask: async () => {
+          const response = await invokeLLM({
+            messages: [
+              {
+                role: 'system',
+                content: instructions,
+              },
+              {
+                role: 'user',
+                content: source,
+              },
+            ],
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                name: 'translated_notes',
+                strict: true,
+                schema: {
+                  type: 'object',
+                  properties: schemaProperties,
+                  required: schemaRequired,
+                  additionalProperties: false,
+                },
               },
             },
-          },
-        });
-        const content = response?.choices?.[0]?.message?.content;
+          });
+          const answer = response?.choices?.[0]?.message?.content;
+          if (typeof answer !== 'string') return null;
+          // Only a complete translation is saved.
+          const answered = JSON.parse(answer) as Record<string, unknown>;
+          if (Object.keys(notesToTranslate).every((key) => typeof answered[key] === 'string' && answered[key])) return answer;
+          incomplete = answer; // shown as before (the missing note in English), but not saved
+          return null;
+        } }) ?? incomplete;
         if (!content) {
           console.error('[getNotesForLanguage] LLM returned no content for job', input.cleanerJobId);
           return { customerNotes, staffNotes, translated: false };

@@ -36,6 +36,7 @@ import {
 } from "../drizzle/schema";
 import { makeRequest, GeocodingResult } from "./_core/map";
 import { invokeLLM } from "./_core/llm";
+import { savedAiAnswer } from "./savedAiAnswers";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1414,8 +1415,12 @@ export const schedulingRouter = router({
 Summarize in 2-3 sentences: (1) whether the appointment was confirmed, (2) any issues or concerns raised, (3) overall customer tone. Be concise and factual. Do not use bullet points.
 
 ${callBlocks.join("\n\n")}`;
-          const res = await invokeLLM({ messages: [{ role: "user", content: prompt }] });
-          const text = res?.choices?.[0]?.message?.content?.trim();
+          // Saved (owner-approved 2026-12-29): written once for the same calls; a new or changed call makes a new summary.
+          const text = await savedAiAnswer({ kind: "schedule_call_summary", question: prompt, ask: async () => {
+            const res = await invokeLLM({ messages: [{ role: "user", content: prompt }] });
+            const answer = res?.choices?.[0]?.message?.content;
+            return typeof answer === "string" && answer.trim() ? answer.trim() : null;
+          } });
           console.log(`[callsSummary] job ${j.id} llmResult=${text ? text.slice(0,80) : 'null'}`);
           if (text) callsSummaryMap.set(j.id, text);
         } catch (err) {

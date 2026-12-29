@@ -855,6 +855,14 @@
       "sha256": "c30cdb9a5cbde7fff5c8480f6cc7a7834de36031b06f3830a164ce3b520126aa",
       "replayMode": "verified-idempotent",
       "postconditionsFile": "0112_create_ai_usage_steps.postconditions.json"
+    },
+    {
+      "id": "0113_create_ai_saved_answers",
+      "mode": "create-table",
+      "sqlFile": "0113_create_ai_saved_answers.sql",
+      "sha256": "c5cdf4a4ff90f8666a0f6c36ceb2104a3d887db0f150834d57a32449d8425f22",
+      "replayMode": "verified-idempotent",
+      "postconditionsFile": "0113_create_ai_saved_answers.postconditions.json"
     }
   ]
 }
