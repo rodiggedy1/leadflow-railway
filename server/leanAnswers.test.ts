@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { leanAnswer, SAME_ANSWER_MIN_CHARS, TABLE_ANSWERS_NOTE } from "./maya/leanAnswer";
 import { ANSWER_CHARS, LONG_VALUE_PART_CHARS, shapeAnswer } from "./maya/dataLookup";
-import { HISTORY_ENOUGH_MATCHES, searchBoardHistory } from "./maya/boardMemory";
+import { searchBoardHistory } from "./maya/boardMemory";
 import { MAYA_TEAMMATE, runMayaTurn } from "./maya/chat";
 import { mayaSystemPrompt } from "./maya/live";
 import { createMayaTools } from "./maya/tools";
@@ -123,18 +123,13 @@ describe("board_history: many matches", () => {
   };
   const row = (id: number, body: string) => ({ id, channel: "sales", authorName: "Jo", authorRole: "office", body, quickAction: null, metadata: null, threadParentId: null, createdAt: new Date(NOW - id * 1000), sessionId: null });
   const rows = [...Array.from({ length: 45 }, (_, i) => row(i + 1, `Vinu proposal ${i}`)), ...Array.from({ length: 70 }, (_, i) => row(i + 100, `Another proposal ${i}`))];
-  it("lists every best match, counts the weaker ones and says how to read them; all lists every one", async () => {
-    const short = await searchBoardHistory(queued([rows, []]), "sales", { query: "Vinu proposal" }, NOW) as any;
-    expect(short.results).toHaveLength(45);
-    expect(short.total).toBe(115);
-    expect(short.note).toContain("70 more match only 1 or fewer of your 2 words and aren't listed: ask again with all true");
-    const all = await searchBoardHistory(queued([rows, []]), "sales", { query: "Vinu proposal", all: true }, NOW) as any;
-    expect(all.results).toHaveLength(115);
-    expect(all.note).toBeUndefined();
-  });
-  it("few best matches: the weaker ones are listed too, so a wordy question still finds things", async () => {
-    const few = [...rows.slice(0, HISTORY_ENOUGH_MATCHES - 1), ...rows.slice(45)];
-    expect((await searchBoardHistory(queued([few, []]), "sales", { query: "Vinu proposal" }, NOW) as any).results).toHaveLength(few.length);
+  it("every match is listed, best first, also the ones with fewer of the words (restored 2026-12-29: change 2 only counted those)", async () => {
+    const found = await searchBoardHistory(queued([rows, []]), "sales", { query: "Vinu proposal" }, NOW) as any;
+    expect(found.results).toHaveLength(115);
+    expect(found.results[0]).toContain("Vinu proposal");
+    expect(found.results[114]).toContain("Another proposal");
+    expect(found.total).toBe(115);
+    expect(found.note).toBeUndefined();
   });
 });
 

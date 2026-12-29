@@ -108,6 +108,44 @@ run("self-closing cards", { timeout: 120_000 }, () => {
     expect(signals).toEqual(["task_update"]);
   });
 
+  it("the teammate looks first (restored 2026-12-29): a tap never closes a no check-in, overdue or late-call card before Felix has worked it", async () => {
+    const { cardsToFollowThrough, claimCard, finishCard } = await import("./maya/followThrough");
+    const { closeArrivalCardsFor } = await import("./selfClosing");
+    const jobId = await job("in_progress"); await history(jobId, "arrived", NOW - MINUTE);
+    const at = NOW - 3 * MINUTE;
+    const mine = [await card("possible_noshow", {}, { cleanerJobId: jobId, at }), await card("post_start_overdue", {}, { cleanerJobId: jobId, at }),
+      await card("eta_call_result", { resultType: "no_answer" }, { cleanerJobId: jobId, at })];
+    const others = [await card("noshow_alert", {}, { cleanerJobId: jobId, at }), await card("stale_eta", {}, { cleanerJobId: jobId, at })];
+    // The tap itself, and the every-minute check: only the two that a tap always took away.
+    expect(await closeArrivalCardsFor(db, [jobId], NOW)).toBe(2);
+    for (const id of others) expect(await doneNote(id)).toContain("team arrived");
+    expect(await check()).toBe(0);
+    const waiting = (await cardsToFollowThrough(db, NOW)).filter((row: any) => mine.includes(row.id));
+    expect(waiting.map((row: any) => row.id)).toEqual(mine);
+    // Felix is on the first one: it stays open while he works, and closes on the next check once he is finished.
+    const replyId = (await claimCard(db, waiting[0], { name: "Felix", channel: "same-day-operations" } as any))!;
+    await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [utc(NOW), replyId]);
+    expect(await check()).toBe(0);
+    await finishCard(db, replyId, waiting[0], { state: "needs_you", text: "The team is 20 minutes late. OK to tell the customer?", summary: "OK to tell the customer?" });
+    expect(await check()).toBe(1);
+    expect(await doneNote(mine[0])).toContain("team arrived");
+    expect(await doneNote(mine[1])).toBeNull();
+    // Half an hour old: no teammate picks it up any more, so it no longer waits.
+    expect(await check(NOW + 28 * MINUTE)).toBe(2);
+  });
+
+  it("the teammate looks first: a card a person claimed, or with the AI teammates off, closes on the proof as before", async () => {
+    const { closeHandledCards } = await import("./selfClosing");
+    const jobId = await job("in_progress"); await history(jobId, "arrived", NOW - MINUTE);
+    const claimed = await card("possible_noshow", { boardCard: { claimedBy: "Dana Fictional", claimedAt: NOW, doneBy: null, doneAt: null, note: null, v: 1 } }, { cleanerJobId: jobId, at: NOW - MINUTE });
+    const free = await card("post_start_overdue", {}, { cleanerJobId: jobId, at: NOW - MINUTE });
+    expect(await check()).toBe(1);
+    expect(await doneNote(claimed)).toContain("team arrived");
+    expect(await doneNote(free)).toBeNull();
+    expect(await closeHandledCards(db, NOW, { broadcast: () => {}, teammatesOn: async () => false })).toBe(1);
+    expect(await doneNote(free)).toContain("team arrived");
+  });
+
   it("team app marks count for LeadFlow visits, and a card a person claimed keeps their claim", async () => {
     const visitId = await visit({ date: TODAY }), jobId = await job("completed", { bookingId: -visitId });
     await pool.query("INSERT INTO cleaner_portal_job_progress (leadflowJobId, cleanerProfileId, teamId, jobStatus, arrivedAt, updatedAt, createdAt) VALUES (?,1,1,?,?,?,?)",

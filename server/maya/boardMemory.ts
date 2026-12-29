@@ -204,14 +204,13 @@ export async function recentBoardActivity(db: Db, input: { channel: string; plac
 
 export const BOARD_HISTORY_TOOL = {
   name: "board_history",
-  description: `Search your board's whole history: its main chat, its threads and the cards that were on it (a note says when there are more matches than shown, and how to get them). Use it when someone asks what happened, what was said or decided, or who did what on this board (proposals made, texts sent), or when you need more than the recent activity you were given. Give words to look for, a person, dates, or any mix. A message matches on any of the words, in its text or in what was done with it; the ones matching the most words come first, then the newest. When many match, the ones with fewer of your words are counted, not listed: set all to true to list every one. With no words it lists everything in the dates (the last ${HISTORY_MAX_DAYS} days if none are given), newest first. Read-only.`,
+  description: `Search your board's whole history: its main chat, its threads and the cards that were on it (every match; a note says when the answer couldn't hold them all). Use it when someone asks what happened, what was said or decided, or who did what on this board (proposals made, texts sent), or when you need more than the recent activity you were given. Give words to look for, a person, dates, or any mix. A message matches on any of the words, in its text or in what was done with it; the ones matching the most words come first, then the newest. With no words it lists everything in the dates (the last ${HISTORY_MAX_DAYS} days if none are given), newest first. Read-only.`,
   input_schema: { type: "object" as const, properties: {
     query: { type: "string", description: "Words to look for in the messages and cards, e.g. a name and a topic: \"Vinu proposal\" (optional)." },
     person: { type: "string", description: "Only messages by this person or teammate, by name (optional)." },
     from: { type: "string", description: "First day, YYYY-MM-DD New York time (optional)." },
     to: { type: "string", description: "Last day, YYYY-MM-DD New York time (optional; the same as from when only from is given)." },
     board: { type: "string", description: "Command Chat only: another board to search, by name (optional; your own board otherwise)." },
-    all: { type: "boolean", description: "List every match, also the ones with fewer of your words (optional)." },
   } },
 };
 
@@ -227,11 +226,7 @@ export function easternMidnightMs(day: string): number {
   return utcMidnight + (24 - hour) % 24 * 60 * 60 * 1000;
 }
 
-/** Once this many matches are listed, the ones matching fewer of the words are counted instead of listed (owner-approved
- * 2026-12-29, AI cost change 2). Matches with equally many words are never split, and `all` lists every one. */
-export const HISTORY_ENOUGH_MATCHES = 40;
-
-export type HistoryInput = { all?: unknown; query?: unknown; person?: unknown; from?: unknown; to?: unknown };
+export type HistoryInput = { query?: unknown; person?: unknown; from?: unknown; to?: unknown };
 
 /** Small words that say nothing about what to find (they would match almost every message). */
 const COMMON_WORDS = new Set(["the", "and", "for", "with", "that", "this", "from", "what", "when", "who", "did", "was", "were", "has", "have", "had",
@@ -297,10 +292,7 @@ export async function searchBoardHistory(db: Db, board: string, input: HistoryIn
   // Every match, best first, while the answer stays readable in one go (the note says when it doesn't).
   const results: string[] = [];
   let size = 0;
-  let fewerWords = 0;
-  for (let index = 0; index < all.length; index++) {
-    const row = all[index]!;
-    if (input.all !== true && results.length >= HISTORY_ENOUGH_MATCHES && score.get(row.id)! < score.get(all[index - 1]!.id)!) { fewerWords = all.length - index; break; }
+  for (const row of all) {
     const line = activityLine(row, titles);
     if (size + line.length > HISTORY_MAX_CHARS) break;
     results.push(line);
@@ -308,8 +300,7 @@ export async function searchBoardHistory(db: Db, board: string, input: HistoryIn
   }
   const readAll = chat.length < HISTORY_SAFETY_ROWS && scannedAll;
   const note = [
-    fewerWords ? `${fewerWords} more match only ${score.get(all[results.length]!.id)} or fewer of your ${words.length} words and aren't listed: ask again with all true to read them, or with other words.` : null,
-    !fewerWords && results.length < all.length ? `Showing the first ${results.length} of ${all.length} found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.` : null,
+    results.length < all.length ? `Showing the first ${results.length} of ${all.length} found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.` : null,
     readAll ? null : `Only the newest ${HISTORY_SAFETY_ROWS} messages were searched; narrow it down with dates for older ones.`,
   ].filter(Boolean).join(" ");
   return { results, total: all.length, board, ...(note ? { note } : {}) };

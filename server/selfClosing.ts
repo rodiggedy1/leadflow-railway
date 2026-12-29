@@ -134,19 +134,43 @@ async function teamProgress(db: Db, jobIds: number[]): Promise<Map<number, TeamP
   return out;
 }
 
-async function closeArrivals(db: Db, cards: Card[], now: number, justTapped = false): Promise<number> {
+async function closeArrivals(db: Db, cards: Card[], now: number, justTapped = false, teammatesOn?: () => Promise<boolean>): Promise<number> {
   const mine = cards.filter(card => (ARRIVAL_CARDS as readonly string[]).includes(card.kind) && jobIdOf(card));
   if (!mine.length) return 0;
   const teams = await teamProgress(db, unique(mine.map(card => jobIdOf(card)!)));
+  const ready: Array<{ card: Card; proof: string }> = [];
   let closed = 0;
   for (const card of mine) {
     const team = teams.get(jobIdOf(card)!);
     // Closing at the tap itself: the time of the tap may not be saved yet, so it is now.
     if (justTapped && team && team.arrivedAt === null && team.jobStatus === "in_progress") team.arrivedAt = now;
     const proof = team ? arrivalProof(card.kind, card.at, team, now) : null;
-    if (proof && await close(db, card, proof, now)) closed++;
+    if (proof) ready.push({ card, proof });
   }
+  const waiting = await stillWithTeammate(db, ready.map(({ card }) => card), now, teammatesOn);
+  for (const { card, proof } of ready) if (!waiting.has(card.id) && await close(db, card, proof, now)) closed++;
   return closed;
+}
+
+/** Before these cards could close themselves, a tap by the team never took them away: the AI teammate still looked at each one
+ * (told the customer about a late team, asked for an ETA, checked again later). */
+const TEAMMATE_FIRST = ["possible_noshow", "post_start_overdue", "eta_call_result"];
+/** The cards among these an AI teammate still has to work, or is working now: they close on the first check after that (owner,
+ * 2026-12-29: "preserve the full capabilities of the system"). A card a person claimed, one too old for a teammate to pick
+ * up, and every card while the AI teammates are off, wait for nobody. */
+async function stillWithTeammate(db: Db, cards: Card[], now: number, teammatesOn?: () => Promise<boolean>): Promise<Set<number>> {
+  const mine = cards.filter(card => TEAMMATE_FIRST.includes(card.kind));
+  if (!mine.length || !await (teammatesOn ?? (await import("./maya/chat")).mayaSwitchOn)()) return new Set();
+  const { FOLLOW_THROUGH_MAX_AGE_MS, followKey, readFollowKey } = await import("./maya/followThrough");
+  const replies = await db.select({ key: opsChatMessages.activeDedupKey, metadata: opsChatMessages.metadata, at: opsChatMessages.createdAt }).from(opsChatMessages)
+    .where(inArray(opsChatMessages.activeDedupKey, mine.map(card => followKey(card.id))));
+  const taken = new Map(replies.map(row => [readFollowKey(row.key), row] as const));
+  return new Set(mine.filter(card => {
+    const reply = taken.get(card.id);
+    // A teammate whose work was cut short (a restart) never finishes: after the same half hour the card no longer waits.
+    if (reply) return objectOf(objectOf(reply.metadata).agentFollowThrough).state === "working" && now - (ms(reply.at) ?? 0) < FOLLOW_THROUGH_MAX_AGE_MS;
+    return !readBoardCardState(card.metadata).claimedBy && now - card.at < FOLLOW_THROUGH_MAX_AGE_MS;
+  }).map(card => card.id));
 }
 
 async function jobCards(db: Db, jobIds: number[], kinds: readonly string[]): Promise<Card[]> {
@@ -421,7 +445,7 @@ async function closeWorkingAgain(db: Db, cards: Card[], now: number): Promise<nu
 }
 
 // ── The check ───────────────────────────────────────────────────────────────────────────────────────────────────────
-export type SelfClosingDeps = { broadcast: (event: string, data?: Record<string, unknown>) => void };
+export type SelfClosingDeps = { broadcast: (event: string, data?: Record<string, unknown>) => void; /** For tests: the AI teammates' switch. */ teammatesOn?: () => Promise<boolean> };
 
 /** One look at the open cards. Returns how many were closed. */
 export async function closeHandledCards(db: Db, now: number, deps: SelfClosingDeps): Promise<number> {
@@ -433,7 +457,7 @@ export async function closeHandledCards(db: Db, now: number, deps: SelfClosingDe
       console.error(`[SelfClosing] ${name} not checked this time:`, error instanceof Error ? error.message.slice(0, 200) : "unknown");
     }
   };
-  await step("team arrivals", () => closeArrivals(db, cards, now));
+  await step("team arrivals", () => closeArrivals(db, cards, now, false, deps.teammatesOn));
   await step("calls and replies", async () => { const result = await closeCallsAndReplies(db, cards, now, full); missed = result.missed; return result.closed; });
   await step("undelivered texts", () => closeUndelivered(db, cards, now));
   await step("My Home requests", () => closePortalRequests(db, cards, now));

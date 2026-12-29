@@ -7,7 +7,7 @@ Owner-approved ("Proceed immediately with Changes 2, 3, 4 and 5").
 - An answer that is word for word one already read in the same request points to it instead of being repeated.
 - One very long database record used to be too big to read at all. Now its start is shown, with how to read the rest in parts.
 - `board_history`: with many matches, every best match is listed and the weaker ones (fewer of the words) are counted;
-  asking with `all` lists them all.
+  asking with `all` lists them all. (Undone the same day: every match is listed again, see 2026-12-29-restore-ai-work.md.)
 - `open_tasks` can be asked for one customer. Without a phone it lists everyone's, as before.
 - `read_customer` still gives the whole conversation; what is open and booked now comes first.
 
