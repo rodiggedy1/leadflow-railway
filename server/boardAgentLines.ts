@@ -390,6 +390,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     outputSchema: LINE_SCHEMA as unknown as Record<string, unknown>,
     // The instructions now carry the company knowledge, as Instinct's do: cached for an hour, like Instinct's texts.
     cacheTtl: "1h",
+    usageKind: "card_introduction",
   });
   let parsed: unknown = null;
   try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }

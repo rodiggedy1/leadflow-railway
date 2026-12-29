@@ -8,6 +8,7 @@ import {
   EXISTING_AGENT_VERSION, EXISTING_ENVIRONMENT_ID, ManagedAgentDemoError, SESSION_MODEL_ID,
   runGeneralSmsDraft, type Backend, type ObservedEvent, type GeneralSmsDraftOptions,
   runInitialLeadDraft, runInitialLeadDraftOn, type InitialLeadDraftOptions, type TraceEntry,
+  setMessagesApiUsageListener,
 } from "./claudeAgentClient";
 
 type Obj = Record<string, any>;
@@ -556,6 +557,25 @@ describe("general SMS draft read-only entry-point guards", () => {
   });
 });
 
+describe("AI cost recording of a saved-agent session (owner-approved 2026-12-29)", () => {
+  afterEach(() => setMessagesApiUsageListener(null));
+  const session = (recorder: () => void) => { setMessagesApiUsageListener(recorder); return harness({ onMessage: h => {
+    h.push(event("span.model_request_start", "sevt_start"));
+    h.push(event("span.model_request_end", "sevt_end", { is_error: false, model_request_start_id: "sevt_start",
+      model_usage: { input_tokens: 90, output_tokens: 7, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 } }));
+    h.push(message()); h.push(idle());
+  } }); };
+  it("hands over the counts once, when it ends", async () => {
+    const told = vi.fn(); await session(told).run();
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls[0][0]).toMatchObject({ kind: "staff_draft", model: SESSION_MODEL_ID, ok: true, inputTokens: 90, outputTokens: 7,
+      cacheReadTokens: 5, cacheWriteTokens: 3, calls: [{ inputTokens: 90, outputTokens: 7 }] });
+  });
+  it("a recorder that throws never changes the session's answer", async () => {
+    const answer = await session(() => { throw new Error("broken"); }).run();
+    expect(answer.finalSmsText).toBeTruthy();
+  });
+});
 describe("scoped source extraction preservation", () => {
   it("keeps the protected baseline transport and exact general wrapper except explicit first-lead extensions", () => {
     const source = readFileSync(new URL("./claudeAgentClient.ts", import.meta.url), "utf8");
@@ -570,12 +590,17 @@ describe("scoped source extraction preservation", () => {
     // Permit only these named additions; original hashes still protect everything else.
     const prefix = source.slice(source.indexOf("export const EXISTING_AGENT_ID"), coreStart)
       .replace('/** Model every session runs on, set per session. The saved agent is not changed; its other model settings\n * (effort etc.) are copied unchanged. Roll back by setting this to "claude-opus-5-5". */\nexport const SESSION_MODEL_ID = "claude-sonnet-5-6";\n', "")
-      .replace("/** Private session overrides used only by the dedicated first-lead entrypoint. */\ninterface SessionRunOptions extends RunOptions {\n  systemOverride?: string;\n  allowEmptyTools?: true;\n}\n", "")
+      .replace("/** Private session overrides used only by the dedicated first-lead entrypoint. */\ninterface SessionRunOptions extends RunOptions {\n  systemOverride?: string;\n  allowEmptyTools?: true;\n  /** AI cost recording (owner-approved 2026-12-29, separate labels): what this session is for. A label only. */\n  usageKind?: string;\n}\n", "")
       .replace("function customTools(backend: Backend, allowEmptyTools = false)", "function customTools(backend: Backend)")
       .replace("(backend.tools.length === 0 && !allowEmptyTools)", "backend.tools.length === 0")
       .replace("if (signal.aborted) {\n    // The operation/hook was evaluated before this helper. Observe late failure\n    // even when cancellation wins before Promise.race can attach its handlers.\n    void promise.catch(() => undefined);\n    throw new ManagedAgentDemoError(\"CANCELLED\", sessionId);\n  }",
         "if (signal.aborted) throw new ManagedAgentDemoError(\"CANCELLED\", sessionId);");
     const core = source.slice(coreStart, wrapperStart)
+      // AI cost recording (owner-approved 2026-12-29): reads the counts in the session's own events; asks and changes nothing.
+      .replace("  const measured = measureSession();\n  let finished = false;\n", "")
+      .replace("      measured.event(event);\n", "")
+      .replace("          finished = true;\n", "")
+      .replace("    measured.tell(options.usageKind ?? \"agent_session\", SESSION_MODEL_ID, finished);\n", "")
       .replace("    const sessionModel: ObjectValue = { ...(base.model as ObjectValue), id: SESSION_MODEL_ID };\n", "")
       .replace("version: EXISTING_AGENT_VERSION, model: sessionModel, tools,", "version: EXISTING_AGENT_VERSION, tools,")
       .replace("!object(resolved.model) || Object.keys(sessionModel).some(key => canonical((resolved.model as ObjectValue)[key]) !== canonical(sessionModel[key])) ||",
@@ -588,6 +613,6 @@ describe("scoped source extraction preservation", () => {
         "canonical(resolved.model) !== canonical(base.model) || resolved.system !== base.system ||");
     expect(digest(prefix)).toBe("f093140f0dfdf4eb8b0ea75251fabe70d3d1feae110ab1c731a04efce18fb045");
     expect(digest(core)).toBe("c5c12cdbdf66633e1f6e6b4674e60ec414be3f119f8fff4a4f5cc587687eb575");
-    expect(digest(source.slice(wrapperStart, initialStart))).toBe("109455bb2148cc2bb6286fa064698d723759f48c3e45c332305d096744346b86");
+    expect(digest(source.slice(wrapperStart, initialStart).replace(' usageKind: "staff_draft",', ""))).toBe("109455bb2148cc2bb6286fa064698d723759f48c3e45c332305d096744346b86");
   });
 });

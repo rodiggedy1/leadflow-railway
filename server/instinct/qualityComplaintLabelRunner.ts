@@ -12,14 +12,16 @@ export const QUALITY_COMPLAINT_LABEL_INSTRUCTIONS = `OPTIONAL QUALITY COMPLAINT 
 Your JSON object may include ONE more optional top-level field, "qualityComplaint". Include it only when the current customer communication you are processing (the incoming email or the call transcript) itself reports dissatisfaction or a problem with a cleaning or with our service: {"category":"cleaning_quality"|"team_service"|"office_service"|"pricing_billing"|"scheduling"|"other","severity":"low"|"medium"|"high","evidenceQuotes":["exact literal quote from that email or transcript"],"serviceDate":"YYYY-MM-DD"|null,"recleanRequested":true|false,"refundRequested":true|false}. cleaning_quality = the cleaning itself (missed areas, dirty, not done properly, damage). team_service = the cleaners' conduct, lateness, no-show or rushing. office_service = office or communication. pricing_billing = prices, charges, payments or refunds about billing. scheduling = booking or rescheduling problems. severity: high for damage, safety, no-show or a demand for a refund; medium for a clear problem; low for a minor remark. serviceDate only when the customer states the date of the visit, otherwise null. Quote only the customer's own words. Never infer a team, visit or customer identity. Omit the field (or use null) otherwise. The label never changes any other field: write everything else exactly as you would without it.`;
 
 type Runner = (options: InitialLeadDraftOptions) => Promise<{ finalSmsText: string }>;
-/** One wrapper per processed email/call. take() returns the validated label from the last answer, or null. */
-export function createQualityLabelRunner<R extends { finalSmsText: string }>(base: (options: InitialLeadDraftOptions) => Promise<R> = runInitialLeadDraft as unknown as (options: InitialLeadDraftOptions) => Promise<R>) {
+/** One wrapper per processed email/call. take() returns the validated label from the last answer, or null.
+ * usageKind: the AI cost label (owner-approved 2026-12-29); never part of what the AI is sent. */
+export function createQualityLabelRunner<R extends { finalSmsText: string }>(base: (options: InitialLeadDraftOptions) => Promise<R> = runInitialLeadDraft as unknown as (options: InitialLeadDraftOptions) => Promise<R>,
+  usageKind?: string) {
   let raw: unknown;
   const requests = new WeakMap<InitialLeadDraftOptions, InitialLeadDraftOptions>();
   const runner = async (options: InitialLeadDraftOptions): Promise<R> => {
     raw = undefined;
     let request = requests.get(options);
-    if (!request) { request = { ...options, systemPrompt: `${QUALITY_COMPLAINT_LABEL_INSTRUCTIONS}\n\n${options.systemPrompt}` }; requests.set(options, request); }
+    if (!request) { request = { ...options, ...(usageKind ? { usageKind } : {}), systemPrompt: `${QUALITY_COMPLAINT_LABEL_INSTRUCTIONS}\n\n${options.systemPrompt}` }; requests.set(options, request); }
     const output = await base(request);
     try {
       const parsed = JSON.parse(output.finalSmsText);

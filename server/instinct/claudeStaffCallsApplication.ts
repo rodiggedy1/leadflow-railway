@@ -123,7 +123,7 @@ export function createStaffCallSourceReader(options: {
  * (no extra AI call). The label is saved in the background and never changes the task. */
 async function labelledStaffCallTask(source: StaffCallSource) {
   const { createQualityLabelRunner } = await import("./qualityComplaintLabelRunner");
-  const label = createQualityLabelRunner();
+  const label = createQualityLabelRunner(undefined, "call_summary");
   const task = await createClaudeStaffCallTaskGenerator({ runner: label.runner })(source);
   try {
     const complaint = label.take(source.transcript);

@@ -222,19 +222,22 @@ export function setAiUsageWriterForTests(next: Writer | null): void {
   writer = next ?? defaultWriter;
 }
 
-/** The customer-texting AI (server/instinct/claudeAgentClient.ts) tells this its counts after each reply. Its callers label
- * themselves (follow_up, cleaner_notice, emergency, money_desk); the one caller without a label is the automatic reply to a
- * customer text, whose line is kept exactly as it was. This file loads at server start (_core/index.ts → maya/meeting.ts →
+/** The AI calls outside the board teammates and the salesperson, saved with source "instinct_text"; kind says which work it
+ * was (owner-approved 2026-12-29, "separate AI usage labels"). server/instinct/claudeAgentClient.ts tells this its counts
+ * after each answer; server/aiUsageDirect.ts passes on the few calls made another way. The one caller without a label is the
+ * automatic reply to a customer text (customer_reply), whose line is kept exactly as it was. This file loads at server start (_core/index.ts → maya/meeting.ts →
  * maya/chat.ts → here). */
 export function startTextingAiRecording(): void {
   setMessagesApiUsageListener((entry) => recordAiUsage({ source: "instinct_text", kind: entry.kind ?? "customer_reply", model: entry.model,
-    ok: true, aiCalls: 1, inputTokens: entry.inputTokens, cacheReadTokens: entry.cacheReadTokens, cacheWriteTokens: entry.cacheWriteTokens,
+    ok: entry.ok ?? true, aiCalls: entry.calls?.length ?? 1, inputTokens: entry.inputTokens, cacheReadTokens: entry.cacheReadTokens, cacheWriteTokens: entry.cacheWriteTokens,
     outputTokens: entry.outputTokens }, textingAiSteps(entry)));
 }
 
 /** The texting AI's one call as a step (owner-approved 2026-12-29): its counts, the one-hour part of the cache write, how
  * long it took, why it stopped and the size of its instructions and customer part (sizes only). */
-function textingAiSteps(entry: Parameters<MessagesApiUsageListener>[0]): AiUsageStep[] {
+export function textingAiSteps(entry: Parameters<MessagesApiUsageListener>[0]): AiUsageStep[] {
+  // A saved-agent session: its AI calls one by one (the provider reports counts, not sizes).
+  if (entry.calls) return entry.calls.map((call, step) => ({ type: "call", step, ok: true, model: entry.model, ...call }));
   const durationMs = Number(entry.durationMs) || 0;
   return [{ type: "call", step: 0, atMs: Date.now() - durationMs, ok: true, durationMs, model: entry.model, inputTokens: entry.inputTokens,
     cacheReadTokens: entry.cacheReadTokens, cacheWriteTokens: entry.cacheWriteTokens, cacheWrite1hTokens: entry.cacheWrite1hTokens ?? 0,

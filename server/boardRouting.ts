@@ -22,6 +22,7 @@ import { NATIVE_VISIT_TEAM_ONLY_FROM } from "./cleanerPortalOwnership";
 import { CLAUDE_CUSTOMER_TASK_ACTION, isPaymentRecoveryTask } from "../shared/claudeCustomerTasks";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { samePhone10 } from "./leads/phone10";
+import { recordDirectAiCall } from "./aiUsageDirect";
 
 export const COMMAND_BOARD = "command" as const;
 export const SAME_DAY_BOARD = "same-day-operations" as const;
@@ -643,13 +644,16 @@ async function sortOne(db: any, job: SortJob): Promise<void> {
   const facts = [`Now: ${sortTime(Date.now())} (Eastern time)`, `Person: ${job.isCleaner ? "one of our cleaners" : customers.has(job.key) ? "an existing customer" : "not a customer yet"}`,
     `Contact: ${job.key.startsWith("email:") ? "email" : "phone (texts and calls)"}`, ...(name ? [`Name on file: ${name}`] : [])].join("\n");
   const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
+  const question = `${facts}\n\nConversation (oldest first):\n${text || "(no message text)"}`;
+  const startedMs = Date.now();
   const message = await sdk.messages.create({
     model: BOARD_SORT_MODEL,
     max_tokens: 300,
     system: SORT_INSTRUCTIONS,
     output_config: { format: { type: "json_schema", schema: SORT_SCHEMA as unknown as Record<string, unknown> } },
-    messages: [{ role: "user", content: `${facts}\n\nConversation (oldest first):\n${text || "(no message text)"}` }],
+    messages: [{ role: "user", content: question }],
   } as any);
+  recordDirectAiCall({ kind: "board_sorting", model: BOARD_SORT_MODEL, message, startedMs, systemChars: SORT_INSTRUCTIONS.length, messageChars: question.length });
   const block = (message.content as Array<{ type: string; text?: string }>).find((part) => part.type === "text");
   let parsed: unknown = null;
   try { parsed = JSON.parse(block?.text ?? ""); } catch { parsed = null; }

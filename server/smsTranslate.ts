@@ -37,6 +37,7 @@ export async function translateSmsToEnglish(text: string): Promise<string | null
         systemPrompt: TRANSLATE_INSTRUCTIONS,
         userPrompt: source,
         outputSchema: TRANSLATE_SCHEMA as unknown as Record<string, unknown>,
+        usageKind: "translation",
       });
       let parsed: { english?: unknown; alreadyEnglish?: unknown } | null = null;
       try { parsed = JSON.parse(result.finalSmsText); } catch { parsed = null; }

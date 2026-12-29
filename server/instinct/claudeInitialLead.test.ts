@@ -85,7 +85,7 @@ describe("complete first-lead instruction setup, not an appended wrapper", () =>
     vi.mocked(runInitialLeadDraft).mockResolvedValue(output() as never);
     const result = await createClaudeInitialLeadService({ authorizeCaller: async () => true }).generate(input, staff);
     expect(prepareCsReplyMessages).toHaveBeenCalledWith(draftRequest);
-    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content });
+    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content, usageKind: "first_reply" });
     expect(result.replyText).toBe(reply);
   });
   it("keeps untrusted customer text in user context; browser cannot override system/model/tools", async () => {
@@ -214,7 +214,7 @@ describe("content-only reuse for the trusted native first-response dispatcher", 
     vi.mocked(runInitialLeadDraft).mockResolvedValue(output() as never);
     expect((await generateClaudeInitialLeadContent(input)).replyText).toBe(reply);
     expect(prepareCsReplyMessages).toHaveBeenCalledWith(draftRequest);
-    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content });
+    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content, usageKind: "first_reply" });
   });
   it.each(["We will send pricing and time options.", "I will send you a quote.", "We will send availability tomorrow."])("shared validator and both initial-lead paths accept future-send wording unchanged: %s", async text => {
     const runner = vi.fn<InitialLeadRunner>(async () => output(text)), h = harness({ runner });
@@ -368,7 +368,7 @@ describe("actual existing human-authenticated Madison route", () => {
   it.each([0, 7])("uses owner caller and dedicated transport for session %s", async sessionId => {
     vi.mocked(runInitialLeadDraft).mockResolvedValue(output() as never);
     expect(await madisonRouter.createCaller(context({ openId: `owner-${sessionId}`, name: null } as never)).claudeAlternative.generateInitialLead({ ...input, sessionId })).toMatchObject({ kind: "initial_lead", sessionId, smsSent: false, actionsExecuted: false });
-    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content });
+    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: messages[0].content, userPrompt: messages[1].content, usageKind: "first_reply" });
   });
   it("uses actual agent middleware caller instead of client identity", async () => {
     vi.mocked(getAgentFromRequest).mockResolvedValue({ agentId: 3, agentName: "Office", agentEmail: "offline@example.test", isAdmin: false } as never);

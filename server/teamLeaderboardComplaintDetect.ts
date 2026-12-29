@@ -38,7 +38,7 @@ export function createTeamComplaintDetector(options: {
   return async evidence => {
     if (!isTeamComplaintAnalysisSource(evidence)) return [];
     const source = JSON.parse(JSON.stringify(evidence)) as TeamEvidence;
-    const output = await (options.runner ?? runInitialLeadDraft)({
+    const output = await (options.runner ?? ((request) => runInitialLeadDraft({ ...request, usageKind: "complaint_check" })))({
       systemPrompt: TEAM_COMPLAINT_CANDIDATE_INSTRUCTIONS,
       userPrompt: JSON.stringify({ source }),
     });

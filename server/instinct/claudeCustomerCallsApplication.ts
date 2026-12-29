@@ -70,7 +70,7 @@ export function createCustomerCallSourceReader({ db, fetchCall, assistantId }: C
  * (no extra AI call). The label is saved in the background and never changes the task. */
 async function labelledCustomerCallTask(source: CustomerCallSource) {
   const { createQualityLabelRunner } = await import("./qualityComplaintLabelRunner");
-  const label = createQualityLabelRunner();
+  const label = createQualityLabelRunner(undefined, "call_summary");
   // AI phone calls make booking changes (owner-approved 2026-12-03): with the switch on and the caller's own number, the
   // same saved records as a text and the same booking changes. Off, or no records: exactly as before.
   const calls = await import("./callBookingChanges");

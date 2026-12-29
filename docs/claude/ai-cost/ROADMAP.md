@@ -12,7 +12,7 @@ Measured on production, 2026-12-29: about $59 a day at the pace of the measured 
 | 1 | One shared copy of the instructions for all AI teammates | about $10 | Live (2026-12-29) |
 | 2 | Tool answers without repeated labels; nothing removed | about $8 | Built, ready to release |
 | 3 | Never pay twice for the same unchanged content (below) | to be measured | Built, ready to release (new table `ai_saved_answers`) |
-| 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Needs approval |
+| 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Built, ready to release |
 | 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Needs approval |
 | 6 | Cards with a clear rule handled without AI | about $4.60 | Needs approval |
 | 7 | Better reuse of Instinct's instructions | about $3 | Needs approval |
@@ -42,6 +42,22 @@ Actual customer replies, translations, card introductions, call summaries and cl
 Today translations, card introductions, call answers and others are all recorded as "customer_reply". Also record the AI calls
 that are not recorded at all today (confirmation replies, board sorting, review replies, the weekly review). Numbers and
 labels only; what the AI is asked and answers does not change.
+
+| Label | What it is |
+|---|---|
+| `customer_reply` | Automatic replies to customer texts (only these now) |
+| `translation` | English line under Spanish texts |
+| `card_introduction` | The line an AI teammate writes above a card |
+| `call_summary` | Instinct reading a finished customer or staff call |
+| `email_reply` | Instinct answering customer emails |
+| `first_reply` | First answer to a new lead (Thumbtack, or the office button) |
+| `cleaner_notice` | Reading and answering cleaners' notices (already separate) |
+| `complaint_check` | Weekly team report: looking for complaints |
+| `follow_up`, `emergency`, `money_desk` | As before |
+| `staff_draft`, `weekly_review`, `review_reply` | Saved-agent work; the last two were not recorded before |
+| `confirmation_reply`, `board_sorting` | Small jobs on the cheap model; not recorded before |
+
+Query: `docs/claude/ai-cost/cost-by-kind.sql`. Schedule call summaries are on the OpenAI bill and are not in this table.
 
 ## Step 8: cheaper models
 No recommendation until each category has been measured on its own (owner, 2026-12-29).

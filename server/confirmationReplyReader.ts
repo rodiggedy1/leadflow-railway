@@ -6,6 +6,7 @@
  * Reads only: it sends nothing and changes no booking.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { recordDirectAiCall } from "./aiUsageDirect";
 
 export const CONFIRMATION_REPLY_MODEL = "claude-haiku-5-5";
 
@@ -70,6 +71,7 @@ export async function readConfirmationReply(
     input.earlierReplies.length ? `Their earlier replies to this confirmation (oldest first):\n${input.earlierReplies.map((text) => `- ${text.slice(0, 500)}`).join("\n")}` : null,
     `Their reply now: ${input.reply.slice(0, 1500)}`,
   ].filter(Boolean).join("\n\n");
+  const startedMs = Date.now();
   try {
     const message = await client.create({
       model: CONFIRMATION_REPLY_MODEL,
@@ -78,6 +80,7 @@ export async function readConfirmationReply(
       output_config: { format: { type: "json_schema", schema: CONFIRMATION_REPLY_SCHEMA as unknown as Record<string, unknown> } },
       messages: [{ role: "user", content: lines }],
     });
+    recordDirectAiCall({ kind: "confirmation_reply", model: CONFIRMATION_REPLY_MODEL, message, startedMs, systemChars: CONFIRMATION_REPLY_INSTRUCTIONS.length, messageChars: lines.length });
     const text = message.content.find((part) => part.type === "text")?.text ?? "";
     return readConfirmationReplyAnswer(JSON.parse(text));
   } catch (error) {

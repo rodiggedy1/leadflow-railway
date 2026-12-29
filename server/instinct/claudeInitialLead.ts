@@ -61,9 +61,11 @@ async function generateContent(input: ClaudeInitialLeadInput, options: ClaudeIni
   const contextHash = createHash("sha256").update(canonical({ sessionId: input.sessionId, customerPhone,
     leadDetails: input.leadDetails, originalConversation: input.originalConversation, request, messages })).digest("hex");
   const runnerRequest: InitialLeadDraftOptions = { systemPrompt: messages[0].content, userPrompt: messages[1].content };
+  // AI cost recording (owner-approved 2026-12-29): the label travels beside the request, never in it.
+  const labelledRequest: InitialLeadDraftOptions = { ...runnerRequest, usageKind: "first_reply" };
   const recovery = createGenerationRecovery();
   const result = await recovery.run(async () => {
-    const output = await (options.runner ?? runInitialLeadDraft)(runnerRequest);
+    const output = await (options.runner ? options.runner(runnerRequest) : runInitialLeadDraft(labelledRequest));
     // The model returns exactly the plain SMS requested by the primary prompt.
     // JSON is constructed locally for the unchanged non-sendable reply validator.
     const replyText = validateClaudeReviewReply(JSON.stringify({ replyText: output.finalSmsText }), [input.requestId], { allowFutureSendPromises });

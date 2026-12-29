@@ -103,7 +103,7 @@ describe("local signed resumable unpublished batch", () => {
     const result = await f.service.analyzeSource(owner, input(snapshot.manifest));
     expect(result.data.status).toBe("completed");
     expect(runInitialLeadDraft).toHaveBeenCalledTimes(1);
-    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: TEAM_COMPLAINT_CANDIDATE_INSTRUCTIONS, userPrompt: JSON.stringify({ source: source() }) });
+    expect(runInitialLeadDraft).toHaveBeenCalledWith({ systemPrompt: TEAM_COMPLAINT_CANDIDATE_INSTRUCTIONS, userPrompt: JSON.stringify({ source: source() }), usageKind: "complaint_check" });
   });
   it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "17", null])("rejects malformed owner %s before any work", async id => {
     const f = fixture(); await expect(f.service.prepare(id as number, week)).rejects.toThrow();

@@ -80,7 +80,7 @@ export function createClaudeCustomerEmailApplication(options: CustomerEmailAppli
         const { createClaudeCustomerReplyGenerator } = await import("./claudeCustomerSmsGeneration");
         // Phase 2: the optional quality-complaint label is read from the same answer (no extra AI call, same runner).
         const { createQualityLabelRunner } = await import("./qualityComplaintLabelRunner");
-        const label = createQualityLabelRunner(options.replyGeneration?.runner);
+        const label = createQualityLabelRunner(options.replyGeneration?.runner, "email_reply");
         const plan = await createClaudeCustomerReplyGenerator({ ...options.replyGeneration, runner: label.runner })({ incomingMessage: source.inboundText,
           protectedIds: [source.threadId, source.inboundMessageId, source.rfcMessageId],
           context: {

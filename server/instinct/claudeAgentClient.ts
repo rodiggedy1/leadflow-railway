@@ -66,6 +66,8 @@ export interface RunOptions {
 interface SessionRunOptions extends RunOptions {
   systemOverride?: string;
   allowEmptyTools?: true;
+  /** AI cost recording (owner-approved 2026-12-29, separate labels): what this session is for. A label only. */
+  usageKind?: string;
 }
 export interface ToolReceipt {
   providerEventId: string;
@@ -237,6 +239,8 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
   const checkCancelled = () => {
     if (signal.aborted) throw new ManagedAgentDemoError("CANCELLED", sessionId);
   };
+  const measured = measureSession();
+  let finished = false;
   async function trace(entry: TraceEntry): Promise<void> {
     if (!options.onTrace) return;
     try { await abortable(Promise.resolve(options.onTrace({ ...entry })), signal, sessionId); }
@@ -418,6 +422,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
         continue;
       }
       seen.set(id, signature);
+      measured.event(event);
       if (["session.error", "session.status_terminated", "session.deleted", "session.status_rescheduled"].includes(type)) {
         // Error event bodies are not exposed through hooks.
         await observe({ id, type });
@@ -445,6 +450,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
             throw new ManagedAgentDemoError("INCOMPLETE_TURN", sessionId);
           }
           await trace({ stage: "completed", sessionId });
+          finished = true;
           return { sessionId, agentId: EXISTING_AGENT_ID, agentVersion: EXISTING_AGENT_VERSION,
             environmentId: EXISTING_ENVIRONMENT_ID, agentMessages, finalSmsText,
             toolCalls: Array.from(calls.values(), entry => ({ ...entry.receipt })) };
@@ -492,6 +498,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
     } catch { /* redacted */ }
     throw safe;
   } finally {
+    measured.tell(options.usageKind ?? "agent_session", SESSION_MODEL_ID, finished);
     controller.abort();
     options.signal?.removeEventListener("abort", onAbort);
     if (reader) {
@@ -524,7 +531,7 @@ export function runGeneralSmsDraft(options: GeneralSmsDraftOptions): Promise<Run
       return options.backend.callTool(name, input, providerEventId);
     },
   };
-  return runManagedAgentSession({ backend, simulatedPayload: options.reviewPayload,
+  return runManagedAgentSession({ backend, simulatedPayload: options.reviewPayload, usageKind: "staff_draft",
     signal: options.signal, onEvent: options.onEvent, onTrace: options.onTrace });
 }
 
@@ -571,7 +578,37 @@ export type MessagesApiUsageListener = (entry: { kind: string | null; model: str
   cacheWriteTokens: number; outputTokens: number;
   /** Owner-approved 2026-12-29 (AI cost monitoring): the one-hour part of the cache write, how long the request took, why it
    * stopped, and the size in characters of the fixed instructions and the customer part (sizes only, never the text). */
-  cacheWrite1hTokens?: number; durationMs?: number; stopReason?: string | null; systemChars?: number; messageChars?: number }) => void;
+  cacheWrite1hTokens?: number; durationMs?: number; stopReason?: string | null; systemChars?: number; messageChars?: number;
+  /** A saved-agent session (owner-approved 2026-12-29, separate labels): whether it finished, and its AI calls one by one. */
+  ok?: boolean; calls?: AgentSessionCall[] }) => void;
+/** One AI call inside a saved-agent session: counts and times only. */
+export type AgentSessionCall = { atMs: number; durationMs: number; inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number };
+/** Reads the token counts the provider reports in a session's own events (nothing extra is requested) and hands them to the
+ * listener when the session ends. Never throws and never changes the session. */
+export function measureSession() {
+  const calls: AgentSessionCall[] = [];
+  let startedMs = 0;
+  return {
+    event(event: { [key: string]: unknown }): void {
+      if (event.type === "span.model_request_start") startedMs = Date.now();
+      if (event.type !== "span.model_request_end") return;
+      const usage = (event.model_usage && typeof event.model_usage === "object" ? event.model_usage : {}) as Record<string, unknown>;
+      const now = Date.now();
+      calls.push({ atMs: startedMs || now, durationMs: startedMs ? now - startedMs : 0, inputTokens: Number(usage.input_tokens) || 0,
+        cacheReadTokens: Number(usage.cache_read_input_tokens) || 0, cacheWriteTokens: Number(usage.cache_creation_input_tokens) || 0,
+        outputTokens: Number(usage.output_tokens) || 0 });
+      startedMs = 0;
+    },
+    tell(kind: string, model: string, ok: boolean): void {
+      if (!calls.length) return;
+      const sum = (key: "inputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "outputTokens") => calls.reduce((total, call) => total + call[key], 0);
+      try {
+        usageListener?.({ kind, model, ok, calls, inputTokens: sum("inputTokens"), cacheReadTokens: sum("cacheReadTokens"),
+          cacheWriteTokens: sum("cacheWriteTokens"), outputTokens: sum("outputTokens") });
+      } catch { /* recording never changes the outcome */ }
+    },
+  };
+}
 let usageListener: MessagesApiUsageListener | null = null;
 export function setMessagesApiUsageListener(listener: MessagesApiUsageListener | null): void {
   usageListener = listener;
@@ -677,7 +714,7 @@ export function runInitialLeadDraftOn(transport: "messages_api" | "managed_agent
     callTool() { throw new ManagedAgentDemoError("UNSAFE_TOOL"); },
   };
   return runManagedAgentSession({ backend, simulatedPayload: options.userPrompt,
-    systemOverride: options.systemPrompt, allowEmptyTools: true,
+    systemOverride: options.systemPrompt, allowEmptyTools: true, usageKind: options.usageKind ?? "customer_reply",
     signal: options.signal, onEvent: options.onEvent, onTrace: options.onTrace });
 }
 
@@ -709,6 +746,6 @@ export function runWeeklyCommunicationReview(options: WeeklyCommunicationReviewO
     },
   };
   return runManagedAgentSession({ backend, simulatedPayload: options.reviewPayload,
-    systemOverride: options.systemPrompt, signal: options.signal,
+    systemOverride: options.systemPrompt, signal: options.signal, usageKind: "weekly_review",
     onEvent: options.onEvent, onTrace: options.onTrace });
 }

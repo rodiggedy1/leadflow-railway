@@ -5,7 +5,7 @@
  * Separate pinned identity and exact saved prompt verification; no model override.
  * No automatic retry after ambiguous provider POSTs.
  */
-import { ANTHROPIC_VERSION, ANTHROPIC_BETA, EXISTING_ENVIRONMENT_ID } from "../instinct/claudeAgentClient";
+import { ANTHROPIC_VERSION, ANTHROPIC_BETA, EXISTING_ENVIRONMENT_ID, measureSession } from "../instinct/claudeAgentClient";
 import { REVIEW_AGENT_NAME, REVIEW_RESPONSE_CAPABILITY, REVIEW_RESPONSE_USER_PROMPT, REVIEW_RESPONSE_DRAFT_BOUNDARY,
   reviewGenerationResultSchema, publicReviewSchema, type ReviewGenerator, type ReviewGenerationInput } from "../../shared/reviewResponses";
 export const REVIEW_AGENT_ID = "agent_01Up4oWRdNS4KEkb9ucnJW9z";
@@ -227,6 +227,10 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
   const checkCancelled = () => {
     if (signal.aborted) throw new ManagedReviewAgentError("CANCELLED", sessionId);
   };
+  // AI cost recording (owner-approved 2026-12-29, separate labels): counts only.
+  const measured = measureSession();
+  let finished = false;
+  let model = "unknown";
   async function trace(entry: TraceEntry): Promise<void> {
     if (!options.onTrace) return;
     try { await abortable(Promise.resolve(options.onTrace({ ...entry })), signal, sessionId); }
@@ -316,6 +320,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
         !["cloud", "self_hosted"].includes(String(environment.config.type))) {
       throw new ManagedReviewAgentError("ENVIRONMENT_MISMATCH", undefined, undefined, "not_started");
     }
+    model = String((base.model as ObjectValue).id);
     await trace({ stage: "configuration_verified" });
     const session = await jsonRequest("POST", "/v1/sessions", {
       agent: { type: "agent_with_overrides", id: REVIEW_AGENT_ID,
@@ -407,6 +412,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
         continue;
       }
       seen.set(id, signature);
+      measured.event(event);
       if (["session.error", "session.status_terminated", "session.deleted", "session.status_rescheduled"].includes(type)) {
         // Error event bodies are not exposed through hooks.
         await observe({ id, type });
@@ -434,6 +440,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
             throw new ManagedReviewAgentError("INCOMPLETE_TURN", sessionId);
           }
           await trace({ stage: "completed", sessionId });
+          finished = true;
           return { sessionId, agentId: REVIEW_AGENT_ID, agentVersion: REVIEW_AGENT_VERSION,
             environmentId: REVIEW_ENVIRONMENT_ID, agentMessages, finalDraftText,
             toolCalls: Array.from(calls.values(), entry => ({ ...entry.receipt })) };
@@ -481,6 +488,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
     } catch { /* redacted */ }
     throw safe;
   } finally {
+    measured.tell("review_reply", model, finished);
     controller.abort();
     options.signal?.removeEventListener("abort", onAbort);
     if (reader) {

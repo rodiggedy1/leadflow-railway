@@ -14,7 +14,8 @@ const candidates: Record<string, string> = {
   "server/instinct/claudeCustomerSmsGeneration.ts": "0db97dacf6a9c8366e60a2928d806efd009cd288ab9b526cdcf39d169ea30853",
   // + history window (2026-11-25); + quality complaint label (Phase 2, 2026-11-28): the same runner, wrapped to add one
   // prompt paragraph in front and to read the optional label from the same answer (no extra AI call; reply unchanged).
-  "server/instinct/claudeCustomerEmailApplication.ts": "4aaa736f6cbd8eb8de9985e871dde6c49c0ab44ec8000c0e6624e14b468b7076",
+  // Separate AI cost labels (owner-approved 2026-12-29): the label "email_reply" beside the request; what the AI is sent and the reply are unchanged.
+  "server/instinct/claudeCustomerEmailApplication.ts": "11f44dbd85f8319379c64807c4dd1895fd4ebc61e40819c28a8926b58ee3611b",
   // Owner-approved 2026-12-08 (isolate the sales instructions): an existing customer's text gets today's production
   // new-quote instructions word for word (smsProductionQuoteInstructions.ts); new leads, an existing customer's new quote in
   // progress and the answer-again step get the sales instructions. Nothing else changed. (This pin had been stale since
@@ -24,7 +25,8 @@ const candidates: Record<string, string> = {
   // Owner-approved 2026-12-13 (lead follow-ups): a new lead's text also gets the LEAD FOLLOW-UP paragraph, and a valid
   // follow-up note from the same answer is handed on (an internal note; the reply and everything sent are unchanged).
   "server/instinct/smsBookingQuoteGeneration.ts": "a70a46414f6f409b3f78e15433be9c2cfd7f05e0b8c569c0a5169048d4c0d7b2",
-  "server/instinct/claudeInitialLead.ts": "2e33c4f9d5aeb307517fe5ed5ed5ff0fa439e2f2115d27444a8a0b96da4cc391",
+  // Separate AI cost labels (owner-approved 2026-12-29): the label "first_reply" beside the request; what the AI is sent and the reply are unchanged.
+  "server/instinct/claudeInitialLead.ts": "b5f0dc33ada485a1ef22c0f8f4fd628a73c138fa4bec7b4dc6ff9f2780a75857",
   "server/instinct/claudeSmsAlternative.ts": "a9f2e906787cfda63d32a9d9612e7b0a7b8555d1ee2249ba8698dd3947979ee6",
   "server/instinct/generationRecovery.ts": "17aa260660577dcc59c5d99f1d7d24e765205f82cb3885620b6580a7b395e3ea",
 };
