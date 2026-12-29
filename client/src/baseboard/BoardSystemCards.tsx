@@ -2,12 +2,12 @@
 // payment declined (Mabel) and Launch27 changes (Felix). The same data and the same actions as before (the existing
 // hooks); the browser "are you sure" becomes a question inside the card, the × that deleted the card is gone, and
 // Claim / Mark done are saved in the card's own message. Display only on the boards: the old Command Chat page keeps its cards.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { CalendarDays, CreditCard, Loader2 } from "lucide-react";
 import { useLaunch27ChangeCard, LAUNCH27_OUTCOME } from "@/components/Launch27ChangeCard";
 import { OUTCOME as PAYMENT_OUTCOME, cardLabel, dayLabel, money, usePaymentRecoveryCard } from "@/components/PaymentRecoveryCard";
 import { BookingPaymentLinkActions } from "@/components/BookingPaymentLinkActions";
-import { BoardCard, CardButton, CardCompare, CardConfirm, CardLink, CardPanel, CardRows, ClaimFoot, DoneLine, useBoardCardClaim, type Slot } from "./BoardCard";
+import { BoardCard, CardButton, CardCompare, CardConfirm, CardLink, CardPanel, CardRows, ClaimFoot, DoneLine, ReceiptBelow, useBoardCardClaim, type Slot } from "./BoardCard";
 
 type CardMessage = { id: number; body?: string | null; metadata?: string | null };
 
@@ -78,6 +78,7 @@ export function BoardLaunch27Card({ message }: { message: CardMessage }) {
   const card = useLaunch27ChangeCard(message);
   const claim = useBoardCardClaim(message.id, message.metadata);
   const [asking, setAsking] = useState<"move" | "cancel" | null>(null);
+  const receiptBelow = useContext(ReceiptBelow);
   const { meta, who, busy, done, move, cancel, moveVisit, cancelVisit, keep, seen, isNew, title, name } = card;
   if (!meta) return null;
   const firstName = name.split(/\s+/)[0] || name;
@@ -104,7 +105,7 @@ export function BoardLaunch27Card({ message }: { message: CardMessage }) {
       <div className="bcd-links"><CardLink href="/admin/bookings">Open in Booking CRM</CardLink></div>
       {!done && !isNew && <p className="bcd-fine">Only this visit changes. Nothing is sent to the customer or the team.</p>}
     </CardPanel>
-    {done ? <DoneLine label={LAUNCH27_OUTCOME[done.outcome]} name={done.by} at={done.at} />
+    {done && receiptBelow ? null : done ? <DoneLine label={LAUNCH27_OUTCOME[done.outcome]} name={done.by} at={done.at} />
       : <ClaimFoot claim={claim} confirm={confirm} actions={<>
         {!isNew && <CardButton disabled={busy} onClick={() => void keep()}>Keep LeadFlow as is</CardButton>}
         {meta.kind === "moved" && meta.leadflowJobId && meta.to && <CardButton primary disabled={busy} onClick={() => setAsking("move")}>Move to {dayLabel(meta.to.date)}</CardButton>}

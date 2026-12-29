@@ -19,7 +19,15 @@ a booking. The incoming-text webhook, the call list and the task list code are u
 No check-in and late ETA cards are now kept as closed instead of deleted. Open cards from the last 30 days are checked, so
 the first minute after release can close a batch of old ones.
 
+## What it looks like
+Owner, 2026-12-29: "you should add the green line to the cards leadflow closes". On the boards, a card LeadFlow closed plays
+the same done moment as an AI teammate's card (DONE stamp), then folds into the green line with the reason: "Team arrived
+9:12 AM, closed by LeadFlow". Click the line to open the card again. Cards closed before you opened the page start as the
+line. Cards a person marks done look as before.
+
 ## Files
+Screen: `client/src/baseboard/leadflowClosed.ts` (new), `DoneReceipt.tsx`, `BoardCard.tsx`, `BoardSystemCards.tsx`,
+`client/src/pages/CommandChatExactLive.tsx`. Server:
 `server/selfClosingRules.ts` (the rules), `server/selfClosing.ts` (the check), `server/boardCardActions.ts` (one new
 function), `server/cleanerRouter.ts`, `server/teamAppFieldJobStatus.ts`, `server/internalCron.ts`,
 `server/launch27ChangeWatch.ts`, `client/src/components/Launch27ChangeCard.tsx`.

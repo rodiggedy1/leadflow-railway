@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { BoardCard, CardLink, cardClock, Face, firstName } from "./BoardCard";
 import { DONE_MOMENT_WINDOW_MS, doneWord, followThroughSteps, shouldCelebrate, tookText, type DoneStep } from "./doneReceiptModel";
 import type { FollowThroughInfo } from "./followThroughLine";
+import { leadflowSteps, type LeadFlowClosed } from "./leadflowClosed";
 import { listNames } from "./agentHandoffsModel";
 import "./done-receipt.css";
 
@@ -192,4 +193,11 @@ export function FollowThroughDone({ info, cardId, onOpen, senderDone = false }: 
     steps={steps} startedAt={info.startedAt} closedAt={state === "closed" ? info.at : null}
     footer={<>{state === "closed" ? <ClosedBy name={team.length ? team[team.length - 1]! : info.name} at={info.at} verb="finished" /> : <span className="bdr-by"><span><b>Needs a person</b> <small>· still open</small></span></span>}
       {onOpen ? <div className="bdr-links"><CardLink onClick={onOpen}>See the thread</CardLink></div> : null}</>} />;
+}
+
+/** LeadFlow closed the card by itself because the records show it is handled (./leadflowClosed): the same receipt and done moment. */
+export function LeadFlowDone({ closed, cardId }: { closed: LeadFlowClosed; cardId: number }) {
+  return <DoneCard attached momentKey={`card:${cardId}`} agent={{ name: "LeadFlow" }} state="closed" label="Closed by LeadFlow"
+    icon={<Face name="LeadFlow" agent />} title={closed.reason} sub="LeadFlow closed this card from the records"
+    steps={leadflowSteps(closed)} startedAt={closed.startedAt} closedAt={closed.at} footer={<ClosedBy name="LeadFlow" at={closed.at} />} />;
 }

@@ -9,6 +9,8 @@ import { readBoardCardState, type BoardCardState } from "@shared/boardCardState"
 import "./board-card.css";
 
 /** Who is signed in, and a team member's photo by name (the board provides both). */
+/** The done receipt under this card already says who closed it and why, so the card leaves out its own "Done" line. */
+export const ReceiptBelow = createContext(false);
 export const BoardPeople = createContext<{ me: string; photoFor: (name: string) => string | null }>({ me: "", photoFor: () => null });
 
 export const firstName = (name: string | null | undefined) => String(name ?? "").trim().split(/\s+/)[0] || "";
@@ -140,6 +142,8 @@ export function ClaimFoot({ claim, actions, confirm, doneLabel = "Done", canClai
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const { state, mine, busy, error, run } = claim;
+  const receiptBelow = useContext(ReceiptBelow);
+  if (state.doneBy && receiptBelow) return null;
   if (state.doneBy) return <DoneLine label={doneLabel} name={state.doneBy} at={state.doneAt} note={state.note} />;
   const primary = claimPrimary ?? !actions;
   return <>

@@ -98,7 +98,8 @@ import { transcriptLines } from "@/baseboard/callTranscript";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
 import { CurrentBoard, boardPoster } from "@/baseboard/boardLead";
 import { FollowThroughCards, FollowThroughLine, followThroughByCard, type FollowThroughInfo } from "@/baseboard/followThroughLine";
-import { FollowThroughDone } from "@/baseboard/DoneReceipt";
+import { FollowThroughDone, LeadFlowDone } from "@/baseboard/DoneReceipt";
+import { leadflowClosed, leadflowFold } from "@/baseboard/leadflowClosed";
 import { AiSpark, COMMAND_AI_TEAM, MAYA_FAILED_ACTION, mentionOptions, type AiTeammate } from "@/baseboard/aiTeammates";
 import { LockoutCaseCard, lockoutIntro } from "@/baseboard/LockoutCaseCard";
 import { EmergencyCaseCard, emergencyIntro } from "@/baseboard/EmergencyCaseCard";
@@ -127,7 +128,7 @@ import { readOpenMessage, searchResultLink, withoutOpenMessage } from "@/baseboa
 import { showBoard } from "@/baseboard/boardNav";
 import { mentionPatternFor, readOpenDm, withoutOpenDm } from "@/baseboard/utilityModel";
 import { AgentPlanSteps, agentMorningFromMetadata, agentPlanDoneFromMetadata, agentPlanFromMetadata } from "@/baseboard/AgentPlanSteps";
-import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
+import { AgentLine, AgentNoteLine, BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, CardSlot, ClaimFoot, DoneLine, HasIt, ReceiptBelow, TextBubbleIcon, firstName as cardFirstName, useBoardCardClaim } from "@/baseboard/BoardCard";
 import { BoardLaunch27Card, BoardPaymentCard, launch27CardStatus, paymentCardStatus } from "@/baseboard/BoardSystemCards";
 import { systemIntro, teammateReminder } from "@/baseboard/systemIntro";
 import { sameDayCardFacts } from "@/baseboard/sameDayCardFacts";
@@ -3037,12 +3038,14 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
   </>;
   if (boardLook && message.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) {
     const at = feedTime(message.ts);
-    // Finished cards fold into one green line (owner-approved 2026-12-23, @/baseboard/CardFold).
+    // Finished cards fold into one green line (owner-approved 2026-12-23, @/baseboard/CardFold). Cards LeadFlow closed by itself
+    // do too (owner, 2026-12-29), also when a teammate had left them for a person; a teammate's own finish stays theirs.
+    const byLeadFlow = followDone && followDone.state !== "needs_you" ? null : leadflowClosed(message.metadata, message.ts);
     // The message stays; under it the green line, and the card opens below the line (owner, 2026-12-23).
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`} className="bb-card-host">
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>
-      <CardFold cardKey={`card:${message.id}`} info={followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
-        startedAt: followDone.startedAt, doneAt: followDone.at } : null}>{card}{followDone
+      <CardFold cardKey={`card:${message.id}`} info={byLeadFlow ? leadflowFold(byLeadFlow) : followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
+        startedAt: followDone.startedAt, doneAt: followDone.at } : null}><ReceiptBelow.Provider value={Boolean(byLeadFlow)}>{card}</ReceiptBelow.Provider>{byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone
         ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
         : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardFold>{cardChat}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
