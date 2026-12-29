@@ -51,12 +51,10 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("new_application"))).toBe(true);
     expect(needsFollowThrough(card("low_rating"))).toBe(true);
   });
-  it("Payment declined cards no longer wake Elena (owner-approved 2026-12-28): Mabel asks and the card's button sends", () => {
-    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "visit", bookingId: 3, jobId: 4 }, newCard: null }))).toBe(false);
-    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "payments_page", customerPhone: "+15550100" } }))).toBe(false);
-    expect(followThroughTeammate("payment_recovery")).toBeNull();
-    expect(Object.keys(FOLLOW_THROUGH_AGENTS)).not.toContain("payment_recovery");
-    // Elena stays on the payments board for people to ask.
+  it("Payment declined cards wake Elena again (owner, 2026-12-29: restore her check)", () => {
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "visit", bookingId: 3, jobId: 4 }, newCard: null }))).toBe(true);
+    expect(needsFollowThrough(card("payment_recovery", { target: { kind: "payments_page", customerPhone: "+15550100" } }))).toBe(true);
+    expect(followThroughTeammate("payment_recovery")).toMatchObject({ name: "Elena", channel: "payments" });
     expect(boardChatTeammates("payments").map((m) => m.name)).toContain("Elena");
   });
   it("task cards in their real format ({ taskId, task }): only unclaimed ones Instinct hasn't already handled", () => {
@@ -77,9 +75,9 @@ describe("which cards are picked up", () => {
     expect(needsFollowThrough(card("claude_customer_task", withSource("launch27-change:812")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("payment-recovery:44")))).toBe(false);
     expect(needsFollowThrough(card("claude_customer_task", withSource("MSG-from-quo-123")))).toBe(true);
-    // The Launch27 card itself is still picked up by Grant; the payment card by nobody (owner, 2026-12-28).
+    // The cards themselves are still picked up by Grant and Elena.
     expect(needsFollowThrough(card("launch27_change"))).toBe(true);
-    expect(needsFollowThrough(card("payment_recovery"))).toBe(false);
+    expect(needsFollowThrough(card("payment_recovery"))).toBe(true);
   });
   it("one card at a time per server", () => {
     expect(FOLLOW_THROUGH_BATCH).toBe(1);

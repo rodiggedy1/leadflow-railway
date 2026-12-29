@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentInstructions, cardFacts, paymentLinkQuestion } from "./boardAgentLines";
+import { followThroughNote, paymentCheckNote } from "./maya/followThrough";
 
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
 const visit = { kind: "visit", bookingId: 31, jobId: 77 };
@@ -27,6 +28,33 @@ describe("Mabel asks whether to text the card link", () => {
   it("her example line asks the question", () => {
     expect(agentInstructions("Mabel")).toContain("Want me to text her a link to update her card?");
     expect(agentInstructions("Mabel")).not.toContain("I can retry it or text her a link");
+  });
+});
+
+// Owner, 2026-12-29: "Restore Elena's check".
+describe("Elena's next-day check, without a second ask for the same text", () => {
+  const elena = { name: "Elena", channel: "payments" } as any;
+  const CHECK = /set_timer for tomorrow to see whether they added a new card/;
+  it("where Mabel asks and the button sends: Elena sets the check for tomorrow and doesn't ask for the first text again", () => {
+    const note = followThroughNote(payCard() as any, [], elena, ["Sam"]);
+    expect(note).toMatch(CHECK);
+    expect(note).toMatch(/don't write that text and don't ask for an OK on it/);
+    expect(note).toMatch(/write the one reminder and ask for an OK/);
+    expect(note).toMatch(/finish_card with "needs_you" \(the payment is still open\), without only_ok_left/);
+  });
+  it("everywhere else she gets her usual instructions, with the link and the next-day timer", () => {
+    for (const extra of [{ target: { kind: "payments_page", customerPhone: "+12025550148" } }, { newCard: { brand: "visa", last4: "4242", seenAt: 1 } }]) {
+      const note = followThroughNote(payCard(extra) as any, [], elena, ["Sam"]);
+      expect(note).not.toMatch(/THE FIRST LINK TEXT IS ALREADY ASKED/);
+      expect(note).toContain("24. Card failed or expired: send_payment_link (the link to update their card). Set a timer for tomorrow to check if they added it; if not, remind them once.");
+    }
+  });
+  it("covers exactly the cards where Mabel asks", () => {
+    for (const extra of [{}, { target: { kind: "payments_page" } }, { newCard: { brand: "visa", last4: "4242", seenAt: 1 } }, { resolution: { outcome: "authorized", by: "Jo Park", at: 1 } }]) {
+      const row = payCard(extra);
+      expect(paymentCheckNote(row as any).length > 0).toBe(paymentLinkQuestion(row, JSON.parse(row.metadata)).length > 0);
+    }
+    expect(paymentCheckNote({ quickAction: "low_rating", metadata: JSON.stringify({ target: visit }) } as any)).toEqual([]);
   });
 });
 

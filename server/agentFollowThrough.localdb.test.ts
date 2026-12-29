@@ -16,6 +16,7 @@ import { type MayaClient } from "./maya/chat";
 import { createMayaTools } from "./maya/tools";
 import { cardsToFollowThrough, followThroughCard, followThroughNewCards, type FollowThroughDeps } from "./maya/followThrough";
 import { createCardTools } from "./maya/followThroughTools";
+import { fireDueTimers } from "./maya/timers";
 import { postPortalMessageCard } from "./customerPortalCard";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./instinct/claudeCustomerTasksStore";
 
@@ -151,6 +152,31 @@ run("after the card, on a real local TiDB", () => {
     expect(await followThroughCard(db, await cardRow(id), deps)).toBe("failed");
     expect((await thread(id))[0]).toMatchObject({ authorName: "Marcus", body: "I couldn't finish this one, so it's waiting for a person.", activeDedupKey: `follow:${id}` });
     expect(await cardRow(id)).toBeNull();
+  });
+
+  // Owner, 2026-12-29: "Restore Elena's check".
+  it("a declined payment: Elena picks it up once, sends nothing on her own, and her check comes back the next day, once", async () => {
+    const DAY = 24 * 60 * 60_000;
+    const metadata = JSON.stringify({ version: 1, target: { kind: "visit", bookingId: 31, jobId: 77 }, customerName: "Dana Example", customerPhone: "+12025550148", newCard: null });
+    const id = await card("payment_recovery", 2 * 60_000, { cardStatus: "active", metadata });
+    script.push(toolUse("send_payment_link", { bookingId: 31 }));
+    script.push(toolUse("set_timer", { check: "See whether Dana Example (+12025550148) added a new card; if not, write one reminder.", inMinutes: 24 * 60 }));
+    script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Waiting for a new card", message: "I'll check tomorrow whether Dana added a new card." }));
+    expect(await followThroughCard(db, await cardRow(id), deps)).toBe("needs_you");
+    expect(fakes.sendSms).not.toHaveBeenCalled(); // the link needs a person's OK
+    const [reply, ...none] = await thread(id);
+    expect(none).toEqual([]);
+    expect(reply).toMatchObject({ authorName: "Elena", body: "I'll check tomorrow whether Dana added a new card.", activeDedupKey: `follow:${id}` });
+    expect(await cardRow(id)).toBeNull(); // never picked up twice
+    expect(await row(id)).toMatchObject({ cardStatus: "active", metadata }); // the card stays open with its buttons
+    expect(JSON.stringify(aiCalls[0].messages)).toContain("THE FIRST LINK TEXT IS ALREADY ASKED");
+    const woken: Array<{ who: string; check: string }> = [];
+    const wake = async (message: any, timer: any) => { woken.push({ who: message.authorName, check: timer.check }); return "answered" as const; };
+    await fireDueTimers(db, NOW + DAY - 60 * 60_000, wake);
+    expect(woken).toEqual([]);
+    await fireDueTimers(db, NOW + DAY + 60_000, wake);
+    await fireDueTimers(db, NOW + DAY + 120_000, wake);
+    expect(woken).toEqual([{ who: "Elena", check: expect.stringContaining("added a new card") }]);
   });
 
   it("no finish_card: the message is kept and the card shows Checked", async () => {

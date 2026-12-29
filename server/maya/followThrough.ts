@@ -63,9 +63,10 @@ export const FOLLOW_THROUGH_AGENTS: Readonly<Record<string, { name: string; boar
   post_start_overdue: { name: "Felix", board: "same-day-operations" },
   eta_call_result: { name: "Felix", board: "same-day-operations" },
   lockout_case: { name: "Felix", board: "same-day-operations" },
-  // Ratings (Marcus), hiring (Amara).
-  // Not payment_recovery (owner-approved 2026-12-28): Elena could only draft the card-link text and ask for an OK, a second
-  // AI session on a card Mabel already posts. Mabel's line now asks "text them the link?" and the card's button sends it.
+  // Payments (Elena), ratings (Marcus), hiring (Amara).
+  // Elena is back on declined payments (owner, 2026-12-29: "Restore Elena's check"): she looks at the card and checks the next
+  // day whether the new card was added. Mabel's question and the card's button stay the first link text (paymentCheckNote).
+  payment_recovery: { name: "Elena", board: "payments" },
   // Not new_lead (owner-approved 2026-12-28): the salesperson AI texts every new lead and Bloom's instructions for it
   // were "nothing to do", so each new lead cost a full AI turn for nothing. The card still shows on the Sales board.
   low_rating: { name: "Marcus", board: "renewals" },
@@ -132,8 +133,8 @@ export function needsFollowThrough(row: Pick<ChatRow, "quickAction" | "metadata"
 export function taskNeedsFollowThrough(meta: Record<string, unknown>): boolean {
   const task = (meta.task && typeof meta.task === "object" ? meta.task : meta) as { status?: unknown; items?: unknown; sourceMessageId?: unknown };
   if (task.status !== "unclaimed") return false;
-  // The task copy of a "Changed in Launch27" or "Payment declined" card: Grant works the Launch27 card; the payment card is
-  // answered by its own button (no AI follow-through, owner 2026-12-28).
+  // The task copy of a "Changed in Launch27" or "Payment declined" card: the card's own agent (Grant, Elena)
+  // works it.
   // Owner, 2026-12-22: one Launch27 change got Grant on the card, Maya on its task and a third card Maya made.
   if (isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) return false;
   const items = Array.isArray(task.items) ? task.items as Array<{ completedBy?: { id?: unknown } | null; completedAt?: unknown }> : [];
@@ -302,6 +303,18 @@ export function cardPermissionNote(kind: string | null | undefined, people: read
 }
 export const CARD_PERMISSION_NOTE = cardPermissionNote(null);
 
+/** On a declined Booking CRM card still waiting for a new card, Mabel already asks whether to text the link and the card's button
+ * sends it (../boardAgentLines paymentLinkQuestion, the same cards). So Elena doesn't ask for that text again: hers is the
+ * look at the records and the next-day check. Payments-page holds have no such button: there she drafts the link, as before. */
+export function paymentCheckNote(card: Pick<ChatRow, "quickAction" | "metadata">): string[] {
+  if (card.quickAction !== "payment_recovery") return [];
+  const meta = parse(card.metadata);
+  if ((meta.target as { kind?: unknown } | undefined)?.kind !== "visit" || meta.resolution || meta.newCard) return [];
+  return ["THE FIRST LINK TEXT IS ALREADY ASKED: this card already asks the staff whether to text the customer the card link, and its button sends it. So don't write that text and don't ask for an OK on it. "
+    + "Your part is the check in item 24: set_timer for tomorrow to see whether they added a new card. If they haven't by then, write the one reminder and ask for an OK (if the link was never sent, say that, and make it the first text). "
+    + "If their texts or calls show something staff should know now, say so. Then finish_card with \"needs_you\" (the payment is still open), without only_ok_left, and say when you'll check."];
+}
+
 /** What the teammate is told when they pick up a card. `people`: who to ask (./askPeople). */
 export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = [], records: RecordsFirst | null = null): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
@@ -310,6 +323,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     `THE CARD (card id ${card.id}, kind ${card.quickAction}, from ${card.authorName}, ${Number.isFinite(at) ? easternTime(at) : "just now"}):`,
     card.body.slice(0, 3000),
     `Card details: ${cardDetails(card.metadata)}`,
+    ...paymentCheckNote(card),
     ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
     cardPermissionNote(card.quickAction, people),
