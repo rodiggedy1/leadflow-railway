@@ -27,7 +27,7 @@ import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingA
 import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
-import { answerKey, askTeammateTool, chainOutcome, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
+import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -659,8 +659,10 @@ export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "thr
     if (!card) return "left";
     const closed = await closeHandledTask(db, card, [teammate.name], { by: message.authorName });
     if (closed !== "closed") return "left";
-    // The line on the card then says "Handled by", not "needs you".
-    await db.update(opsChatMessages).set({ metadata: sql`JSON_SET(${opsChatMessages.metadata}, '$.agentFollowThrough.state', 'handled')` }).where(eq(opsChatMessages.id, waiting[0].id));
+    // The line on the card then says "Handled by", not "needs you", with when and how it was finished: the board plays the
+    // done moment and folds a card by that time (client CardFold), so the time the OK was asked for would skip both.
+    await db.update(opsChatMessages).set({ metadata: sql`JSON_SET(${opsChatMessages.metadata}, '$.agentFollowThrough.state', 'handled',
+      '$.agentFollowThrough.at', CAST(${Date.now()} AS SIGNED), '$.agentFollowThrough.summary', ${approvedNote(message.authorName)})` }).where(eq(opsChatMessages.id, waiting[0].id));
     try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ }
     return "closed";
   } catch (error) {
