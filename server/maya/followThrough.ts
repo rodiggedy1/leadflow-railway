@@ -553,8 +553,8 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!teammate) return "skipped";
   const replyId = await claimCard(db, card, teammate);
   if (!replyId) return "taken";
-  // A card with a clear rule (owner-approved 2026-12-29, ./ruleCards) is answered here, without AI. Every other card goes to the AI.
-  const rule = await ruleAnswer(db, card, Date.now());
+  // A Gmail notice, where the AI could only say what a person must do (owner, 2026-12-29, ./ruleCards). Every other card goes to the AI.
+  const rule = ruleAnswer(card);
   if (rule) {
     try {
       // A person is needed: the staff online are tagged, as the teammate would, so they get the alert.

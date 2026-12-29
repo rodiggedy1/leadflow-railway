@@ -1,4 +1,4 @@
-// Cards with a clear rule (AI cost change 6, owner-approved 2026-12-29) on a REAL local TiDB. Runs only when
+// Gmail notices without AI, every other card to the AI (AI cost change 6, corrected 2026-12-29) on a REAL local TiDB. Runs only when
 // AGENT_PLANS_TEST_DB points at a local throwaway database. The AI is scripted, nothing leaves this machine. Invented data.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2/promise";
@@ -9,7 +9,7 @@ vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED", ownerOpenId: "owner-open-id-invented" } }));
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
-import { cleanerJobs, leadflowJobs, opsChatMessages } from "../drizzle/schema";
+import { cleanerJobs, opsChatMessages } from "../drizzle/schema";
 import { cardsToFollowThrough, followThroughCard, type FollowThroughDeps } from "./maya/followThrough";
 import { dayOf } from "./selfClosingRules";
 
@@ -38,7 +38,7 @@ async function job(jobStatus: string | null) {
   return Number(res.insertId);
 }
 
-run("cards with a clear rule, on a real local TiDB", () => {
+run("Gmail notices without AI, on a real local TiDB", () => {
   beforeAll(async () => { pool = mysql.createPool({ uri: url!, connectionLimit: 6, timezone: "Z" }); db = drizzle(pool); });
   afterAll(async () => { await pool?.end(); });
   beforeEach(async () => { await pool.query("DELETE FROM ops_chat_messages"); aiCalls.length = 0; script.length = 0; fakes.sendSms.mockClear(); });
@@ -59,56 +59,46 @@ run("cards with a clear rule, on a real local TiDB", () => {
     expect(cards[0]).toMatchObject({ cardStatus: "active", metadata: JSON.stringify({ reauth: true }) });
   });
 
-  it("a card without a clear rule still goes to the AI, with nothing extra saved", async () => {
-    const id = await card("possible_noshow", { cleanerName: "Team Rosa" }, { cleanerJobId: await job(null) });
-    script.push(finish("needs_you", "Texted Rosa, no answer yet."));
-    expect(await work(id)).toBe("needs_you");
-    expect(aiCalls).toHaveLength(1);
-    expect((await reply(id)).meta.agentFollowThrough.cardRule).toBeUndefined();
+  it("same-day cards all go to the AI, also when the team has arrived or an earlier card for the same cleaning is waiting", async () => {
+    const jobId = await job("in_progress");
+    const kinds: Array<[string, Record<string, unknown>]> = [["possible_noshow", {}], ["post_start_overdue", {}], ["stale_eta", {}],
+      ["eta_call_result", { resultType: "success", clientNotified: true, etaTimeStr: "10:15 AM", etaStatus: "on_time" }]];
+    for (const [kind, metadata] of kinds) {
+      const id = await card(kind, metadata, { cleanerJobId: jobId });
+      const before = aiCalls.length;
+      script.push(finish("needs_you", `Looked into it (${kind}).`));
+      expect(await work(id)).toBe("needs_you");
+      expect(aiCalls).toHaveLength(before + 1);
+      const saved = await reply(id);
+      expect(saved).toMatchObject({ authorName: "Felix", body: `Looked into it (${kind}).` });
+      expect(saved.meta.agentFollowThrough.cardRule).toBeUndefined();
+    }
   });
 
-  it("the team is already there: no AI", async () => {
-    const id = await card("post_start_overdue", {}, { cleanerJobId: await job("in_progress") });
-    expect(await work(id)).toBe("handled");
-    expect((await reply(id)).body).toBe("Nothing to do here: team is there.");
-    expect(aiCalls).toHaveLength(0);
+  it("on a late-team card the teammate still texts the team, asks for an ETA and sets a timer to check again, as before", async () => {
+    const used: string[] = [];
+    const withTools = { ...deps, tools: async () => ({ definitions: ["text_team", "get_eta", "set_timer"].map((name) => ({ name, description: name, input_schema: { type: "object", properties: {} } })),
+      run: async (name: string) => { used.push(name); return { output: { ok: true }, action: { tool: name, ok: true, summary: name } }; } }) } as unknown as FollowThroughDeps;
+    const id = await card("post_start_overdue", {}, { cleanerJobId: await job("on_the_way") });
+    for (const name of ["text_team", "get_eta", "set_timer"]) script.push({ stop_reason: "tool_use", content: [{ type: "tool_use", id: `t${++n}`, name, input: {} }] });
+    script.push(finish("needs_you", "Rosa's team is 20 minutes away. OK to tell the customer?"));
+    expect(await followThroughCard(db, (await cardsToFollowThrough(db, NOW)).find((row) => row.id === id)!, withTools)).toBe("needs_you");
+    expect(used).toEqual(["text_team", "get_eta", "set_timer"]);
+    expect((await reply(id)).meta.mayaActions.map((action: any) => action.tool)).toEqual(expect.arrayContaining(["text_team", "get_eta", "set_timer"]));
   });
 
-  it("a second card for the same cleaning points at the first while that one waits; after a person writes there, the AI looks again", async () => {
-    const jobId = await job(null);
-    const first = await card("post_start_overdue", {}, { cleanerJobId: jobId, ageMs: 7 * MINUTE });
-    script.push(finish("needs_you", "Rosa isn't answering. OK to call her?"));
-    await work(first);
-    const second = await card("possible_noshow", {}, { cleanerJobId: jobId });
-    expect(await work(second)).toBe("needs_you");
-    expect((await reply(second)).body).toBe("Same cleaning as the earlier card, and nothing has changed since: Rosa isn't answering. OK to call her?");
-    expect(aiCalls).toHaveLength(1);
-    // A call result is news, so the AI works it even while the first card waits.
-    const called = await card("eta_call_result", { resultType: "success", etaTimeStr: "10:40 AM", etaStatus: "late", clientNotified: true }, { cleanerJobId: jobId, ageMs: MINUTE });
-    script.push(finish("needs_you", "Rosa will be 40 minutes late."));
-    await work(called);
-    expect(aiCalls).toHaveLength(2);
-    await pool.query("DELETE FROM ops_chat_messages WHERE id = ? OR threadParentId = ?", [called, called]);
-    await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, threadParentId) VALUES ('command', 'Pat Fictional', 'office', 'Yes, call her', ?)", [first]);
-    const third = await card("stale_eta", {}, { cleanerJobId: jobId, ageMs: MINUTE });
-    script.push(finish("needs_you", "Still no answer."));
-    await pool.query("DELETE FROM ops_chat_messages WHERE id = ? OR threadParentId = ?", [second, second]);
-    await work(third);
-    expect(aiCalls).toHaveLength(3);
-  });
-
-  it("a Launch27 change LeadFlow doesn't show yet: exactly what is different, from the real visits", async () => {
-    const bookingId = 880000 + ++n, oldDay = dayOf(NOW + 3 * DAY), newDay = dayOf(NOW + 5 * DAY);
-    const [res]: any = await db.insert(leadflowJobs).values({ origin: "native", bookingId, jobDate: oldDay, serviceDateTime: `${oldDay}T09:00:00-05:00`, customerName: "Dana Example",
-      customerPhone: "+13025550199", jobAddress: "1 Fictional Lane", bookingStatus: "assigned", jobTotalCents: 16000 });
-    const meta = { version: 1, kind: "moved", bookingId, launch27Key: "77", customerName: "Dana Example", leadflowJobId: Number(res.insertId), from: { date: oldDay, time: "09:00" }, to: { date: newDay, time: "13:00" } };
-    const id = await card("launch27_change", meta);
-    expect(await work(id)).toBe("needs_you");
-    expect(await reply(id)).toMatchObject({ authorName: "Grant", body: expect.stringContaining("LeadFlow still has") });
-    await pool.query("UPDATE leadflow_jobs SET jobDate = ?, serviceDateTime = ? WHERE id = ?", [newDay, `${newDay}T13:00:00-05:00`, res.insertId]);
-    const again = await card("launch27_change", meta);
-    expect(await work(again)).toBe("handled");
-    expect(aiCalls).toHaveLength(0);
+  it("Launch27 changes and sync alerts go to the AI", async () => {
+    const cards = [
+      { kind: "launch27_change", who: "Grant", metadata: { version: 1, kind: "moved", bookingId: 880001, launch27Key: "77", customerName: "Dana Example", from: { date: dayOf(NOW + 3 * DAY), time: "09:00" }, to: { date: dayOf(NOW + 5 * DAY), time: "13:00" } } },
+      { kind: "sync_mismatch", who: "Maya", metadata: { date: dayOf(NOW + DAY), missingJobs: [{ id: 1, name: "Dana Example" }] } },
+    ];
+    for (const { kind, who, metadata } of cards) {
+      const id = await card(kind, metadata), before = aiCalls.length;
+      script.push(finish("needs_you", "Checked the records."));
+      expect(await work(id)).toBe("needs_you");
+      expect(aiCalls).toHaveLength(before + 1);
+      expect((await reply(id)).authorName).toBe(who);
+    }
     expect(fakes.sendSms).not.toHaveBeenCalled();
   });
 });

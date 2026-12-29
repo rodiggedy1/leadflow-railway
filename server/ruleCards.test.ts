@@ -1,68 +1,48 @@
-// AI cost change 6 (owner-approved 2026-12-29, "Build steps 6 and 7"): cards with a clear rule. Offline, invented data.
+// AI cost change 6, corrected 2026-12-29 (owner: "preserve that behavior. If ordinary code cannot safely reproduce the complete
+// behavior, send the card to the AI as before"). Offline, invented data.
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
-import { etaAnswer, launch27Answer, ruleAnswer, systemAnswer } from "./maya/ruleCards";
+import { describe, expect, it } from "vitest";
+import { FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_PLAYBOOK } from "./maya/followThrough";
+import { ruleAnswer, systemAnswer } from "./maya/ruleCards";
 
-const NOW = Date.parse("2026-12-29T15:00:00-05:00");
-/** A database double: every read gives the next prepared rows. */
-const dbWith = (...results: unknown[][]) => {
-  const chain = (rows: unknown[]): any => new Proxy(Promise.resolve(rows), { get: (target, key) => (key === "then" ? target.then.bind(target) : key === "catch" ? target.catch.bind(target) : () => chain(rows)) });
-  return { select: vi.fn(() => chain(results.shift() ?? [])) };
-};
-const visit = (date: string, time: string, over: Record<string, unknown> = {}) => ({ id: 5, date, serviceDateTime: `${date}T${time}:00-05:00`, status: "assigned", launch27BookingId: 77, ...over });
-const change = (over: Record<string, unknown>) => ({ kind: "moved", bookingId: 9, launch27Key: "77", customerName: "Dana Example", leadflowJobId: 5,
-  from: { date: "2026-12-31", time: "09:00" }, to: { date: "2027-01-02", time: "13:00" }, ...over });
+const card = (quickAction: string, metadata: Record<string, unknown> = {}, threadParentId: number | null = null) => ({ id: 1, quickAction, metadata: JSON.stringify(metadata), threadParentId });
 
-describe("system cards: what broke and what a person needs to do", () => {
-  it("Gmail and sync alerts get one plain line", () => {
-    expect(systemAnswer("gmail_reauth_required", {})).toMatchObject({ state: "needs_you", text: expect.stringContaining("Gmail is signed out") });
-    expect(systemAnswer("cron_failure", { cronName: "gmail-watch-renew" })).toMatchObject({ state: "needs_you" });
-    expect(systemAnswer("gmail_watch_expiring", { hoursRemaining: 40 })).toMatchObject({ state: "checked", text: expect.stringContaining("about 40 hours") });
-    expect(systemAnswer("gmail_watch_expiring", { hoursRemaining: null })).toMatchObject({ state: "needs_you" });
-    expect(systemAnswer("sync_mismatch", { date: "2026-12-30", missingJobs: [{ id: 1, name: "Dana Example" }, { id: 2, name: "" }] })!.text)
-      .toBe("2 cleanings on Wed, Dec 30 are in Launch27 but not in LeadFlow: Dana Example, booking #2. Someone needs to run that day's sync again, and add them by hand if they're still missing.");
+describe("Gmail notices: what broke and what a person needs to do", () => {
+  it("each gets one plain line", () => {
+    expect(ruleAnswer(card("gmail_reauth_required"))).toMatchObject({ state: "needs_you", text: expect.stringContaining("Gmail is signed out") });
+    expect(ruleAnswer(card("cron_failure", { cronName: "gmail-watch-renew" }))).toMatchObject({ state: "needs_you" });
+    expect(ruleAnswer(card("gmail_watch_expiring", { hoursRemaining: "40.2" }))).toMatchObject({ state: "checked", text: expect.stringContaining("about 40 hours") });
+    expect(ruleAnswer(card("gmail_watch_expiring", { hoursRemaining: "N/A" }))).toMatchObject({ state: "needs_you" });
   });
-  it("anything it doesn't know goes to the AI", () => {
-    expect(systemAnswer("cron_error", { jobName: "x" })).toBeNull();
+  it("the AI's own instructions for these are only to say it, so nothing it did is lost", () => {
+    expect(FOLLOW_THROUGH_PLAYBOOK).toContain("39. Gmail sign-in expired, sync error, job error: you can't fix these. Write one plain line on what broke and what a person needs to do, once.");
+  });
+  it("the inbox alerts end before the next renewal, or another job failed: the AI", () => {
+    expect(systemAnswer("gmail_watch_expiring", { hoursRemaining: 5 })).toBeNull();
     expect(systemAnswer("cron_failure", { cronName: "another-job" })).toBeNull();
-    expect(systemAnswer("gmail_watch_expiring", { hoursRemaining: 5 })).toBeNull(); // the next renewal may be too late
-    expect(systemAnswer("sync_mismatch", { date: "2026-12-30", missingJobs: [] })).toBeNull();
-    for (const kind of ["claude_customer_task", "missed_call", "low_rating", "lockout_case", "customer_portal_message", "new_application"]) expect(systemAnswer(kind, {})).toBeNull();
+    expect(systemAnswer("cron_error", { jobName: "x" })).toBeNull();
   });
 });
 
-describe("Launch27 changes: exactly what is different", () => {
-  it("LeadFlow already shows the move", async () => {
-    expect(await launch27Answer(dbWith([visit("2027-01-02", "13:00")]), change({}), NOW)).toMatchObject({ state: "handled", summary: "LeadFlow and Launch27 already match." });
+describe("every card where a teammate can do something goes to the AI", () => {
+  const GMAIL = ["gmail_reauth_required", "gmail_watch_expiring"];
+  const others = Object.keys(FOLLOW_THROUGH_AGENTS).filter((kind) => !GMAIL.includes(kind));
+  // What the first version answered without the AI: a team on its way or arrived, a second card for the same cleaning, an ETA
+  // the customer was told, a Launch27 change (matching or not), a sync alert.
+  const meta = { cleanerJobId: 7, resultType: "success", clientNotified: true, etaTimeStr: "10:15 AM", etaStatus: "on_time", cleanerName: "Team Rosa", customerName: "Dana Example",
+    kind: "moved", bookingId: 9, launch27Key: "77", leadflowJobId: 5, from: { date: "2026-12-31", time: "09:00" }, to: { date: "2027-01-02", time: "13:00" },
+    date: "2026-12-30", missingJobs: [{ id: 1, name: "Dana Example" }] };
+  it("covers the same-day, schedule, customer, rating and hiring cards", () => {
+    expect(others).toEqual(expect.arrayContaining(["possible_noshow", "noshow_alert", "stale_eta", "post_start_overdue", "eta_call_result", "lockout_case", "launch27_change", "sync_mismatch",
+      "claude_customer_task", "customer_portal_message", "missed_call", "sms_undelivered", "low_rating", "new_application"]));
   });
-  it("LeadFlow still has the old day, both days, or another time", async () => {
-    expect((await launch27Answer(dbWith([visit("2026-12-31", "09:00")]), change({}), NOW))!).toMatchObject({ state: "needs_you",
-      summary: "Dana Example moved a cleaning in Launch27: Thu, Dec 31 at 9:00 AM → Sat, Jan 2 at 1:00 PM. LeadFlow still has Thu, Dec 31 at 9:00 AM." });
-    expect((await launch27Answer(dbWith([visit("2026-12-31", "09:00"), visit("2027-01-02", "13:00", { id: 6 })]), change({}), NOW))!.summary).toContain("LeadFlow has a cleaning on both days.");
-    expect((await launch27Answer(dbWith([visit("2027-01-02", "10:00")]), change({}), NOW))!.summary).toBe("Dana Example's cleaning on Sat, Jan 2 is at 1:00 PM in Launch27 and at 10:00 AM in LeadFlow.");
+  it.each(others)("%s", (kind) => {
+    expect(ruleAnswer(card(kind, meta))).toBeNull();
+    expect(ruleAnswer(card(kind))).toBeNull();
   });
-  it("added and cancelled", async () => {
-    const added = change({ kind: "added", from: null }), cancelled = change({ kind: "cancelled", to: null });
-    expect(await launch27Answer(dbWith([visit("2027-01-02", "09:00")]), added, NOW)).toMatchObject({ state: "handled" });
-    expect(await launch27Answer(dbWith([]), added, NOW)).toMatchObject({ state: "needs_you", summary: expect.stringContaining("LeadFlow has no cleaning for them that day.") });
-    expect(await launch27Answer(dbWith([visit("2026-12-31", "09:00")]), cancelled, NOW)).toMatchObject({ state: "needs_you", summary: expect.stringContaining("LeadFlow still has it.") });
-    expect(await launch27Answer(dbWith([visit("2026-12-31", "09:00", { status: "cancelled" })]), cancelled, NOW)).toMatchObject({ state: "handled" });
-  });
-  it("needs judgment, so the AI works it: today, a new booking, an answered card, a visit that can't be found", async () => {
-    expect(await launch27Answer(dbWith([visit("2026-12-29", "16:00")]), change({ from: { date: "2026-12-29", time: "16:00" } }), NOW)).toBeNull();
-    expect(await launch27Answer(dbWith([]), change({ kind: "new_booking", bookingId: 0, from: null }), NOW)).toBeNull();
-    expect(await launch27Answer(dbWith([]), change({ resolution: { outcome: "matched" } }), NOW)).toBeNull();
-    expect(await launch27Answer(dbWith([visit("2026-12-31", "09:00", { status: "completed" })]), change({ kind: "cancelled", to: null }), NOW)).toBeNull();
-  });
-});
-
-describe("same-day cards", () => {
-  const told = { resultType: "success", clientNotified: true, etaTimeStr: "10:15 AM", etaStatus: "on_time", cleanerName: "Team Rosa", customerName: "Dana Example" };
-  it("on time and the customer was told: nothing left", () => {
-    expect(etaAnswer(told)).toMatchObject({ state: "handled", text: "Team Rosa will be there at 10:15 AM for Dana Example, and the customer has been told. Nothing else to do." });
-  });
-  it.each([{ etaStatus: "late" }, { etaStatus: null }, { clientNotified: false }, { resultType: "no_answer" }, { resultType: "unclear" }, { etaTimeStr: null }])("%o goes to the AI", (over) => {
-    expect(etaAnswer({ ...told, ...over })).toBeNull();
+  it("a message in a thread, or a card that can't be read, too", () => {
+    expect(ruleAnswer(card("gmail_reauth_required", {}, 5))).toBeNull();
+    expect(ruleAnswer({ id: 1, quickAction: "cron_failure", metadata: "not json", threadParentId: null })).toBeNull();
   });
 });
 
@@ -71,13 +51,7 @@ describe("safe by default", () => {
     for (const file of ["server/maya/ruleCards.ts", "server/maya/followThrough.ts", "server/settingsRouter.ts", "client/src/pages/SettingsExactLive.tsx"])
       expect(readFileSync(file, "utf8")).not.toMatch(/cardRulesOn|setCardRules|CardRulesLive|cardRulesWithoutAi/);
   });
-  it("a problem while reading leaves the card to the AI", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const card = { id: 1, quickAction: "launch27_change", metadata: JSON.stringify(change({})), createdAt: new Date(NOW), cleanerJobId: null, threadParentId: null };
-    expect(await ruleAnswer({ select: () => { throw new Error("down"); } }, card as never, NOW)).toBeNull();
-    vi.restoreAllMocks();
-  });
-  it("only reads: nothing is sent, called, charged, closed or changed", () => {
+  it("only reads the card: nothing is sent, called, charged, closed or changed", () => {
     const source = readFileSync("server/maya/ruleCards.ts", "utf8");
     expect(source).not.toMatch(/sendSms|sendEmail|startCall|closeBoardCard|completeTask|\.insert\(|\.update\(|\.delete\(|runMayaTurn|messages\.create/);
   });
