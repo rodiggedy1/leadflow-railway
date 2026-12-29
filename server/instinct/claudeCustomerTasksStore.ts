@@ -166,8 +166,10 @@ export function createClaudeCustomerTaskPersistence() {
  * the work from their later texts is added to it instead of a new card: Instinct's staff steps, "Handled by Instinct" work
  * and team availability (ticked when LeadFlow already did it). The card moves to the bottom of the board and shows their
  * newest text, and keeps its one AI line. These stay their own card and never receive other work: "Changed in Launch27" and
- * "Payment declined" tasks, phone-call and email tasks. A card with a booking change takes later work too, and a later
- * booking change goes on the open card (owner-approved 2026-12-29: one request, one card, one agent).
+ * "Payment declined" tasks, phone-call and email tasks. A later booking change (`change`) goes on the open card,
+ * first on the one that already has that very change (owner-approved 2026-12-29: one request, one card, one agent). Work
+ * without a change joins a card with a booking change only while a teammate can still pick it up there (./changeParts
+ * roomOnCard); otherwise it gets its own card, so an AI teammate always starts on it.
  * Never into a card made on an earlier day, and a cleaner's text only into the card from that same text (owner, 2026-12-27);
  * except the very same booking change asked again (`change`): it joins the open card that already has it.
  */
@@ -185,6 +187,11 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
   const { parseTask } = createClaudeCustomerTaskPersistence();
   const found = rows(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE channel = 'command' AND quickAction = ${action}
     AND sessionId = ${sessionId} ORDER BY id DESC LIMIT 50 FOR UPDATE`));
+  const withChange = change !== undefined && change !== null, parts = await import("./changeParts");
+  const same = withChange && !cleanerPhone ? await parts.openCardWithChange(tx, found.flatMap(row => {
+    try { return [parseTask(row)]; } catch { return []; }
+  }).filter(task => task.status !== "done" && !("email" in task) && !isLaunch27ChangeTask(task) && !isPaymentRecoveryTask(task)), change) : null;
+  if (same) return same;
   for (const row of found) {
     let task: CustomerTask;
     try { task = parseTask(row); } catch { continue; }
@@ -192,12 +199,13 @@ export async function openTaskForConversation(tx: Tx, sessionId: number | null |
     // New day, new card (owner, 2026-12-27): a card made on an earlier day (Eastern time) never takes today's texts.
     if (easternDay(taskCreatedAt(task, row)) !== easternDay(now)) continue;
     if (cleanerPhone && (!sourceMessageId || task.sourceMessageId !== sourceMessageId)) continue;
+    if (!withChange) {
+      const room = await parts.roomOnCard(tx, task);
+      if (room.hasChange && !room.free) continue;
+    }
     return task;
   }
-  if (change === undefined || change === null || cleanerPhone) return null;
-  return (await import("./changeParts")).openCardWithChange(tx, found.flatMap(row => {
-    try { return [parseTask(row)]; } catch { return []; }
-  }).filter(task => task.status !== "done" && !("email" in task) && !isLaunch27ChangeTask(task) && !isPaymentRecoveryTask(task)), change);
+  return null;
 }
 
 const EASTERN_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -420,11 +428,13 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       // One task per person (owner, 2026-12-19; booking changes too, owner-approved 2026-12-29): the work goes into the person's open task.
       // The reply receipt then has no task of its own (taskId null), so the open task's own reply record is never touched.
       const open = plan.task ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId, plan.task.bookingAction) : null;
-      if (open && plan.task?.bookingAction != null) await (await import("./changeParts")).addRequestToOpenCard(tx, open, { identity, plan, key: taskKeyFor(claim.binding) });
+      // Work nobody would start on there (a teammate already took that card) is on its own card, which then holds this reply.
+      let ownCard: number | null = null;
+      if (open && plan.task?.bookingAction != null) ownCard = await (await import("./changeParts")).addRequestToOpenCard(tx, open, { identity, plan, key: taskKeyFor(claim.binding) });
       else if (open && plan.task) await addToOpenTask(tx, open, { key: taskKeyFor(claim.binding), sourceMessageId: identity.sourceMessageId,
         text: identity.sourceText, items: plan.task.items.map(item => ({ title: item.title })) });
       // Otherwise the task and its booking changes (one or several), shared with AI phone calls.
-      const id = open ? null : await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);
+      const id = open ? ownCard : await createTaskWithBookingChanges(tx, createTask, identity, plan, taskKeyFor(claim.binding), claim.binding.inboundText);
       const changed = header(await tx.execute(sql`UPDATE madison_sms_drafts SET status = 'SENDING', generatedDraft = ${plan.replyText},
         approvedText = ${plan.replyText}, capabilityResult = ${JSON.stringify({ phase: "submission_started", taskId: id })},
         updatedAt = NOW(3) WHERE id = ${claim.draftId} AND capability = ${capability} AND status = 'TOOLS_RUNNING'`));

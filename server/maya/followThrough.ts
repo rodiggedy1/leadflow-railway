@@ -390,8 +390,8 @@ export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardR
   )) as Array<{ key: string | null }>;
   const done = new Set((Array.isArray(taken) ? taken : []).map((row) => readFollowKey(row.key)).filter((id): id is number => typeof id === "number"));
   const left = candidates.filter((row) => !done.has(row.id));
-  // A task with a booking change still waiting (for Approve, for staff, or running) stays with that flow. Once every change on
-  // the card is made, one teammate picks up what else the customer asked for on it (owner-approved 2026-12-29).
+  // A task with a booking change still running, or waiting for Approve, stays with that flow. Once LeadFlow is finished with
+  // every change on the card, one teammate picks up what else the customer asked for on it (owner-approved 2026-12-29).
   const tasks = left.filter((row) => row.quickAction === "claude_customer_task");
   if (!tasks.length) return left;
   const ready = await (await import("../instinct/changeParts")).leftoversReady(db, tasks);
@@ -516,7 +516,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
     const records = await readRecordsFirst(base, cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata));
-    const note = work.note(records);
+    // Booking changes on this same card that wait for staff (one request, one card): the teammate does the rest around them.
+    const staffChanges = !handoff && root.quickAction === "claude_customer_task" ? await (await import("../instinct/changeParts")).changesForStaffNote(db, root).catch(() => null) : null;
+    const note = [work.note(records), staffChanges].filter(Boolean).join("\n\n");
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
     const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...askFirstDefinitions(extra.definitions, root.quickAction), ...(canAsk ? [askTeammateTool()] : []), FINISH_CARD_TOOL];
     const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}),

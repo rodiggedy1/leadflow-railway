@@ -18,9 +18,9 @@ import { createAlternativeSessionReader } from "./claudeSmsAlternativeSessionRea
 import { runBookingAutopilotInBackground, type AutopilotDeps } from "./bookingAutopilot";
 import { fromStructuredAnswer } from "./structuredAnswer";
 import * as actions from "./claudeBookingActions";
-import { changesNeedStaff } from "./changeParts";
+import { changesForStaffNote, changesNeedStaff } from "./changeParts";
 import { changePartIds, taskLaterMessages } from "../../shared/claudeCustomerTasks";
-import { cardsToFollowThrough } from "../maya/followThrough";
+import { cardsToFollowThrough, claimCard, finishCard } from "../maya/followThrough";
 import { closeHandledTask } from "../maya/handoffs";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
@@ -260,7 +260,7 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
   afterAll(async () => { await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; vi.spyOn(console, "log").mockImplementation(() => undefined); return () => vi.restoreAllMocks(); });
 
-  it("two skips, one of them can't be made: one card that stays open for staff, no teammate picks up a second one; staff finish it", async () => {
+  it("two skips, one of them can't be made: one card that stays open for staff, as such a change always did; staff finish it", async () => {
     const c = await weeklyCustomer(), noCleaning = addDays(c.next, 2);
     const { sessionId, messageId } = await textIn(c.phone, `Please skip ${c.next} and skip ${noCleaning}`, "Skip two cleanings", [skip(c.next), skip(noCleaning)]);
     await runAll(sessionId, messageId);
@@ -359,6 +359,89 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
     expect(changePartIds(cards[0])).toHaveLength(1);
     expect((await actions.getBookingActionView(db, changePartIds(cards[0])[0]))!.record.autopilot).toMatchObject({ outcome: expect.stringMatching(/open|not_run/) });
     expect(confirmations(c.phone)).toBe(0);
+  });
+
+  const receipt: Ask = { title: "Send the receipt", quote: "send me the receipt" };
+  /** An AI teammate takes the card and ends it as needing a person. */
+  const works = async (sessionId: number) => {
+    const [id] = await pickedUp(sessionId), card = (await cardsToFollowThrough(db, Date.now())).find(row => row.id === id)!;
+    const replyId = (await claimCard(db, card, { name: "Maya", channel: "command" } as any))!;
+    await createClaudeCustomerTasksStore(db).claimTask(id, { id: "maya-ai", name: "Maya" });
+    await finishCard(db, replyId, card, { state: "needs_you", text: "Which email should the receipt go to?", summary: "Which email?" });
+    return id;
+  };
+
+  // Owner, 2026-12-29: nothing an AI teammate did before may be lost by putting a request on one card.
+  it("a change that can't be made never keeps a teammate from the customer's other request; the change stays with staff", async () => {
+    const c = await weeklyCustomer(), noCleaning = addDays(c.next, 2);
+    const { sessionId, messageId } = await textIn(c.phone, `Please skip ${c.next} and skip ${noCleaning}. Also send me the receipt`, "Skips and receipt", [skip(c.next), skip(noCleaning), receipt]);
+    expect(await pickedUp(sessionId)).toEqual([]); // LeadFlow hasn't tried the changes yet
+    await runAll(sessionId, messageId);
+    const [card, ...others] = await visible(sessionId);
+    expect(others).toEqual([]);
+    expect(await pickedUp(sessionId)).toEqual([card.id]);
+    const [row] = rows(await pool.query("SELECT id, metadata FROM ops_chat_messages WHERE id = ?", [card.id]));
+    const note = await changesForStaffNote(db, row);
+    expect(note).toContain(`"Skip ${noCleaning}"`);
+    expect(note).not.toContain(`"Skip ${c.next}"`);
+    expect(note).not.toContain("receipt");
+    // The teammate's own part being done doesn't close it while the change waits for a person.
+    expect(await closeHandledTask(db, { id: card.id, quickAction: "claude_customer_task" }, ["Maya"])).toBe("left");
+  });
+
+  it("a later request without a change joins the card while a teammate can still take it there; after that it gets its own card and its own pickup", async () => {
+    const c = await weeklyCustomer();
+    const first = await textIn(c.phone, `Please skip ${c.next}. Also send me the receipt`, "Skip and receipt", [skip(c.next), receipt]);
+    await runAll(first.sessionId, first.messageId);
+    await textIn(c.phone, "Can you bring a ladder?", "Ladder", [{ title: "Bring a ladder", quote: "bring a ladder" }], first.sessionId);
+    const [card, ...none] = await visible(first.sessionId);
+    expect(none).toEqual([]);
+    expect(card.items.map(item => item.title)).toEqual([`Skip ${c.next}`, "Send the receipt", "Bring a ladder"]);
+    expect(await works(first.sessionId)).toBe(card.id);
+    expect(await pickedUp(first.sessionId)).toEqual([]);
+    await textIn(c.phone, "And the key is under the mat", "Key", [{ title: "Save the key place", quote: "key is under the mat" }], first.sessionId);
+    const own = (await visible(first.sessionId)).filter(task => task.id !== card.id);
+    expect(own.map(task => [task.title, task.status])).toEqual([["Key", "unclaimed"]]);
+    expect(await pickedUp(first.sessionId)).toEqual([own[0].id]);
+  });
+
+  it("while a change is still running, another request gets its own card, so a teammate always starts on it", async () => {
+    const c = await weeklyCustomer();
+    const first = await textIn(c.phone, `Please skip ${c.next}`, "Skip the cleaning", [skip(c.next)]);
+    await textIn(c.phone, "Also send me the receipt", "Receipt", [receipt], first.sessionId);
+    const cards = await visible(first.sessionId), own = cards.find(task => task.title === "Receipt")!;
+    expect(cards).toHaveLength(2);
+    expect(await pickedUp(first.sessionId)).toEqual([own.id]);
+    await runAll(first.sessionId, first.messageId);
+    expect((await visible(first.sessionId)).find(task => task.id !== own.id)!.status).toBe("done");
+  });
+
+  it("a later text with a change and another request, after a teammate took the card: the change goes on it, the request gets its own card and pickup", async () => {
+    const c = await weeklyCustomer();
+    const first = await textIn(c.phone, `Please skip ${c.next}. Also send me the receipt`, "Skip and receipt", [skip(c.next), receipt]);
+    await runAll(first.sessionId, first.messageId);
+    const taken = await works(first.sessionId);
+    const later = await textIn(c.phone, `Now skip ${c.next2} and bring a ladder`, "Skip and ladder", [skip(c.next2), { title: "Bring a ladder", quote: "bring a ladder" }], first.sessionId);
+    await runAll(first.sessionId, later.messageId);
+    const cards = await visible(first.sessionId), own = cards.filter(task => task.id !== taken);
+    expect(cards.find(task => task.id === taken)!.items.map(item => [item.title, Boolean(item.completedBy)])).toEqual([[`Skip ${c.next}`, true], ["Send the receipt", false], [`Skip ${c.next2}`, true]]);
+    expect(own.map(task => [task.title, task.items.length, task.reply.status])).toEqual([["Bring a ladder", 1, "sent"]]);
+    expect(await pickedUp(first.sessionId)).toEqual([own[0].id]);
+    expect(confirmations(c.phone)).toBe(2);
+    // The same change again still finds the card that has it, not the newer one: nothing is made or texted twice.
+    const again = await textIn(c.phone, `skip ${c.next2} please`, "Skip the cleaning", [skip(c.next2)], first.sessionId);
+    await runAll(first.sessionId, again.messageId);
+    expect(await visible(first.sessionId)).toHaveLength(2);
+    expect((await visible(first.sessionId)).find(task => task.id === taken)!.items.at(-1)!.title).toBe(`Asked again: Skip ${c.next2}`);
+    expect(confirmations(c.phone)).toBe(2);
+    // A change LeadFlow can't use (no new date) is work for a teammate too.
+    await works(first.sessionId);
+    await textIn(c.phone, `Actually move ${c.next2}`, "Move a cleaning", [{ title: `Move ${c.next2}`, quote: `move ${c.next2}`, action: { type: "reschedule_visit", visitDate: c.next2 } }], first.sessionId);
+    const [newest] = (await visible(first.sessionId)).sort((a, b) => b.id - a.id);
+    expect([taken, own[0].id]).not.toContain(newest.id);
+    expect(newest).toMatchObject({ status: "unclaimed" });
+    expect(newest.items[0].title).toBe(`Move ${c.next2}`);
+    expect(await pickedUp(first.sessionId)).toEqual([newest.id]);
   });
 
   it("staff approve one of the card's changes: its step is ticked and the card is theirs", async () => {
