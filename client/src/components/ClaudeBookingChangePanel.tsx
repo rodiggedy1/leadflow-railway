@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { looksLikeBookingChange } from "@shared/bookingChangeClaims";
@@ -8,10 +8,10 @@ import {
   type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionType, type BookingActionView, type BookingActionVisit,
   type TeamLanguage,
 } from "@shared/claudeBookingActions";
-import type { CustomerTask } from "@shared/claudeCustomerTasks";
+import { ADDED_STEP_ID, changePartIdOf, type CustomerTask } from "@shared/claudeCustomerTasks";
 import "./claude-booking-change.css";
 import { instinctHeadline, instinctOutcome, instinctOutcomes, type InstinctState } from "./InstinctCompletion";
-import { FooterActions, PopupCallout, PopupDetails, PopupMessage, PopupRequest, longWhen, type PopupRow } from "./TaskPopupLayout";
+import { FooterActions, OwnActions, PopupCallout, PopupDetails, PopupMessage, PopupRequest, longWhen, type PopupRow } from "./TaskPopupLayout";
 import { BookAgainDialog } from "./BookAgainDialog";
 import { agentRequest } from "@shared/agentRequest";
 export { InstinctCompactCard, instinctOutcome } from "./InstinctCompletion";
@@ -93,6 +93,40 @@ export function useBookingChange(task: CustomerTask, expanded = false) {
     enabled: sms && expanded, staleTime: 0, refetchOnWindowFocus: false, retry: false, placeholderData: previous => previous,
   });
   return { sms, version, hasRecord, versions, view, data: hasRecord ? (view.data ?? null) : null, dismissed: dismissed.data ?? [] };
+}
+
+// ───────────── One request, one card (owner-approved 2026-12-29): a card's other booking changes ─────────────
+/** The card as each of its other changes sees it: same customer, owner and status, with that change's own number and step. */
+export function changePartTasks(task: CustomerTask): CustomerTask[] {
+  return task.items.flatMap(item => {
+    const id = changePartIdOf(item.id);
+    return id === null ? [] : [{ ...task, id, title: item.title, items: [item], ...(ADDED_STEP_ID.test(item.id) ? { sourceText: item.evidenceQuote } : {}) } as CustomerTask];
+  });
+}
+/** Each of those changes with its details, from the same shared list and the same cache entries as useBookingChange. */
+export function useChangeParts(task: CustomerTask): Array<{ part: CustomerTask; data: BookingActionView }> {
+  const parts = isSmsTask(task) ? changePartTasks(task) : [];
+  const utils = trpc.useUtils();
+  const versions = trpc.claudeCustomerTasks.bookingActionVersions.useQuery(undefined, { enabled: parts.length > 0, staleTime: 30_000, refetchOnWindowFocus: false, retry: false, ...background });
+  const views = useQueries({ queries: parts.map(part => {
+    const version = versions.data?.[String(part.id)] ?? null;
+    return { queryKey: ["claudeBookingChange", part.id, version], enabled: version !== null, staleTime: 60_000, retry: false,
+      queryFn: () => utils.client.claudeCustomerTasks.bookingAction.query({ id: part.id }, { context: { batch: "background" } }) };
+  }) });
+  return parts.flatMap((part, index) => {
+    const data = versions.data?.[String(part.id)] ? views[index]?.data as BookingActionView | null | undefined : null;
+    return data ? [{ part, data }] : [];
+  });
+}
+/** The popup's own block for each of those changes: the same steps as the first one, with its buttons under it. */
+export function ChangePartPanels({ parts }: { parts: Array<{ part: CustomerTask; data: BookingActionView }> }) {
+  return <>{parts.map(({ part, data }) => <ChangePartPanel key={part.id} part={part} data={data} />)}</>;
+}
+function ChangePartPanel({ part, data }: { part: CustomerTask; data: BookingActionView }) {
+  const manual = useManualBookingChange(part, data);
+  return <section className="cct-block" aria-label={`Also in this request: ${part.title}`}><h5>Also in this request</h5>
+    {manual && <ManualBookingNotice task={part} manual={manual} />}
+    <OwnActions><ClaudeBookingChangePanel task={part} manual={manual} /></OwnActions></section>;
 }
 
 /** A booking change LeadFlow cannot make: the customer's booking is in Launch27, or which system it is in is not clear.

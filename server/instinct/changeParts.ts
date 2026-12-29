@@ -1,0 +1,251 @@
+// One request, one card, one agent (owner-approved 2026-12-29, "Build both fixes": "All changes from one text or call go on
+// one card with one owner. It stays open until every part is done. A repeat of the same request joins the open card.").
+//
+// The booking-change steps (check, make, verify, texts) work on one task row and its one change record, and stay exactly as
+// they are. A card's first change is on the card itself. Each other change is made by a hidden row (a "part": channel
+// CHANGE_PART_CHANNEL, replyToId = the card), which no board, list, count or AI teammate ever shows or picks up. The card
+// has a step for every part (its id names the part), ticked when the part is done. No table changes, no new stored fields.
+//
+// Lock order: the conversation, then the card, then its parts. The change steps lock a change record and its own row only.
+import { createHash } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { LEADFLOW_AI_ACTOR, bookingActionKey, bookingActionRecordSchema, dismissedBookingActionKey, type BookingActionRecord } from "../../shared/claudeBookingActions";
+import { ADDED_STEP_ID, CHANGE_PART_CHANNEL, CLAUDE_CUSTOMER_TASK_ACTION, addedStepId, changePartIdOf, changePartIds, changePartStepId,
+  type CustomerReplyPlan, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
+import { attachProposedBookingAction } from "./claudeBookingActions";
+import { addToOpenTask, createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
+
+type Tx = Parameters<typeof attachProposedBookingAction>[0];
+type Q = { execute(query: ReturnType<typeof sql>): Promise<unknown> };
+type Identity = Parameters<ReturnType<typeof createClaudeCustomerTaskPersistence>["createTask"]>[1];
+type AttachOptions = Parameters<typeof attachProposedBookingAction>[4];
+
+const rowsOf = (result: unknown): Record<string, any>[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : (result as Record<string, any>[]) ?? []);
+const decode = (value: unknown): any => { if (typeof value !== "string") return value; try { return JSON.parse(value); } catch { return null; } };
+const hash10 = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 10);
+const persistence = createClaudeCustomerTaskPersistence();
+
+/** The change records of these task rows, by task id (dismissed ones are not included). */
+async function recordsOf(q: Q, taskIds: number[]): Promise<Map<number, { rowId: number; record: BookingActionRecord }>> {
+  const found = new Map<number, { rowId: number; record: BookingActionRecord }>();
+  if (!taskIds.length) return found;
+  for (const row of rowsOf(await q.execute(sql`SELECT id, metadata FROM ops_chat_messages
+    WHERE activeDedupKey IN (${sql.join(taskIds.map(id => sql`${bookingActionKey(id)}`), sql`, `)})`))) {
+    const parsed = bookingActionRecordSchema.safeParse(decode(row.metadata));
+    if (parsed.success) found.set(parsed.data.taskId, { rowId: Number(row.id), record: parsed.data });
+  }
+  return found;
+}
+const changeTaskIds = (card: Pick<CustomerTask, "id" | "items">) => [card.id, ...changePartIds(card)];
+
+// ───────────────────────── the same change asked again ─────────────────────────
+const words = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/[\s.,!?;:'"“”‘’()-]+/g, " ").trim();
+/** The new request asks for what this record already is. A repeat without a time matches the time asked before. */
+export function sameChange(before: BookingActionRecord["request"], again: BookingActionRecord["request"]): boolean {
+  return before.type === again.type && before.visitDate === again.visitDate && (before.newDate ?? null) === (again.newDate ?? null)
+    && (!again.newTime || again.newTime === before.newTime) && (before.scope ?? "visit") === (again.scope ?? "visit")
+    && words(before.instructions) === words(again.instructions) && words(before.teamName) === words(again.teamName)
+    && JSON.stringify((before.extras ?? []).map(extra => [extra.id, extra.action, extra.quantity])) === JSON.stringify((again.extras ?? []).map(extra => [extra.id, extra.action, extra.quantity]));
+}
+const OFF = new Set(["cancel_visit", "skip_visit"]); // cancelling one recurring cleaning is a skip
+/** The open card that already has this very change (any day, and a phone call's card too), or null. Only a first look at the
+ * proposal as Instinct wrote it; addChangePart then compares the change itself. */
+export async function openCardWithChange(tx: Tx, cards: CustomerTask[], change: unknown): Promise<CustomerTask | null> {
+  const asked = (Array.isArray(change) ? change.map(entry => (entry as { action?: unknown })?.action) : [change])
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object");
+  if (!asked.length || !cards.length) return null;
+  const records = await recordsOf(tx, cards.flatMap(changeTaskIds));
+  return cards.find(card => changeTaskIds(card).some(id => {
+    const request = records.get(id)?.record.request;
+    return request && asked.some(want => (want.type === request.type || (OFF.has(String(want.type)) && OFF.has(request.type)))
+      && want.visitDate === request.visitDate && (request.type !== "reschedule_visit" || want.newDate === request.newDate)
+      // Notes and team changes on the same cleaning are often different requests: those only join today's card.
+      && (OFF.has(request.type) || request.type === "reschedule_visit" || request.type === "book_again"));
+  })) ?? null;
+}
+
+// ───────────────────────── adding a change to a card ─────────────────────────
+export type AddedChange = {
+  /** added: a new change on the card, `partId` makes it. already: the card has this very change. unusable: the card says why. */
+  outcome: "added" | "already" | "unusable"; partId: number | null;
+};
+/** Adds one booking change to a card, inside the caller's transaction. `stepId`: the card's own step for it (its first
+ * message); without it, a step is added that quotes the later text. */
+export async function addChangePart(tx: Tx, cardId: number, input: { identity: Identity; replyText: string; item: { title: string; evidenceQuote: string };
+  change: unknown; sourceText: string; key: string; stepId?: string; options?: AttachOptions;
+  /** An AI teammate makes the change now: a change still waiting on the card is made by them, not left as it is. */
+  runAgain?: boolean }, now = Date.now()): Promise<AddedChange> {
+  const partId = await persistence.createTask(tx, input.identity, { replyText: input.replyText, task: { title: input.item.title, items: [input.item] } }, input.key, cardId);
+  if (partId === null) throw new Error("BOOKING_CHANGE_PART_NOT_CREATED");
+  const attached = await attachProposedBookingAction(tx, { id: partId, items: [{ id: "item-1", evidenceQuote: input.item.evidenceQuote }] }, input.change, input.sourceText, input.options);
+  const card = persistence.parseTask(await persistence.taskRow(tx, cardId));
+  const later = input.stepId ? undefined : { keyHash: hash10(input.key), at: now };
+  const step = input.stepId ? card.items.find(item => item.id === input.stepId) : undefined;
+  const push = (id: string, title: string, done: boolean) => {
+    card.items.push({ id, title, evidenceQuote: input.item.evidenceQuote || input.sourceText, completedBy: done ? { ...LEADFLOW_AI_ACTOR } : null, completedAt: done ? now : null });
+    if (done) card.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: id });
+  };
+  const drop = () => tx.execute(sql`DELETE FROM ops_chat_messages WHERE id = ${partId} AND channel = ${CHANGE_PART_CHANNEL}`);
+  const save = async () => {
+    await persistence.saveTask(tx, card);
+    // A later text brings the card back to the bottom of the board, like any other work added to it.
+    if (later) await tx.execute(sql`UPDATE ops_chat_messages SET createdAt = ${new Date(now)} WHERE id = ${card.id}`);
+  };
+  if (!attached) {
+    // Not usable: staff do it by hand from the card's own step, with the reason beside it.
+    const part = persistence.parseTask(await persistence.taskRow(tx, partId));
+    await drop();
+    if (!step && later) push(addedStepId("added", later.keyHash, now, 1), input.item.title, false);
+    for (const note of part.items.slice(1)) {
+      const same = card.items.some(item => item.title === note.title);
+      if (!same) card.items.push({ ...note, id: card.items.some(item => item.id === note.id) ? `${note.id}-${partId}` : note.id });
+    }
+    await save();
+    return { outcome: "unusable", partId: null };
+  }
+  const records = await recordsOf(tx, [...changeTaskIds(card), partId]);
+  const mine = records.get(partId)!;
+  const before = Array.from(records.values()).find(entry => entry.record.taskId !== partId && sameChange(entry.record.request, mine.record.request));
+  if (before) {
+    const old = before.record;
+    const oldStep = card.items.find(item => old.taskId === card.id ? item.id === old.itemId : changePartIdOf(item.id) === old.taskId);
+    // Asked again after LeadFlow tried and couldn't: it is tried again, on the same step. Never once it was made, staff
+    // changed or ticked it, or while it runs or waits for an OK (an AI teammate asked to make it does make it then).
+    const again = old.status === "proposed" && old.source === "claude" && old.revision === 1 && !oldStep?.completedBy
+      && (Boolean(old.autopilot) || input.runAgain === true);
+    if (!again || !await dismissForRetry(tx, before.rowId, old, now)) {
+      await tx.execute(sql`DELETE FROM ops_chat_messages WHERE id = ${mine.rowId} AND activeDedupKey = ${bookingActionKey(partId)}`);
+      await drop();
+      if (step && step !== oldStep) { step.completedBy = { ...LEADFLOW_AI_ACTOR }; step.completedAt = now; card.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: step.id }); }
+      else if (later) push(addedStepId("again", later.keyHash, now, 1), `Asked again: ${input.item.title}`, true);
+      await save();
+      return { outcome: "already", partId: null };
+    }
+    if (oldStep) {
+      oldStep.id = changePartStepId(partId, later);
+      if (later) oldStep.evidenceQuote = input.item.evidenceQuote || input.sourceText;
+      if (step && step !== oldStep) card.items = card.items.filter(item => item !== step);
+      await save();
+      return { outcome: "added", partId };
+    }
+  }
+  if (step) step.id = changePartStepId(partId);
+  else push(changePartStepId(partId, later), input.item.title, false);
+  await save();
+  return { outcome: "added", partId };
+}
+/** The earlier try is kept as dismissed (its history stays), only while nothing was made: checked with the record locked. */
+async function dismissForRetry(tx: Tx, rowId: number, record: BookingActionRecord, now: number): Promise<boolean> {
+  const [row] = rowsOf(await tx.execute(sql`SELECT metadata FROM ops_chat_messages WHERE id = ${rowId} AND activeDedupKey = ${bookingActionKey(record.taskId)} FOR UPDATE`));
+  const fresh = bookingActionRecordSchema.safeParse(decode(row?.metadata));
+  if (!fresh.success || fresh.data.status !== "proposed" || fresh.data.revision !== record.revision) return false;
+  const next = bookingActionRecordSchema.parse({ ...fresh.data, history: [...fresh.data.history,
+    { action: "dismissed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: "Asked again: tried again on the same card" }] });
+  await tx.execute(sql`UPDATE ops_chat_messages SET metadata = ${JSON.stringify(next)}, activeDedupKey = ${dismissedBookingActionKey(record.taskId, now)},
+    cardStatus = 'dismissed', lastActivityAt = ${now} WHERE id = ${rowId}`);
+  return true;
+}
+/** A later text with booking changes, onto the person's open card: every change as a change of that card, the rest as steps. */
+export async function addRequestToOpenCard(tx: Tx, card: CustomerTask, input: { identity: Identity; plan: CustomerReplyPlan; key: string }, now = Date.now()): Promise<void> {
+  const task = input.plan.task!, sourceText = input.identity.sourceText;
+  if (card.items.some(item => ADDED_STEP_ID.exec(item.id)?.[2] === hash10(input.key))) return;
+  const single = task.bookingAction as { evidenceQuote?: unknown };
+  const changes = Array.isArray(task.bookingAction) ? task.bookingAction as Array<{ itemIndex: number; action: unknown }>
+    : [{ itemIndex: task.items.length === 1 ? 0 : task.items.findIndex(item => item.evidenceQuote === single.evidenceQuote), action: task.bookingAction }];
+  const withChange = new Set(changes.map(entry => entry.itemIndex));
+  const rest = task.items.filter((_, index) => !withChange.has(index));
+  if (rest.length) await addToOpenTask(tx, card, { key: input.key, sourceMessageId: input.identity.sourceMessageId, text: sourceText, items: rest.map(item => ({ title: item.title })) }, now);
+  for (let n = 0; n < changes.length; n++) {
+    const item = task.items[changes[n].itemIndex] ?? { title: task.title, evidenceQuote: sourceText };
+    // The step quotes the whole later text: that is how the card keeps it (see taskLaterMessages). Its change keeps its own quote.
+    await addChangePart(tx, card.id, { identity: input.identity, replyText: input.plan.replyText, item: { title: item.title, evidenceQuote: sourceText },
+      change: changes[n].action, sourceText, key: `${input.key}:change-${n + 1}` }, now);
+  }
+}
+
+// ───────────────────────── the card follows its changes ─────────────────────────
+/** Lines that keep a finished change's card open for staff (possible fee, schedule conflict, money on a cancelled booking). */
+export const isStaffWarning = (line: string): boolean => /^(Fee check:|Possible schedule conflict:|Money on this booking)/.test(line);
+const made = (record: BookingActionRecord) => record.autopilot?.outcome === "resolved";
+const clear = (record: BookingActionRecord) => made(record) && !record.autopilot!.done.some(isStaffWarning);
+
+/** Ticks the card's step of each finished change, and gives an unclaimed card to the person who approved one of them. With
+ * `closer` (the automatic run): closes the card, in that name, once every step is ticked and no change needs staff; someone
+ * who claimed it meanwhile keeps it. Never throws: the change itself is already saved. */
+export async function settleChangeCard(db: { transaction: any }, taskId: number, closer: TaskActor | null = null): Promise<void> {
+  try {
+    await db.transaction(async (tx: Tx) => {
+      const [row] = rowsOf(await tx.execute(sql`SELECT id, channel, replyToId FROM ops_chat_messages WHERE id = ${taskId} AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}`));
+      const card = persistence.parseTask(await persistence.taskRow(tx, row?.channel === CHANGE_PART_CHANNEL ? Number(row.replyToId) : taskId));
+      if (card.status === "done") return;
+      const partIds = changePartIds(card);
+      if (!partIds.length && !closer) return;
+      const now = Date.now();
+      let changed = false;
+      const parts = partIds.length ? rowsOf(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE channel = ${CHANGE_PART_CHANNEL}
+        AND id IN (${sql.join(partIds.map(id => sql`${id}`), sql`, `)})`)).map(part => persistence.parseTask(part)) : [];
+      for (const part of parts) {
+        const step = card.items.find(item => changePartIdOf(item.id) === part.id), own = part.items[0];
+        if (step && !step.completedBy && own.completedBy && own.completedAt !== null) {
+          step.completedBy = own.completedBy; step.completedAt = own.completedAt; changed = true;
+          card.activity.push({ action: "item_completed", actor: own.completedBy, at: own.completedAt, note: step.id });
+        }
+        if (card.status === "unclaimed" && part.owner && !part.owner.id.endsWith("-ai")) {
+          card.owner = part.owner; card.status = "claimed"; card.claimedAt = now; changed = true;
+          card.activity.push({ action: "claimed", actor: part.owner, at: now, note: "Claimed to execute the booking change." });
+        }
+      }
+      if (closer && card.items.every(item => item.completedBy) && (!card.owner || card.owner.id === closer.id)
+        && Array.from((await recordsOf(tx, changeTaskIds(card))).values()).every(entry => clear(entry.record))) {
+        const actor = { id: closer.id, name: closer.name };
+        if (!card.owner) { card.owner = actor; card.claimedAt = now; card.activity.push({ action: "claimed", actor, at: now, note: null }); }
+        card.status = "done"; card.completedAt = now; card.completedBy = actor; card.completionNote = null; changed = true;
+        card.activity.push({ action: "completed", actor, at: now, note: null });
+      }
+      if (!changed) return;
+      await persistence.saveTask(tx, card);
+      if (card.status === "done") await finishParts(tx, card, card.completedBy!);
+    });
+  } catch (error) {
+    console.error(`[OneCard] card of change ${taskId} not brought up to date:`, error instanceof Error ? error.message.slice(0, 300) : "unknown");
+  }
+}
+/** The card was marked done: its hidden rows are finished with it (nothing is changed on any booking). */
+export async function finishParts(tx: Tx, card: CustomerTask, actor: TaskActor): Promise<void> {
+  for (const id of changePartIds(card)) {
+    const [row] = rowsOf(await tx.execute(sql`SELECT * FROM ops_chat_messages WHERE id = ${id} AND channel = ${CHANGE_PART_CHANNEL} FOR UPDATE`));
+    if (!row) continue;
+    const part = persistence.parseTask(row);
+    if (part.status === "done") continue;
+    const now = Date.now();
+    for (const item of part.items) if (!item.completedBy) { item.completedBy = actor; item.completedAt = now; }
+    part.owner = actor; part.claimedAt = now; part.status = "done"; part.completedAt = now; part.completedBy = actor;
+    part.activity.push({ action: "completed", actor, at: now, note: `With task #${card.id}` });
+    await persistence.saveTask(tx, part);
+  }
+}
+
+/** Some change on this card still needs a person: not made, not checked, or made with a warning. */
+export async function changesNeedStaff(db: Q, card: CustomerTask): Promise<boolean> {
+  // A change a person approved themselves (made and checked, no automatic run that got stuck) is theirs: nothing more here.
+  return Array.from((await recordsOf(db, changeTaskIds(card))).values()).some(({ record }) => !clear(record)
+    && (made(record) || !["verified", "closed"].includes(record.status) || record.autopilot?.outcome === "open"));
+}
+/** Which of these task cards an AI teammate may pick up: no booking change on it, or every one was made and something else
+ * the customer asked for is still open. */
+export async function leftoversReady(db: Q, cards: Array<{ id: number; metadata?: unknown }>): Promise<Set<number>> {
+  const tasks = cards.map(card => {
+    const items = decode(card.metadata)?.task?.items;
+    return { id: card.id, items: (Array.isArray(items) ? items : []) as Array<{ id: string; completedBy?: unknown }> };
+  });
+  const ids = tasks.flatMap(task => changeTaskIds(task as never));
+  if (!ids.length) return new Set();
+  const records = await recordsOf(db, ids);
+  // A change whose record can't be read still keeps its card with staff, as before.
+  const keys = new Set(rowsOf(await db.execute(sql`SELECT activeDedupKey FROM ops_chat_messages
+    WHERE activeDedupKey IN (${sql.join(ids.map(id => sql`${bookingActionKey(id)}`), sql`, `)})`)).map(row => String(row.activeDedupKey)));
+  return new Set(tasks.filter(task => {
+    const own = changeTaskIds(task as never).filter(id => keys.has(bookingActionKey(id))).map(id => records.get(id)?.record);
+    return !own.length || (own.every(record => record !== undefined && made(record)) && task.items.some(item => !item.completedBy));
+  }).map(task => task.id));
+}

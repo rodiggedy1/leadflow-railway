@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { formatArrivalWindow, formatBookingTime, type BookingActionView } from "@shared/claudeBookingActions";
 import type { CustomerTask } from "@shared/claudeCustomerTasks";
-import { actionOf, approvedTeamNotice, errorText, plainReason, type ManualBookingChange } from "@/components/ClaudeBookingChangePanel";
+import { actionOf, approvedTeamNotice, errorText, plainReason, useManualBookingChange, type ManualBookingChange } from "@/components/ClaudeBookingChangePanel";
 import { CardButton, CardCompare, CardRows, CardSlot, DoneLine, type Slot } from "./BoardCard";
 
 const longDay = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" })
@@ -51,6 +51,15 @@ function changeView(view: BookingActionView): { compare?: { from: Slot; to: Slot
   if (request.type === "reassign_team") rows.push(["Team", <>{visit?.teamName && visit.teamName !== request.teamName ? <s>{visit.teamName}</s> : null}{visit?.teamName && visit.teamName !== request.teamName ? " → " : ""}{request.teamName ?? "New team"}</>]);
   if (request.scope === "future") rows.push(["Applies to", "This and every later cleaning"]);
   return { rows };
+}
+
+/** Another change of the same card (one request, one card; owner-approved 2026-12-29), with its own Edit / Deny / Approve. */
+export function BoardChangePart({ part, view, onEdit }: { part: CustomerTask; view: BookingActionView; onEdit: () => void }) {
+  const manual = useManualBookingChange(part, view);
+  return <div className="bcd-part" role="group" aria-label={part.title}>
+    <p className="bcd-fine"><b>{part.title}</b></p>
+    <BoardBookingChange task={part} view={view} manual={manual} onEdit={onEdit} />
+  </div>;
 }
 
 export function BoardBookingChange({ task, view, manual, onEdit }: { task: CustomerTask; view: BookingActionView; manual: ManualBookingChange; onEdit: () => void }) {

@@ -192,11 +192,10 @@ describe("new day, new card; a cleaner's different texts get their own cards (ow
 
 describe("which cards stay separate, and where the code is wired", () => {
   const read = (path: string) => readFileSync(resolve(__dirname, "../..", path), "utf8");
-  it("calls, emails, Launch27 changes, payment declined and booking-change cards never receive merged work", () => {
+  it("calls, emails, Launch27 changes, and payment declined cards never receive merged work; booking changes join the open card (owner-approved 2026-12-29)", () => {
     const store = read("server/instinct/claudeCustomerTasksStore.ts");
     expect(store).toContain(`if (task.status === "done" || "email" in task || "call" in task || isLaunch27ChangeTask(task) || isPaymentRecoveryTask(task)) continue;`);
-    expect(store).toContain("WHERE activeDedupKey = ${bookingActionKey(task.id)} LIMIT 1");
-    expect(store).toContain("const open = plan.task && plan.task.bookingAction == null ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId) : null;");
+    expect(store).toContain("const open = plan.task ? await openTaskForConversation(tx, identity.sessionId, Date.now(), identity.sourceMessageId, plan.task.bookingAction) : null;");
   });
   it("handled work, team availability, ETA waits, the no-card check and Maya's tasks ask to merge (owner, 2026-12-27)", () => {
     const handled = read("server/instinct/instinctHandledWork.ts");

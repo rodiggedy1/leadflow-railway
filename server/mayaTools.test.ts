@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
-  attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
+  openTask: vi.fn(), addPart: vi.fn(), attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
   createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(),
   teams: vi.fn(), markedOff: vi.fn(), setPreferred: vi.fn(), prefBookings: vi.fn(), savePreference: vi.fn(), avoided: vi.fn(), setAvoid: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
@@ -16,8 +16,9 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 vi.mock("./instinct/callInstinctParity", () => ({ callerSession: fakes.callerSession }));
 vi.mock("./instinct/claudeCustomerTasksStore", () => ({
   createClaudeCustomerTaskPersistence: () => ({ createTask: fakes.createTask, parseTask: fakes.parseTask, taskRow: fakes.taskRow, saveTask: fakes.saveTask }),
-  createClaudeCustomerTasksStore: () => fakes.store,
+  createClaudeCustomerTasksStore: () => fakes.store, openTaskForConversation: fakes.openTask,
 }));
+vi.mock("./instinct/changeParts", () => ({ addChangePart: fakes.addPart }));
 vi.mock("./instinct/claudeBookingActions", () => ({ attachProposedBookingAction: fakes.attach, getBookingActionView: fakes.view, upcomingVisits: fakes.upcoming }));
 vi.mock("./instinct/bookingAutopilot", () => ({ runBookingAutopilot: fakes.autopilot }));
 vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeof import("./instinct/etaRequest")>()), createInstinctTask: fakes.instinctTask, startInstinctEtaRequest: fakes.eta }));
@@ -34,7 +35,7 @@ import type { ChatRow } from "./maya/chat";
 
 const message: ChatRow = { id: 77, channel: "command", cleanerJobId: null, dmThread: null, authorName: "Jo", authorRole: "office",
   body: "@Maya move Dana Reyes's Friday cleaning to Monday please", quickAction: null, replyToId: null, threadParentId: null, createdAt: new Date("2026-12-19T15:00:00Z") };
-const tx = { tx: true };
+const tx = { tx: true, execute: vi.fn(async () => [[]]) };
 const db = { transaction: vi.fn(async (work: (t: unknown) => unknown) => work(tx)) };
 const tools = () => createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   fakes.append.mockResolvedValue(undefined);
   fakes.callerSession.mockResolvedValue({ id: 501, name: "Dana Reyes" });
   fakes.recentLink.mockResolvedValue(null);
+  fakes.openTask.mockResolvedValue(null);
 });
 
 describe("Maya's tools: what she can do", () => {
@@ -129,6 +131,21 @@ describe("Live screens after a teammate's booking change (owner, 2026-12-25)", (
     expect(funnel()).toBe(1);
     await run("change_booking", { phone: "2025550101", title: "Move", bookingAction: change });
     expect(funnel()).toBe(1);
+  });
+  it("one request, one card (owner-approved 2026-12-29): a change goes on the customer's open card; the same change again makes nothing", async () => {
+    fakes.openTask.mockResolvedValue({ id: 44 });
+    fakes.addPart.mockResolvedValueOnce({ outcome: "added", partId: 901 }).mockResolvedValueOnce({ outcome: "already", partId: null });
+    fakes.autopilot.mockResolvedValue("resolved");
+    const { run } = await tools();
+    const change = { type: "skip_visit", visitDate: "2026-12-26", evidenceQuote: "x" };
+    const made = await run("change_booking", { phone: "2025550101", title: "Skip", bookingAction: change });
+    expect(fakes.createTask).not.toHaveBeenCalled();
+    expect(fakes.addPart).toHaveBeenCalledWith(tx, 44, expect.objectContaining({ runAgain: true, change: expect.objectContaining({ type: "skip_visit", visitDate: "2026-12-26" }) }));
+    expect(fakes.autopilot).toHaveBeenCalledWith(db, 901, expect.anything());
+    expect(made.output).toMatchObject({ taskId: 44, outcome: "resolved" });
+    const again = await run("change_booking", { phone: "2025550101", title: "Skip", bookingAction: change });
+    expect(again.output).toMatchObject({ taskId: 44, changed: false });
+    expect(fakes.autopilot).toHaveBeenCalledTimes(1);
   });
   it("both schedule pages refresh on it; the cleaner portal refreshes after every finished change (team switches included)", () => {
     const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");

@@ -43,10 +43,13 @@ describe("switches: one master and one per action, all ON from the start (owner,
     const panel = readFileSync("client/src/components/ClaudeBookingChangePanel.tsx", "utf8"), router = readFileSync("server/claudeCustomerTasksRouter.ts", "utf8");
     expect(panel).not.toMatch(/Let AI handle it|runBookingAutopilot|runAutopilotStagingTest/);
     expect(router).not.toMatch(/runBookingAutopilot|bookingAutopilot/);
-    // Closes a task only through the existing Claim + Mark done, and only when fully done with no warning (owner, 2026-12-23).
-    expect(run).not.toMatch(/saveTask|status = "done"/);
-    expect(run.match(/completeTask\(/g)).toHaveLength(1);
-    expect(run).toContain("if (outcome === \"resolved\" && !done.some(isStaffWarning)) await closeFinishedTask(");
+    // A finished change closes its card in one place, only when every part of the request is done and nothing needs staff
+    // (owner, 2026-12-23 and 2026-12-29: one request, one card).
+    expect(run).not.toMatch(/saveTask|status = "done"|completeTask\(/);
+    expect(run).toContain('if (outcome === "resolved") await settleChangeCard(db, taskId, deps.closer ?? AI);');
+    const settle = readFileSync("server/instinct/changeParts.ts", "utf8");
+    expect(settle).toContain("if (closer && card.items.every(item => item.completedBy) && (!card.owner || card.owner.id === closer.id)");
+    expect(settle).toContain("const clear = (record: BookingActionRecord) => made(record) && !record.autopilot!.done.some(isStaffWarning);");
     expect(settings).not.toMatch(/autoBookingTeam|autoBookingReassign/);
     const autopilot = readFileSync("server/instinct/bookingAutopilot.ts", "utf8");
     expect(autopilot).toContain("if (!setting || !await on(AUTOPILOT_MASTER_SETTING) || !await on(setting)) return \"off\";");
