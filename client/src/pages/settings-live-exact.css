@@ -19,6 +19,10 @@
 .settings-live .settings-live-field>div:first-child { min-width: 0; }
 .settings-live .settings-live-field b { display: block; color: #dedee3; font-size: 10px; }
 .settings-live .settings-live-field p { margin: 4px 0 0; color: #8b8b93; font-size: 9px; line-height: 1.4; }
+.settings-live .settings-card-rule { margin-top: 8px; padding: 8px 10px; border: 1px solid #2c2c30; border-radius: 7px; color: #dedee3; font-size: 12px; }
+.settings-live .settings-card-rule summary { cursor: pointer; }
+.settings-live .settings-card-rule p { margin: 8px 0 0; color: #c4c4cb; font-size: 12px; }
+.settings-live .settings-card-rule b { margin-bottom: 2px; color: #92abc1; }
 .settings-live .settings-live-input { display: flex; align-items: flex-end; gap: 7px; }
 .settings-live .settings-live-input textarea { width: 100%; min-height: 31px; max-height: 120px; resize: vertical; padding: 8px 9px; border: 1px solid #3c3c41; border-radius: 6px; outline: none; background: #242427; color: #dbdbe1; font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .settings-live .settings-live-input textarea:focus { border-color: #7da9ca; box-shadow: 0 0 0 2px rgba(125,169,202,.13); }

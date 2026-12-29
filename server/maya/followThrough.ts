@@ -28,6 +28,7 @@ import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claude
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
+import { cardRulesOn, ruleAnswer, type RuleAnswer } from "./ruleCards";
 import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -419,9 +420,10 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean }): Promise<void> {
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; cardRule?: CardRuleNote | null }): Promise<void> {
   const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
-    ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}) } };
+    ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}),
+    ...(input.cardRule ? { cardRule: input.cardRule } : {}) } };
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
   await db.update(opsChatMessages).set({ body: input.text.slice(0, 8000), metadata: JSON.stringify(metadata) })
@@ -436,6 +438,9 @@ async function threadSoFar(db: Db, card: CardRow): Promise<Array<Pick<ChatRow, "
     .from(opsChatMessages).where(eq(opsChatMessages.id, parentId)).limit(1) : [];
   return [...(Array.isArray(parent) ? parent : []), ...(Array.isArray(rows) ? rows : []).filter((row: { id: number; body: string }) => row.id !== card.id && row.body !== "On it…")];
 }
+
+/** On a teammate's message (./ruleCards): LeadFlow answered the card itself (answered), or what it would have said beside the AI's. */
+export type CardRuleNote = { rule: string; answered: true } | RuleAnswer;
 
 /** On a teammate's message that answers another teammate's ask (./handoffs): who asked, and the ask. */
 export type HandoffMeta = { from: string; to: string; askId: number; timedOut?: boolean };
@@ -452,6 +457,8 @@ type Work = {
   handoff: HandoffMeta | null;
   /** Their "typing" in the thread, when shown: told what they're doing as each tool starts (display only). */
   typing?: AgentTyping;
+  /** What LeadFlow would have said without AI (./ruleCards): saved beside the AI's result, never shown to the AI. */
+  wouldSay?: RuleAnswer | null;
 };
 
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws.
@@ -526,7 +533,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const state: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     const timers = base.timers?.();
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff, onlyOkLeft: outcome?.onlyOkLeft });
+    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff, onlyOkLeft: outcome?.onlyOkLeft, cardRule: work.wouldSay });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
     // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
     // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
@@ -548,6 +555,19 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!teammate) return "skipped";
   const replyId = await claimCard(db, card, teammate);
   if (!replyId) return "taken";
+  // A card with a clear rule (owner-approved 2026-12-29, ./ruleCards): answered here when the switch is on. While it is off,
+  // the AI works the card as before and this answer is only saved beside its result.
+  const rule = await ruleAnswer(db, card, Date.now());
+  if (rule && await cardRulesOn(db)) {
+    try {
+      // A person is needed: the staff online are tagged, as the teammate would, so they get the alert.
+      const people = rule.state === "needs_you" ? await peopleToTag(deps) : [];
+      await finishCard(db, replyId, card, { state: rule.state, text: people.length ? `${rule.text} ${askWho(people)}` : rule.text, summary: rule.summary, cardRule: { rule: rule.rule, answered: true } });
+      try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: card.id }); } catch { /* screen refresh only */ }
+      console.info(`[After the card] card ${card.id} (${card.quickAction}) ${rule.state} by rule ${rule.rule}, no AI`);
+      return rule.state;
+    } catch (error) { console.warn(`[After the card] card ${card.id}: the rule's answer wasn't saved, so the AI works it:`, error instanceof Error ? error.message : error); }
+  }
   const thread = await threadSoFar(db, card).catch(() => []);
   const root = card.threadParentId ? (await readCard(db, card.threadParentId).catch(() => null)) ?? card : card;
   // Display only: their photo at the top of the board (owner-approved 2026-12-23), and in the card's thread "Maya is typing" or
@@ -556,7 +576,7 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   const people = await peopleToTag(deps);
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, wouldSay: rule, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   const { state, asks } = worked;
   if (asks.length) await runHandoffs(db, deps, root.id, asks);
