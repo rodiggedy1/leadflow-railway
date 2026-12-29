@@ -11,7 +11,6 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { cleanerJobs, leadflowJobs, opsChatMessages } from "../drizzle/schema";
 import { cardsToFollowThrough, followThroughCard, type FollowThroughDeps } from "./maya/followThrough";
-import { cardRulesOn, ruleComparisons, setCardRules } from "./maya/ruleCards";
 import { dayOf } from "./selfClosingRules";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
@@ -42,29 +41,9 @@ async function job(jobStatus: string | null) {
 run("cards with a clear rule, on a real local TiDB", () => {
   beforeAll(async () => { pool = mysql.createPool({ uri: url!, connectionLimit: 6, timezone: "Z" }); db = drizzle(pool); });
   afterAll(async () => { await pool?.end(); });
-  beforeEach(async () => { await pool.query("DELETE FROM ops_chat_messages"); await setCardRules(db, false); aiCalls.length = 0; script.length = 0; fakes.sendSms.mockClear(); });
+  beforeEach(async () => { await pool.query("DELETE FROM ops_chat_messages"); aiCalls.length = 0; script.length = 0; fakes.sendSms.mockClear(); });
 
-  it("switch off: the AI works the card as before, is never told the rule's answer, and both are saved side by side", async () => {
-    expect(await cardRulesOn(db)).toBe(false);
-    const id = await card("gmail_reauth_required", { reauth: true });
-    script.push(finish("needs_you", "Gmail needs a new sign-in."));
-    expect(await work(id)).toBe("needs_you");
-    expect(aiCalls).toHaveLength(1);
-    expect(JSON.stringify(aiCalls)).not.toContain("Gmail is signed out");
-    const saved = await reply(id);
-    expect(saved).toMatchObject({ body: "Gmail needs a new sign-in.", authorName: "Maya", activeDedupKey: `follow:${id}` });
-    expect(saved.meta.agentFollowThrough).toMatchObject({ state: "needs_you", cardRule: { rule: "gmail_signin", state: "needs_you" } });
-    await pool.query("DELETE FROM ai_usage WHERE refId = ?", [id]);
-    await pool.query("INSERT INTO ai_usage (createdAtMs, source, kind, agent, model, ok, aiCalls, inputFresh, inputReused, inputCached, outputWritten, refId) VALUES (?, 'card', 'x', 'Maya', 'm', 1, 1, 100000, 0, 0, 10000, ?)", [NOW, id]);
-    const { list, answered } = await ruleComparisons(db, NOW + MINUTE);
-    expect(answered).toBe(0);
-    expect(list).toEqual([expect.objectContaining({ cardId: id, kind: "gmail_reauth_required", same: true, ai: { name: "Maya", state: "needs_you", text: "Gmail needs a new sign-in.", did: [] } })]);
-    expect(list[0].dollars).toBeCloseTo(0.3);
-  });
-
-  it("switch on: answered at once with no AI, once only; the card stays open for the person", async () => {
-    await setCardRules(db, true);
-    expect(await cardRulesOn(db)).toBe(true);
+  it("answered at once with no AI, once only; the card stays open for the person", async () => {
     const id = await card("gmail_reauth_required", { reauth: true });
     (deps as any).askPeople = async () => ["Pat Fictional"];
     const row = (await cardsToFollowThrough(db, NOW)).find((c) => c.id === id)!;
@@ -78,11 +57,9 @@ run("cards with a clear rule, on a real local TiDB", () => {
     expect(aiCalls).toHaveLength(0);
     const [cards]: any = await pool.query("SELECT cardStatus, metadata FROM ops_chat_messages WHERE id = ?", [id]);
     expect(cards[0]).toMatchObject({ cardStatus: "active", metadata: JSON.stringify({ reauth: true }) });
-    expect(await ruleComparisons(db, NOW + MINUTE)).toEqual({ list: [], answered: 1 });
   });
 
-  it("switch on: a card without a clear rule still goes to the AI, with nothing extra saved", async () => {
-    await setCardRules(db, true);
+  it("a card without a clear rule still goes to the AI, with nothing extra saved", async () => {
     const id = await card("possible_noshow", { cleanerName: "Team Rosa" }, { cleanerJobId: await job(null) });
     script.push(finish("needs_you", "Texted Rosa, no answer yet."));
     expect(await work(id)).toBe("needs_you");
@@ -91,7 +68,6 @@ run("cards with a clear rule, on a real local TiDB", () => {
   });
 
   it("the team is already there: no AI", async () => {
-    await setCardRules(db, true);
     const id = await card("post_start_overdue", {}, { cleanerJobId: await job("in_progress") });
     expect(await work(id)).toBe("handled");
     expect((await reply(id)).body).toBe("Nothing to do here: team is there.");
@@ -103,7 +79,6 @@ run("cards with a clear rule, on a real local TiDB", () => {
     const first = await card("post_start_overdue", {}, { cleanerJobId: jobId, ageMs: 7 * MINUTE });
     script.push(finish("needs_you", "Rosa isn't answering. OK to call her?"));
     await work(first);
-    await setCardRules(db, true);
     const second = await card("possible_noshow", {}, { cleanerJobId: jobId });
     expect(await work(second)).toBe("needs_you");
     expect((await reply(second)).body).toBe("Same cleaning as the earlier card, and nothing has changed since: Rosa isn't answering. OK to call her?");
@@ -123,7 +98,6 @@ run("cards with a clear rule, on a real local TiDB", () => {
   });
 
   it("a Launch27 change LeadFlow doesn't show yet: exactly what is different, from the real visits", async () => {
-    await setCardRules(db, true);
     const bookingId = 880000 + ++n, oldDay = dayOf(NOW + 3 * DAY), newDay = dayOf(NOW + 5 * DAY);
     const [res]: any = await db.insert(leadflowJobs).values({ origin: "native", bookingId, jobDate: oldDay, serviceDateTime: `${oldDay}T09:00:00-05:00`, customerName: "Dana Example",
       customerPhone: "+13025550199", jobAddress: "1 Fictional Lane", bookingStatus: "assigned", jobTotalCents: 16000 });

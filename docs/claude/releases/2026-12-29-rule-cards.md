@@ -1,14 +1,12 @@
 # Cards with a clear rule answered without AI (AI cost change 6)
 
-Owner-approved 2026-12-29 ("Build steps 6 and 7"). Released on its own, after the shared Instinct instructions (change 7).
+Owner-approved 2026-12-29 ("Build steps 6 and 7"). Released on its own, after the skip and cancel fix.
+**No switch** (owner, 2026-12-29: "just remove the switch"): it works from the first new card after the release.
 
 ## What it does
 
-Some cards have one clear answer that is already in LeadFlow's records. LeadFlow can write that answer itself, in the
-teammate's message under the card, without paying for an AI turn.
-
-**The switch is off when this is released.** While it is off, the AI works every card exactly as before. LeadFlow only saves
-what it would have said, so the two can be compared on real cards: Settings → General → "Cards answered without AI".
+Some cards have one clear answer that is already in LeadFlow's records. LeadFlow writes that answer itself, in the teammate's
+message under the card, without paying for an AI turn.
 
 | Card | LeadFlow answers when | Otherwise |
 |---|---|---|
@@ -21,27 +19,20 @@ Every other card (customer texts, tasks, missed calls, lockouts, ratings, portal
 ## What it never does
 
 It never texts, calls, emails, charges, closes a card or changes a booking. When a person is needed, the card stays open and
-the staff online are tagged, as when the AI asks. A question asked under the card is still answered by the AI. If a record or
-the switch can't be read, the AI works the card.
+the staff online are tagged, as when the AI asks. A question asked under the card is still answered by the AI. If a record
+can't be read, the AI works the card.
 
-## Before turning it on
+## Risk
 
-1. Leave the switch off for a day or two.
-2. Open Settings → General → "Cards answered without AI". Each card shows LeadFlow's answer beside the AI's.
-3. Look at the ones marked "Different". The usual reason is that the AI did something extra, such as texting a team. If that
-   extra work matters, keep the switch off and say which card it was.
-4. Turn it on. It applies from the next card. Turning it off is just as quick.
-
-The box shows what the AI cost on the compared cards. That is the most the switch can save on them.
+Low to medium. On these cards the AI sometimes did something extra, such as texting a team. LeadFlow only writes the answer.
+It has not been compared with the AI on real cards first, because the side-by-side comparison went with the switch.
 
 ## Files
 
-server/maya/ruleCards.ts (new), server/maya/followThrough.ts, server/selfClosing.ts (one function shared),
-server/settingsRouter.ts, client/src/pages/SettingsExactLive.tsx. Tests: server/ruleCards.test.ts, server/ruleCards.localdb.test.ts.
+server/maya/ruleCards.ts (new), server/maya/followThrough.ts, server/selfClosing.ts (one function shared).
+Tests: server/ruleCards.test.ts, server/ruleCards.localdb.test.ts.
 
 ## Rollback
 
-- **Fastest:** turn the switch off in Settings. No release needed.
-- **Code:** redeploy the previous version in Railway.
-- **Database:** nothing to undo. No new tables or columns. The switch is one settings row, and the saved comparisons are extra
-  notes on the teammates' own messages; older code ignores both.
+- **Code:** redeploy the previous version in Railway, or undo this release's commits with the usual release process.
+- **Database:** nothing to undo. No new tables, columns or settings.

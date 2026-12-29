@@ -14,7 +14,7 @@ Measured on production, 2026-12-29: about $59 a day at the pace of the measured 
 | 3 | Never pay twice for the same unchanged content (below) | to be measured | Built, ready to release (new table `ai_saved_answers`) |
 | 4 | Separate labels for each kind of AI work (below) | none; it shows where the money goes | Built, ready to release |
 | 5 | Admin steps (claim, finish, bookkeeping) done in code | about $1.60 | Built, ready to release |
-| 6 | Cards with a clear rule handled without AI | about $4.60 at most | Built, ready to release (switch off at first, with a side-by-side comparison) |
+| 6 | Cards with a clear rule handled without AI | about $4.60 at most | Built, ready to release (no switch, the owner's choice) |
 | 7 | Better reuse of Instinct's instructions | about $3 | Built, ready to release |
 | 8 | Cheaper models, per category | unknown | Only after step 4 has measured each category |
 

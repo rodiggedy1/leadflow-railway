@@ -1,7 +1,7 @@
 // AI cost change 6 (owner-approved 2026-12-29, "Build steps 6 and 7"): cards with a clear rule. Offline, invented data.
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { cardRulesOn, etaAnswer, launch27Answer, ruleAnswer, sameOutcome, systemAnswer } from "./maya/ruleCards";
+import { etaAnswer, launch27Answer, ruleAnswer, systemAnswer } from "./maya/ruleCards";
 
 const NOW = Date.parse("2026-12-29T15:00:00-05:00");
 /** A database double: every read gives the next prepared rows. */
@@ -67,11 +67,9 @@ describe("same-day cards", () => {
 });
 
 describe("safe by default", () => {
-  it("off unless someone turned it on, and off when it can't be read", async () => {
-    expect(await cardRulesOn(dbWith([]))).toBe(false);
-    expect(await cardRulesOn(dbWith([{ value: "false" }]))).toBe(false);
-    expect(await cardRulesOn(dbWith([{ value: "true" }]))).toBe(true);
-    expect(await cardRulesOn({ select: () => { throw new Error("down"); } })).toBe(false);
+  it("no switch to find: it works once released (owner, 2026-12-29)", () => {
+    for (const file of ["server/maya/ruleCards.ts", "server/maya/followThrough.ts", "server/settingsRouter.ts", "client/src/pages/SettingsExactLive.tsx"])
+      expect(readFileSync(file, "utf8")).not.toMatch(/cardRulesOn|setCardRules|CardRulesLive|cardRulesWithoutAi/);
   });
   it("a problem while reading leaves the card to the AI", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -81,14 +79,6 @@ describe("safe by default", () => {
   });
   it("only reads: nothing is sent, called, charged, closed or changed", () => {
     const source = readFileSync("server/maya/ruleCards.ts", "utf8");
-    expect(source).not.toMatch(/sendSms|sendEmail|startCall|closeBoardCard|completeTask|\.update\(|\.delete\(|runMayaTurn|messages\.create/);
-    expect(source.match(/\.insert\(/g)).toHaveLength(1); // the switch itself
-  });
-  it("same outcome only when both leave it to a person or neither does, and the AI did nothing more", () => {
-    expect(sameOutcome("handled", "checked", [])).toBe(true);
-    expect(sameOutcome("needs_you", "needs_you", [])).toBe(true);
-    expect(sameOutcome("needs_you", "handled", [])).toBe(false);
-    expect(sameOutcome("handled", "handled", ["Texted Team Rosa"])).toBe(false);
-    expect(sameOutcome("handled", "failed", [])).toBe(false);
+    expect(source).not.toMatch(/sendSms|sendEmail|startCall|closeBoardCard|completeTask|\.insert\(|\.update\(|\.delete\(|runMayaTurn|messages\.create/);
   });
 });

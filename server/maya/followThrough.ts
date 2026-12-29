@@ -28,7 +28,7 @@ import { isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claude
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
-import { cardRulesOn, ruleAnswer, type RuleAnswer } from "./ruleCards";
+import { ruleAnswer } from "./ruleCards";
 import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -439,8 +439,8 @@ async function threadSoFar(db: Db, card: CardRow): Promise<Array<Pick<ChatRow, "
   return [...(Array.isArray(parent) ? parent : []), ...(Array.isArray(rows) ? rows : []).filter((row: { id: number; body: string }) => row.id !== card.id && row.body !== "On it…")];
 }
 
-/** On a teammate's message (./ruleCards): LeadFlow answered the card itself (answered), or what it would have said beside the AI's. */
-export type CardRuleNote = { rule: string; answered: true } | RuleAnswer;
+/** On a teammate's message (./ruleCards): LeadFlow answered the card itself, without AI. */
+export type CardRuleNote = { rule: string; answered: true };
 
 /** On a teammate's message that answers another teammate's ask (./handoffs): who asked, and the ask. */
 export type HandoffMeta = { from: string; to: string; askId: number; timedOut?: boolean };
@@ -457,8 +457,6 @@ type Work = {
   handoff: HandoffMeta | null;
   /** Their "typing" in the thread, when shown: told what they're doing as each tool starts (display only). */
   typing?: AgentTyping;
-  /** What LeadFlow would have said without AI (./ruleCards): saved beside the AI's result, never shown to the AI. */
-  wouldSay?: RuleAnswer | null;
 };
 
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws.
@@ -533,7 +531,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const state: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     const timers = base.timers?.();
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff, onlyOkLeft: outcome?.onlyOkLeft, cardRule: work.wouldSay });
+    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff, onlyOkLeft: outcome?.onlyOkLeft });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
     // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
     // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
@@ -555,10 +553,9 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!teammate) return "skipped";
   const replyId = await claimCard(db, card, teammate);
   if (!replyId) return "taken";
-  // A card with a clear rule (owner-approved 2026-12-29, ./ruleCards): answered here when the switch is on. While it is off,
-  // the AI works the card as before and this answer is only saved beside its result.
+  // A card with a clear rule (owner-approved 2026-12-29, ./ruleCards) is answered here, without AI. Every other card goes to the AI.
   const rule = await ruleAnswer(db, card, Date.now());
-  if (rule && await cardRulesOn(db)) {
+  if (rule) {
     try {
       // A person is needed: the staff online are tagged, as the teammate would, so they get the alert.
       const people = rule.state === "needs_you" ? await peopleToTag(deps) : [];
@@ -576,7 +573,7 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   const people = await peopleToTag(deps);
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, wouldSay: rule, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   const { state, asks } = worked;
   if (asks.length) await runHandoffs(db, deps, root.id, asks);

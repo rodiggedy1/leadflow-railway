@@ -610,21 +610,6 @@ export const settingsRouter = router({
     return { enabled: input.enabled };
   }),
 
-  /** Cards with a clear rule answered without AI (owner-approved 2026-12-29, ./maya/ruleCards): the switch (off by default) and,
-   * for the last 14 days, what LeadFlow would have said beside what the AI did. Admin staff only. */
-  cardRules: adminAgentProcedure.query(async () => {
-    const db = await getDb();
-    if (!db) throw new Error("DB unavailable");
-    const { cardRulesOn, ruleComparisons } = await import("./maya/ruleCards");
-    return { enabled: await cardRulesOn(db), ...await ruleComparisons(db, Date.now()) };
-  }),
-  setCardRules: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
-    const db = await getDb();
-    if (!db) throw new Error("DB unavailable");
-    await (await import("./maya/ruleCards")).setCardRules(db, input.enabled);
-    return { enabled: input.enabled };
-  }),
-
   /** Rolling native recurring visits (owner-approved 2026-11-30): the switch (off by default), the last run, and "Run now"
    * (same work as the nightly run; refused while switched off). Admin staff only. */
   nativeRecurrence: adminAgentProcedure.query(async () => {

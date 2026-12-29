@@ -3,14 +3,12 @@
  * that is already in the records: a Gmail sign-in that expired, a Launch27 change LeadFlow doesn't show yet, a team that has
  * arrived. For those, LeadFlow writes the answer itself, in the AI teammate's thread message, instead of paying for an AI turn.
  *
- * - The switch (Settings) is off at first. While it is off, the AI works every card exactly as before, and what LeadFlow would
- *   have said is saved beside the AI's own result (on the teammate's message), so the two can be compared on real cards.
- * - Anything that isn't clear returns null and goes to the AI, switch on or off: a missing record, a change for today, a late
+ * - Anything that isn't clear returns null and goes to the AI: a missing record, a change for today, a late
  *   ETA, a new Launch27 booking, a team that hasn't answered.
  * - It only reads. It never texts, calls, emails, charges, closes a card or changes a booking.
  */
-import { and, asc, desc, eq, gte, inArray, like, lt, sql } from "drizzle-orm";
-import { appSettings, leadflowJobs, opsChatMessages } from "../../drizzle/schema";
+import { and, asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { leadflowJobs, opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { ARRIVAL_CARDS, arrivalProof, clockOf, dayOf, isActiveVisit } from "../selfClosingRules";
 import type { ChatRow } from "./chat";
@@ -19,23 +17,8 @@ import { timersFromMetadata } from "./timers";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-export const CARD_RULES_SETTING = "cardRulesWithoutAi";
-/** On only when someone turned it on; unreadable or missing means off (the AI works the card). */
-export async function cardRulesOn(db: Db): Promise<boolean> {
-  try {
-    const rows = await db.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, CARD_RULES_SETTING)).limit(1);
-    return Array.isArray(rows) && rows[0]?.value === "true";
-  } catch { return false; }
-}
-export async function setCardRules(db: Db, enabled: boolean): Promise<void> {
-  const value = enabled ? "true" : "false";
-  await db.insert(appSettings).values({ key: CARD_RULES_SETTING, value, label: "Cards with a clear rule answered without AI",
-    description: "On: LeadFlow answers cards that have one clear answer itself. Off: the AI teammates answer every card.", fieldType: "toggle" })
-    .onDuplicateKeyUpdate({ set: { value } });
-}
-
 export type RuleState = "handled" | "checked" | "needs_you";
-/** What LeadFlow would say: which rule, how the card ends, the message, and the short line on the card. */
+/** What LeadFlow says: which rule, how the card ends, the message, and the short line on the card. */
 export type RuleAnswer = { rule: string; state: RuleState; text: string; summary: string };
 type RuleCard = Pick<ChatRow, "id" | "quickAction" | "metadata" | "createdAt" | "cleanerJobId" | "threadParentId">;
 
@@ -176,45 +159,4 @@ export async function ruleAnswer(db: Db, card: RuleCard, nowMs: number): Promise
     console.warn(`[Card rules] card ${card.id} left to the AI:`, error instanceof Error ? error.message : error);
     return null;
   }
-}
-
-// ── Side by side (Settings) ─────────────────────────────────────────────────────────────────────────────────────────
-export type RuleComparison = { cardId: number; at: number; kind: string; card: string; rule: { state: RuleState; text: string };
-  ai: { name: string; state: string; text: string; did: string[] }; same: boolean; dollars: number | null };
-/** Not work: how the card ended, and the task paperwork. */
-const NOT_WORK = new Set(["finish_card", "claim_task", "complete_task_item", "tick_step", "plan_steps"]);
-const RULE_COMPARISON_DAYS = 14;
-const rowsOf = (result: any): any[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : Array.isArray(result) ? result : []);
-
-/** Same outcome: both leave it to a person or neither does, and the AI did nothing LeadFlow wouldn't have done. */
-export function sameOutcome(rule: RuleState, ai: string, did: readonly string[]): boolean {
-  if (did.length || !["handled", "checked", "needs_you"].includes(ai)) return false;
-  return (rule === "needs_you") === (ai === "needs_you");
-}
-
-export async function ruleComparisons(db: Db, nowMs: number, limit = 40): Promise<{ list: RuleComparison[]; answered: number }> {
-  const since = nowMs - RULE_COMPARISON_DAYS * 86_400_000;
-  const rows = await db.select({ id: opsChatMessages.id, cardId: opsChatMessages.threadParentId, name: opsChatMessages.authorName, body: opsChatMessages.body, metadata: opsChatMessages.metadata, createdAt: opsChatMessages.createdAt })
-    .from(opsChatMessages).where(and(like(opsChatMessages.activeDedupKey, "follow:%"), gte(opsChatMessages.createdAt, new Date(since)), like(opsChatMessages.metadata, "%\"cardRule\"%")))
-    .orderBy(desc(opsChatMessages.id)).limit(500) as Array<{ id: number; cardId: number | null; name: string; body: string; metadata: string | null; createdAt: Date }>;
-  const read = rows.map((row) => ({ row, meta: parse(row.metadata), work: parse(row.metadata).agentFollowThrough ?? {} }));
-  const answered = read.filter(({ work }) => work.cardRule?.answered === true).length;
-  const compared = read.filter(({ row, work }) => row.cardId && work.cardRule && work.cardRule.answered !== true).slice(0, limit);
-  if (!compared.length) return { list: [], answered };
-  const ids = compared.map(({ row }) => Number(row.cardId));
-  const cards = new Map((await db.select({ id: opsChatMessages.id, kind: opsChatMessages.quickAction, body: opsChatMessages.body }).from(opsChatMessages)
-    .where(inArray(opsChatMessages.id, ids)) as Array<{ id: number; kind: string | null; body: string }>).map((card) => [Number(card.id), card]));
-  const spent = new Map<number, number>();
-  try {
-    // Sonnet 5.6 prices of 2026-12-29 per million: $2 new, $0.10 reused, $2.50 saved for reuse, $10 written.
-    for (const row of rowsOf(await db.execute(sql`SELECT refId, SUM(inputFresh * 2 + inputReused * 0.1 + inputCached * 2.5 + outputWritten * 10) / 1000000 AS usd FROM ai_usage
-      WHERE createdAtMs >= ${since} AND source = 'card' AND refId IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)}) GROUP BY refId`))) spent.set(Number(row.refId), Number(row.usd));
-  } catch { /* the cost is only shown when it can be read */ }
-  return { answered, list: compared.map(({ row, meta, work }) => {
-    const did = (Array.isArray(meta.mayaActions) ? meta.mayaActions as Array<{ tool?: string; summary?: string }> : [])
-      .filter((action) => action?.tool && !NOT_WORK.has(action.tool)).map((action) => words(action.summary) || String(action.tool));
-    const card = cards.get(Number(row.cardId));
-    return { cardId: Number(row.cardId), at: at(row.createdAt), kind: card?.kind ?? "", card: (card?.body ?? "").slice(0, 400), rule: { state: work.cardRule.state, text: words(work.cardRule.text) },
-      ai: { name: row.name, state: String(work.state ?? ""), text: row.body.slice(0, 1000), did }, same: sameOutcome(work.cardRule.state, String(work.state ?? ""), did), dollars: spent.get(Number(row.cardId)) ?? null };
-  }) };
 }
