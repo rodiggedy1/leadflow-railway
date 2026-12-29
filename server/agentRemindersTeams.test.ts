@@ -84,6 +84,20 @@ describe("who a reminder is for", () => {
     expect(personNamed("Jo", people)).toBeNull();
     expect(personNamed("Taylor", people)).toBeNull();
   });
+  it("a full name finds the shorter name on the staff list, when only one fits (owner, 2026-12-29: \"not taking Diane Ruiz\")", () => {
+    const staff = ["Robin Vale", "Diane", "Rohan G", "Jo Park"];
+    expect(personNamed("Diane Ruiz", staff)).toBe("Diane");
+    expect(personNamed("@diane  ruiz", staff)).toBe("Diane");
+    expect(personNamed("Rohan Gupta", staff)).toBe("Rohan G");
+    expect(personNamed("Diane", staff)).toBe("Diane");
+    // The full name on the list still wins.
+    expect(personNamed("Diane Ruiz", [...staff, "Diane Ruiz"])).toBe("Diane Ruiz");
+    // Another last name is another person, and two that could fit is not a match.
+    expect(personNamed("Jo Quinn", staff)).toBeNull();
+    expect(personNamed("Rohan Shah", staff)).toBeNull();
+    expect(personNamed("Diane Ruiz", ["Diane Smith"])).toBeNull();
+    expect(personNamed("Diane Ruiz", ["Diane", "Diane R"])).toBeNull();
+  });
   it("keys the reminder by the person's name, so it reaches them however they sign in", () => {
     expect(reminderOwnerKey("  Sam   Owner ")).toBe("name:sam owner");
   });

@@ -39,7 +39,9 @@ export function reminderWhen(ms: number): string {
 }
 
 /** The person a reminder is for, from the team list: their full name, or null when it isn't one person.
- * An exact full name wins; otherwise a first name only one person has. */
+ * An exact full name wins; otherwise a first name only one person has. A staff login can hold a shorter name than people use
+ * ("Diane" for Diane Ruiz, "Rohan G" for Rohan Gupta): the full name then means that person when only one login fits
+ * (owner-approved 2026-12-29). A different last name never fits. */
 export function personNamed(wanted: string, people: readonly string[]): string | null {
   const want = wanted.trim().replace(/^@/, "").replace(/\s+/g, " ").toLowerCase();
   if (!want) return null;
@@ -47,7 +49,15 @@ export function personNamed(wanted: string, people: readonly string[]): string |
   const exact = names.filter((name) => name.toLowerCase() === want);
   if (exact.length === 1) return exact[0]!;
   const byFirst = names.filter((name) => name.toLowerCase().split(" ")[0] === want.split(" ")[0] && (want.includes(" ") ? name.toLowerCase().startsWith(want) : true));
-  return byFirst.length === 1 ? byFirst[0]! : null;
+  if (byFirst.length) return byFirst.length === 1 ? byFirst[0]! : null;
+  const shorter = names.filter((name) => isShorterName(name.toLowerCase(), want));
+  return shorter.length === 1 ? shorter[0]! : null;
+}
+
+/** "diane" and "rohan g" are shorter ways to write "diane ruiz" and "rohan gupta"; "diane smith" is not. */
+function isShorterName(short: string, full: string): boolean {
+  const have = short.replace(/\./g, "").split(" "), want = full.split(" ");
+  return want.length > 1 && have.length <= want.length && have.every((word, index) => word === want[index] || (index > 0 && word.length === 1 && want[index]!.startsWith(word)));
 }
 
 /** A team's name for matching: lowercase, without the word "team" and punctuation ("Team Alba" and "alba" → "alba"). */

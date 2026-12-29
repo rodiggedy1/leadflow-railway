@@ -66,7 +66,18 @@ describe("work in a thread or on a card shows on the board's header photo", () =
     expect(typersFor("command", "me")).toEqual({ typers: [], agents: [] });
   });
 
-  it("working a card: only the board's header photo, no typing line anywhere", () => {
+  it("working a card on their own: typing in the card's thread with what they're doing, the header photo, nothing in the board's chat (owner, 2026-12-29)", () => {
+    const stop = startAgentTyping("thread:77", "Grant", "sales");
+    expect(typersFor("thread:77", "me")).toEqual({ typers: ["Grant"], agents: ["Grant"] });
+    stop.doing?.("checking the schedule");
+    expect(typersFor("thread:77", "me")).toEqual({ typers: ["Grant"], agents: ["Grant"], doing: { Grant: "checking the schedule" } });
+    expect(typersFor("sales", "me")).toEqual({ typers: [], agents: ["Grant"], doing: { Grant: "checking the schedule" } });
+    stop();
+    expect(typersFor("thread:77", "me")).toEqual({ typers: [], agents: [] });
+    expect(typersFor("sales", "me")).toEqual({ typers: [], agents: [] });
+  });
+
+  it("the header-only signal: only the board's header photo, no typing line", () => {
     const stop = startAgentWorking("sales", "Grant");
     stop.doing?.("checking the schedule");
     expect(typersFor("sales", "me")).toEqual({ typers: [], agents: ["Grant"], doing: { Grant: "checking the schedule" } });
@@ -92,6 +103,8 @@ describe("work in a thread or on a card shows on the board's header photo", () =
     expect(read("server/maya/chat.ts")).toContain("deps.typing?.(agentTypingKey(message, teammate.channel), teammate.name, teammate.channel)");
     const follow = read("server/maya/followThrough.ts");
     expect(follow).toContain("deps.typing?.(agentTypingKey(ask, ask.channel ?? COMMAND), teammate.name, teammate.channel)");
+    // On a card too: the line shows in the card's thread (its first message), with the header photo as before.
+    expect(follow).toContain("deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel)");
     expect(follow).toContain("deps.working?.(teammate.channel, teammate.name)");
     expect(follow).toContain("} finally { working?.(); }");
     expect(read("server/maya/live.ts")).toContain("working: startAgentWorking,");

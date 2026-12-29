@@ -529,8 +529,9 @@ export async function followThroughCard(db: Db, card: CardRow, deps: FollowThrou
   if (!replyId) return "taken";
   const thread = await threadSoFar(db, card).catch(() => []);
   const root = card.threadParentId ? (await readCard(db, card.threadParentId).catch(() => null)) ?? card : card;
-  // Their photo at the top of the board shows them working on it (owner-approved 2026-12-23); display only.
-  const working = (() => { try { return deps.working?.(teammate.channel, teammate.name) ?? null; } catch { return null; } })();
+  // Display only: their photo at the top of the board (owner-approved 2026-12-23), and in the card's thread "Maya is typing" or
+  // what they're doing, like in the board's chat (owner-approved 2026-12-29).
+  const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
   const people = await peopleToTag(deps);
   let worked: { state: FollowThroughState; asks: number[] };
   try {

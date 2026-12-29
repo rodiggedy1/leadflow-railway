@@ -126,6 +126,22 @@ describe("opsChat.getDueReminders", () => {
     expect(result.reminders).toHaveLength(1);
     expect(result.reminders[0]?.body).toBe("Check on job 5");
   });
+
+  it("reaches someone signed in as \"Diane Ruiz\" when the staff list says \"Diane\" (owner, 2026-12-29)", async () => {
+    const wheres: unknown[] = [];
+    const answers: unknown[][] = [[{ name: "Diane" }, { name: "Robin Vale" }], [{ id: 2, body: "@Diane call Casey back", callerId: "name:diane" }]];
+    const mockSelect = vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn((condition: unknown) => { wheres.push(condition); return Promise.resolve(answers.shift() ?? []); }) })) }));
+    (getDb as ReturnType<typeof vi.fn>).mockResolvedValue({ select: mockSelect });
+    const context = createOwnerContext();
+    (context.user as { name: string }).name = "Diane Ruiz";
+    const result = await appRouter.createCaller(context).opsChat.getDueReminders();
+    expect(result.reminders).toHaveLength(1);
+    const { MySqlDialect } = await import("drizzle-orm/mysql-core");
+    const params = new MySqlDialect().sqlToQuery(wheres[1] as never).params;
+    expect(params).toContain("name:diane ruiz");
+    expect(params).toContain("name:diane");
+    expect(params).not.toContain("name:robin vale");
+  });
 });
 
 // ── dismissReminder ────────────────────────────────────────────────────────────

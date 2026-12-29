@@ -99,12 +99,13 @@ run("agents asking each other, on a real local TiDB", () => {
     expect(list[2].activeDedupKey).toBe(`answer:${list[1].id}`);
     expect(meta(list[3]).agentHandoff).toMatchObject({ from: "Grant", to: "Maya", hop: 2 });
     expect(meta(list[4]).agentFollowThrough).toMatchObject({ state: "handled", handoff: { from: "Grant", to: "Maya" } });
-    // Grant and Maya are woken with the ask, the card and the thread; they show as typing in the card's thread.
+    // Grant and Maya are woken with the ask, the card and the thread; all three show as typing in the card's thread (Felix, who
+    // picked the card up on their own, since the owner asked on 2026-12-29).
     expect(JSON.stringify(aiCalls[3].messages[0].content)).toContain("Felix ASKED YOU: can you push Team 3's 12:30 in Dover to 1:15?");
     expect(JSON.stringify(aiCalls[3].messages[0].content)).toContain("Team 3 is running about 40 minutes late");
     expect(JSON.stringify(aiCalls[3].system)).toContain("You are Grant.");
     expect(JSON.stringify(aiCalls[6].system)).toContain("You are Maya.");
-    expect(typing).toEqual([`Grant@thread:${id}`, `Maya@thread:${id}`]);
+    expect(typing).toEqual([`Felix@thread:${id}`, `Grant@thread:${id}`, `Maya@thread:${id}`]);
     // The short line on each asked teammate's own board, linking back to the card.
     const notes = await rows("SELECT * FROM ops_chat_messages WHERE activeDedupKey LIKE 'asknote:%' ORDER BY id", []);
     expect(notes.map((row) => [row.channel, row.authorName, row.body, row.threadParentId])).toEqual([

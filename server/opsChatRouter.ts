@@ -57,7 +57,7 @@ import { ENV } from "./_core/env";
 import { broadcastOpsUpdate } from "./sseBroadcast";
 import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
-import { reminderOwnerKey } from "./maya/remindersAndTeams";
+import { personNamed, reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
 import * as slackChat from "./commandChatSlack";
 import * as staffCalls from "./staffCalls";
@@ -2899,6 +2899,12 @@ export const opsChatRouter = router({
         const names = new Set([ctx.opsCaller.name]);
         const agent = await getAgentFromRequest(ctx.req).catch(() => null);
         if (agent?.agentName) names.add(agent.agentName);
+        else {
+          // Signed in with a full name only ("Diane Ruiz") while the staff list has a shorter one ("Diane"): both reach them.
+          const staff = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1)).catch(() => []);
+          const staffName = personNamed(ctx.opsCaller.name, (Array.isArray(staff) ? staff : []).map((row: { name: string | null }) => row.name ?? ""));
+          if (staffName) names.add(staffName);
+        }
         const owners = [callerId, ...Array.from(names).filter((name) => name?.trim()).map(reminderOwnerKey)];
         const rows = await db
           .select()
