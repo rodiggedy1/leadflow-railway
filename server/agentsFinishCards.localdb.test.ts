@@ -13,7 +13,6 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { opsChatMessages } from "../drizzle/schema";
 import { answerAsMaya, type MayaClient, type MayaToolRunner } from "./maya/chat";
-import { startsFolded } from "../client/src/baseboard/cardFoldModel";
 import { shouldCelebrate } from "../client/src/baseboard/doneReceiptModel";
 import { cardsToFollowThrough, closeAfterApprovedText, followThroughCard, FINISH_CARD_TOOL, type FollowThroughDeps } from "./maya/followThrough";
 import { askKey, CLOSED_AFTER_OK, CLOSED_WHEN_HANDLED } from "./maya/handoffs";
@@ -146,18 +145,16 @@ run("AI teammates finish cards, on a real local TiDB", () => {
   it("your OK closes the card once the text is out: no extra AI call, and the line stops saying needs you", async () => {
     const id = await waitingForOk("customer_portal_message");
     expect((await board(id)).doneBy).toBeNull();
-    // The page was opened after the OK was asked for (an hour ago) and before it was given.
+    // The OK was asked for an hour ago.
     await pool.query("UPDATE ops_chat_messages SET metadata = JSON_SET(metadata, '$.agentFollowThrough.at', ?) WHERE threadParentId = ? AND metadata LIKE '%agentFollowThrough%'", [Date.now() - 3_600_000, id]);
-    const pageOpenedAt = Date.now() - 60_000;
     aiCalls = 0;
     script.push(toolUse("text_customer"), said("Sent!"));
     expect(await answerAsMaya(db, await say(id, "yes go ahead"), deps)).toBe("answered");
     expect(aiCalls).toBe(2);
     expect(await board(id)).toMatchObject({ doneBy: "Maya", note: "The message Jo Park OK'd went out." });
-    // It finished now, so the board plays the done moment and then folds it, instead of showing it folded straight away.
+    // It finished now, so the board plays the done moment once you scroll to it and then folds it.
     const finished = (await work(id))[0];
     expect(finished).toMatchObject({ state: "handled", summary: "The message Jo Park OK'd went out." });
-    expect(startsFolded(finished.state, finished.at, pageOpenedAt)).toBe(false);
     expect(shouldCelebrate(finished.at, Date.now(), new Set(), `card:${id}`)).toBe(true);
     expect(fakes.sendSms).not.toHaveBeenCalled();
   });
