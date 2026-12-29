@@ -20,7 +20,7 @@
  * - No new table and no change to the cards themselves: the state lives in the teammate's thread message.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { and, asc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { bookingActionKey, LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
@@ -341,6 +341,7 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
   input_schema: { type: "object", properties: {
     outcome: { type: "string", enum: ["handled", "needs_you"], description: "handled or needs_you." },
     summary: { type: "string", description: "One short line: what you did, or what a person still needs to do." },
+    only_ok_left: { type: "boolean", description: "With needs_you: true only when the one thing left is a person's OK on the message to the customer you wrote. Once it's sent, the card closes. Leave it out when anything else is left, or when you need the customer's answer." },
   }, required: ["outcome", "summary"] },
 };
 
@@ -414,9 +415,9 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null }): Promise<void> {
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean }): Promise<void> {
   const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
-    ...(input.handoff ? { handoff: input.handoff } : {}) } };
+    ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}) } };
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
   await db.update(opsChatMessages).set({ body: input.text.slice(0, 8000), metadata: JSON.stringify(metadata) })
@@ -475,13 +476,13 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // Asking a teammate (owner-approved 2026-12-23, ./handoffs): only while the card has asks left.
     const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
     const ask = createAskTeammate(db, root, teammate, { broadcast: deps.broadcast }, (askId) => { asks.push(askId); });
-    let finished: { outcome: "handled" | "needs_you"; summary: string } | null = null;
+    let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     const runTool: MayaToolRunner = async (name, input) => {
       if (name === "finish_card") {
         const outcome = input.outcome === "handled" ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
-        finished = { outcome, summary };
+        finished = { outcome, summary, onlyOkLeft: outcome === "needs_you" && input.only_ok_left === true };
         return { output: { saved: true }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
       if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
@@ -499,16 +500,18 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // A group text drafted on a card keeps its own card message, as before (owner-approved 2026-12-23).
     const after = async () => { try { await base.placeGroupTexts?.(null); await base.afterReply?.(); } catch (error) { console.error(`[After the card] ${teammate.name} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) { const failed = await fail(result.reason); await after(); return failed; }
-    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string } | null;
+    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null;
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
     const state: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     const timers = base.timers?.();
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff });
+    await finishCard(db, replyId, trigger, { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, handoff, onlyOkLeft: outcome?.onlyOkLeft });
     if (timers?.length && deps.armTimers) { try { deps.armTimers(replyId, timers); } catch { /* the minute check is the safety net */ } }
     // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
     // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
-    if (state === "handled" && !handoff && !leftForPerson(result.actions)) await closeHandledTask(db, root, [teammate.name]);
+    // Owner-approved 2026-12-29: the same for the board cards on ./handoffs CLOSED_WHEN_HANDLED, when nothing earlier on
+    // the card (a first portal message, say) is still waiting for a person.
+    if (state === "handled" && !handoff && !leftForPerson(result.actions) && (root.id === trigger.id || await nothingElseLeft(db, root.id))) await closeHandledTask(db, root, [teammate.name]);
     refresh();
     await after();
     console.info(`[After the card] ${teammate.name} ${state} card ${root.id} (${root.quickAction ?? "ask"}) with ${result.actions.length} actions${asks.length ? `, asked ${asks.length}` : ""}`);
@@ -612,6 +615,57 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
   } catch (error) {
     console.error("[Hand-off] card not settled:", error instanceof Error ? error.message : error);
     return "none";
+  }
+}
+
+type SavedWork = { id: number; authorName: string; state: string | null; onlyOkLeft: boolean; actions: unknown[] };
+/** How each teammate who worked a card left it, oldest first. */
+async function workOnCard(db: Db, cardId: number): Promise<SavedWork[]> {
+  const rows = await db.select({ id: opsChatMessages.id, authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ id: number; authorName: string; metadata: string | null }>;
+  return (Array.isArray(rows) ? rows : []).map((row) => {
+    const meta = parse(row.metadata), saved = (meta.agentFollowThrough ?? {}) as { state?: unknown; onlyOkLeft?: unknown };
+    return { id: row.id, authorName: row.authorName, state: typeof saved.state === "string" ? saved.state : null, onlyOkLeft: saved.onlyOkLeft === true, actions: Array.isArray(meta.mayaActions) ? meta.mayaActions : [] };
+  });
+}
+const ENDED_WELL = new Set(["handled", "checked", "asked"]);
+
+async function nothingElseLeft(db: Db, cardId: number): Promise<boolean> {
+  const work = await workOnCard(db, cardId);
+  return work.every((entry) => entry.state !== null && ENDED_WELL.has(entry.state)) && !leftForPerson(work.flatMap((entry) => entry.actions));
+}
+
+/** What a person's OK sends to a customer. */
+const APPROVED_SENDS = new Set(["text_customer", "email_customer", "send_payment_link", "reply_in_portal", "reply_by_email"]);
+
+/**
+ * Your OK closes the card (owner-approved 2026-12-29): a teammate finished a card with only a person's OK on their message
+ * left (finish_card only_ok_left), the person answered in the card's thread, and the message has gone out. The card is then
+ * marked done. Left open when nothing was sent, when anything in the answer didn't work or still needs a person, or when
+ * another teammate's part is unfinished. No AI call. Never throws.
+ */
+export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "threadParentId" | "authorName" | "authorRole">, teammate: Pick<Teammate, "name">, actions: readonly unknown[],
+  deps: Pick<FollowThroughDeps, "broadcast">): Promise<"closed" | "left"> {
+  try {
+    const cardId = message.threadParentId;
+    if (!cardId || message.authorRole === "system" || !message.authorName) return "left";
+    const sent = actions.some((raw) => { const action = raw as { tool?: unknown; ok?: unknown } | null; return Boolean(action && action.ok === true && typeof action.tool === "string" && APPROVED_SENDS.has(action.tool)); });
+    if (!sent || leftForPerson(actions)) return "left";
+    const work = await workOnCard(db, cardId);
+    const waiting = work.filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
+    if (waiting.length !== 1 || waiting[0].state !== "needs_you" || !waiting[0].onlyOkLeft || leftForPerson(work.flatMap((entry) => entry.actions))) return "left";
+    if (await chainOutcome(db, cardId) === "going") return "left";
+    const card = await readCard(db, cardId);
+    if (!card) return "left";
+    const closed = await closeHandledTask(db, card, [teammate.name], { by: message.authorName });
+    if (closed !== "closed") return "left";
+    // The line on the card then says "Handled by", not "needs you".
+    await db.update(opsChatMessages).set({ metadata: sql`JSON_SET(${opsChatMessages.metadata}, '$.agentFollowThrough.state', 'handled')` }).where(eq(opsChatMessages.id, waiting[0].id));
+    try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ }
+    return "closed";
+  } catch (error) {
+    console.error("[After the card] not closed after the OK:", error instanceof Error ? error.message : error);
+    return "left";
   }
 }
 
