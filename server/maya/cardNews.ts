@@ -4,8 +4,10 @@
  *
  * Decided here, before any AI call; nothing is thrown away: what doesn't wake a teammate by itself is told with the next real news.
  * - An AI teammate's own work on a card never wakes them on it.
- * - What only an AI did (their call's result, a step they added to the customer's other card) wakes them at most twice in a row,
- *   until a customer or a person here does something.
+ * - What another AI teammate did (a step they added, a booking they changed) never wakes a second one: it is told with the next
+ *   news. A call's result or an ETA that didn't come wakes them at most twice in a row, until a customer or a person does something.
+ * - One thing the customer said or did wakes one teammate, not one per open card (./cardFollowUp). While a card waits for a person,
+ *   a text Instinct already answered isn't news by itself, unless it sounds like the matter is over.
  * - Looked at five times in a day: at least an hour apart after that, except when a person here writes on the card.
  * - The same automatic reply again, a double send, a "Liked …" and a plain thank-you change nothing by themselves.
  * Pure functions only.
@@ -15,7 +17,9 @@ import type { ThreadMessage } from "../leads/conversationThread";
 import { handoffTeammate } from "./handoffs";
 
 /** from "ai": only an AI did this. "person": a coworker wrote on the card. minor: told with other news, never a reason to look. */
-export type CardEvent = { at: number; text: string; from?: "ai" | "person"; minor?: true };
+export type CardEvent = { at: number; text: string; from?: "ai" | "person"; minor?: true;
+  /** The customer's doing, or about them: the same news on each of their cards. */ shared?: true;
+  /** We answered this text, and it doesn't sound like something is settled. */ answered?: true };
 export type CardThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null };
 /** What the card's earlier looks were: when, and how many in a row were only about an AI's own work. */
 export type LookHistory = { looks: readonly number[]; chain: number; /** The last look about something a customer or a person did. */ newsAt?: number };
@@ -73,7 +77,7 @@ export function addedStepNews(item: { id?: unknown; title?: unknown }, own: read
   // From the customer's other card, closed into this one: the message about it is the news (../instinct/sameJob).
   if (added[1] === "joined") return null;
   const who = byAi || added[1] === "change" ? whoDidIt(at, own, others, byAi) : "someone";
-  return who ? { at, text: `A step was added to the card: "${shortText(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const } : {}) } : null;
+  return who ? { at, text: `A step was added to the card: "${shortText(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const, ...(added[1] === "eta" ? {} : { minor: true as const }) } : {}) } : null;
 }
 
 export const shortText = (text: string) => { const plain = text.replace(/\s+/g, " ").trim(); return plain.length > 300 ? `${plain.slice(0, 299)}…` : plain; };
@@ -103,8 +107,11 @@ export function textIsMinor(message: ThreadMessage, before: readonly ThreadMessa
 /** The customer's newest texts as news. */
 export function customerNews(messages: readonly ThreadMessage[], keep = 20): CardEvent[] {
   return messages.flatMap((message, index) => (message.from === "customer" ? [{ message, index }] : [])).slice(-keep)
-    .map(({ message, index }) => ({ at: message.atMs, text: shortText(message.text), ...(textIsMinor(message, messages.slice(0, index)) ? { minor: true as const } : {}) }));
+    .map(({ message, index }) => ({ at: message.atMs, text: shortText(message.text), ...(textIsMinor(message, messages.slice(0, index)) ? { minor: true as const } : {}),
+      ...(messages.slice(index + 1).some((later) => later.from === "us") && !SETTLES.test(message.text) ? { answered: true as const } : {}) }));
 }
+/** Words that may mean a card is over, or that the person it waits for has their answer. */
+const SETTLES = /\b(?:never ?mind|no longer|(?:don'?t|do not|won'?t) (?:need|want|bother)|already|forget (?:it|about)|all (?:set|good)|resolved|sorted|fixed|settled|taken care|figured|solved|refund\w*|credit\w*|charg\w+|paid|pay|got (?:it|the|my|a)|received|found|cancel\w*|stop|complain\w*|still|again|ignore|yes|no|ok|okay|sure|deal|agree\w*|accept\w*)\b/i;
 
 /** Our own unanswered call tells nothing new by itself; a saved result does. */
 const UNANSWERED = new Set(["no_answer", "busy", "failed", "office_missed", "pending"]);

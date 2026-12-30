@@ -6,7 +6,7 @@
  *   customer. A fully completed one is marked done by the AI (owner, 2026-12-23; before that it stayed open for review),
  *   unless a warning (possible fee, schedule conflict, money on a cancelled booking) keeps it under Open for staff.
  * It stops at the first problem and leaves the task open (unclaimed) on the existing card, listing what it did and what
- * staff still need to do. Possible fees and known schedule conflicts are flagged for staff; nothing is ever charged.
+ * staff still need to do. Possible fees, and a conflict for the customer's preferred team, are flagged for staff; nothing is ever charged.
  * Launch27 bookings and team changes always stay with staff. No extra AI call is made.
  */
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -193,10 +193,22 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
 
 /** The change's schedule conflicts, as the card's note lines. */
 export async function conflictLines(db: BookingActionDb, record: BookingActionRecord): Promise<string[]> {
-  const ids = record.execution!.series?.moved.map(move => move.jobId) ?? [record.execution!.jobId], conflicts: string[] = [];
-  for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
-  return [...conflicts.slice(0, 5).map(conflict => `Possible schedule conflict: ${conflict}`),
-    ...(conflicts.length > 5 ? [`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`] : [])];
+  const ids = record.execution!.series?.moved.map(move => move.jobId) ?? [record.execution!.jobId], conflicts: string[] = [], notes: string[] = [];
+  for (const id of ids) {
+    const found = await knownScheduleConflicts(db, id), list = found.length && await onPreferredTeam(db, id) ? conflicts : notes;
+    for (const conflict of found) if (!list.includes(conflict)) list.push(conflict);
+  }
+  const lines = (list: string[], label: string) => [...list.slice(0, 5).map(conflict => `${label}: ${conflict}`),
+    ...(list.length > 5 ? [`${label}: ${list.length - 5} more on later appointments. Check the Day Board.`] : [])];
+  // Only a note, the card closes (owner, 2026-12-30: "i don't want to keep cards open causeof a team overlap", "unless it's a prferred team").
+  return [...lines(conflicts, "Possible schedule conflict"), ...lines(notes, "Note")];
+}
+/** Is this cleaning with the team the customer asked to always have (../teams/teamPreferences)? */
+export async function onPreferredTeam(db: BookingActionDb, jobId: number): Promise<boolean> {
+  const [job] = await db.select({ teamId: leadflowJobs.teamId, bookingId: leadflowJobs.bookingId }).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
+  if (!job?.teamId || !job.bookingId) return false;
+  try { return (await (await import("../teams/teamPreferences")).readTeamPreferences(db as never, [job.bookingId])).get(job.bookingId)?.teamId === job.teamId; }
+  catch { return false; }
 }
 /** How the text to the team went, as the card's lines. */
 export function noticeLines(record: BookingActionRecord, done: string[], remaining: string[]): void {

@@ -30,7 +30,7 @@ const toolsFor = async (mate: Teammate, nowMs = 0) => (await createMayaTools({} 
 const cardTools = async (kind: string) => {
   const mate = followThroughTeammate(kind)!;
   const extra = await createCardTools({} as never, rowFor(mate, kind), mate);
-  return [...cardToolDefinitions(await toolsFor(mate), kind), ...askFirstDefinitions(extra.definitions, kind), askTeammateTool(), FINISH_CARD_TOOL];
+  return [...cardToolDefinitions(await toolsFor(mate), kind), ...askFirstDefinitions(extra.definitions, kind), FINISH_CARD_TOOL];
 };
 
 let prompts: Map<string, SystemParts>;

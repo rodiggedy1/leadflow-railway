@@ -766,6 +766,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         try { (await import("../sseBroadcast")).broadcastOpsUpdate("task_update", { channel: "command" }); } catch { /* refresh only */ }
         if (already) return done(name, { taskId, changed: false, why: "This same change is already on the customer's open card, made or being handled there. Nothing new was made: look at that card." },
           `Task #${taskId} "${title}": already on the customer's card`);
+        if (!attached || changeId === null) await (await import("./followThrough")).keepMadeCard(db, taskId, { name: ACTOR.name }, broadcast as never);
         if (!attached || changeId === null) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
         // From a card, a change the customer asked for in their own words: LeadFlow's standard confirmation goes to them by
@@ -906,6 +907,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           { mergeIntoOpenTask: { itemPrefix: "maya", onMerged: (taskId) => { addedTo = taskId; } } });
         if (id === null) return fail(name, "The task could not be created.");
         if (addedTo !== null) return done(name, { taskId: id, addedToOpenTask: true }, `Added to task #${id} "${title}": ${items.join("; ")}`.slice(0, 300));
+        // Theirs already: no other teammate is woken for it (./followThrough).
+        await (await import("./followThrough")).keepMadeCard(db, id, { name: ACTOR.name }, broadcast as never);
         return done(name, { taskId: id }, `Created task #${id} "${title}"`);
       }
       case "claim_task": {

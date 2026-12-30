@@ -15,11 +15,15 @@
  * - Corrected 2026-12-30 (owner-approved): what counts as news, and the brakes that keep an AI's own work from waking it, are
  *   decided in code (./cardNews). A customer's email wakes a card as a text does, also between a card with a phone and one
  *   with an email address when a booking has both.
+ * - One thing a customer says or does is one look (owner, 2026-12-30: "stop waking up two ais for the same fucking problem").
+ *   A customer with several open task cards had every card's teammate woken for the same text. Now one of them looks, knows
+ *   the other cards and can tick steps there (../instinct/sameJob); on the other cards it's told with their next own news.
+ *   Cleaners' phones are left out: they write about a different customer each time.
  */
 import { and, asc, eq, gte, inArray, like, sql } from "drizzle-orm";
 import { bookings, opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
-import { CHANGE_PART_CHANNEL, changeFlagOf } from "../../shared/claudeCustomerTasks";
+import { CHANGE_PART_CHANNEL, changeFlagOf, isLaunch27ChangeTask, isPaymentRecoveryTask, type CustomerTask } from "../../shared/claudeCustomerTasks";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { threadMessages, type ThreadMessage } from "../leads/conversationThread";
 import { leadPhoneKey, listLeadCalls } from "../leads/leadCallStore";
@@ -126,8 +130,39 @@ type CustomerEmail = { threadId: string; from: string; at: number; text: string 
 let emails: { readAt: number; list: CustomerEmail[] } | null = null;
 /** Email address → the phones on its bookings, asked once an hour at most (there is no quicker way to look it up). */
 let phonesByEmail = new Map<string, { at: number; phones: string[] }>();
+/** Task cards closed in the last day: whose they were, and up to when their teammate saw the customer's news. */
+let closedCards = new Map<number, { phone: string; at: number; closedAt: number }>();
+let cleanerPhones = new Map<string, { at: number; cleaner: boolean }>();
 /** For tests: the next check reads everything again. */
-export const forgetLooks = () => { memory = null; texts = new Map(); changes = null; emails = null; phonesByEmail = new Map(); };
+export const forgetLooks = () => { memory = null; texts = new Map(); changes = null; emails = null; phonesByEmail = new Map(); closedCards = new Map(); cleanerPhones = new Map(); };
+
+/** The phone a task card is about, when one thing the customer says is one look for all their cards (null: a card of its own). */
+function sharedPhone(card: Pick<OpenCard, "quickAction" | "metadata">, phone: string | null): string | null {
+  const task = card.quickAction === "claude_customer_task" ? objectOf(card.metadata).task as CustomerTask | undefined : undefined;
+  return task && Array.isArray(task.items) && !isLaunch27ChangeTask(task) && !isPaymentRecoveryTask(task) ? phone : null;
+}
+/** Up to when an AI teammate has seen the customer's news, working this card. A look going on now counts too. */
+export function coveredTo(rows: readonly ThreadRow[], now: number): number {
+  let to = 0;
+  for (const row of rows) {
+    const meta = objectOf(row.metadata), work = meta.agentFollowThrough, look = meta.agentLook;
+    if (!work) continue;
+    to = Math.max(to, num(look?.seen), num(look?.tries) > 0 && now - num(look?.at) < LOOK_CUT_OFF_MS ? num(look?.upTo) : 0);
+    // Nobody read anything for a card that was only kept by whoever made it, nor in a try that failed.
+    if (work.state !== "failed" && !work.keepsChange && !work.handoff) to = Math.max(to, work.look ? num(work.look.seen) : row.at);
+  }
+  return to;
+}
+/** Is one of these a cleaner's or a team's phone? They write about another customer each job (owner, 2026-12-27). */
+async function cleanersAmong(db: Db, phones: string[], now: number): Promise<Set<string>> {
+  const missing = phones.filter((phone) => now - (cleanerPhones.get(phone)?.at ?? 0) >= HOUR_MS);
+  for (const some of chunks(missing, 100)) {
+    const found = new Set(rowsOf(await db.execute(sql`SELECT RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) AS phone FROM cleaner_profiles
+      WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 10) IN (${sql.join(some.map((phone) => sql`${phone}`), sql`, `)})`)).map((row) => String(row.phone)));
+    for (const phone of some) cleanerPhones.set(phone, { at: now, cleaner: found.has(phone) });
+  }
+  return new Set(phones.filter((phone) => cleanerPhones.get(phone)?.cleaner));
+}
 
 async function openWorkedCards(db: Db, now: number): Promise<OpenCard[]> {
   const before = memory, full = !before || now - before.fullAt >= HOUR_MS;
@@ -135,12 +170,21 @@ async function openWorkedCards(db: Db, now: number): Promise<OpenCard[]> {
   const worked = await db.select({ key: opsChatMessages.activeDedupKey }).from(opsChatMessages).where(and(
     eq(opsChatMessages.authorRole, "agent"), gte(opsChatMessages.createdAt, new Date(since)), like(opsChatMessages.activeDedupKey, "follow:%"))) as Array<{ key: string | null }>;
   const ids = Array.from(new Set([...(full ? [] : before!.open), ...worked.map((row) => Number(String(row.key).slice(7)))])).filter((id) => Number.isSafeInteger(id) && id > 0);
-  const cards: OpenCard[] = [];
+  const cards: OpenCard[] = [], closed: Array<{ id: number; phone: string; closedAt: number }> = [];
   for (const some of chunks(ids)) {
     const rows = await db.select({ id: opsChatMessages.id, quickAction: opsChatMessages.quickAction, metadata: opsChatMessages.metadata, cardStatus: opsChatMessages.cardStatus,
       threadParentId: opsChatMessages.threadParentId, channel: opsChatMessages.channel }).from(opsChatMessages).where(inArray(opsChatMessages.id, some));
     // A later portal message under a card belongs to that card, which has its own row here.
-    for (const row of rows) if (!row.threadParentId && row.channel !== CHANGE_PART_CHANNEL && LOOK_AGAIN_KINDS.has(String(row.quickAction)) && cardIsOpen(row)) cards.push(row);
+    for (const row of rows) if (!row.threadParentId && row.channel !== CHANGE_PART_CHANNEL && LOOK_AGAIN_KINDS.has(String(row.quickAction))) {
+      if (cardIsOpen(row)) { cards.push(row); continue; }
+      const phone = sharedPhone(row, leadPhoneKey(cardCustomerPhone(row.metadata))), closedAt = num(objectOf(row.metadata).task?.completedAt);
+      if (phone && closedAt > now - DAY_MS && !closedCards.has(row.id)) closed.push({ id: row.id, phone, closedAt });
+    }
+  }
+  closedCards = new Map(Array.from(closedCards).filter(([id, entry]) => entry.closedAt > now - DAY_MS && !cards.some((card) => card.id === id)));
+  if (closed.length) {
+    const threads = await threadsOf(db, closed.map(({ id }) => id));
+    for (const { id, phone, closedAt } of closed) closedCards.set(id, { phone, closedAt, at: coveredTo(threads.get(id) ?? [], now) });
   }
   memory = { fullAt: full ? now : before!.fullAt, readAt: now, open: cards.map((card) => card.id) };
   return cards;
@@ -323,7 +367,7 @@ export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[]
     // check or an AI teammate it counts as an AI's doing, never by this card's own teammate.
     if (changeFlagOf(item?.id) && item.completedBy && num(item.completedAt) > seen) {
       const at = num(item.completedAt), byAi = /-ai$/.test(String(item.completedBy.id ?? "")), who = byAi ? whoDidIt(at, own, others, true) : "someone";
-      if (who) events.push({ at, text: `${String(item.completedBy.name ?? "Someone")} settled a step on the card: "${short(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const } : { from: "person" as const }) });
+      if (who) events.push({ at, text: `${String(item.completedBy.name ?? "Someone")} settled a step on the card: "${short(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const, ...(items.some((other: { completedBy?: unknown }) => !other.completedBy) ? { minor: true as const } : {}) } : { from: "person" as const }) });
     }
     const added = addedStepNews(item, own, others);
     if (added && added.at > seen) events.push(added);
@@ -352,6 +396,16 @@ async function emailsFor(db: Db, watched: Array<{ seen: number; email: CardEmail
   }
 }
 
+/** Who has the next move on the card, as its teammate last said. */
+function waitsFor(rows: readonly ThreadRow[]): string | null {
+  let last: { at: number; for: string | null } = { at: -1, for: null };
+  for (const row of rows) {
+    const work = objectOf(row.metadata).agentFollowThrough;
+    if (work && !work.handoff && work.state !== "failed" && num(work.at) >= last.at) last = { at: num(work.at), for: typeof work.waitingFor?.for === "string" ? work.waitingFor.for : null };
+  }
+  return last.for;
+}
+
 /** Open cards with something new since their teammate last looked, the longest waiting first. */
 export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   const cards = await openWorkedCards(db, now);
@@ -373,11 +427,19 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
       listLeadCalls(db, { phones, sessionIds: [], sinceMs: oldest }, now), bookingChanges(db, now)]);
   }
   const { wrote, sent, called, changed } = none;
+  // One thing the customer says is one look: up to when another of their task cards' teammates already saw it.
+  const phoneOn = new Map(watched.map((entry) => [entry.card.id, entry.phone]));
+  const mine = new Map(cards.map((card) => [card.id, sharedPhone(card, phoneOn.get(card.id) ?? leadPhoneKey(cardCustomerPhone(card.metadata)))]));
+  const seenBy = [...Array.from(mine).flatMap(([id, phone]) => (phone ? [{ id, phone, at: coveredTo(threads.get(id) ?? [], now) }] : [])),
+    ...Array.from(closedCards).map(([id, entry]) => ({ id, phone: entry.phone, at: entry.at }))];
+  const several = Array.from(new Set(seenBy.map((entry) => entry.phone))).filter((phone) => seenBy.filter((entry) => entry.phone === phone).length > 1);
+  const cleaners = several.length ? await cleanersAmong(db, several, now) : new Set<string>();
+  const oneLook = (card: OpenCard) => { const phone = mine.get(card.id); return phone && several.includes(phone) && !cleaners.has(phone) ? phone : null; };
   const due: LookDue[] = [];
   const windows = new Map(cards.map((card) => [card.id, { phone: leadPhoneKey(cardCustomerPhone(card.metadata)), at: aiWindows(threads.get(card.id) ?? []) }]));
   for (const { card, seen, phone, email, anchorId, by, claimedAt, tries, retry, history } of watched) {
     const own = windows.get(card.id)?.at ?? [], others = phone ? Array.from(windows).flatMap(([id, entry]) => (id !== card.id && entry.phone === phone ? entry.at : [])) : [];
-    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others);
+    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others), onCard = new Set(events);
     for (const row of mail.list) if (row.at > seen && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone)))) events.push({ at: row.at, text: row.text });
     const newest = email?.threadId ? mail.threads.get(email.threadId) : undefined;
     if (newest && newest.at > seen && !mail.list.some((row) => row.threadId === email!.threadId && Math.abs(row.at - newest.at) < 1000)) events.push(newest);
@@ -393,11 +455,28 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
       for (const change of changed) {
         if (change.phone !== phone || change.at <= seen) continue;
         const who = change.byAi ? whoDidIt(change.at, own, others, false) : "someone";
-        if (who) events.push({ at: change.at, text: change.text, ...(who === "ai" ? { from: "ai" as const } : {}) });
+        if (who) events.push({ at: change.at, text: change.text, ...(who === "ai" ? { from: "ai" as const, minor: true as const } : {}) });
       }
+    }
+    const together = oneLook(card), waits = waitsFor(threads.get(card.id) ?? []);
+    const covered = together ? Math.max(0, ...seenBy.flatMap((entry) => (entry.phone === together && entry.id !== card.id ? [entry.at] : []))) : 0;
+    for (const [index, event] of Array.from(events.entries())) {
+      if (onCard.has(event)) continue;
+      // Seen on another of their cards; or the card waits for a person here, and the customer already has their answer.
+      const told = (together && event.at <= covered) || (event.answered && (waits === "staff" || waits === "approval"));
+      events[index] = { ...event, ...(together ? { shared: true as const } : {}), ...(told ? { minor: true as const } : {}) };
     }
     events.sort((a, b) => a.at - b.at);
     if (lookIsDue(events, now, history)) due.push({ card, anchorId, by, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events, history });
+  }
+  // News for several of their cards at once: one look. The card with news of its own goes first (it sees the rest too), then
+  // the one waiting for the customer, then the newest.
+  for (const phone of Array.from(new Set(due.flatMap(({ card }) => oneLook(card) ?? [])))) {
+    const theirs = due.filter(({ card }) => oneLook(card) === phone), onlyShared = theirs.filter(({ events }) => events.every((event) => event.minor || event.shared));
+    if (!onlyShared.length || theirs.length < 2) continue;
+    const waiting = (look: LookDue) => (waitsFor(threads.get(look.card.id) ?? []) === "customer" ? 1 : 0);
+    const first = onlyShared.length < theirs.length ? null : onlyShared.slice().sort((a, b) => waiting(b) - waiting(a) || b.card.id - a.card.id)[0];
+    for (const look of onlyShared) if (look !== first) due.splice(due.indexOf(look), 1);
   }
   if (!due.length) return [];
   // A booking change LeadFlow is still making stays with that flow; the look comes right after.

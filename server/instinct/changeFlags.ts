@@ -60,15 +60,16 @@ export async function ourDoing(db: Pick<BookingActionDb, "select" | "execute">, 
 
 // ───────────── conflicts, checked again ─────────────
 const OVER = new Set(["completed", "cancelled", "canceled", "rescheduled", "missing_from_launch27"]);
-/** The schedule conflicts this change still has now, from the existing schedule (the same check that found them). */
+/** The schedule conflicts this change still has now for the customer's preferred team, from the existing schedule (the same check
+ * that found them). Another team off, overlapping or full is only a note, never a reason to keep a card open (owner, 2026-12-30). */
 export async function conflictsLeft(db: BookingActionDb, record: Pick<BookingActionRecord, "execution">): Promise<string[]> {
   const execution = record.execution;
   if (!execution) return [];
-  const { knownScheduleConflicts } = await import("./bookingAutopilot");
+  const { knownScheduleConflicts, onPreferredTeam } = await import("./bookingAutopilot");
   const found: string[] = [];
   for (const id of execution.series?.moved.map(move => move.jobId) ?? [execution.jobId]) {
     const [job] = await db.select({ status: leadflowJobs.bookingStatus }).from(leadflowJobs).where(eq(leadflowJobs.id, id)).limit(1);
-    if (!job || OVER.has(job.status.trim().toLowerCase())) continue;
+    if (!job || OVER.has(job.status.trim().toLowerCase()) || !await onPreferredTeam(db, id)) continue;
     for (const conflict of await knownScheduleConflicts(db, id)) if (!found.includes(conflict)) found.push(conflict);
   }
   return found;
@@ -172,7 +173,7 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           for (const { record } of mine) {
             const left = conflicts.get(record.taskId), step = stepFor(task.items, record, "conflict");
             if (!left || !step || step.completedBy) continue;
-            if (!left.length) { tick(task, step, "Schedule conflict: checked again, it's gone", GRANT, now); changed = true; }
+            if (!left.length) { tick(task, step, "Schedule conflict: checked again, nothing to do", GRANT, now); changed = true; }
             else if (step.title !== conflictTitle(left)) { step.title = conflictTitle(left); changed = true; }
           }
           for (const step of task.items) if (!step.completedBy && settled.has(step.id)) { tick(task, step, settled.get(step.id)!, GRANT, now); changed = true; }

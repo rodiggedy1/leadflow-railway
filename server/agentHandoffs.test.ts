@@ -58,11 +58,11 @@ describe("the rules", () => {
 });
 
 describe("what the asked teammate is told", () => {
-  const note = (canAsk: boolean) => handoffNote({ id: 41, quickAction: "stale_eta", authorName: "System", body: "Team 3 is running late" },
+  const note = () => handoffNote({ id: 41, quickAction: "stale_eta", authorName: "System", body: "Team 3 is running late" },
     { cardId: 41, from: "Felix", to: "Grant", request: "push the 12:30 to 1:15", hop: 1, askedAt: T0 }, "{}", [{ authorName: "Felix", body: "Asked Grant." }],
-    handoffTeammate("Grant")!, CARD_PERMISSION_NOTE, "LEAVE FOR A PERSON: …", canAsk);
+    handoffTeammate("Grant")!, CARD_PERMISSION_NOTE, "LEAVE FOR A PERSON: …");
   it("who asked, what, the card, the thread, the card's permission, look first, do only what was asked", () => {
-    const text = note(true);
+    const text = note();
     expect(text).toContain("Felix ASKED YOU: push the 12:30 to 1:15");
     expect(text).toContain("Team 3 is running late");
     expect(text).toContain("Felix: Asked Grant.");
@@ -70,14 +70,12 @@ describe("what the asked teammate is told", () => {
     expect(text).toContain("LOOK FIRST");
     expect(text).toContain("Do only what you were asked");
     expect(text).toContain("don't claim it or close it");
-    expect(text).toContain("you can ask them (ask_teammate)");
+    expect(text).toContain("No more teammates can be asked on this card");
   });
-  it("after 3 asks: told nobody else can be asked", () => {
-    expect(note(false)).toContain("No more teammates can be asked on this card");
-  });
-  it("the card's own teammate gets one new line about asking; the rest of their note is unchanged", () => {
+  it("whoever has the card does all of it: nobody is asked in anymore (owner, 2026-12-30)", () => {
     const source = read("server/maya/followThrough.ts");
-    expect(source).toContain("ANOTHER TEAMMATE'S AREA: if a part of this card is clearly another AI teammate's area (see ask_teammate) and you haven't done it, you can ask them for that part instead of leaving it for a person. Do the rest yourself.");
+    expect(source).toContain("THE WHOLE CARD IS YOURS: do every part of it yourself");
+    expect(source).not.toMatch(/askTeammateTool|createAskTeammate/);
   });
 });
 

@@ -111,7 +111,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await db.insert(cleanerProfiles).values([{ name: "Equipo Uno (Fictional)", phone: "+13025550901", language: "es", isActive: 1, launch27TeamId: 880801 },
       { name: "Team Three (Fictional)", phone: null, language: "en", isActive: 1, launch27TeamId: 880803 }] as any);
   });
-  afterAll(async () => { await pool?.end(); });
+  afterAll(async () => { // The next test file shares this database: the cards left here must not fill its pickup list (the 50 oldest recent cards).
+    await pool.query("UPDATE ops_chat_messages SET createdAt = createdAt - INTERVAL 40 DAY");
+    await pool?.end(); });
   beforeEach(() => { process.env.DATABASE_URL = url; });
 
   it("all switches off by default (and the master switch rules): nothing happens, the card waits for staff", async () => {
@@ -177,10 +179,29 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
 
-  // Owner, 2026-12-01: a known conflict is noted for staff; the reschedule is handled (never "partly handled" for it).
-  it("RESCHEDULE with a known conflict (team marked unavailable that day): rescheduled, confirmed and handled; the conflict is noted", async () => {
+  /** The customer asked to always have this team. */
+  const prefer = (bookingId: number, teamId = teamEs) => pool.query("INSERT INTO booking_team_preferences (bookingId, kind, teamId, teamName, source, setBy, quote, createdAtMs) VALUES (?, 'prefer', ?, 'Equipo Uno (Fictional)', 'office', 'Pat Fictional', NULL, ?)", [bookingId, teamId, Date.now()]);
+  // Owner, 2026-12-30: "i don't want to keep cards open causeof a team overlap", "unless it's a prferred team".
+  it("TEAM CONFLICT: a team that is off or booked never keeps the card open: a note, the card closes, nobody is woken", async () => {
+    for (const preferred of [null, teamEs + 1000]) {
+      await pool.query("DELETE FROM team_day_unavailability");
+      const c = await customer({ recurrence: "one-time", nextInDays: preferred ? 34 : 30 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
+      if (preferred) await prefer(c.b, preferred); // another team is the one they asked for
+      await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+      const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+      const f = fakes();
+      expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
+      expect((await view(id)).record.autopilot!.done).toContainEqual(expect.stringMatching(/^Note: Equipo Uno \(Fictional\) is marked unavailable on .+ \(Team availability\)\.$/));
+      expect(await taskOf(id)).toMatchObject({ status: "done" });
+      expect((await jobOf(c.next)).jobDate).toBe(newDate); expect(f.texts).toHaveLength(1);
+      expect(await woken(id)).toEqual([]);
+    }
+    await pool.query("DELETE FROM team_day_unavailability");
+  });
+
+  it("RESCHEDULE with a known conflict for the customer's preferred team: rescheduled and confirmed; the card stays for a person", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 5 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
-    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c.b);
     const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
     const f = fakes();
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
@@ -399,9 +420,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(JSON.stringify((await view(id)).record)).toBe(before); // the booking change record is untouched
     expect(JSON.stringify(await jobOf(c.next))).toBe(job);
     expect(f.texts).toHaveLength(1); // only the AI's one confirmation, never again
-    // A warning keeps it open (a known schedule conflict): staff close it the usual way, and nothing runs again.
+    // A warning keeps it open (a conflict for their preferred team): staff close it the usual way, and nothing runs again.
     const c2 = await customer({ recurrence: "one-time", nextInDays: 9 }), newDate = addDays(c2.nextDate, 2), quote2 = "move it two days later, same time";
-    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c2.b);
     const open = await request(c2, quote2, { type: "reschedule_visit", visitDate: c2.nextDate, newDate, newTime: "10:00", evidenceQuote: quote2 });
     const g = fakes();
     expect(await runBookingAutopilot(db, open.id, g.deps)).toBe("resolved");
@@ -577,7 +598,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   async function earlierCard(warning: string) {
     await pool.query("DELETE FROM team_day_unavailability");
     const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "move it two days later, same time", newDate = addDays(c.nextDate, 2);
-    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c.b);
     const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
     await runBookingAutopilot(db, id, fakes().deps);
     await pool.query("DELETE FROM team_day_unavailability");
@@ -590,17 +611,16 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   }
   const FEE = "Fee check: Within 24 hours of the visit: the $70 late-reschedule fee may apply. Staff decide; nothing is charged.";
 
-  it("CONFLICT is a step of the card, Grant's to look at; it stays while it's there, and once the team changed it's ticked by Grant and the card closes", async () => {
+  it("CONFLICT for their preferred team is a step of the card for a person; no AI is woken for it, and once it's gone it's ticked and the card closes by itself", async () => {
     await pool.query("DELETE FROM team_day_unavailability");
     const c = await customer({ recurrence: "one-time", nextInDays: 45 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
-    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c.b);
     const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
     expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
     const step = (await taskOf(id))!.items.at(-1)!;
     expect(step).toMatchObject({ id: `flag-conflict-${id}`, title: expect.stringMatching(/^Fix the schedule conflict: Equipo Uno \(Fictional\) is marked unavailable/), completedBy: null });
     const row = await rowOf(id);
-    expect(teammateForCard(row)!.name).toBe("Grant");
-    expect(await leftoversReady(db, [row])).toEqual(new Set([id]));
+    expect(await leftoversReady(db, [row])).toEqual(new Set()); expect(await woken(id)).toEqual([]);
     expect((await flagsNotSettled(db, id, [step.id])).get(step.id)).toMatch(/^still there: /);
     await recheck();
     expect(await taskOf(id)).toMatchObject({ status: "unclaimed" }); expect((await taskOf(id))!.items.at(-1)!.completedBy).toBeNull();
@@ -608,7 +628,20 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await flagsNotSettled(db, id, [step.id])).size).toBe(0);
     expect(await recheck()).toBeGreaterThan(0);
     expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "grant-ai", name: "Grant" } });
-    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ title: "Schedule conflict: checked again, it's gone", completedBy: { name: "Grant" } });
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ title: "Schedule conflict: checked again, nothing to do", completedBy: { name: "Grant" } });
+  });
+
+  it("CONFLICT cards already open for a team nobody asked for close by themselves at the next check, with the conflict still there and no AI", async () => {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ recurrence: "one-time", nextInDays: 52 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c.b);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    await runBookingAutopilot(db, id, fakes().deps);
+    await recheck(); expect(await taskOf(id)).toMatchObject({ status: "unclaimed" });
+    await pool.query("DELETE FROM booking_team_preferences WHERE bookingId = ?", [c.b]); // as a card from before this release
+    await recheck(); expect(await taskOf(id)).toMatchObject({ status: "done" });
+    expect(await woken(id)).toEqual([]);
+    await pool.query("DELETE FROM team_day_unavailability");
   });
 
   it("FEE on a card from before: becomes a step a person answers; no teammate is started for it or can tick it; one tap closes the card in that person's name and charges nothing", async () => {
@@ -698,7 +731,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await answerFlag(db as never, id, step, "told", PAT)).toMatchObject({ status: "done", completedBy: PAT });
   });
 
-  it("SHORT GAP: a step for Grant, never closed by itself while the two cleanings are that close; gone once the schedule changed", async () => {
+  it("SHORT GAP: a step for a person, no AI is woken for it, never closed by itself while the two cleanings are that close; gone once the schedule changed", async () => {
     await pool.query("DELETE FROM team_day_unavailability");
     const c = await customer({ nextInDays: 20 }), quote = "move it a few days later, same time";
     const near = (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, c.b))).filter(job => job.id !== c.next && job.jobDate < c.nextDate).sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1))[0]!;
@@ -709,7 +742,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
     const step = `flag-gap-${id}`, item = (await taskOf(id))!.items.at(-1)!;
     expect(item).toMatchObject({ id: step, title: expect.stringMatching(/^Short gap: the new date is 3 days from the cleaning on .* Keep both, or adjust the schedule\?$/), completedBy: null });
-    expect(teammateForCard(await rowOf(id))!.name).toBe("Grant");
+    expect(await woken(id)).toEqual([]);
     expect((await flagsNotSettled(db, id, [step])).get(step)).toMatch(/still that close/);
     await recheck(); expect((await taskOf(id))!.status).toBe("unclaimed");
     await say(id, "Pat Fictional", "office", "keep both"); expect((await flagsNotSettled(db, id, [step])).size).toBe(0);
@@ -724,7 +757,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM team_day_unavailability");
     const c = await customer({ recurrence: "one-time", nextInDays: options.days ?? 150 + (seq % 40) * 6 }), newDate = addDays(c.nextDate, 2);
     await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Nora Fictional', '[]')", [c.phone]);
-    if (options.conflict !== false) await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    if (options.conflict !== false) { await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(c.b); }
     const cardId = await options.cardId?.(c.phone) ?? null;
     const [said] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('command', 'Pat Fictional', 'office', 'Maya move Nora two days later')") as any;
     const message = { id: Number(said.insertId), channel: "command", threadParentId: cardId, replyToId: null, authorName: cardId ? "System" : "Pat Fictional", authorRole: cardId ? "system" : "office", body: "Move Nora two days later", quickAction: null, metadata: null, createdAt: new Date() };
@@ -739,7 +772,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   /** Who is woken for this card: within the minute, and by the check for cards nobody ever took. */
   const woken = async (id: number) => [...await cardsToFollowThrough(db as never, Date.now() + 60_000), ...await cardsNeverPickedUp(db as never, Date.now() + 40 * 60_000)].filter(card => card.id === id).map(card => teammateForCard(card)!.name);
 
-  it("KEEPS THE CARD: told to move a cleaning onto a day with a conflict, Maya keeps the card and says what is open; nobody else wakes", async () => {
+  it("KEEPS THE CARD: told to move a cleaning onto a day their preferred team is off, Maya keeps the card and says what is open; nobody else wakes", async () => {
     const c = await told();
     expect(c.output.stillOpen).toEqual([expect.stringMatching(/^Fix the schedule conflict: Equipo Uno \(Fictional\) is marked unavailable/)]);
     expect(c.output.yours).toContain("no other teammate looks at this");
@@ -784,16 +817,38 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM team_day_unavailability");
   });
 
-  it("KEEPS THE CARD: nothing left, nothing posted; a customer's own request with a conflict still goes to Grant", async () => {
+  it("KEEPS THE CARD: nothing left, nothing posted; a customer's own request with a conflict for their team wakes nobody either", async () => {
     const c = await told({ conflict: false });
     expect(await taskOf(c.id)).toMatchObject({ status: "done", completedBy: { name: "Maya" } });
     expect(c.output.stillOpen).toBeUndefined(); expect(await threadOf(c.id)).toEqual([]); expect(await woken(c.id)).toEqual([]);
     const own = await customer({ recurrence: "one-time", nextInDays: 60 }), newDate = addDays(own.nextDate, 2), quote = "move it two days later, same time";
-    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any); await prefer(own.b);
     const { id } = await request(own, quote, { type: "reschedule_visit", visitDate: own.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
     expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
-    expect(await woken(id)).toContain("Grant");
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: `flag-conflict-${id}`, completedBy: null });
+    expect(await woken(id)).toEqual([]);
     await pool.query("DELETE FROM team_day_unavailability");
+  });
+
+  it("MADE BY AN AI: a card a teammate makes for the office stays theirs; no second AI works it, and what a person writes on it comes back to them", async () => {
+    const c = await customer({ recurrence: "one-time", nextInDays: 90 });
+    await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Nora Fictional', '[]')", [c.phone]);
+    const [said] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('command', 'Pat Fictional', 'office', 'Felix make a task for this')") as any;
+    const message = { id: Number(said.insertId), channel: "command", threadParentId: null, replyToId: null, authorName: "Pat Fictional", authorRole: "office", body: "Felix make a task for this", quickAction: null, metadata: null, createdAt: new Date() };
+    const tools = await createMayaTools(db as never, message as never, { teammate: { name: "Felix", channel: "command", place: "Command Chat", role: "" } as never });
+    const { taskId } = (await tools.run("create_task", { phone: c.phone, title: "Find the spare key", items: ["Look in the key box"] })).output as { taskId: number };
+    expect((await taskOf(taskId))!).toMatchObject({ status: "unclaimed" });
+    expect(await threadOf(taskId)).toMatchObject([{ authorName: "Felix", body: "I made this card for the team. It needs a person." }]);
+    expect(await woken(taskId)).toEqual([]);
+    // Another teammate adds a step to that same open card: still nobody is woken, and it isn't kept twice.
+    const maya = await createMayaTools(db as never, message as never, { teammate: { name: "Maya", channel: "command", place: "Command Chat", role: "" } as never });
+    expect((await maya.run("create_task", { phone: c.phone, title: "Key", items: ["Text the photo of the key"] })).output).toMatchObject({ taskId, addedToOpenTask: true });
+    expect(await threadOf(taskId)).toHaveLength(1);
+    const looks = async () => { forgetLooks(); return (await cardsToLookAt(db as never, Date.now() + 20 * 60_000)).filter(look => look.card.id === taskId).map(look => look.by); };
+    expect(await looks()).toEqual([]);
+    await say(taskId, "Pat Fictional", "office", "it isn't in the box");
+    await pool.query("UPDATE ops_chat_messages SET createdAt = createdAt + INTERVAL 5 SECOND WHERE threadParentId = ? AND authorName = 'Pat Fictional'", [taskId]);
+    expect(await looks()).toEqual(["Felix"]);
   });
 
   // ───────────── the confirmation goes out by itself when the customer asked (owner, 2026-12-30) ─────────────

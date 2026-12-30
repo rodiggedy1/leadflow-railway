@@ -14,7 +14,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 import { bookings, opsChatMessages } from "../drizzle/schema";
 import type { MayaClient, MayaToolRunner } from "./maya/chat";
 import { cardsToLookAt, forgetLooks, lookIsDue, seenOnCard } from "./maya/cardFollowUp";
-import { cardsNeverPickedUp, cardsToFollowThrough, followThroughCard, forgetNeverPickedUp, followThroughNewCards, lookAgain, FINISH_CARD_TOOL, type FollowThroughDeps } from "./maya/followThrough";
+import { cardsNeverPickedUp, cardsToFollowThrough, followThroughCard, forgetNeverPickedUp, followThroughNewCards, lookAgain, notFromHere, FINISH_CARD_TOOL, type FollowThroughDeps } from "./maya/followThrough";
 import { messagesWithWaitingTimers, newTimer } from "./maya/timers";
 import { createTools } from "./cardFollowUpTestTools";
 import { readBoardCardState } from "../shared/boardCardState";
@@ -53,13 +53,13 @@ const thread = async (cardId: number) => ((await pool.query("SELECT * FROM ops_c
 const ago = (minutes: number) => new Date(Date.now() - minutes * MIN);
 
 /** A task card its teammate worked an hour ago and left open. */
-async function workedTask(phone: string, items = [{ title: "Move Friday", evidenceQuote: "Can we move Friday?" }]): Promise<{ id: number; sessionId: number }> {
-  const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [phone, "Dana Reyes", "[]"]);
+async function workedTask(phone: string, items = [{ title: "Move Friday", evidenceQuote: "Can we move Friday?" }], finish: Record<string, unknown> = {}, sameSession?: number): Promise<{ id: number; sessionId: number }> {
+  const [session]: any = sameSession ? [{ insertId: sameSession }] : await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, ?, ?)", [phone, "Dana Reyes", "[]"]);
   const stamp = Date.now() - 62 * MIN;
   const id = await db.transaction(async (tx) => (await createClaudeCustomerTaskPersistence().createTask(tx, { sessionId: Number(session.insertId), customerName: "Dana Reyes", customerPhone: phone,
     sourceMessageId: `LA-${Math.random()}`, sourceText: "Can we move Friday?", receivedAt: stamp, receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" },
   { replyText: "Let me check!", task: { title: "Move Friday", items } } as any, `look:${stamp}:${Math.random()}`))!);
-  await worked(id);
+  await worked(id, { outcome: "needs_you", summary: "OK to text Dana?", ...finish });
   return { id, sessionId: Number(session.insertId) };
 }
 async function worked(id: number, finish: Record<string, unknown> = { outcome: "needs_you", summary: "OK to text Dana?" }) {
@@ -359,12 +359,75 @@ run("an AI teammate comes back to its card, on a real local TiDB", () => {
       await pool.query("INSERT INTO gmail_sent_log (threadId, messageId, agentOpenId, agentName, sentAt) VALUES ('T-1', 'M-3', 'maya', 'Maya', ?)", [ago(5)]);
       expect(await events()).toEqual([]);
     });
-    it("a text wakes the email card and an email wakes the text card, when a booking has both", async () => {
+    it("a text wakes the email card and an email wakes the text card, when a booking has both: one look for the two", async () => {
       const { id: textCard } = await workedTask("+13025550232");
       const id = await emailCard("+13025550233");
       await booking("+13025550232", "dana@example.test");
       await receipt("T-9", "dana@example.test", "One more thing", 5); forgetLooks();
-      expect((await cardsToLookAt(db, Date.now())).map((due) => due.card.id).sort()).toEqual([textCard, id].sort());
+      expect((await cardsToLookAt(db, Date.now())).map((due) => due.card.id)).toEqual([id]);
+      await db.insert(opsChatMessages).values({ channel: "command", authorName: "Jo", authorRole: "office", body: "x" } as any);
+      await pool.query("UPDATE ops_chat_messages SET quickAction = 'none' WHERE id = ?", [id]); forgetLooks();
+      expect((await cardsToLookAt(db, Date.now())).map((due) => due.card.id)).toEqual([textCard]);
+    });
+  });
+
+  // Owner, 2026-12-30: "stop waking up two ais for the same fucking problem."
+  describe("one thing the customer says is one look, however many cards they have", () => {
+    const two = async (phone: string, first: Record<string, unknown> = {}) => {
+      const a = await workedTask(phone, [{ title: "Send the W-9", evidenceQuote: "W-9 please" }], first);
+      return { a: a.id, b: (await workedTask(phone, undefined, { waiting_for: "customer" }, a.sessionId)).id, sessionId: a.sessionId };
+    };
+    const due = async (now = Date.now()) => { forgetLooks(); return (await cardsToLookAt(db, now)).map((entry) => entry.card.id); };
+
+    it("the card that waits for the customer gets the look; the other card isn't looked at, and hears it with its next own news", async () => {
+      const { a, b, sessionId } = await two("+13025550241");
+      await texted(sessionId, "Thursday works, and what was the W-9 for?", 5);
+      expect(await due()).toEqual([b]);
+      script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Move it to Thursday.", message: "They want Thursday." }));
+      expect(await look(b)).toBe("needs_you");
+      expect(asked[0]).toContain("You're the only teammate looking at what this customer just said"); expect(asked[0]).toContain(`Card ${a}`); expect(asked[0]).toContain("item-1 (open) Send the W-9");
+      expect(await due()).toEqual([]);
+      await say(a, "Did they answer about this?", 4);
+      forgetLooks(); const [next] = await cardsToLookAt(db, Date.now());
+      expect(next!.card.id).toBe(a); expect(next!.events.map((event) => event.text).join(" ")).toContain("Thursday works");
+    });
+
+    it("also when that look closed the card, and when the text made a new card of its own", async () => {
+      const { a, b, sessionId } = await two("+13025550242");
+      await texted(sessionId, "Thursday works", 5);
+      script.push(toolUse("finish_card", { outcome: "handled", summary: "Moved.", message: "Moved.", done_items: ["item-1"] }));
+      expect(await look(b)).toBe("handled"); expect((await store().get(b))!.status).toBe("done");
+      expect(await due()).toEqual([]);
+      // A later text is new again, for the one card left.
+      await texted(sessionId, "Do you still need my address?", -10);
+      expect(await due(Date.now() + 20 * MIN)).toEqual([a]);
+      // Picked up as a new card after that text: whoever picked it up read it.
+      const newer = await workedTask("+13025550242", undefined, {}, sessionId);
+      await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE threadParentId = ?", [new Date(Date.now() + 11 * MIN), newer.id]);
+      expect(await due(Date.now() + 20 * MIN)).toEqual([]);
+    });
+
+    it("a cleaner's phone writes about other customers: each card is looked at, as before", async () => {
+      const { a, b, sessionId } = await two("+13025550243");
+      await pool.query("INSERT INTO cleaner_profiles (name, phone, language, isActive) VALUES ('Team One', '(302) 555-0243', 'en', 1)");
+      await texted(sessionId, "Done with the second house", 5);
+      expect((await due()).sort()).toEqual([a, b].sort());
+      await pool.query("DELETE FROM cleaner_profiles");
+    });
+
+    it("the card waits for a person: a text Instinct already answered wakes nobody; one that may settle it does", async () => {
+      const { id, sessionId } = await workedTask("+13025550244", undefined, { waiting_for: "staff" });
+      const talk = (text: string, reply: string | null) => pool.query("UPDATE conversation_sessions SET messageHistory = ?, updatedAt = NOW() WHERE id = ?",
+        [JSON.stringify([{ role: "user", content: text, ts: Date.now() - 6 * MIN }, ...(reply ? [{ role: "assistant", content: reply, ts: Date.now() - 5 * MIN }] : [])]), sessionId]);
+      await talk("What time does the team come?", "Between 9 and 10!"); expect(await due()).toEqual([]);
+      await talk("What time does the team come?", null); expect(await due()).toEqual([id]);
+      await talk("Never mind, my sister did it", "Got it!"); expect(await due()).toEqual([id]);
+    });
+
+    it("from here, a money step or something still true can't be ticked on their other card", async () => {
+      const { id } = await workedTask("+13025550245", [{ title: "Refund the fridge", evidenceQuote: "refund" }, { title: "Send the W-9", evidenceQuote: "W-9" }]);
+      expect(await notFromHere(db, id, "item-1")).toContain("money decision"); expect(await notFromHere(db, id, null)).toContain("money decision");
+      expect(await notFromHere(db, id, "item-2")).toBeNull(); expect(await notFromHere(db, 999_999, null)).toBeNull();
     });
   });
 

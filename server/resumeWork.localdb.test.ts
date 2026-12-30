@@ -12,7 +12,8 @@ import { opsChatMessages } from "../drizzle/schema";
 import { waitingSends } from "./maya/cardSends";
 import type { MayaClient, MayaDeps } from "./maya/chat";
 import { forgetLooks } from "./maya/cardFollowUp";
-import { cardsToFollowThrough, finishStuckClaims, followThroughCard, followThroughNewCards, type FollowThroughDeps } from "./maya/followThrough";
+import { cardsToFollowThrough, finishStuckClaims, followThroughCard, followThroughNewCards, runHandoffs, type FollowThroughDeps } from "./maya/followThrough";
+import { createAskTeammate, handoffTeammate } from "./maya/handoffs";
 import { forgetResumes, workToResume } from "./maya/resumeWork";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./instinct/claudeCustomerTasksStore";
 import { createTools } from "./cardFollowUpTestTools";
@@ -226,8 +227,13 @@ run("work cut off partway, on a real local TiDB", () => {
 
   it("a teammate who was asked and got cut off picks their part up again, and the card then ends as usual", async () => {
     const id = await newTask();
-    script.push(toolUse("ask_teammate", { teammate: "Grant", request: "Can you tell Team One it's Friday?" }), finish("handled", "Asked Grant for the rest.", { done_items: ["item-1"] }), text("It's Friday."), "down");
-    await first(id);
+    script.push(finish("needs_you", "Asked Grant for the rest.", { done_items: ["item-1"] })); await first(id);
+    // An ask from before 2026-12-30: nobody asks anymore, but one already made is finished.
+    await pool.query("UPDATE ops_chat_messages SET metadata = JSON_SET(metadata, '$.agentFollowThrough.state', 'asked') WHERE activeDedupKey = ?", [`follow:${id}`]);
+    const asks: number[] = [];
+    await createAskTeammate(db as never, { id, channel: "command" }, handoffTeammate("Maya")!, {}, (askId) => asks.push(askId))({ teammate: "Grant", request: "Can you tell Team One it's Friday?" });
+    script.push(text("It's Friday."), "down");
+    await runHandoffs(db as never, deps, id, asks);
     await vi.waitFor(async () => { expect(script).toHaveLength(0); expect((await thread(id)).some((message) => message.authorName === "Grant" && work(message)?.state === "failed")).toBe(true); }, { timeout: 8_000 });
     await new Promise((done) => setTimeout(done, 400));
     asked.length = 0;

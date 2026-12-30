@@ -14,7 +14,7 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 import { opsChatMessages } from "../drizzle/schema";
 import { MAYA_TEAMMATE, type MayaClient } from "./maya/chat";
 import { createMayaTools } from "./maya/tools";
-import { cardsToFollowThrough, claimAsk, followThroughCard, followThroughNewCards, settleCard, type FollowThroughDeps } from "./maya/followThrough";
+import { cardsToFollowThrough, claimAsk, followThroughCard, followThroughNewCards, runHandoffs, settleCard, type FollowThroughDeps } from "./maya/followThrough";
 import { askKey, chainOutcome, createAskTeammate, handoffTeammate, HANDOFF_WAIT_MS } from "./maya/handoffs";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./instinct/claudeCustomerTasksStore";
 
@@ -71,53 +71,29 @@ run("agents asking each other, on a real local TiDB", () => {
     script.length = 0; aiCalls.length = 0; typing.length = 0; switchOn = true; fakes.sendSms.mockClear();
   });
 
-  it("Felix → Grant → Maya: each asks the next in the card's thread, each answers there, the card ends Handled", async () => {
+  it("nobody asks anymore: the teammate isn't offered it, and the whole card is theirs", async () => {
     const id = await card("stale_eta", "same-day-operations", "Team 3 is running about 40 minutes late");
-    script.push(
-      // Felix
-      toolUse("ask_teammate", { teammate: "Grant", request: "can you push Team 3's 12:30 in Dover to 1:15?" }),
-      toolUse("finish_card", { outcome: "handled", summary: "Asked Grant to move the 12:30." }), said("Team 3 is 40 minutes behind. Asked Grant to push their 12:30."),
-      // Grant
-      toolUse("ask_teammate", { teammate: "Maya", request: "can you let the customer know it's 1:15 now?" }),
-      toolUse("finish_card", { outcome: "handled", summary: "Moved to 1:15." }), said("On it. Moved it to 1:15; Maya, can you tell the customer?"),
-      // Maya
-      toolUse("finish_card", { outcome: "handled", summary: "Customer told." }), said("Texted the customer, all set."),
-    );
-    expect(await followThroughCard(db, await cardRow(id), deps)).toBe("asked");
+    script.push(toolUse("finish_card", { outcome: "handled", summary: "Moved to 1:15 and told the customer." }), said("Moved it to 1:15 and told the customer."));
+    expect(await followThroughCard(db, await cardRow(id), deps)).toBe("handled");
+    expect((await thread(id)).map((row) => row.authorName)).toEqual(["Felix"]);
+    for (const call of aiCalls) expect(call.tools.map((tool: any) => tool.name)).not.toContain("ask_teammate");
+    expect(JSON.stringify(aiCalls[0].messages)).toContain("THE WHOLE CARD IS YOURS");
+  });
+
+  it("an ask made before that is still finished: the asked teammate answers in the card's thread, asks nobody on, and the card ends Handled", async () => {
+    const id = await card("stale_eta", "same-day-operations", "Team 3 is running about 40 minutes late"), asked: number[] = [];
+    await createAskTeammate(db, { id, channel: "same-day-operations" }, handoffTeammate("Felix")!, {}, (askId) => asked.push(askId))({ teammate: "Grant", request: "can you push Team 3's 12:30 in Dover to 1:15?" });
+    script.push(toolUse("finish_card", { outcome: "handled", summary: "Moved to 1:15." }), said("On it. Moved it to 1:15."));
+    await runHandoffs(db, deps, id, asked);
     const list = await thread(id);
-    expect(list.map((row) => [row.authorName, row.body])).toEqual([
-      ["Felix", "Team 3 is 40 minutes behind. Asked Grant to push their 12:30."],
-      ["Felix", "@Grant can you push Team 3's 12:30 in Dover to 1:15?"],
-      ["Grant", "On it. Moved it to 1:15; Maya, can you tell the customer?"],
-      ["Grant", "@Maya can you let the customer know it's 1:15 now?"],
-      ["Maya", "Texted the customer, all set."],
-    ]);
-    expect(meta(list[0]).agentFollowThrough).toMatchObject({ cardId: id, state: "asked" });
-    expect(list[1]).toMatchObject({ activeDedupKey: askKey(id, "Grant"), channel: "same-day-operations" });
-    expect(meta(list[1]).agentHandoff).toMatchObject({ cardId: id, from: "Felix", to: "Grant", hop: 1 });
-    expect(meta(list[2]).agentFollowThrough).toMatchObject({ cardId: id, triggerId: list[1].id, state: "asked", handoff: { from: "Felix", to: "Grant", askId: list[1].id } });
-    expect(list[2].activeDedupKey).toBe(`answer:${list[1].id}`);
-    expect(meta(list[3]).agentHandoff).toMatchObject({ from: "Grant", to: "Maya", hop: 2 });
-    expect(meta(list[4]).agentFollowThrough).toMatchObject({ state: "handled", handoff: { from: "Grant", to: "Maya" } });
-    // Grant and Maya are woken with the ask, the card and the thread; all three show as typing in the card's thread (Felix, who
-    // picked the card up on their own, since the owner asked on 2026-12-29).
-    expect(JSON.stringify(aiCalls[3].messages[0].content)).toContain("Felix ASKED YOU: can you push Team 3's 12:30 in Dover to 1:15?");
-    expect(JSON.stringify(aiCalls[3].messages[0].content)).toContain("Team 3 is running about 40 minutes late");
-    expect(JSON.stringify(aiCalls[3].system)).toContain("You are Grant.");
-    expect(JSON.stringify(aiCalls[6].system)).toContain("You are Maya.");
-    expect(typing).toEqual([`Felix@thread:${id}`, `Grant@thread:${id}`, `Maya@thread:${id}`]);
-    // The short line on each asked teammate's own board, linking back to the card.
-    const notes = await rows("SELECT * FROM ops_chat_messages WHERE activeDedupKey LIKE 'asknote:%' ORDER BY id", []);
-    expect(notes.map((row) => [row.channel, row.authorName, row.body, row.threadParentId])).toEqual([
-      ["schedule", "Felix", "@Grant can you push Team 3's 12:30 in Dover to 1:15?", null],
-      ["command", "Grant", "@Maya can you let the customer know it's 1:15 now?", null],
-    ]);
-    expect(meta(notes[0]).agentHandoffNote).toMatchObject({ cardId: id, cardChannel: "same-day-operations", from: "Felix", to: "Grant" });
+    expect(list.map((row) => [row.authorName, row.body])).toEqual([["Felix", "@Grant can you push Team 3's 12:30 in Dover to 1:15?"], ["Grant", "On it. Moved it to 1:15."]]);
+    expect(list[1].activeDedupKey).toBe(`answer:${list[0].id}`);
+    expect(meta(list[1]).agentFollowThrough).toMatchObject({ cardId: id, triggerId: list[0].id, state: "handled", handoff: { from: "Felix", to: "Grant", askId: list[0].id } });
+    expect(JSON.stringify(aiCalls[0].messages[0].content)).toContain("Felix ASKED YOU: can you push Team 3's 12:30 in Dover to 1:15?");
+    expect(JSON.stringify(aiCalls[0].system)).toContain("You are Grant.");
+    expect(aiCalls[0].tools.map((tool: any) => tool.name)).not.toContain("ask_teammate");
+    expect(typing).toEqual([`Grant@thread:${id}`]);
     expect(await chainOutcome(db, id)).toBe("handled");
-    // ask_teammate is offered with the areas, the same for every teammate (AI cost change 1, 2026-12-29); asking yourself is refused in code.
-    const felixTool = aiCalls[0].tools.find((tool: any) => tool.name === "ask_teammate");
-    for (const call of aiCalls) expect(call.tools.find((tool: any) => tool.name === "ask_teammate") ?? felixTool).toEqual(felixTool);
-    expect(felixTool.description).toContain("Grant: the schedule");
   });
 
   it("limits: 3 asks per card, nobody already on the card asked again, never yourself", async () => {
@@ -178,28 +154,24 @@ run("agents asking each other, on a real local TiDB", () => {
     await vi.waitFor(async () => { expect(await chainOutcome(db, id)).toBe("handled"); }, { timeout: 5000 });
   });
 
+  /** Maya has the task and asked Grant for a part, before 2026-12-30. */
+  async function askedGrant(name: string) {
+    const id = await task(name), asks: number[] = [];
+    await createClaudeCustomerTasksStore(db).claimTask(id, { id: "maya-ai", name: "Maya" });
+    await createAskTeammate(db, { id, channel: "command" }, MAYA_TEAMMATE, {}, (askId) => asks.push(askId))({ teammate: "Grant", request: "can you move the Friday cleaning to 2:00 PM?" });
+    return { id, asks };
+  }
   it("a task Maya claimed: Grant finishes his part, nothing left, so it's closed in Maya's name", async () => {
-    const id = await task("Rhea Lindqvist");
-    script.push(
-      toolUse("claim_task", { taskId: id }),
-      toolUse("ask_teammate", { teammate: "Grant", request: "can you move Rhea's Friday cleaning to 2:00 PM?" }),
-      toolUse("finish_card", { outcome: "handled", summary: "Asked Grant." }), said("Asked Grant to move Friday to 2:00."),
-      toolUse("finish_card", { outcome: "handled", summary: "Moved to 2:00." }), said("Moved Friday to 2:00."),
-    );
-    expect(await followThroughCard(db, await cardRow(id), deps)).toBe("asked");
-    const done = await createClaudeCustomerTasksStore(db).get(id);
-    expect(done).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" }, completionNote: "Closed after Grant finished their part." });
+    const { id, asks } = await askedGrant("Rhea Lindqvist");
+    script.push(toolUse("finish_card", { outcome: "handled", summary: "Moved to 2:00." }), said("Moved Friday to 2:00."));
+    await runHandoffs(db, deps, id, asks);
+    expect(await createClaudeCustomerTasksStore(db).get(id)).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" }, completionNote: "Closed after Grant finished their part." });
   });
 
   it("a task where something is left for a person stays open; one a person claimed is never touched", async () => {
-    const id = await task("Oren Vasquez");
-    script.push(
-      toolUse("claim_task", { taskId: id }),
-      toolUse("ask_teammate", { teammate: "Grant", request: "can you move Oren's Friday to 2:00?" }),
-      toolUse("finish_card", { outcome: "handled", summary: "Asked Grant." }), said("Asked Grant."),
-      toolUse("finish_card", { outcome: "needs_you", summary: "2:00 is full; a person needs to pick between 3:00 and Monday." }), said("Friday 2:00 is full. A person needs to choose 3:00 or Monday."),
-    );
-    await followThroughCard(db, await cardRow(id), deps);
+    const { id, asks } = await askedGrant("Oren Vasquez");
+    script.push(toolUse("finish_card", { outcome: "needs_you", summary: "2:00 is full; a person needs to pick between 3:00 and Monday." }), said("Friday 2:00 is full. A person needs to choose 3:00 or Monday."));
+    await runHandoffs(db, deps, id, asks);
     expect((await createClaudeCustomerTasksStore(db).get(id))?.status).toBe("claimed");
 
     const other = await task("Ines Holloway");

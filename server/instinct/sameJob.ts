@@ -78,7 +78,8 @@ export function otherCardsNote(cards: readonly OtherCard[]): string | null {
   return [
     "THIS CUSTOMER'S OTHER OPEN CARDS:",
     ...cards.map(({ task, lastSaid }) => [`- Card ${task.id} (${cameBy(task)}, ${easternTime(task.receivedAt)}${byPerson(task) ? `, ${byPerson(task)} has it` : ""}): "${short(task.title, 120)}". They asked: "${short(task.sourceText, 400)}"`,
-      `  Steps: ${task.items.map((item) => `${item.completedBy ? "(done)" : "(open)"} ${short(item.title, 120)}`).join("; ")}.${lastSaid ? ` Last said on it: ${lastSaid}` : ""}`].join("\n")),
+      `  Steps: ${task.items.map((item) => `${item.id} ${item.completedBy ? "(done)" : "(open)"} ${short(item.title, 120)}`).join("; ")}.${lastSaid ? ` Last said on it: ${lastSaid}` : ""}`].join("\n")),
+    "You're the only teammate looking at what this customer just said or did, for all of these cards: nobody else is woken for it. When it settles a step on one of those cards, tick it there (complete_task_item with that card's id and the step's id, or complete_task when nothing is left on it). When it changes what is left there but doesn't settle it, say so in your message, with the card's number.",
     "ONE JOB, ONE CARD: when this card asks for the very same thing as one of those, don't do or ask it again here. Call finish_card with same_job_as set to that card's id, and in already_there the ids of steps on the newer card that the older one already has. LeadFlow then closes the newer card into the older one, with its messages and its other open steps, and the work goes on there.",
     "The same customer is not the same job, and neither is the same appointment: two issues about one cleaning (a move and a refund, a damage claim and a late fee) are two cards. Another cleaning, date or address, a new question, or any doubt: leave same_job_as out, keep both cards, and work this one as usual.",
   ].join("\n");

@@ -312,7 +312,7 @@ run("AI rescheduling of recurring cleanings: original and migrated bookings alik
       const moved = await text(c, quote2, reschedule(first.jobDate, newDate, "10:00", quote2, { shortGapConfirmed: true }));
       const g = fakes(ALL);
       expect(await runBookingAutopilot(db, moved, g.deps), c.kind).toBe("resolved");
-      expect((await view(moved)).record.autopilot!.done.join(" "), c.kind).toMatch(/Possible schedule conflict: Team R\d+ \(fictional\) said they aren't available on .+ \(end-of-day check-in\)\./);
+      expect((await view(moved)).record.autopilot!.done.join(" "), c.kind).toMatch(/Note: Team R\d+ \(fictional\) said they aren't available on .+ \(end-of-day check-in\)\./);
       expect((await visitsOf(c.b)).find((row: any) => row.id === first.id)!.jobDate, c.kind).toBe(newDate);
       expect(g.texts.map(t => t.to), c.kind).toEqual([c.phone]);
       await pool.query("DELETE FROM team_availability_checkins");

@@ -331,8 +331,10 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
     expect((await visible(first.sessionId))[0]).toMatchObject({ status: "done", completedBy: { name: "Maya" } });
   });
 
-  it("a change made with something for staff to check (the team is already booked then): a teammate never closes the card", async () => {
+  it("a change made with something for staff to check (their preferred team is already booked then): a teammate never closes the card; another team's overlap is no step at all", async () => {
+    for (const preferred of [true, false]) {
     const other = await weeklyCustomer(), c = await weeklyCustomer(), moveTo = addDays(c.next2, 2);
+    if (preferred) await pool.query("INSERT INTO booking_team_preferences (bookingId, kind, teamId, teamName, source, setBy, quote, createdAtMs) SELECT bookingId, 'prefer', teamId, 'Team', 'office', 'Jo', NULL, 1 FROM leadflow_jobs WHERE id = ?", [c.jobs.next2]);
     for (const [customer, more] of [[other, ""], [c, ". Also send me the receipt"]] as const) {
       const asks: Ask[] = [{ title: "Move the cleaning", quote: `move ${customer.next2} to ${moveTo}`, action: { type: "reschedule_visit", visitDate: customer.next2, newDate: moveTo } }];
       if (more) asks.push({ title: "Send the receipt", quote: "send me the receipt" });
@@ -341,10 +343,16 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
       if (!more) continue;
       const [card] = await visible(sent.sessionId);
       // The conflict is a step of its own on the card (owner-approved 2026-12-30).
+      if (!preferred) {
+        expect(card.items.map(item => [item.id.replace(/\d+$/, ""), Boolean(item.completedBy)])).toEqual([["item-", true], ["item-", false]]);
+        expect(await changesNeedStaff(db, card)).toBe(false);
+        continue;
+      }
       expect(card.items.map(item => [item.id.replace(/\d+$/, ""), Boolean(item.completedBy)])).toEqual([["item-", true], ["item-", false], ["flag-conflict-", false]]);
       expect(await changesNeedStaff(db, card)).toBe(true);
       expect(await closeHandledTask(db, { id: card.id, quickAction: "claude_customer_task" }, ["Maya"])).toBe("left");
       expect((await visible(sent.sessionId))[0].status).toBe("unclaimed");
+    }
     }
   });
 

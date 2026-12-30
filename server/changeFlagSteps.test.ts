@@ -46,8 +46,8 @@ describe("a booking change's warnings as steps", () => {
     expect(customerTold(record, [{ from: "us", text: "Moved to Jan 5", atMs: 110 }])).toBe(true);
   });
 
-  it("Grant gets a card with only a conflict left; anything else stays Maya's", () => {
-    expect(teammateForCard(card([{ id: "item-1", completedBy: {} }, { id: "flag-conflict-1" }, { id: "flag-fee-1" }]))!.name).toBe("Grant");
+  it("a task card is Maya's, also with only a conflict left (nobody is woken for that: ./instinct/changeParts)", () => {
+    expect(teammateForCard(card([{ id: "item-1", completedBy: {} }, { id: "flag-conflict-1" }, { id: "flag-fee-1" }]))!.name).toBe("Maya");
     expect(teammateForCard(card([{ id: "item-1" }, { id: "flag-conflict-1" }]))!.name).toBe("Maya");
     expect(teammateForCard(card([{ id: "item-1" }]))!.name).toBe("Maya");
   });

@@ -39,6 +39,12 @@ describe("customer texts", () => {
     expect(textIsMinor(them(auto, 10 * 60 * MIN), list)).toBe(false);
     expect(textIsMinor(them("Yes", 200 * MIN + 10_000), [...list, us("Is 9 AM ok?", 200 * MIN)])).toBe(false);
   });
+  it("a text we answered is marked, unless it may settle something", () => {
+    const flags = (text: string) => customerNews([them(text, 0), us("Sure, the team arrives between 9 and 10.", 60_000)])[0]!.answered;
+    expect(flags("What time does the team come on Friday?")).toBe(true);
+    for (const text of ["Never mind", "I already got it, thanks!", "You can cancel that", "yes", "Where is my refund?", "Still waiting on this"]) expect(flags(text), text).toBeUndefined();
+    expect(customerNews([us("Hi!", 0), them("What time does the team come?", 60_000)])[0]!.answered).toBeUndefined();
+  });
   it("a double send counts once", () => {
     expect(textIsMinor(them("Please call me", 60_000), [them("Please call me", 0)])).toBe(true);
     expect(textIsMinor(them("Please call me", 30 * MIN), [them("Please call me", 0)])).toBe(false);
@@ -69,7 +75,9 @@ describe("an AI's own work", () => {
     const own = aiWindows([pickup, look]);
     expect(addedStepNews(step("maya", 57), own, [])).toBeNull();
     expect(addedStepNews(step("change", 22), own, [])).toBeNull();
-    expect(addedStepNews(step("maya", 5), own, [])).toMatchObject({ from: "ai" });
+    // Another AI's step or booking change never wakes a second one; an ETA nobody answered still does (owner, 2026-12-30).
+    expect(addedStepNews(step("maya", 5), own, [])).toMatchObject({ from: "ai", minor: true });
+    expect(addedStepNews(step("eta", 5), own, [])).toMatchObject({ from: "ai" }); expect(addedStepNews(step("eta", 5), own, [])).not.toHaveProperty("minor");
     expect(addedStepNews(step("change", 5), own, [[NOW - 6 * MIN, NOW]])).toMatchObject({ from: "ai" });
     expect(addedStepNews(step("change", 5), own, [])).not.toHaveProperty("from");
     expect(addedStepNews(step("review", 57), own, [])).not.toHaveProperty("from");

@@ -3,6 +3,9 @@
  * "Use those defaults" and "Approved"): while an AI teammate works a card they picked up on their own (./followThrough),
  * they can ask the teammate whose area a part of it is, instead of handing that part to a person.
  *
+ * Since 2026-12-30 nobody asks anymore (owner: "stop waking up two ais for the same fucking problem"): every teammate has the same
+ * tools, so whoever has the card does all of it. What is below finishes the asks already made before that.
+ *
  * - ask_teammate posts "@Grant can you push Dana's 12:30?" in the card's thread, from the asking teammate. Its unique key is
  *   ask:<card id>:<teammate>, so the same teammate is never asked twice on one card and two servers never post it twice.
  * - The asked teammate picks it up right after (or at the next minute check): their "On it…" reply is saved first with the
@@ -166,7 +169,7 @@ export function createAskTeammate(db: Db, card: Pick<ChatRow, "id" | "channel">,
 
 /** What the asked teammate is told. */
 export function handoffNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body">, handoff: AgentHandoff, details: string,
-  thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, permission: string, leaveForPerson: string, canAsk: boolean, records: RecordsFirst | null = null): string {
+  thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, permission: string, leaveForPerson: string, records: RecordsFirst | null = null): string {
   return [
     `[${handoff.from}, another AI teammate, asked you for help on a card they're working. You're ${teammate.name}; answer them in the card's thread like a coworker would.]`,
     `${handoff.from} ASKED YOU: ${handoff.request}`,
@@ -179,7 +182,7 @@ export function handoffNote(card: Pick<ChatRow, "id" | "quickAction" | "authorNa
     permission,
     (records ? LOOK_FIRST_READ : LOOK_FIRST) + " Never send a text the customer already got and never make a change twice. If it's already done, say so and finish.",
     "Do only what you were asked (and what that clearly needs). Don't redo what others on this card already did. If this card is a task someone else claimed, don't claim it or close it: just do your part.",
-    canAsk ? "If a part of what you were asked is another teammate's area, you can ask them (ask_teammate)." : "No more teammates can be asked on this card: if something is left that you can't do, leave it for a person.",
+    "No more teammates can be asked on this card: if something is left that you can't do, leave it for a person.",
     leaveForPerson,
     "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: \"handled\" when what you were asked is done, \"needs_you\" when a person still has to do something (say what). Put your reply to them in it (message); your work ends there. The reply: one to three short sentences, starting with what you did. No greetings.",
     ...(records ? ["", records.note] : []),
