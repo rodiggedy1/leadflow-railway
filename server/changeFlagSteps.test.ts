@@ -32,7 +32,8 @@ describe("a booking change's warnings as steps", () => {
 
   it("only a finished change's own warning lines count", () => {
     const record = (outcome: string) => ({ autopilot: { outcome, done: ["Rescheduled", "Fee check: a", "Possible schedule conflict: b", "Possible schedule conflict: c", "Note: d"] } }) as never;
-    expect(Array.from(flagLines(record("resolved")))).toEqual([["fee", ["Fee check: a"]], ["conflict", ["Possible schedule conflict: b", "Possible schedule conflict: c"]]]);
+    // No late-fee step any more (owner, 2026-12-30): an older change's "Fee check" line makes none.
+    expect(Array.from(flagLines(record("resolved")))).toEqual([["conflict",["Possible schedule conflict: b", "Possible schedule conflict: c"]]]);
     expect(flagLines(record("open")).size).toBe(0);
   });
 

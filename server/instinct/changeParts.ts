@@ -193,6 +193,8 @@ const needsTelling = (record: BookingActionRecord) => TELLS_CUSTOMER.has(record.
 export function flagLines(record: BookingActionRecord): Map<ChangeFlagKind, string[]> {
   const lines = new Map<ChangeFlagKind, string[]>();
   for (const line of made(record) ? record.autopilot!.done.filter(isStaffWarning) : []) {
+    // Late fees are no longer asked about (owner, 2026-12-30): an older change's fee line makes no step.
+    if (line.startsWith("Fee check:")) continue;
     const kind: ChangeFlagKind = line.startsWith("Fee check:") ? "fee" : line.startsWith("Money") ? "money" : "conflict";
     lines.set(kind, [...(lines.get(kind) ?? []), line]);
   }

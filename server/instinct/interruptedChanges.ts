@@ -72,10 +72,7 @@ async function finishChange(db: BookingActionDb, before: BookingActionRecord, no
   }
   if (current.verification) done.push(`Verified: ${current.verification.explanation}`);
   const bookAgain = current.request.type === "book_again";
-  if (execution.lateRescheduleWarning) {
-    const ours = await (await import("./changeFlags")).ourDoing(db, current);
-    done.push(ours ? `Note: No late fee: ${ours}` : `Fee check: Within 24 hours of the visit: ${current.request.type === "reschedule_visit" ? "the $70 late-reschedule fee may apply. Staff decide; nothing is charged." : "any late-cancellation fee is a staff decision. Nothing is charged."}`);
-  }
+  // No late-fee question at all (owner, 2026-12-30).
   done.push(...await moneyLines(db, current));
   if (current.request.type === "reschedule_visit") done.push(...await run.conflictLines(db, current));
   if (await (await import("./changeFlags")).gapLeft(db, current)) done.push("Note: Short gap: the new date is close to another cleaning of this booking. Ask the customer whether to keep it or adjust the schedule.");

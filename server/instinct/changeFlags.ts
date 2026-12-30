@@ -131,6 +131,8 @@ function tick(card: CustomerTask, step: CustomerTask["items"][number], title: st
   card.activity.push({ action: "item_completed", actor: { id: by.id, name: by.name }, at: now, note: step.id });
 }
 
+/** What an open late-fee step says once LeadFlow answers it (owner, 2026-12-30: late fees are no longer asked about). */
+export const NO_FEE_QUESTION = "Late fee: not asked about any more. Nothing was charged.";
 export const RECHECK_FLAGS_MS = 15 * 60_000;
 let checkedAt = 0;
 /** For tests: the next check runs right away. */
@@ -159,6 +161,8 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           if (waits(record, "gap") && !await gapLeft(db, record)) settled.set(changeFlagStepId("gap", record.taskId), "Short gap: checked again, it's gone");
           if (waits(record, "untold") && customerTold(record, texts ??= await textsOf(db, card.phone))) settled.set(changeFlagStepId("untold", record.taskId), "The customer was told about this change");
         }
+        // A late-fee question still open from before (owner, 2026-12-30: no late-fee questions): it is answered, nothing charged.
+        for (const step of card.items) if (!step.completedBy && changeFlagOf(step.id)?.kind === "fee") settled.set(step.id, NO_FEE_QUESTION);
         // A change left to staff that was made another way since (./alreadyMade).
         for (const { record } of all) {
           const found = await alreadyMade(db, card.phone, record, nowMs);
@@ -166,7 +170,9 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           const dates = [record.request.visitDate, record.request.newDate].filter((date): date is string => Boolean(date)), since = record.history[0]!.at;
           already.push({ record, found, told: (texts ??= await textsOf(db, card.phone)).some(message => message.from === "us" && message.atMs >= since && dates.some(date => namesDate(message.text, date))) });
         }
-        if (!missing && !conflicts.size && !settled.size && !already.length) continue;
+        // Everything on it is ticked, yet it's open: a late fee was the last thing it waited for (owner, 2026-12-30).
+        const allTicked = all.length > 0 && card.items.length > 0 && card.items.every(item => item.completedBy);
+        if (!missing && !conflicts.size && !settled.size && !already.length && !allTicked) continue;
         let changed = false;
         await changeCard(db, card.id, async (tx, task, now) => {
           if (await addFlagSteps(tx, task, mine, now)) changed = true;
@@ -179,6 +185,7 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           for (const step of task.items) if (!step.completedBy && settled.has(step.id)) { tick(task, step, settled.get(step.id)!, GRANT, now); changed = true; }
           for (const { record, found, told } of already) if (await tickAlreadyMade(tx as never, task, record, found, told, GRANT, now)) changed = true;
           if (changed) await closeIfFinished(tx, task, GRANT, now);
+          else if (allTicked && task.items.every(item => item.completedBy)) changed = await closeIfFinished(tx, task, GRANT, now);
           return changed;
         });
         if (changed) changedCards += 1;

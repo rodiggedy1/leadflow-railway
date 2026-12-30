@@ -14,7 +14,7 @@ import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } f
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
 import { TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
-import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFlags, settleUntold } from "./changeFlags";
+import { answerFlag, flagsNotSettled, forgetFlagCheck, NO_FEE_QUESTION, ourDoing, recheckChangeFlags, settleUntold } from "./changeFlags";
 import { createMayaTools } from "../maya/tools";
 import { CHANGE_FLAG_ANSWERS } from "../../shared/claudeCustomerTasks";
 
@@ -165,16 +165,16 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("off"); expect(f.texts).toHaveLength(1); // once only
   });
 
-  it("RESCHEDULE within 24 hours: still rescheduled and confirmed (no new restriction); the possible fee is flagged and the task stays open; nothing charged", async () => {
+  // Owner, 2026-12-30: no late-fee question ("stop this late fee ... that is keeping cards open i never asked for it").
+  it("RESCHEDULE within 24 hours: rescheduled, confirmed and closed like any other move; no late-fee question; nothing charged", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 1, time: "08:00" }), newDate = addDays(c.nextDate, 2), quote = "move it two days later at 9am";
     const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "09:00", evidenceQuote: quote });
     const f = fakes();
-    const outcome = await runBookingAutopilot(db, id, f.deps);
+    expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
     const run = (await view(id)).record.autopilot!;
-    if (outcome === "open") { // the visit is within 24 hours of now (depends on the time the test runs)
-      expect(run.remaining.join(" ")).toMatch(/^Fee check: Within 24 hours of the visit: the \$70 late-reschedule fee may apply\./);
-      expect((await taskOf(id)).status).not.toBe("done");
-    } else expect(outcome).toBe("resolved");
+    expect([...run.done, ...run.remaining].join(" ")).not.toMatch(/fee/i);
+    expect((await taskOf(id)).status).toBe("done");
+    expect((await taskOf(id)).items.some(item => item.id.startsWith("flag-fee-"))).toBe(false);
     expect((await jobOf(c.next)).jobDate).toBe(newDate); expect(f.texts).toHaveLength(1);
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
@@ -556,7 +556,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   // Owner, 2026-12-16: "can't make it" with no new date → that cleaning comes off the schedule (any upcoming cleaning), the
   // customer is told, and the card stays open to rebook. Within 24 hours the possible fee is noted; it still goes ahead.
   const REBOOK = "Ask the customer for a new date and rebook";
-  it("CAN'T MAKE IT, one-time cleaning tomorrow: cancelled and confirmed; the card stays open to rebook; fee noted when within 24 hours; nothing charged", async () => {
+  it("CAN'T MAKE IT, one-time cleaning tomorrow: cancelled and confirmed; the card stays open to rebook; no late-fee question; nothing charged", async () => {
     const c = await customer({ recurrence: "one-time", nextInDays: 1, time: "00:30" });
     const quote = "I'm sorry I will have to reschedule for another day. The apartment is not fully empty.";
     const { id } = await request(c, quote, { type: "cancel_visit", ...base(c.nextDate, quote) }, [REBOOK]);
@@ -564,13 +564,11 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await runBookingAutopilot(db, id, f.deps)).toBe("resolved");
     expect((await db.select().from(bookings).where(eq(bookings.id, c.b)))[0].status).toBe("cancelled");
     const run = (await view(id)).record.autopilot!;
-    if (businessLocalDateTimeToUtcMs(c.nextDate, "00:30", "America/New_York") - Date.now() < 86_400_000)
-      expect(run.done.join(" ")).toContain("Fee check: Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
+    expect(run.done.join(" ")).not.toMatch(/fee/i);
     const card = await taskOf(id);
     expect(card).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
-    expect(card.items.filter(item => !item.completedBy && !item.id.startsWith("flag-fee-")).map(item => item.title)).toEqual([REBOOK]);
-    // The possible fee is on the card too (owner-approved 2026-12-30).
-    expect(card.items.some(item => item.id === `flag-fee-${id}`)).toBe(run.done.some(line => line.startsWith("Fee check:")));
+    expect(card.items.filter(item => !item.completedBy).map(item => item.title)).toEqual([REBOOK]);
+    expect(card.items.some(item => item.id.startsWith("flag-fee-"))).toBe(false);
     expect(f.texts).toHaveLength(1); // the one confirmation to the customer
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
@@ -610,6 +608,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     return { ...c, id, record: meta as BookingActionRecord, recordRow: Number(record.id) };
   }
   const FEE = "Fee check: Within 24 hours of the visit: the $70 late-reschedule fee may apply. Staff decide; nothing is charged.";
+  const MONEY = "Money on this booking: a Cash App payment exists. Nothing is refunded, released or charged: staff decide what to do with it.";
 
   it("CONFLICT for their preferred team is a step of the card for a person; no AI is woken for it, and once it's gone it's ticked and the card closes by itself", async () => {
     await pool.query("DELETE FROM team_day_unavailability");
@@ -644,19 +643,22 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM team_day_unavailability");
   });
 
-  it("FEE on a card from before: becomes a step a person answers; no teammate is started for it or can tick it; one tap closes the card in that person's name and charges nothing", async () => {
-    const { id } = await earlierCard(FEE), step = `flag-fee-${id}`;
+  it("FEE from before (owner, 2026-12-30: no late-fee questions): an old fee line makes no step, an open fee step is answered by LeadFlow, the card closes; nothing charged", async () => {
+    const quiet = await earlierCard(FEE);
     await recheck();
-    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: expect.stringMatching(/^Late fee\? This was moved less than 24 hours/), completedBy: null });
-    expect(await leftoversReady(db, [await rowOf(id)])).toEqual(new Set());
-    expect((await flagsNotSettled(db, id, null)).get(step)).toMatch(/a person answers this one/);
-    expect(await changesNeedStaff(db, (await taskOf(id))!)).toBe(true);
-    await expect(answerFlag(db as never, id, step, "fine", PAT)).rejects.toThrow("doesn't fit");
-    const answered = await answerFlag(db as never, id, step, "no_fee", PAT);
-    expect(answered).toMatchObject({ status: "done", completedBy: PAT }); expect(answered.items.at(-1)).toMatchObject({ title: "Late fee: not charged", completedBy: PAT });
-    expect(await changesNeedStaff(db, answered)).toBe(false);
+    expect((await taskOf(quiet.id))!.items.some(item => item.id.startsWith("flag-fee-"))).toBe(false);
+    expect(await taskOf(quiet.id)).toMatchObject({ status: "done" });
+    // A card that already shows the late-fee question with its two buttons.
+    const { id } = await earlierCard(FEE), step = `flag-fee-${id}`;
+    const card = JSON.parse((await rowOf(id)).metadata);
+    card.task.items.push({ id: step, title: "Late fee? This was moved less than 24 hours before the visit. Nothing was charged.", evidenceQuote: FEE, completedBy: null, completedAt: null });
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(card), id]);
+    expect(await changesNeedStaff(db, (await taskOf(id))!)).toBe(false);
+    await recheck();
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: NO_FEE_QUESTION, completedBy: { name: "Grant" } });
+    expect(await taskOf(id)).toMatchObject({ status: "done" });
+    expect(await woken(id)).toEqual([]);
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
-    expect((await answerFlag(db as never, id, step, "charged", PAT)).items.at(-1)!.title).toBe("Late fee: not charged"); // answered once
   });
 
   it("MONEY: a step in plain words; on a card another person has, the answer is recorded and the card stays theirs", async () => {
@@ -666,22 +668,22 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await createClaudeCustomerTasksStore(db as never).claimTask(id, { id: "staff-kim", name: "Kim Fictional" });
     expect(await createClaudeCustomerTasksStore(db as never).answerFlag(id, step, "settled", PAT)).toMatchObject({ status: "claimed", owner: { id: "staff-kim" } });
     // Mark done still finishes everything at once, as before.
-    const other = await earlierCard(FEE); await recheck();
+    const other = await earlierCard(MONEY); await recheck();
     const store = createClaudeCustomerTasksStore(db as never); await store.claimTask(other.id, PAT);
     expect(await store.completeTask(other.id, undefined, PAT)).toMatchObject({ status: "done" });
   });
 
   it("a teammate still waiting for something on the card: the answer is recorded, the card stays open and the teammate is told", async () => {
-    const { id } = await earlierCard(FEE), step = `flag-fee-${id}`;
+    const { id } = await earlierCard(MONEY), step = `flag-money-${id}`;
     await recheck();
     await say(id, "Maya", "agent", "Can someone OK this message?", { agentFollowThrough: { cardId: id, state: "needs_you", at: Date.now() } });
-    expect(await answerFlag(db as never, id, step, "charged", PAT)).toMatchObject({ status: "unclaimed" });
-    expect(eventsOnCard(await rowOf(id), [], Date.now() - 60_000)).toEqual([{ at: expect.any(Number), from: "person", text: 'Pat Fictional settled a step on the card: "Late fee: charged by hand"' }]);
+    expect(await answerFlag(db as never, id, step, "settled", PAT)).toMatchObject({ status: "unclaimed" });
+    expect(eventsOnCard(await rowOf(id), [], Date.now() - 60_000)).toEqual([{ at: expect.any(Number), from: "person", text: 'Pat Fictional settled a step on the card: "Money on this booking: taken care of"' }]);
     // Once a person wrote in the thread, a teammate can record what they decided.
-    const next = await earlierCard(FEE); await recheck(); await say(next.id, "Pat Fictional", "office", "no fee for this one");
+    const next = await earlierCard(MONEY); await recheck(); await say(next.id, "Pat Fictional", "office", "no refund for this one");
     expect((await flagsNotSettled(db, next.id, null)).size).toBe(0);
-    // A general "I handled it" is no decision about the fee (owner, 2026-12-30).
-    const general = await earlierCard(FEE); await recheck(); await say(general.id, "Pat Fictional", "office", "I handled it");
+    // A general "I handled it" is no decision about the money (owner, 2026-12-30).
+    const general = await earlierCard(MONEY); await recheck(); await say(general.id, "Pat Fictional", "office", "I handled it");
     expect((await flagsNotSettled(db, general.id, null)).size).toBe(1);
   });
 
@@ -952,9 +954,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(await ourDoing(db, mine.record)).toBeNull();
     await record(moved("staff", at - DAY));
     expect(await ourDoing(db, mine.record)).toMatch(/^our office moved this visit to that day on /);
-    await recheck(); // a card from before: answered with the reason, and closed because nothing else was open
+    await recheck(); // a card from before: no fee question any more (owner, 2026-12-30), and closed because nothing else was open
     expect(await taskOf(mine.id)).toMatchObject({ status: "done" });
-    expect((await taskOf(mine.id))!.items.at(-1)).toMatchObject({ title: expect.stringMatching(/^No late fee: our office moved/), completedBy: { name: "LeadFlow AI" } });
 
     const off = await earlierCard(FEE);
     await pool.query("INSERT INTO team_day_unavailability (teamId, date, createdAt) VALUES (?, ?, ?)", [teamEs, off.nextDate, new Date(off.record.execution!.at - DAY)]);
@@ -1089,14 +1090,14 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
         expect((await taskOf(id))!.status).not.toBe("done");
       }
     });
-    it("a possible fee is still asked about, and the other request on the card stays open", async () => {
+    it("no late-fee question (owner, 2026-12-30); the other request on the card stays open", async () => {
       const c = await cutOff(20, record => ({ ...record, execution: { ...record.execution!, lateRescheduleWarning: true } }), { extra: ["Send the invoice"] }), f = fakes();
       expect(await finish(f)).toEqual([c.id]);
       const task = (await taskOf(c.id))!;
       expect(task.status).not.toBe("done");
-      expect((await view(c.id)).record.autopilot!.done.join(" ")).toContain("Fee check: Within 24 hours");
+      expect((await view(c.id)).record.autopilot!.done.join(" ")).not.toMatch(/fee/i);
       expect(task.items.filter(item => !item.completedBy).map(item => item.title).join(" | ")).toMatch(/Send the invoice/);
-      expect(task.items.some(item => /fee/i.test(item.title) && !item.completedBy)).toBe(true);
+      expect(task.items.some(item => /fee/i.test(item.title))).toBe(false);
     });
   });
 });
