@@ -48,7 +48,9 @@ describe("switches: one master and one per action, all ON from the start (owner,
     expect(run).not.toMatch(/saveTask|status = "done"|completeTask\(/);
     expect(run).toContain('if (outcome === "resolved") await settleChangeCard(db, taskId, deps.closer ?? AI);');
     const settle = readFileSync("server/instinct/changeParts.ts", "utf8");
-    expect(settle).toContain("if ((!card.owner || card.owner.id === closer.id) && await nothingLeftOnCard(tx, card))");
+    // An AI teammate who has the card (Maya) closes it in their own name; a person who claimed it still keeps it (owner, 2026-12-30).
+    expect(settle).toContain("if ((!card.owner || card.owner.id === closer.id || aiOwner) && await nothingLeftOnCard(tx, card)) { markCardDone(card, aiOwner ?? closer, now); changed = true; }");
+    expect(settle).toContain("const aiOwner = card.owner && AI_OWNER.test(card.owner.id) ? card.owner : null;");
     // A warning still keeps the card open, now as a step of its own until it's answered (owner-approved 2026-12-30).
     expect(settle).toContain(".every(kind => items.some(item => item.id === changeFlagStepId(kind, record.taskId) && item.completedBy));");
     expect(settings).not.toMatch(/autoBookingTeam|autoBookingReassign/);

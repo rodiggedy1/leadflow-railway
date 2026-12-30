@@ -130,6 +130,18 @@ export const waitingSends = async (db: Db, cardId: number) => (await sendsOnCard
 const changeSend = (db: Db, messageId: number, change: (send: CardSend) => Partial<CardSend> | null, more: (metadata: Record<string, any>) => Record<string, any> = (metadata) => metadata) =>
   changeMetadata(db, messageId, (metadata) => { const send = cardSendFrom(metadata), next = send && change(send); return send && next ? more({ ...metadata, cardSend: { ...send, ...next } }) : null; });
 
+/** Texts and emails still waiting on the card that were written before `before` stop waiting ("replaced"): the customer was
+ * already told something newer by LeadFlow's own confirmation (../instinct/changeParts answerToldLater, owner 2026-12-30).
+ * Calls stay as they are. Returns how many stopped. */
+export async function withdrawCardSends(db: Db, cardId: number, before: number): Promise<number> {
+  let stopped = 0;
+  for (const row of await waitingSends(db, cardId)) {
+    if (row.send.at >= before || row.send.items.some((item) => isCallItem(item))) continue;
+    if (await changeSend(db, row.id, (send) => (send.state === "waiting" ? { state: "replaced", answeredAt: Date.now() } : null))) stopped++;
+  }
+  return stopped;
+}
+
 let sequence = 0;
 /** What goes on the teammate's new message: what they wrote this turn, or (with `keep`) what still waits from before. Their
  * older ones stop waiting first, so only one of them can ever be clicked. */

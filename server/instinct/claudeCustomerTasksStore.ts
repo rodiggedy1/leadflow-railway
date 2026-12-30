@@ -254,6 +254,8 @@ export async function addToOpenTask(tx: Tx, task: CustomerTask, work: { key: str
   await saveTask(tx, task);
   // Back to the bottom of the board, where new things appear.
   await tx.execute(sql`UPDATE ops_chat_messages SET createdAt = ${new Date(now)} WHERE id = ${task.id} AND quickAction = ${action}`);
+  // And a new message on the board about it, so it isn't buried in the card (owner, 2026-12-30).
+  await (await import("./cardUpdates")).announceCardNews(tx, task, { key: work.key, text }, now);
   console.log(`[OneTaskPerPerson] session ${task.sessionId}: added ${work.items.length} step(s) to open task #${task.id} instead of a new card (${work.key.slice(0, 80)})`);
   return task.id;
 }

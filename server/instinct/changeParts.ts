@@ -94,6 +94,8 @@ export async function addChangePart(tx: Tx, cardId: number, input: { identity: I
     await persistence.saveTask(tx, card);
     // A later text brings the card back to the bottom of the board, like any other work added to it.
     if (later) await tx.execute(sql`UPDATE ops_chat_messages SET createdAt = ${new Date(now)} WHERE id = ${card.id}`);
+    // And a new message on the board about it, so it isn't buried in the card (owner, 2026-12-30). One per later text.
+    if (later) await (await import("./cardUpdates")).announceCardNews(tx, card, { key: input.key, text: input.sourceText }, now);
   };
   if (!attached) {
     // Not usable: staff do it by hand from the card's own step, with the reason beside it.
@@ -206,8 +208,24 @@ export function flagLines(record: BookingActionRecord): Map<ChangeFlagKind, stri
   return lines;
 }
 /** Made, and every flag on it answered: its step on the card is ticked. A flag without a step yet is not answered. */
-const clear = (record: BookingActionRecord, items: CustomerTask["items"]) => made(record) && Array.from(flagLines(record).keys())
-  .every(kind => items.some(item => item.id === changeFlagStepId(kind, record.taskId) && item.completedBy));
+const clear = (record: BookingActionRecord, items: CustomerTask["items"], all: readonly BookingActionRecord[] = []) => (made(record) || toldByLater(record, all) > 0)
+  && Array.from(flagLines(record).keys()).every(kind => items.some(item => item.id === changeFlagStepId(kind, record.taskId) && item.completedBy));
+/** When a later change on the same cleaning texted the customer its confirmation (0: none did). That text gives them the final
+ * date and time, so an earlier change's own text no longer matters (owner, 2026-12-30: a card left open by "not texted" after
+ * the customer was texted the newer time). */
+function laterToldAt(record: BookingActionRecord, all: readonly BookingActionRecord[]): number {
+  const jobId = record.execution?.jobId, madeAt = record.execution?.at ?? 0;
+  if (!jobId) return 0;
+  return Math.max(0, ...all.filter(other => other !== record && other.taskId !== record.taskId && other.execution?.jobId === jobId
+    && other.confirmation?.status === "sent" && (other.confirmation.at ?? 0) > madeAt).map(other => other.confirmation!.at ?? 0));
+}
+const UNSENT_ONLY = /^The customer confirmation (was not sent|may have been sent)/;
+/** A change that was made and checked, where only its own text to the customer was left, answered by a later change's text. */
+function toldByLater(record: BookingActionRecord, all: readonly BookingActionRecord[]): number {
+  const auto = record.autopilot;
+  if (record.status !== "verified" || auto?.outcome !== "open" || !auto.remaining.length || !auto.remaining.every(line => UNSENT_ONLY.test(line))) return 0;
+  return laterToldAt(record, all);
+}
 export const conflictTitle = (found: string[]) => `Fix the schedule conflict: ${found.join(" ")}`;
 function flagTitle(kind: ChangeFlagKind, record: BookingActionRecord, lines: string[]): string {
   if (kind === "gap") return lines[0]!.replace(/ Ask the customer whether to keep it or adjust the schedule\.$/, " Keep both, or adjust the schedule?");
@@ -233,7 +251,8 @@ export async function addFlagSteps(tx: Tx, card: CustomerTask, records: Iterable
 }
 /** Every step ticked, every change made, every flag answered. */
 export async function nothingLeftOnCard(tx: Tx, card: CustomerTask): Promise<boolean> {
-  return card.items.every(item => item.completedBy) && Array.from((await recordsOf(tx, changeTaskIds(card))).values()).every(entry => clear(entry.record, card.items));
+  const all = Array.from((await recordsOf(tx, changeTaskIds(card))).values(), entry => entry.record);
+  return card.items.every(item => item.completedBy) && all.every(record => clear(record, card.items, all));
 }
 export function markCardDone(card: CustomerTask, closer: TaskActor, now: number): void {
   const actor = { id: closer.id, name: closer.name };
@@ -242,10 +261,32 @@ export function markCardDone(card: CustomerTask, closer: TaskActor, now: number)
   card.activity.push({ action: "completed", actor, at: now, note: null });
 }
 
+/** An earlier change on the card whose customer wasn't told, and a later change on the same cleaning whose confirmation did
+ * go out: that text gave them the final date and time, so the earlier "tell the customer" step is answered (owner,
+ * 2026-12-30, on a card left open with "riz hasn't been texted" after Riz was texted the newer time). Returns when that
+ * confirmation went out (0 when nothing was answered). */
+export function answerToldLater(card: CustomerTask, records: Iterable<{ record: BookingActionRecord }>, actor: TaskActor, now: number): number {
+  const all = Array.from(records, (entry) => entry.record);
+  let toldAt = 0;
+  for (const earlier of all) {
+    const step = card.items.find(item => item.id === changeFlagStepId("untold", earlier.taskId) && !item.completedBy);
+    const at = step ? laterToldAt(earlier, all) : toldByLater(earlier, all);
+    if (!at) continue;
+    if (step) {
+      step.completedBy = { id: actor.id, name: actor.name }; step.completedAt = now; step.title = "The customer knows about this change";
+      card.activity.push({ action: "item_completed", actor: { id: actor.id, name: actor.name }, at: now, note: step.id });
+    }
+    toldAt = Math.max(toldAt, at);
+  }
+  return toldAt;
+}
+const AI_OWNER = /-ai$/;
+
 /** Ticks the card's step of each finished change, and gives an unclaimed card to the person who approved one of them. With
  * `closer` (the automatic run): closes the card, in that name, once every step is ticked and no change needs staff; someone
  * who claimed it meanwhile keeps it. Never throws: the change itself is already saved. */
 export async function settleChangeCard(db: { transaction: any }, taskId: number, closer: TaskActor | null = null): Promise<void> {
+  let withdraw: { cardId: number; before: number } | null = null;
   try {
     await db.transaction(async (tx: Tx) => {
       const [row] = rowsOf(await tx.execute(sql`SELECT id, channel, replyToId FROM ops_chat_messages WHERE id = ${taskId} AND quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION}`));
@@ -269,13 +310,21 @@ export async function settleChangeCard(db: { transaction: any }, taskId: number,
         }
       }
       if (closer) {
-        if (await addFlagSteps(tx, card, (await recordsOf(tx, changeTaskIds(card))).values(), now)) changed = true;
-        if ((!card.owner || card.owner.id === closer.id) && await nothingLeftOnCard(tx, card)) { markCardDone(card, closer, now); changed = true; }
+        const records = await recordsOf(tx, changeTaskIds(card));
+        if (await addFlagSteps(tx, card, records.values(), now)) changed = true;
+        // The card's own AI teammate (Maya, who has it) closes it in her name; a person who claimed it keeps it.
+        const aiOwner = card.owner && AI_OWNER.test(card.owner.id) ? card.owner : null;
+        const toldAt = answerToldLater(card, records.values(), aiOwner ?? closer, now);
+        if (toldAt) { changed = true; withdraw = { cardId: card.id, before: toldAt }; }
+        if ((!card.owner || card.owner.id === closer.id || aiOwner) && await nothingLeftOnCard(tx, card)) { markCardDone(card, aiOwner ?? closer, now); changed = true; }
       }
       if (!changed) return;
       await persistence.saveTask(tx, card);
       if ((card as CustomerTask).status === "done") await finishParts(tx, card, card.completedBy!);
     });
+    // A text still waiting on the card from before would tell them an older time: it no longer goes out.
+    const stale = withdraw as { cardId: number; before: number } | null;
+    if (stale) await (await import("../maya/cardSends")).withdrawCardSends(db as never, stale.cardId, stale.before);
   } catch (error) {
     console.error(`[OneCard] card of change ${taskId} not brought up to date:`, error instanceof Error ? error.message.slice(0, 300) : "unknown");
   }
@@ -300,7 +349,8 @@ export async function finishParts(tx: Tx, card: CustomerTask, actor: TaskActor):
 export async function changesNeedStaff(db: Q, current: CustomerTask, telling = false): Promise<boolean> {
   const card = telling ? { ...current, items: current.items.map(item => (!item.completedBy && changeFlagOf(item.id)?.kind === "untold" ? { ...item, completedBy: { ...LEADFLOW_AI_ACTOR } } : item)) } : current;
   // A change a person approved themselves (made and checked, no automatic run that got stuck) is theirs: nothing more here.
-  return Array.from((await recordsOf(db, changeTaskIds(card))).values()).some(({ record }) => !clear(record, card.items)
+  const all = Array.from((await recordsOf(db, changeTaskIds(card))).values(), entry => entry.record);
+  return all.some((record) => !clear(record, card.items, all)
     && (made(record) || !["verified", "closed"].includes(record.status) || record.autopilot?.outcome === "open"));
 }
 /** Which of these task cards an AI teammate may pick up: no booking change on it; or LeadFlow is finished with every change

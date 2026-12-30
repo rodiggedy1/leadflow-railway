@@ -27,6 +27,22 @@ Branch: `claude/send-and-close` (from main 45cdf3bc4759dd8fe96d764ccb5a5961fa38a
 4. **Proper wording on the card line.** The agent never describes how LeadFlow works inside ("automatic change", "didn't go
    through", "by hand", statuses). It says what the customer wants and what it is doing, for example "Dana wants today's
    cleaning pushed from 12:30 to 4:30. Moving it now and I'll text her once it's set." (server/boardAgentLines.ts)
+5. **More work on an open card is a new message on the board** (owner, 2026-12-30: "it adds to the existing card with no
+   notification ... no notification is made to the count on the boards ... this has to be fixed for all cards with multiple
+   requests"; "this should go for all cards with multiple tasks"). When a customer's later text adds a request, a change or an
+   ETA ask to their open card, the card's AI teammate posts one new message in that board's main chat, quoting the card: "Riz
+   came back with another request: "…". I've added it to their card." It counts on the card's board like any message. One
+   message per text, however many things it adds. When the teammate comes back to the card about it, that message then says
+   how it ended, in their words. Nothing is sent to the customer by it. (server/instinct/cardUpdates.ts, called from
+   server/instinct/claudeCustomerTasksStore.ts addToOpenTask and server/instinct/changeParts.ts addRequestToOpenCard;
+   server/maya/followThrough.ts)
+6. **Leftovers no longer keep the card open once the customer has the final time.** When a later change on the same cleaning is
+   made and its confirmation goes out, the earlier change's "tell the customer" step is ticked ("The customer knows about this
+   change"), an earlier change whose own text didn't go out counts as told, and any draft text still waiting on the card from
+   before that confirmation (with the old time) no longer goes out (shown as replaced, like a teammate's older draft). Then
+   the card closes, also when an AI teammate (Maya) has it, in that teammate's name; it gets the usual green "done" and folds
+   when you scroll past it. A person who claimed the card still closes it themselves. (server/instinct/changeParts.ts,
+   server/maya/cardSends.ts withdrawCardSends)
 
 ## Kept on purpose (unchanged)
 - While someone in the office is texting that customer (the AI pause), nothing goes to them by itself; it waits on the card.
@@ -44,6 +60,12 @@ Branch: `claude/send-and-close` (from main 45cdf3bc4759dd8fe96d764ccb5a5961fa38a
 - mayaTools.test.ts: on the customer's own card, the You're booked text and the ETA answer go to the customer; not during the
   pause, and not from another card.
 - agentPostDesign.test.ts: the pinned line instructions allow exactly the new wording rule.
+- severalBookingChanges.localdb.test.ts: a customer moves the cleaning, the first text doesn't go out, Maya has the card with a
+  draft saying the old time; the customer moves it again: one new message on the board (and only one), the final time texted
+  once, the old draft replaced, the card done in Maya's name; Maya's finish note replaces the message text; the same text read
+  again posts nothing more.
+- cardUpdates.test.ts: the message wording and its one-per-text key; the earlier "tell the customer" step is ticked only by a
+  later text that went out for the same cleaning after that change.
 
 ## Rollback
 - Code: re-release main 45cdf3bc4759dd8fe96d764ccb5a5961fa38ac83 with the usual release script.

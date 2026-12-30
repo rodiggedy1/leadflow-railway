@@ -200,7 +200,12 @@ run("several booking changes in one text, on a real local TiDB", { timeout: 180_
 type Ask = { title: string; quote: string; action?: Record<string, unknown> };
 const visible = async (sessionId: number) => (await createClaudeCustomerTasksStore(db).list()).filter(task => task.sessionId === sessionId);
 const texts: Array<{ to: string; content: string }> = [];
-const autopilotDeps: AutopilotDeps = { readSetting: async key => ON[key] ?? "false", sendSms: async (msg: any) => { texts.push(msg); return { success: true, messageId: `OC-c-${++seq}` }; } };
+/** How many of the next confirmations fail to send (the customer then wasn't told). */
+let failTexts = 0;
+const autopilotDeps: AutopilotDeps = { readSetting: async key => ON[key] ?? "false", sendSms: async (msg: any) => {
+  if (failTexts > 0) { failTexts--; return { success: false, error: "invented failure" }; }
+  texts.push(msg); return { success: true, messageId: `OC-c-${++seq}` };
+} };
 const confirmations = (phone: string) => texts.filter(text => text.to === phone).length;
 /** The changes waiting to run for one text, then every run finished. */
 async function runAll(sessionId: number, providerMessageId: string) {
@@ -463,6 +468,62 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
     const [after] = await visible(sessionId);
     expect(after).toMatchObject({ status: "claimed", owner: ana });
     expect(after.items.map(item => Boolean(item.completedBy))).toEqual([false, true]);
+  });
+
+  // Owner, 2026-12-30 (a customer moved today's cleaning, then moved it again on the same open card): "it adds to the existing
+  // card with no notification ... no notification is made to the count on the boards ... and it still doesn't close". The later
+  // request is a new message on the board; once the final time is texted, the earlier "not told" step and a draft text with the
+  // old time are settled, and the card closes in Maya's name, as she has it.
+  it("a second change on the open card: a new board message, the earlier unsent text and an out-of-date draft settled, the card closes with Maya on it", async () => {
+    const c = await oneTimeCustomer();
+    failTexts = 1;
+    const first = await textIn(c.phone, `Can you push my cleaning on ${c.date} to 12:30?`, "Move the cleaning",
+      [{ title: "Move it to 12:30", quote: "push my cleaning to 12:30", action: { type: "reschedule_visit", visitDate: c.date, newDate: c.date, newTime: "12:30" } }]);
+    await runAll(first.sessionId, first.messageId);
+    const [card] = await visible(first.sessionId);
+    expect((await actions.getBookingActionView(db, card.id))!.record.autopilot).toMatchObject({ outcome: "open", remaining: [expect.stringMatching(/^The customer confirmation may have been sent/)] });
+    expect(card.status).not.toBe("done");
+    expect(confirmations(c.phone)).toBe(0);
+    // Maya has the card, and her text with the 12:30 time waits on it.
+    const [row] = rows(await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [card.id])), meta = JSON.parse(row.metadata);
+    meta.task.owner = { id: "maya-ai", name: "Maya" }; meta.task.status = "claimed"; meta.task.claimedAt = Date.now();
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(meta), card.id]);
+    const draft = { id: "s-invented", cardId: card.id, state: "waiting", at: Date.now() - 1000, only: true, closes: true,
+      items: [{ tool: "text_customer", input: { phone: c.phone, text: "You're moved to 12:30." }, to: "Rita", text: "You're moved to 12:30.", contact: c.phone.slice(-10) }] };
+    const draftId = Number(((await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, threadParentId, metadata) VALUES ('command', 'Maya', 'agent', 'Text Rita?', ?, ?)",
+      [card.id, JSON.stringify({ cardSend: draft })])) as any)[0].insertId);
+    const onBoard = async () => rows(await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE channel = 'command' AND threadParentId IS NULL AND id > ?", [card.id]))[0].n;
+    const boardBefore = await onBoard();
+
+    const later = await textIn(c.phone, "Actually make it 1:30 instead", "Move the cleaning again",
+      [{ title: "Move it to 1:30", quote: "make it 1:30 instead", action: { type: "reschedule_visit", visitDate: c.date, newDate: c.date, newTime: "13:30" } }], first.sessionId);
+    await runAll(first.sessionId, later.messageId);
+
+    // One new main message on the board about it, quoting the card: the board's number goes up.
+    const news = rows(await pool.query("SELECT * FROM ops_chat_messages WHERE threadParentId IS NULL AND id > ? AND activeDedupKey LIKE 'card-news:%'", [card.id]));
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({ channel: "command", authorRole: "agent", authorName: "Maya", replyToId: card.id });
+    expect(news[0].body).toBe("Cora came back with another request: “Actually make it 1:30 instead”. I've added it to their card.");
+    expect(JSON.parse(news[0].metadata)).toMatchObject({ cardNews: { cardId: card.id }, customerPhone: c.phone });
+    expect(await onBoard()).toBe(boardBefore + 1);
+    // Texted the final time once; the earlier step is answered by it, the old draft no longer goes out, and the card is done.
+    expect(confirmations(c.phone)).toBe(1);
+    expect(texts.filter(text => text.to === c.phone)[0].content).toMatch(/1:30/);
+    const [after] = await visible(first.sessionId);
+    expect(after.items.filter(item => !item.completedBy)).toEqual([]);
+    expect(after).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" } });
+    const draftAfter = JSON.parse(rows(await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [draftId]))[0].metadata).cardSend;
+    expect(draftAfter.state).toBe("replaced");
+
+    // When Maya comes back to the card about it, that message says how it ended, in her words (it already counted).
+    const { finishCardNews } = await import("./cardUpdates");
+    await finishCardNews(db, card.id, Date.now() - 60_000, "Cora changed it again to 1:30 PM. It's moved and she has the new time.");
+    expect(rows(await pool.query("SELECT body FROM ops_chat_messages WHERE id = ?", [news[0].id]))[0].body).toBe("Cora changed it again to 1:30 PM. It's moved and she has the new time.");
+    expect(await onBoard()).toBe(boardBefore + 1);
+    // The same later text read again posts nothing more; its second change ("…:change-2") shares the message.
+    const { announceCardNews } = await import("./cardUpdates");
+    for (const key of ["later:abc", "later:abc", "later:abc:change-2"]) await db.transaction(async (tx: any) => announceCardNews(tx, after, { key, text: "Also the fridge" }));
+    expect(rows(await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE activeDedupKey LIKE ?", [`card-news:${card.id}:%`]))[0].n).toBe(2);
   });
 });
 

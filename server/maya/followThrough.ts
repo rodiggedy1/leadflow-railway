@@ -850,6 +850,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     let savedId = replyId;
     if (look) savedId = await postLook(db, root, teammate, look, how);
     else await finishCard(db, replyId, trigger, { ...how, handoff });
+    // A look about a new request from the customer: how it ended also goes on the board message about that request
+    // (../instinct/cardUpdates), so it isn't only in the thread (owner, 2026-12-30: "the other notifications are too buried").
+    if (look && look.events.some((event) => !event.minor && !event.from)) await (await import("../instinct/cardUpdates")).finishCardNews(db, root.id, look.from, how.text);
     if (timers?.length && deps.armTimers) { try { deps.armTimers(savedId, timers); } catch { /* the minute check is the safety net */ } }
     // Owner, 2026-12-26: a task card they finished is closed in their name (it keeps the green line and still opens),
     // unless the card shows something still for a person. A hand-off's task is closed when the asks are answered (settleCard).
