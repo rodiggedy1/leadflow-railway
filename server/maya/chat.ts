@@ -62,6 +62,8 @@ export type ChatRow = {
   replyToId: number | null; threadParentId: number | null; createdAt: Date | string | number;
   /** The message's metadata (JSON), e.g. a request from the morning meeting ({"via":"morning_meeting"}). */
   metadata?: string | null;
+  /** Work on a card picked up again under the same message: where its new changes count on from (./tools). */
+  sequenceFrom?: number;
 };
 
 /**
@@ -406,8 +408,9 @@ export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStream
 /** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card.
  * `sent` (owner-approved 2026-12-23): the exact words of a text, email or portal reply that went out, shown in a quote
  * under the agent's message (the summary keeps only the start). Display only: nothing reads it to decide anything. */
-/** `moneyAsked`: a money step was left open and the person is asked what was decided (./handledByPerson). */
-export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string; moneyAsked?: true };
+/** `moneyAsked`: a money step was left open and the person is asked what was decided (./handledByPerson). `recovered`: it didn't work at first and was then
+ * done after all (./resumeWork). */
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string; moneyAsked?: true; recovered?: true };
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 

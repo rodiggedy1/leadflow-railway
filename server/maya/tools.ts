@@ -435,6 +435,8 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
   return { actor: { id: `${slug}-ai`, name: teammate.name }, sourcePrefix: `board-ai:${slug}:` };
 }
 
+/** Tools that only look something up. */
+export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
 /** The tools for one Command Chat message: the definitions and the runner. */
 export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; attached: () => StoredDocument[]; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
@@ -465,7 +467,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
   /** The cards picked this turn (show_records). */
   const shown: CardPick[] = [];
-  let sequence = 0;
+  // Work on a card that is picked up again under the same message counts on from another number (./followThrough): two different
+  // changes never share one source id.
+  let sequence = message.sequenceFrom ?? 0;
   /** Calls wait until the teammate's reply is posted (owner, 2026-12-19: "post the response first and then call"). */
   const queuedCalls: Array<() => Promise<unknown>> = [];
   const request = `${message.authorName} in ${place}: ${message.body}`.slice(0, 2000);
@@ -1600,7 +1604,6 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   };
 
   // attach_document only adds a PDF to the reply, so it is not an action either.
-  const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
   const PLAN_TOOLS = ["plan_steps", "tick_step"];
   const wrapped: MayaToolRunner = async (name, input) => {
     // A read tool for a page this board doesn't have (./pageAccess): said plainly, never an error that stops the reply.

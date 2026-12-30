@@ -144,10 +144,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   for (const warning of assessment!.warnings) if (warning === TEAM_TEXT_NOT_TODAY_NOTE) done.push(warning);
   if (record.request.type === "reschedule_visit") {
     // Flagged for staff; the customer's reschedule itself goes ahead. A schedule change checks every moved appointment.
-    const ids = current.execution!.series?.moved.map(move => move.jobId) ?? [current.execution!.jobId], conflicts: string[] = [];
-    for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
-    for (const conflict of conflicts.slice(0, 5)) done.push(`Possible schedule conflict: ${conflict}`);
-    if (conflicts.length > 5) done.push(`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`);
+    done.push(...await conflictLines(db, current));
   }
 
   // Book again: nothing is charged. No team and no saved card are normal for a new booking (owner, 2026-12-01): they are
@@ -170,13 +167,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   if (current.teamNotice?.status === "pending") {
     try { current = await sendTeamNotice(db, taskId, "auto", AI, deps); } catch { current = (await actions.getBookingActionView(db, taskId))?.record ?? current; }
   }
-  const notice = current.teamNotice;
-  if (notice) {
-    const team = notice.teamName ?? "the team";
-    if (notice.status === "sent") done.push(`Texted ${team}${notice.phoneLast4 ? ` (phone ending ${notice.phoneLast4})` : ""}${notice.linkIncluded ? " with the cleaner portal link" : ""}.`);
-    else if (notice.status === "sending" || notice.status === "uncertain") remaining.push(`The text to ${team} may have been sent: check with the team, then record it on the card.`);
-    else remaining.push(`${team} was not texted: ${notice.error ?? "the text was not sent"} Contact the team or use Send again on the card.`);
-  }
+  noticeLines(current, done, remaining);
 
   // 5. Confirm with the customer (the existing confirmation steps; approved wording). Book again: the usual booking
   // confirmation text already goes to the customer when the booking is made (no second text).
@@ -200,13 +191,30 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   return outcome;
 }
 
+/** The change's schedule conflicts, as the card's note lines. */
+export async function conflictLines(db: BookingActionDb, record: BookingActionRecord): Promise<string[]> {
+  const ids = record.execution!.series?.moved.map(move => move.jobId) ?? [record.execution!.jobId], conflicts: string[] = [];
+  for (const id of ids) for (const conflict of await knownScheduleConflicts(db, id)) if (!conflicts.includes(conflict)) conflicts.push(conflict);
+  return [...conflicts.slice(0, 5).map(conflict => `Possible schedule conflict: ${conflict}`),
+    ...(conflicts.length > 5 ? [`Possible schedule conflict: ${conflicts.length - 5} more on later appointments. Check the Day Board.`] : [])];
+}
+/** How the text to the team went, as the card's lines. */
+export function noticeLines(record: BookingActionRecord, done: string[], remaining: string[]): void {
+  const notice = record.teamNotice;
+  if (!notice) return;
+  const team = notice.teamName ?? "the team";
+  if (notice.status === "sent") done.push(`Texted ${team}${notice.phoneLast4 ? ` (phone ending ${notice.phoneLast4})` : ""}${notice.linkIncluded ? " with the cleaner portal link" : ""}.`);
+  else if (notice.status === "sending" || notice.status === "uncertain") remaining.push(`The text to ${team} may have been sent: check with the team, then record it on the card.`);
+  else remaining.push(`${team} was not texted: ${notice.error ?? "the text was not sent"} Contact the team or use Send again on the card.`);
+}
+
 /** What the card shows staff before they approve the same instructions (the server checks it again). */
 function approvedTeamNotice(record: BookingActionRecord, assessment: BookingActionAssessment, customerName: string | null) {
   const recipient = assessment.teamRecipient, visit = assessment.visit;
   if (!recipient || recipient.problem || !visit) return { cleanerProfileId: null, text: null };
   return { cleanerProfileId: recipient.cleanerProfileId, text: teamNoticeDraft({ request: record.request, language: recipient.language, customerName, date: visit.date, time: visit.time }).text };
 }
-function changeLine(record: BookingActionRecord): string {
+export function changeLine(record: BookingActionRecord): string {
   const execution = record.execution!, change = execution.change, before = when(execution.previous.date, execution.previous.time);
   if (record.request.type === "reschedule_visit" && execution.series) return `Changed the recurring schedule: ${before} → ${when(execution.expected.date!, execution.expected.time, execution.expected.arrivalWindow)}`
     + ` and every later appointment (${execution.series.moved.length} moved; ${execution.series.recurrence}, prices, team and instructions unchanged).`;
@@ -278,7 +286,7 @@ const INSTINCT_NAME = "Instinct";
 /** The existing confirmation reservation, sent from the line the customer texted and added to the conversation like
  * LeadFlow's own replies. Never claims "sent" unless the text service accepted it. After an AI phone call (owner,
  * 2026-12-03): sent from the main business line to the caller's own number, and added to their text conversation if any. */
-async function confirmCustomer(db: BookingActionDb, taskId: number, record: BookingActionRecord, task: CustomerTask & { customerPhone: string }, deps: AutopilotDeps): Promise<{ state: "sent" | "failed" | "uncertain"; text: string }> {
+export async function confirmCustomer(db: BookingActionDb, taskId: number, record: BookingActionRecord, task: CustomerTask & { customerPhone: string }, deps: AutopilotDeps): Promise<{ state: "sent" | "failed" | "uncertain"; text: string }> {
   const actions = await import("./claudeBookingActions");
   const text = record.confirmation?.text ?? "";
   if (!text || record.confirmation?.status !== "ready") return { state: "failed", text };
@@ -316,7 +324,7 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
 }
 
 /** The existing live updates: task cards, and Booking CRM's booking and appointment views (no extra polling). */
-async function announce(): Promise<void> {
+export async function announce(): Promise<void> {
   try {
     const { broadcastOpsUpdate } = await import("../sseBroadcast");
     broadcastOpsUpdate("task_update", { channel: "command" });

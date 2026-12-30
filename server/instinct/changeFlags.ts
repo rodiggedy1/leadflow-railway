@@ -13,6 +13,7 @@ import { SHORT_GAP_DAYS, formatBookingDate, type BookingActionRecord } from "../
 import { CHANGE_FLAG_ANSWERS, CLAUDE_CUSTOMER_TASK_ACTION, changeFlagOf, changeFlagStepId, type ChangeFlagDecision, type ChangeFlagKind, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { explicitDate } from "./customerWords";
+import { alreadyMade, tickAlreadyMade } from "./alreadyMade";
 import { addFlagSteps, changeTaskIds, conflictTitle, finishParts, flagLines, markCardDone, nothingLeftOnCard, recordsOf } from "./changeParts";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 
@@ -145,9 +146,10 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
     const records = await recordsOf(db, open.flatMap(card => changeTaskIds(card)));
     const stepFor = (items: CustomerTask["items"], record: BookingActionRecord, kind: ChangeFlagKind) => items.find(item => item.id === changeFlagStepId(kind, record.taskId));
     for (const card of open) {
-      const mine = changeTaskIds(card).flatMap(id => records.get(id) ?? []).filter(entry => flagLines(entry.record).size);
+      const all = changeTaskIds(card).flatMap(id => records.get(id) ?? []), mine = all.filter(entry => flagLines(entry.record).size);
       const missing = mine.some(({ record }) => Array.from(flagLines(record).keys()).some(kind => !card.items.some(item => item.id === changeFlagStepId(kind, record.taskId))));
       const conflicts = new Map<number, string[]>(), settled = new Map<string, string>();
+      const already: Array<{ record: BookingActionRecord; found: string; told: boolean }> = [];
       try {
         const waits = (record: BookingActionRecord, kind: ChangeFlagKind) => flagLines(record).has(kind) && !stepFor(card.items, record, kind)?.completedBy;
         let texts: Texts | null = null;
@@ -156,7 +158,14 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           if (waits(record, "gap") && !await gapLeft(db, record)) settled.set(changeFlagStepId("gap", record.taskId), "Short gap: checked again, it's gone");
           if (waits(record, "untold") && customerTold(record, texts ??= await textsOf(db, card.phone))) settled.set(changeFlagStepId("untold", record.taskId), "The customer was told about this change");
         }
-        if (!missing && !conflicts.size && !settled.size) continue;
+        // A change left to staff that was made another way since (./alreadyMade).
+        for (const { record } of all) {
+          const found = await alreadyMade(db, card.phone, record, nowMs);
+          if (!found) continue;
+          const dates = [record.request.visitDate, record.request.newDate].filter((date): date is string => Boolean(date)), since = record.history[0]!.at;
+          already.push({ record, found, told: (texts ??= await textsOf(db, card.phone)).some(message => message.from === "us" && message.atMs >= since && dates.some(date => namesDate(message.text, date))) });
+        }
+        if (!missing && !conflicts.size && !settled.size && !already.length) continue;
         let changed = false;
         await changeCard(db, card.id, async (tx, task, now) => {
           if (await addFlagSteps(tx, task, mine, now)) changed = true;
@@ -167,6 +176,7 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
             else if (step.title !== conflictTitle(left)) { step.title = conflictTitle(left); changed = true; }
           }
           for (const step of task.items) if (!step.completedBy && settled.has(step.id)) { tick(task, step, settled.get(step.id)!, GRANT, now); changed = true; }
+          for (const { record, found, told } of already) if (await tickAlreadyMade(tx as never, task, record, found, told, GRANT, now)) changed = true;
           if (changed) await closeIfFinished(tx, task, GRANT, now);
           return changed;
         });

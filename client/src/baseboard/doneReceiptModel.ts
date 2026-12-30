@@ -114,7 +114,7 @@ export function closingStep(task: { status: string; completedAt: number | null; 
 }
 
 /** A teammate's saved action ({ tool, ok, summary }, server/maya/chat.ts). */
-export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null; sent?: string | null };
+export type SavedAction = { tool: string; ok: boolean; summary: string; at?: number | null; by?: string | null; sent?: string | null; /** It was then done after all (server/maya/resumeWork.ts). */ recovered?: boolean };
 
 const HIDDEN_TOOLS = new Set(["claim_task", "complete_task_item", "finish_card", "tick_step", "plan_steps"]);
 /** An AI teammate's check in a few plain words (owner, 2026-12-27: the raw check "loses all formatting… should be a
@@ -136,7 +136,7 @@ export function actionStep(action: SavedAction): DoneStep | null {
 }
 
 function actionWords(action: SavedAction): DoneStep | null {
-  if (!action || typeof action.tool !== "string" || typeof action.summary !== "string" || HIDDEN_TOOLS.has(action.tool)) return null;
+  if (!action || typeof action.tool !== "string" || typeof action.summary !== "string" || HIDDEN_TOOLS.has(action.tool) || action.recovered) return null;
   const summary = action.summary.trim();
   // Asking a teammate: "Asked Grant" with what they asked; an ask that wasn't sent (a limit) isn't something they did.
   if (action.tool === "ask_teammate") {

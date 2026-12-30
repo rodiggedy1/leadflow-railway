@@ -97,6 +97,8 @@ export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; 
     const meta = objectOf(row.metadata), work = meta.agentFollowThrough;
     if (!work) continue;
     if (work.state === "working") return null;
+    // A look that was cut off saw nothing: it is tried once more from where the last finished one left off (./resumeWork).
+    if (work.look && work.state === "failed") continue;
     if (!work.handoff) anchor = row;
     // Every look is noted on the message it started from: how many today, and how many in a row were only about the AI's own work.
     if (Array.isArray(meta.agentLook?.looks)) history.looks.push(...meta.agentLook.looks.filter((at: unknown) => num(at) > now - DAY_MS));
@@ -418,13 +420,15 @@ export const lookChain = (due: Pick<LookDue, "history" | "events">) => (onlyFrom
 /** Takes the look: only one server gets it. */
 export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimedAt" | "tries" | "seen" | "upTo" | "history" | "events">, now: number): Promise<boolean> {
   return changeMetadata(db, due.anchorId, (metadata) => num(metadata.agentLook?.at) !== due.claimedAt ? null
+    // What is done during the look is noted beside it (./resumeWork): kept for a second try, empty for a new look.
     : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1,
-      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due), newsAt: onlyFromAi(due.events) ? due.history.newsAt ?? 0 : now } });
+      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due), newsAt: onlyFromAi(due.events) ? due.history.newsAt ?? 0 : now },
+      agentWork: due.tries && Array.isArray(metadata.agentWork) ? metadata.agentWork : [] });
 }
 
 /** The look is over: everything up to here was seen. */
 export async function finishLook(db: Db, anchorId: number, seen: number, now: number): Promise<void> {
-  await changeMetadata(db, anchorId, (metadata) => ({ ...metadata, agentLook: { ...metadata.agentLook, at: now, seen, tries: 0 } }));
+  await changeMetadata(db, anchorId, ({ agentWork: _noted, ...metadata }) => ({ ...metadata, agentLook: { ...metadata.agentLook, at: now, seen, tries: 0 } }));
 }
 
 export type WaitingReminder = { messageId: number; timer: AgentTimer };

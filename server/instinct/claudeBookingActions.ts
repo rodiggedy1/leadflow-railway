@@ -67,11 +67,11 @@ const bookingClosed = (row: { status: string; recurrence: string }) => {
   return CLOSED_BOOKING.has(status) && !(status === "completed" && row.recurrence !== "one-time");
 };
 /** Cancellation only when no money has moved and no hold exists; everything else is a staff payment decision. */
-const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
-const ACTIVE_HOLD = ["authorized", "pending_card"];
-const INACTIVE_CASH_APP = new Set(["failed", "cancelled", "canceled"]);
+export const PAYMENT_SAFE_FOR_CANCEL = new Set(["not_started", "card_on_file"]);
+export const ACTIVE_HOLD = ["authorized", "pending_card"];
+export const INACTIVE_CASH_APP = new Set(["failed", "cancelled", "canceled"]);
 /** Skip: a Cash App payment still in progress is a staff decision (a paid one is history and does not block). */
-const PENDING_CASH_APP = new Set(["pending", "pending_payment", "needs_attention"]);
+export const PENDING_CASH_APP = new Set(["pending", "pending_payment", "needs_attention"]);
 const SENDING_STALE_MS = 2 * 60_000;
 // Created on first use: the task store also imports this module (it attaches proposals at task creation).
 let persistenceInstance: ReturnType<typeof createClaudeCustomerTaskPersistence> | undefined;
