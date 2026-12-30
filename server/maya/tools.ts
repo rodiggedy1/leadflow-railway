@@ -787,8 +787,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
         const view = await getBookingActionView(db, changeId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
+        // Whoever makes the change keeps the card: nobody else is woken for the conflict or short gap it left (./followThrough).
+        const stillOpen = outcome === "resolved" ? await (await import("./followThrough")).keepChangedCard(db, taskId, { name: ACTOR.name }, broadcast as never) : [];
         const told = (autopilot?.done ?? []).some((line) => /^Confirmation (?:sent|emailed) to the customer/.test(line));
         const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}),
+          ...(stillOpen.length ? { stillOpen, yours: `Task #${taskId} is yours now: no other teammate looks at this. Say in your message what is still open and what can be done about it, so a person can decide.` } : {}),
           ...(fromCard && outcome === "resolved" ? { customer: told ? `Told: LeadFlow's confirmation went out ${asked?.by === "email" ? "in their email conversation" : "by text"}. Don't write them about this change again.`
             : asked?.paused ? "Not told: someone in the office is texting with them. If they still need to know, write it with the tool (it waits on the card for a click)."
             : "Not told: customerSaid was missing, isn't in what they wrote, or doesn't ask for exactly this (a new date has to be in their words, or in our offer they said yes to). If they need to know, write it with the tool (it waits on the card for a click)." } : {}) };

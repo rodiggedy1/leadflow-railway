@@ -499,6 +499,45 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
   }
 }
 
+/** The steps left open on a task card when all of them are a schedule conflict or a short gap a booking change left (fees and
+ * money are a person's to answer). None when anything else is open. */
+function changeStepsLeft(card: Pick<ChatRow, "quickAction" | "metadata">): string[] {
+  if (card.quickAction !== "claude_customer_task") return [];
+  const items = (parse(card.metadata).task as { items?: Array<{ id?: unknown; title?: unknown; completedBy?: unknown }> } | undefined)?.items;
+  const open = (Array.isArray(items) ? items : []).filter((item) => !item?.completedBy && !isDecisionStep(item?.id));
+  return open.every((item) => ["conflict", "gap"].includes(changeFlagOf(item.id)?.kind ?? "")) ? open.map((item) => String(item.title ?? "")) : [];
+}
+
+/**
+ * Whoever makes a booking change keeps its card (owner-approved 2026-12-30: "i just told maya to close a task and grant woke
+ * up and created a card and did it"). When all that is left is a schedule conflict or a short gap, the card gets the message
+ * of the teammate who made the change, with the pickup's own key, so no second teammate is woken for it. Later news on the
+ * card (the customer writes, a person answers in its thread) comes back to the same teammate, as on every card. The steps
+ * stay open, and the card closes when they are settled (../instinct/changeFlags). No AI call. Returns what is still open;
+ * empty when nothing is, or when someone already has the card. Never throws.
+ */
+export async function keepChangedCard(db: Db, cardId: number, teammate: Pick<Teammate, "name">, broadcast?: FollowThroughDeps["broadcast"]): Promise<string[]> {
+  try {
+    const card = await readCard(db, cardId);
+    if (!card || !needsFollowThrough(card)) return [];
+    const left = changeStepsLeft(card);
+    if (!left.length) return [];
+    const taken = await db.select({ id: opsChatMessages.id }).from(opsChatMessages).where(eq(opsChatMessages.activeDedupKey, followKey(card.id))).limit(1) as Array<{ id: number }>;
+    if (Array.isArray(taken) && taken.length) return [];
+    await db.insert(opsChatMessages).values({
+      channel: card.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: `The booking change is made. Still open: ${left.join(" ")}`.slice(0, 8000),
+      threadParentId: card.id, activeDedupKey: followKey(card.id),
+      metadata: JSON.stringify({ agentFollowThrough: { cardId: card.id, triggerId: card.id, state: "needs_you", summary: `Still open: ${left.join(" ")}`.slice(0, 500), at: Date.now(), keepsChange: true, waitingFor: { for: "staff" } } }),
+    });
+    try { broadcast?.("new_message", { channel: card.channel ?? COMMAND, threadParentId: card.id }); } catch { /* screen refresh only */ }
+    return left;
+  } catch (error) {
+    // The unique key is taken (someone picked it up at this very moment), or the card stays for the normal pickup.
+    console.warn(`[After the card] card ${cardId} not kept by ${teammate.name}:`, error instanceof Error ? error.message : error);
+    return [];
+  }
+}
+
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
@@ -1015,8 +1054,9 @@ async function workOnCard(db: Db, cardId: number): Promise<SavedWork[]> {
   const rows = await db.select({ id: opsChatMessages.id, authorName: opsChatMessages.authorName, metadata: opsChatMessages.metadata }).from(opsChatMessages)
     .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%agentFollowThrough%"))).orderBy(asc(opsChatMessages.id)) as Array<{ id: number; authorName: string; metadata: string | null }>;
   const all = (Array.isArray(rows) ? rows : []).map((row) => {
-    const meta = parse(row.metadata), saved = (meta.agentFollowThrough ?? {}) as { state?: unknown; onlyOkLeft?: unknown; look?: unknown };
-    return { id: row.id, authorName: row.authorName, state: typeof saved.state === "string" ? saved.state : null, onlyOkLeft: saved.onlyOkLeft === true, actions: Array.isArray(meta.mayaActions) ? meta.mayaActions : [], look: Boolean(saved.look) };
+    const meta = parse(row.metadata), saved = (meta.agentFollowThrough ?? {}) as { state?: unknown; onlyOkLeft?: unknown; look?: unknown; keepsChange?: unknown };
+    // Kept for its booking change only (keepChangedCard): what is left are the card's own steps, checked where they are.
+    return { id: row.id, authorName: row.authorName, state: saved.keepsChange === true ? "checked" : typeof saved.state === "string" ? saved.state : null, onlyOkLeft: saved.onlyOkLeft === true, actions: Array.isArray(meta.mayaActions) ? meta.mayaActions : [], look: Boolean(saved.look) };
   });
   return all.slice(Math.max(0, all.map((entry) => entry.look && entry.state !== "failed").lastIndexOf(true)));
 }

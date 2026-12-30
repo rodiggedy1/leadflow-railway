@@ -319,7 +319,7 @@ export async function leftoversReady(db: Q, cards: Array<{ id: number; metadata?
     const own = changeTaskIds(task as never).filter(id => keys.has(bookingActionKey(id)));
     if (!own.length) return true;
     if (!own.every(id => records.get(id)?.record.autopilot)) return false; // still running, or waiting for staff's Approve
-    return task.items.some(item => !item.completedBy && !isDecisionStep(item.id) && !isChangeStep(item.id, task.id, records) && !justMade(item.id, records));
+    return task.items.some(item => !item.completedBy && !isDecisionStep(item.id) && !isChangeStep(item.id, task.id, records) && !makerIsOnIt(item.id, task.items, records));
   }).map(task => task.id));
 }
 /** Cards with a booking change LeadFlow is making right now: a teammate coming back to the card waits for it
@@ -334,11 +334,18 @@ export async function changesRunning(db: Q, cards: Array<{ id: number; metadata?
   const records = await recordsOf(db, ids);
   return new Set(tasks.filter(task => task.changes.some(id => fresh.has(bookingActionKey(id)) && !records.get(id)?.record.autopilot)).map(task => task.id));
 }
-/** Whoever made the change is usually about to tell the customer: nobody else starts on that for the first hour. */
+/** Whoever made the change is usually about to tell the customer: nobody else starts on that for the first hour, nor on the
+ * conflict or short gap of that same change (owner-approved 2026-12-30: one teammate per change). */
 const TELL_FIRST_MS = 60 * 60_000;
 const justMade = (stepId: string, records: Awaited<ReturnType<typeof recordsOf>>) => {
   const flag = changeFlagOf(stepId);
   return flag?.kind === "untold" && Date.now() - (records.get(flag.changeId)?.record.execution?.at ?? 0) < TELL_FIRST_MS;
+};
+const makerIsOnIt = (stepId: string, items: Array<{ id: string; completedBy?: unknown }>, records: Awaited<ReturnType<typeof recordsOf>>) => {
+  const flag = changeFlagOf(stepId);
+  if (!flag) return false;
+  const telling = changeFlagStepId("untold", flag.changeId);
+  return items.some(item => item.id === telling && !item.completedBy) && justMade(telling, records);
 };
 /** This step is one of the card's booking changes (not another request, nor a change that couldn't be used). */
 const isChangeStep = (stepId: string, cardId: number, records: Awaited<ReturnType<typeof recordsOf>>) => {

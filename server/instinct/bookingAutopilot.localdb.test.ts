@@ -16,14 +16,15 @@ import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
 import { TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
 import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFlags, settleUntold } from "./changeFlags";
 import { createMayaTools } from "../maya/tools";
+import { CHANGE_FLAG_ANSWERS } from "../../shared/claudeCustomerTasks";
 
 // What a teammate's booking change sends from a card: nothing leaves this machine.
 const sender = vi.hoisted(() => { process.env.OPENPHONE_CS_PHONE_NUMBER_ID = "PN_CS_INVENTED"; return { sms: [] as Array<{ to: string; content: string }>, email: [] as Array<{ threadId: string; to: string; bodyHtml: string }>, fail: "" }; });
 vi.mock("../openphone", async (original) => ({ ...(await original<Record<string, unknown>>()), sendSms: async (sms: { to: string; content: string }) => { sender.sms.push(sms); return { success: true, messageId: `MSG-card-${sender.sms.length}` }; } }));
 vi.mock("../gmailService", () => ({ sendGmailReply: async (email: { threadId: string; to: string; bodyHtml: string }) => { if (sender.fail) throw new Error(sender.fail); sender.email.push(email); return { messageId: "GM-1", threadId: email.threadId }; } }));
 import { changesNeedStaff, leftoversReady } from "./changeParts";
-import { teammateForCard } from "../maya/followThrough";
-import { eventsOnCard } from "../maya/cardFollowUp";
+import { cardsNeverPickedUp, cardsToFollowThrough, keepChangedCard, teammateForCard } from "../maya/followThrough";
+import { cardsToLookAt, eventsOnCard, forgetLooks } from "../maya/cardFollowUp";
 import { finishInterruptedChanges, forgetInterruptedChanges } from "./interruptedChanges";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
@@ -715,6 +716,84 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await db.update(leadflowJobs).set({ bookingStatus: "cancelled" } as any).where(eq(leadflowJobs.id, near.id)); await recheck();
     expect(await taskOf(id)).toMatchObject({ status: "done" });
     expect((await taskOf(id))!.items.at(-1)!.title).toBe("Short gap: checked again, it's gone");
+  });
+
+  // ───────────── whoever makes the change keeps the card (owner, 2026-12-30: "i just told maya to close a task and grant woke up") ─────────────
+  /** A person tells a teammate in the chat (or the teammate works `cardId`) to move the only cleaning, onto a day the team is off or not. */
+  async function told(options: { teammate?: string; conflict?: boolean; cardId?: (phone: string) => Promise<number>; days?: number } = {}) {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ recurrence: "one-time", nextInDays: options.days ?? 150 + (seq % 40) * 6 }), newDate = addDays(c.nextDate, 2);
+    await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Nora Fictional', '[]')", [c.phone]);
+    if (options.conflict !== false) await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const cardId = await options.cardId?.(c.phone) ?? null;
+    const [said] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body) VALUES ('command', 'Pat Fictional', 'office', 'Maya move Nora two days later')") as any;
+    const message = { id: Number(said.insertId), channel: "command", threadParentId: cardId, replyToId: null, authorName: cardId ? "System" : "Pat Fictional", authorRole: cardId ? "system" : "office", body: "Move Nora two days later", quickAction: null, metadata: null, createdAt: new Date() };
+    const heard: unknown[] = [], name = options.teammate ?? "Maya";
+    const tools = await createMayaTools(db as never, message as never, { teammate: { name, channel: "command", place: "Command Chat", role: "" } as never, post: { broadcast: (event: string, data: unknown) => { heard.push([event, data]); } } as never });
+    const result = await tools.run("change_booking", { phone: c.phone, title: "Move the cleaning", bookingAction: { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00" } });
+    const output = result.output as { taskId: number; outcome: string; stillOpen?: string[]; yours?: string };
+    expect(output.outcome).toBe("resolved");
+    return { ...c, newDate, id: output.taskId, output, heard };
+  }
+  const threadOf = async (id: number) => (await pool.query("SELECT authorName, authorRole, body, metadata, activeDedupKey FROM ops_chat_messages WHERE threadParentId = ? ORDER BY id", [id]) as any)[0] as Array<{ authorName: string; authorRole: string; body: string; metadata: string; activeDedupKey: string | null }>;
+  /** Who is woken for this card: within the minute, and by the check for cards nobody ever took. */
+  const woken = async (id: number) => [...await cardsToFollowThrough(db as never, Date.now() + 60_000), ...await cardsNeverPickedUp(db as never, Date.now() + 40 * 60_000)].filter(card => card.id === id).map(card => teammateForCard(card)!.name);
+
+  it("KEEPS THE CARD: told to move a cleaning onto a day with a conflict, Maya keeps the card and says what is open; nobody else wakes", async () => {
+    const c = await told();
+    expect(c.output.stillOpen).toEqual([expect.stringMatching(/^Fix the schedule conflict: Equipo Uno \(Fictional\) is marked unavailable/)]);
+    expect(c.output.yours).toContain("no other teammate looks at this");
+    expect((await taskOf(c.id))!).toMatchObject({ status: "unclaimed" });
+    expect((await taskOf(c.id))!.items.at(-1)).toMatchObject({ id: `flag-conflict-${c.id}`, completedBy: null });
+    expect(await woken(c.id)).toEqual([]);
+    const thread = await threadOf(c.id);
+    expect(thread).toMatchObject([{ authorName: "Maya", authorRole: "agent", activeDedupKey: `follow:${c.id}`, body: expect.stringMatching(/^The booking change is made\. Still open: Fix the schedule conflict:/) }]);
+    expect(JSON.parse(thread[0]!.metadata).agentFollowThrough).toMatchObject({ cardId: c.id, state: "needs_you", keepsChange: true });
+    expect(c.heard).toContainEqual(["new_message", { channel: "command", threadParentId: c.id }]);
+    // Kept once: a second try adds nothing.
+    expect(await keepChangedCard(db as never, c.id, { name: "Maya" })).toEqual([]);
+    expect(await threadOf(c.id)).toHaveLength(1);
+    // The conflict is still there: the check leaves it open. Gone: the card closes by itself, without waking anyone.
+    await recheck(); expect((await taskOf(c.id))!.status).toBe("unclaimed");
+    await pool.query("DELETE FROM team_day_unavailability");
+    await recheck(); expect((await taskOf(c.id))!.status).toBe("done");
+    forgetLooks(); expect((await cardsToLookAt(db as never, Date.now() + 20 * 60_000)).filter(look => look.card.id === c.id)).toEqual([]);
+  });
+
+  it("KEEPS THE CARD: a person's tap closes it, and what a person writes in its thread comes back to Maya, not Grant", async () => {
+    const tapped = await told();
+    expect(await answerFlag(db as never, tapped.id, `flag-conflict-${tapped.id}`, CHANGE_FLAG_ANSWERS.conflict[0]!.decision, PAT)).toMatchObject({ status: "done", completedBy: PAT });
+    const c = await told();
+    await say(c.id, "Pat Fictional", "office", "can another team take it?");
+    await pool.query("UPDATE ops_chat_messages SET createdAt = createdAt + INTERVAL 5 SECOND WHERE threadParentId = ? AND authorName = 'Pat Fictional'", [c.id]);
+    forgetLooks(); expect((await cardsToLookAt(db as never, Date.now() + 20 * 60_000)).filter(look => look.card.id === c.id).map(look => look.by)).toEqual(["Maya"]);
+    await pool.query("DELETE FROM team_day_unavailability");
+  });
+
+  it("KEEPS THE CARD: while an AI teammate changes a booking from another card and still has to tell the customer, nobody else starts on it", async () => {
+    const portal = async (phone: string) => Number(((await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata) VALUES ('command', 'System', 'system', 'A card', 'customer_portal_message', ?)", [JSON.stringify({ customerPhone: phone })])) as any)[0].insertId);
+    const c = await told({ teammate: "Felix", cardId: portal });
+    // "Customer not told" is open too there. Felix is still on it: nobody else starts for the first hour.
+    expect((await taskOf(c.id))!.items.map(item => item.id.replace(/-\d+$/, ""))).toEqual(["item", "flag-conflict", "flag-untold"]);
+    expect(await woken(c.id)).toEqual([]);
+    // Still open after that hour: one teammate takes it, so the customer isn't forgotten.
+    const [[record]] = await pool.query("SELECT id, metadata FROM ops_chat_messages WHERE channel <> 'command' AND metadata LIKE ? AND metadata LIKE '%autopilot%'", [`%"taskId":${c.id},%`]) as any;
+    const meta = JSON.parse(record.metadata); meta.execution.at -= 2 * 3_600_000;
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(meta), record.id]);
+    expect(await cardsNeverPickedUp(db as never, Date.now() + 40 * 60_000)).toContainEqual(expect.objectContaining({ id: c.id }));
+    await pool.query("DELETE FROM team_day_unavailability");
+  });
+
+  it("KEEPS THE CARD: nothing left, nothing posted; a customer's own request with a conflict still goes to Grant", async () => {
+    const c = await told({ conflict: false });
+    expect(await taskOf(c.id)).toMatchObject({ status: "done", completedBy: { name: "Maya" } });
+    expect(c.output.stillOpen).toBeUndefined(); expect(await threadOf(c.id)).toEqual([]); expect(await woken(c.id)).toEqual([]);
+    const own = await customer({ recurrence: "one-time", nextInDays: 60 }), newDate = addDays(own.nextDate, 2), quote = "move it two days later, same time";
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const { id } = await request(own, quote, { type: "reschedule_visit", visitDate: own.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect(await woken(id)).toContain("Grant");
+    await pool.query("DELETE FROM team_day_unavailability");
   });
 
   // ───────────── the confirmation goes out by itself when the customer asked (owner, 2026-12-30) ─────────────

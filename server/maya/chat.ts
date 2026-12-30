@@ -174,6 +174,32 @@ export function threadSpeaker(message: ChatRow, threadRows: ChatRow[] | undefine
 }
 
 /** Every board teammate's name (Maya excluded), once each. */
+/** "ask Maya", "text Grant": the name is who it is about, not who it is said to. */
+const ABOUT = new Set("a an the ask asked tell told text texted call called email emailed message messaged to for from with by about of and or is was did does has had if when".split(" "));
+/**
+ * The AI teammate a thread message speaks to by name, without the @ (owner-approved 2026-12-30: "maya close this" was answered
+ * by Grant, who spoke there last). Only at the start ("maya close this", "hey Maya, …") or the very end ("close this maya").
+ * A customer with the same name ("Maya's cleaning", "call Maya", "Maya Lopez wants…") or the word "grant" ("grant her the
+ * discount") doesn't count. Null when nobody is named that way, or the message @'s someone.
+ */
+export function calledByName(body: string, names: readonly string[]): string | null {
+  if (tagsSomeone(body)) return null;
+  const said = body.trim();
+  const find = (word: string | undefined) => names.find((name) => name.toLowerCase() === word?.toLowerCase()) ?? null;
+  const start = /^(?:(?:hey|hi|hello|ok|okay|yo|no|yes|thanks|thank you|please|so)[\s,]+)?([A-Za-z]+)(?![\w'’-])(\s*[,:!?.-])?\s*(\S*)/i.exec(said);
+  const first = find(start?.[1]);
+  if (first) {
+    const next = start![3];
+    const surname = /^[A-Z][a-z]+/.test(next) && !/^(?:Can|Could|Would|Will|Please|Close|Did|Do|What|When|Why|How|Is|Are|Was|The|This|That|Mark|Move|Skip|Cancel|Text|Call|Email|Send|Check)\b/.test(next);
+    const verb = first === "Grant" && /^(?:her|him|them|me|us|it|a|an|the|this|access|permission)\b/i.test(next);
+    const third = /^(?:is|was|has|had|wants|wanted|called|texted|emailed|said|says|asked|needs|needed|and|or)\b/i.test(next) && !said.endsWith("?");
+    if (start![2] || !(surname || verb || third)) return first;
+  }
+  const end = /(?:^|\s)(\S+?)(,)?\s+([A-Za-z]+)[\s.!?]*$/.exec(said);
+  const last = find(end?.[3]);
+  return last && (end![2] || !ABOUT.has(end![1].toLowerCase())) ? last : null;
+}
+
 const BOARD_TEAMMATE_NAMES = Array.from(new Set(Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))))
   .filter((name) => name !== MAYA_NAME);
 
@@ -1008,6 +1034,12 @@ export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): P
     // A board teammate @'d in a Command Chat thread answers (owner, 2026-12-28); their home board's tools and limits.
     if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => boardChatTeammates(message.channel).find((mate) => mate.name === name) ?? handoffTeammate(name) ?? anyBoardTeammate(name));
     if (!teammates.length) { const mate = await speakerMate(); if (mate) teammates = [mate]; }
+  }
+  // Naming a teammate in a thread is enough, no @ needed: they answer instead of whoever spoke last. Never one more answer.
+  const called = message.threadParentId && teammates.length === 1 ? calledByName(message.body, [MAYA_NAME, ...BOARD_TEAMMATE_NAMES]) : null;
+  if (called && called !== teammates[0].name) {
+    const mate = boardChatTeammates(message.channel).find((member) => member.name === called) ?? (await import("./handoffs")).handoffTeammate(called) ?? anyBoardTeammate(called);
+    if (mate) teammates = [mate];
   }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";
