@@ -9,7 +9,7 @@ import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardLi
 import { trpc } from "@/lib/trpc";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { CLAUDE_CUSTOMER_TASK_ACTION, latestTaskText, taskLaterMessages, type CustomerTask } from "@shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION, changeFlagOf, latestTaskText, taskLaterMessages, type ChangeFlagDecision, type CustomerTask } from "@shared/claudeCustomerTasks";
 import { agentRequest } from "@shared/agentRequest";
 import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
@@ -24,12 +24,15 @@ import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIc
 import { BoardBookingChange, BoardChangePart } from "@/baseboard/BoardBookingChange";
 import { ChangePartPanels, ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useChangeParts, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
+import { FlagAnswers, OpenFlag } from "./ChangeFlagSteps";
 import { OwnActions, PopupCallout, PopupFooterSlot, PopupMessage, PopupRequest } from "./TaskPopupLayout";
 
 export type CustomerTaskView = "open" | "mine" | "done";
 export type CustomerTaskActions = {
   claim: (id: number, expectedOwnerId?: string) => Promise<void>;
   completeItem: (id: number, itemId: string) => Promise<void>;
+  /** One tap on a fee, money or schedule-conflict step (owner-approved 2026-12-30). Never charges anything. */
+  answerFlag: (id: number, itemId: string, decision: ChangeFlagDecision) => Promise<void>;
   complete: (id: number, note: string) => Promise<void>;
 };
 type TaskContextValue = {
@@ -105,6 +108,7 @@ export function ClaudeCustomerTasksProvider({ callerId, children, onOpenConversa
   });
   const claim = trpc.claudeCustomerTasks.claim.useMutation();
   const completeItem = trpc.claudeCustomerTasks.completeItem.useMutation();
+  const answerFlag = trpc.changeFlags.answer.useMutation();
   const complete = trpc.claudeCustomerTasks.complete.useMutation();
   const inFlight = useRef(new Set<number>());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<number>>(new Set());
@@ -142,6 +146,7 @@ export function ClaudeCustomerTasksProvider({ callerId, children, onOpenConversa
       ? claim.mutateAsync({ id })
       : claim.mutateAsync({ id, expectedOwnerId })),
     completeItem: (id, itemId) => run(id, () => completeItem.mutateAsync({ id, itemId })),
+    answerFlag: (id, itemId, decision) => run(id, () => answerFlag.mutateAsync({ id, itemId, decision })),
     complete: (id, note) => run(id, () => complete.mutateAsync({ id, note: note.trim() })),
   };
   return <TaskContext.Provider value={{ callerId: effectiveCallerId, tasks: query.data ?? [], loading: query.isLoading || identity.isLoading,
@@ -506,15 +511,21 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {editable && <button type="button" className={footer && !bookingStep && !sends?.ready ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
       onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</button>}
   </>;
+  // A conflict, fee or money left by a booking change: a step with its answers as buttons (./ChangeFlagSteps).
+  const answer = (itemId: string, decision: ChangeFlagDecision) => void update(() => actions.answerFlag(task.id, itemId, decision));
+  const boardFlags = done ? [] : task.items.filter((item) => !item.completedBy && changeFlagOf(item.id))
+    .map((item) => <OpenFlag key={item.id} step={item} disabled={busy || !callerId} onAnswer={answer} />);
   const checklist = <ul className="cct-items">{task.items.map((item) => {
     const confirmed = item.completedBy !== null && item.completedAt !== null;
     return <li key={item.id}>
       {confirmed ? <span className="cct-check cct-check-done" role="img" aria-label="Item human-confirmed"><Check /></span>
+        : changeFlagOf(item.id) ? <span className="cct-check" role="img" aria-label="Waiting for an answer" />
         : editable ? <button type="button" className="cct-check" disabled={busy} aria-label={`Confirm completed item: ${item.title}`}
           onClick={() => void update(() => actions.completeItem(task.id, item.id))} />
         : <span className="cct-check" role="img" aria-label="Not confirmed" />}
       <div><span>{item.title}</span>
-        {call && <blockquote>{item.evidenceQuote}</blockquote>}
+        {!confirmed && !done && <FlagAnswers stepId={item.id} title={item.title} disabled={busy || !callerId} onAnswer={answer} />}
+        {call && !changeFlagOf(item.id) && <blockquote>{item.evidenceQuote}</blockquote>}
         {"email" in task && task.email.bodyFormat === "html" && <div className="cct-verbatim" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(item.evidenceQuote, { USE_PROFILES: { html: true }, FORBID_ATTR: ["style", "color", "bgcolor"] }) }} />}
       </div>
     </li>;
@@ -581,7 +592,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     label={`Task: ${task.title}`} icon={cardIcon} title={receipt.title}
     sub={<>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>}
     steps={receipt.steps} startedAt={receipt.startedAt} closedAt={receipt.closedAt} closer={receipt.closer}
-    extra={<>{sends?.panels}{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
+    extra={<>{boardFlags}{sends?.panels}{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
     footer={receipt.state === "closed"
       ? <>{receipt.closer ? <ClosedBy name={task.completedBy?.name ?? receipt.closer} at={receipt.closedAt} agent={false} />
         : <ClosedBy name={receipt.agent} photo={receiptPhoto} at={receipt.closedAt} />}{conversationLinks}</>
@@ -607,7 +618,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {manual && !bookingView && status ? <p className="bcd-fine">{status.text}</p> : null}
       {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
       {parts.map((entry) => <BoardChangePart key={entry.part.id} part={entry.part} view={entry.data} onEdit={open} />)}
-      {moreToDo && openSteps.filter((item) => !parts.some((entry) => entry.part.items[0]!.id === item.id)).map((item) => <p key={item.id} className="bcd-fine">Still to do: {item.title}</p>)}
+      {moreToDo && openSteps.filter((item) => !changeFlagOf(item.id) && !parts.some((entry) => entry.part.items[0]!.id === item.id)).map((item) => <p key={item.id} className="bcd-fine">Still to do: {item.title}</p>)}
+      {boardFlags}
       {done ? null : sends?.panels}
       {boardFoot}
     </BoardCard>

@@ -1,7 +1,7 @@
 // Autonomous booking actions (owner-approved 2026-11-29) against a REAL local throwaway TiDB, with the real booking-change
 // steps and FAKE settings and text service (nothing is sent anywhere). Invented data only.
 // Runs only when BOOKING_ACTIONS_TEST_DB points at 127.0.0.1; skipped otherwise.
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { eq } from "drizzle-orm";
@@ -13,7 +13,11 @@ import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
-import { TEAM_TEXT_NOT_TODAY_NOTE } from "../../shared/claudeBookingActions";
+import { TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
+import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFlags } from "./changeFlags";
+import { changesNeedStaff, leftoversReady } from "./changeParts";
+import { teammateForCard } from "../maya/followThrough";
+import { eventsOnCard } from "../maya/cardFollowUp";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -535,7 +539,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
       expect(run.done.join(" ")).toContain("Fee check: Within 24 hours of the visit: any late-cancellation fee is a staff decision. Nothing is charged.");
     const card = await taskOf(id);
     expect(card).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
-    expect(card.items.filter(item => !item.completedBy).map(item => item.title)).toEqual([REBOOK]);
+    expect(card.items.filter(item => !item.completedBy && !item.id.startsWith("flag-fee-")).map(item => item.title)).toEqual([REBOOK]);
+    // The possible fee is on the card too (owner-approved 2026-12-30).
+    expect(card.items.some(item => item.id === `flag-fee-${id}`)).toBe(run.done.some(line => line.startsWith("Fee check:")));
     expect(f.texts).toHaveLength(1); // the one confirmation to the customer
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
   });
@@ -552,5 +558,179 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(card).toMatchObject({ status: "unclaimed", customerPhone: c.phone });
     expect(card.items.filter(item => !item.completedBy).map(item => item.title)).toEqual([REBOOK]);
     expect(f.texts).toHaveLength(1);
+  });
+
+  // ───────────── hidden warnings are steps (owner-approved 2026-12-30) ─────────────
+  const PAT = { id: "staff-pat", name: "Pat Fictional" }, DAY = 86_400_000;
+  const rowOf = async (id: number) => ((await pool.query("SELECT * FROM ops_chat_messages WHERE id = ?", [id])) as any)[0][0];
+  const say = async (cardId: number, name: string, role: string, body: string, metadata: unknown = {}) => { await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, threadParentId, metadata) VALUES ('command', ?, ?, ?, ?, ?)", [name, role, body, cardId, JSON.stringify(metadata)]); };
+  const recheck = async () => { forgetFlagCheck(); return recheckChangeFlags(db as never, Date.now()); };
+  /** A card from before this release: the change is made, a warning is on its record, and no step says so. */
+  async function earlierCard(warning: string) {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ recurrence: "one-time", nextInDays: 5 }), quote = "move it two days later, same time", newDate = addDays(c.nextDate, 2);
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    await runBookingAutopilot(db, id, fakes().deps);
+    await pool.query("DELETE FROM team_day_unavailability");
+    const key = `%"taskId":${id},%`, [[record]] = await pool.query("SELECT id, metadata FROM ops_chat_messages WHERE channel <> 'command' AND metadata LIKE ? AND metadata LIKE '%autopilot%'", [key]) as any;
+    const meta = JSON.parse(record.metadata); meta.autopilot.done = [...meta.autopilot.done.filter((line: string) => !line.startsWith("Possible schedule conflict")), warning];
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(meta), record.id]);
+    const card = JSON.parse((await rowOf(id)).metadata); card.task.items = card.task.items.filter((item: any) => !item.id.startsWith("flag-"));
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(card), id]);
+    return { ...c, id, record: meta as BookingActionRecord, recordRow: Number(record.id) };
+  }
+  const FEE = "Fee check: Within 24 hours of the visit: the $70 late-reschedule fee may apply. Staff decide; nothing is charged.";
+
+  it("CONFLICT is a step of the card, Grant's to look at; it stays while it's there, and once the team changed it's ticked by Grant and the card closes", async () => {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ recurrence: "one-time", nextInDays: 45 }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
+    await db.insert(teamDayUnavailability).values({ teamId: teamEs, date: newDate } as any);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    const step = (await taskOf(id))!.items.at(-1)!;
+    expect(step).toMatchObject({ id: `flag-conflict-${id}`, title: expect.stringMatching(/^Fix the schedule conflict: Equipo Uno \(Fictional\) is marked unavailable/), completedBy: null });
+    const row = await rowOf(id);
+    expect(teammateForCard(row)!.name).toBe("Grant");
+    expect(await leftoversReady(db, [row])).toEqual(new Set([id]));
+    expect((await flagsNotSettled(db, id, [step.id])).get(step.id)).toMatch(/^still there: /);
+    await recheck();
+    expect(await taskOf(id)).toMatchObject({ status: "unclaimed" }); expect((await taskOf(id))!.items.at(-1)!.completedBy).toBeNull();
+    await pool.query("DELETE FROM team_day_unavailability");
+    expect((await flagsNotSettled(db, id, [step.id])).size).toBe(0);
+    expect(await recheck()).toBeGreaterThan(0);
+    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "grant-ai", name: "Grant" } });
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ title: "Schedule conflict: checked again, it's gone", completedBy: { name: "Grant" } });
+  });
+
+  it("FEE on a card from before: becomes a step a person answers; no teammate is started for it or can tick it; one tap closes the card in that person's name and charges nothing", async () => {
+    const { id } = await earlierCard(FEE), step = `flag-fee-${id}`;
+    await recheck();
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: expect.stringMatching(/^Late fee\? This was moved less than 24 hours/), completedBy: null });
+    expect(await leftoversReady(db, [await rowOf(id)])).toEqual(new Set());
+    expect((await flagsNotSettled(db, id, null)).get(step)).toMatch(/a person answers this one/);
+    expect(await changesNeedStaff(db, (await taskOf(id))!)).toBe(true);
+    await expect(answerFlag(db as never, id, step, "fine", PAT)).rejects.toThrow("doesn't fit");
+    const answered = await answerFlag(db as never, id, step, "no_fee", PAT);
+    expect(answered).toMatchObject({ status: "done", completedBy: PAT }); expect(answered.items.at(-1)).toMatchObject({ title: "Late fee: not charged", completedBy: PAT });
+    expect(await changesNeedStaff(db, answered)).toBe(false);
+    expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
+    expect((await answerFlag(db as never, id, step, "charged", PAT)).items.at(-1)!.title).toBe("Late fee: not charged"); // answered once
+  });
+
+  it("MONEY: a step in plain words; on a card another person has, the answer is recorded and the card stays theirs", async () => {
+    const { id } = await earlierCard("Money on this booking: a Cash App payment exists. Nothing is refunded, released or charged: staff decide what to do with it."), step = `flag-money-${id}`;
+    await recheck();
+    expect((await taskOf(id))!.items.at(-1)!.title).toBe("Check the money on this booking: a Cash App payment exists");
+    await createClaudeCustomerTasksStore(db as never).claimTask(id, { id: "staff-kim", name: "Kim Fictional" });
+    expect(await createClaudeCustomerTasksStore(db as never).answerFlag(id, step, "settled", PAT)).toMatchObject({ status: "claimed", owner: { id: "staff-kim" } });
+    // Mark done still finishes everything at once, as before.
+    const other = await earlierCard(FEE); await recheck();
+    const store = createClaudeCustomerTasksStore(db as never); await store.claimTask(other.id, PAT);
+    expect(await store.completeTask(other.id, undefined, PAT)).toMatchObject({ status: "done" });
+  });
+
+  it("a teammate still waiting for something on the card: the answer is recorded, the card stays open and the teammate is told", async () => {
+    const { id } = await earlierCard(FEE), step = `flag-fee-${id}`;
+    await recheck();
+    await say(id, "Maya", "agent", "Can someone OK this message?", { agentFollowThrough: { cardId: id, state: "needs_you", at: Date.now() } });
+    expect(await answerFlag(db as never, id, step, "charged", PAT)).toMatchObject({ status: "unclaimed" });
+    expect(eventsOnCard(await rowOf(id), [], Date.now() - 60_000)).toEqual([{ at: expect.any(Number), from: "person", text: 'Pat Fictional settled a step on the card: "Late fee: charged by hand"' }]);
+    // Once a person wrote in the thread, a teammate can record what they decided.
+    const next = await earlierCard(FEE); await recheck(); await say(next.id, "Pat Fictional", "office", "no fee for this one");
+    expect((await flagsNotSettled(db, next.id, null)).size).toBe(0);
+    // A general "I handled it" is no decision about the fee (owner, 2026-12-30).
+    const general = await earlierCard(FEE); await recheck(); await say(general.id, "Pat Fictional", "office", "I handled it");
+    expect((await flagsNotSettled(db, general.id, null)).size).toBe(1);
+  });
+
+  // ───────────── "customer not told" and "short gap" (owner-approved 2026-12-30) ─────────────
+  const text = async (phone: string, from: "us" | "customer", content: string) => {
+    const [[row]] = await pool.query("SELECT id, messageHistory FROM conversation_sessions WHERE leadPhone = ?", [phone]) as any;
+    const history = JSON.parse(row.messageHistory || "[]"); history.push({ role: from === "us" ? "assistant" : "user", content, ts: Date.now() + 1000 });
+    await pool.query("UPDATE conversation_sessions SET messageHistory = ? WHERE id = ?", [JSON.stringify(history), row.id]);
+  };
+  let apart = 60; // a day of its own: no clash with another card's cleaning
+  async function untold(options: Record<string, unknown> = {}) {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ recurrence: "one-time", nextInDays: (apart += 5) }), newDate = addDays(c.nextDate, 2), quote = "move it two days later, same time";
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    const f = fakes();
+    expect(await runBookingAutopilot(db, id, { ...f.deps, textCustomer: false, ...options })).toBe("resolved");
+    expect(f.texts).toHaveLength(0);
+    return { ...c, id, newDate, step: `flag-untold-${id}` };
+  }
+  const dated = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00Z`));
+
+  it("CUSTOMER NOT TOLD: the card stays open with that step; a teammate can't tick it before anyone contacted them; once we text them the new date it's ticked with no AI and the card closes", async () => {
+    const { id, step, phone, newDate } = await untold();
+    expect(await taskOf(id)).toMatchObject({ status: "unclaimed" });
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: expect.stringMatching(/^Tell the customer about this change \(LeadFlow didn't text them\): Rescheduled /), completedBy: null });
+    // Whoever made it tells them; another teammate starts on it only an hour later.
+    expect(await leftoversReady(db, [await rowOf(id)])).toEqual(new Set());
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    expect(await leftoversReady(db, [await rowOf(id)])).toEqual(new Set([id])); clock.mockRestore();
+    expect(teammateForCard(await rowOf(id))!.name).toBe("Maya");
+    expect((await flagsNotSettled(db, id, [step])).get(step)).toMatch(/nobody has told the customer yet/);
+    await text(phone, "us", "Hi! Is parking the same as last time?"); await recheck();
+    expect((await taskOf(id))!.status).toBe("unclaimed");
+    await text(phone, "us", `You're all set, we moved your cleaning to ${dated(newDate)} at 10.`); await recheck();
+    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { name: "Grant" } });
+    expect((await taskOf(id))!.items.at(-1)!.title).toBe("The customer was told about this change");
+  });
+
+  it("asked for by a coworker in the chat, who didn't want a text: no such step, and the card closes as before", async () => {
+    const { id } = await untold({ askedByPerson: true });
+    expect(await taskOf(id)).toMatchObject({ status: "done" });
+    expect((await view(id)).record.autopilot!.done.join(" ")).toContain("The customer was not texted: the person who asked");
+  });
+
+  it("CUSTOMER NOT TOLD: one tap by a person closes it too", async () => {
+    const { id, step } = await untold();
+    expect(await answerFlag(db as never, id, step, "told", PAT)).toMatchObject({ status: "done", completedBy: PAT });
+  });
+
+  it("SHORT GAP: a step for Grant, never closed by itself while the two cleanings are that close; gone once the schedule changed", async () => {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ nextInDays: 20 }), quote = "move it a few days later, same time";
+    const near = (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, c.b))).filter(job => job.id !== c.next && job.jobDate < c.nextDate).sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1))[0]!;
+    const other = addDays(c.nextDate, 6);
+    await db.update(leadflowJobs).set({ jobDate: other, bookingStatus: "assigned" } as any).where(eq(leadflowJobs.id, near.id));
+    const newDate = addDays(other, -3);
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    const step = `flag-gap-${id}`, item = (await taskOf(id))!.items.at(-1)!;
+    expect(item).toMatchObject({ id: step, title: expect.stringMatching(/^Short gap: the new date is 3 days from the cleaning on .* Keep both, or adjust the schedule\?$/), completedBy: null });
+    expect(teammateForCard(await rowOf(id))!.name).toBe("Grant");
+    expect((await flagsNotSettled(db, id, [step])).get(step)).toMatch(/still that close/);
+    await recheck(); expect((await taskOf(id))!.status).toBe("unclaimed");
+    await say(id, "Pat Fictional", "office", "keep both"); expect((await flagsNotSettled(db, id, [step])).size).toBe(0);
+    await db.update(leadflowJobs).set({ bookingStatus: "cancelled" } as any).where(eq(leadflowJobs.id, near.id)); await recheck();
+    expect(await taskOf(id)).toMatchObject({ status: "done" });
+    expect((await taskOf(id))!.items.at(-1)!.title).toBe("Short gap: checked again, it's gone");
+  });
+
+  it("NO FEE when it came from us: the team was off that day, the office had just moved the visit, or the team had an emergency; the customer's own change still asks", async () => {
+    const mine = await earlierCard(FEE);
+    expect(await ourDoing(db, mine.record)).toBeNull();
+    // The customer moved it there themselves, or the office did it long ago: still a question.
+    const moved = (type: string, at: number) => ({ version: 1, kind: "booking_change", bookingId: mine.b, source: "day_board", actor: { type, id: "1", name: "Pat Fictional" }, at, scope: "visit", jobId: mine.next, appointment: null, changes: [],
+      visits: { moved: [{ jobId: mine.next, from: { date: addDays(mine.nextDate, -1), time: "10:00" }, to: { date: mine.nextDate, time: "10:00" } }], added: [], removed: [] } });
+    const record = (value: unknown) => pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, metadata) VALUES ('booking_activity', 'Pat Fictional', 'office', 'moved', ?)", [JSON.stringify(value)]);
+    const at = mine.record.execution!.at;
+    await record(moved("customer", at - 1000)); await record(moved("staff", at - 10 * DAY));
+    expect(await ourDoing(db, mine.record)).toBeNull();
+    await record(moved("staff", at - DAY));
+    expect(await ourDoing(db, mine.record)).toMatch(/^our office moved this visit to that day on /);
+    await recheck(); // a card from before: answered with the reason, and closed because nothing else was open
+    expect(await taskOf(mine.id)).toMatchObject({ status: "done" });
+    expect((await taskOf(mine.id))!.items.at(-1)).toMatchObject({ title: expect.stringMatching(/^No late fee: our office moved/), completedBy: { name: "LeadFlow AI" } });
+
+    const off = await earlierCard(FEE);
+    await pool.query("INSERT INTO team_day_unavailability (teamId, date, createdAt) VALUES (?, ?, ?)", [teamEs, off.nextDate, new Date(off.record.execution!.at - DAY)]);
+    expect(await ourDoing(db, off.record)).toMatch(/^Equipo Uno \(Fictional\) was marked off on /);
+    await pool.query("DELETE FROM team_day_unavailability");
+    await pool.query("INSERT INTO emergency_job_offers (caseId, leadflowJobId, teamId, teamName, status, offeredAtMs) VALUES (1, ?, 1, 'Other (Fictional)', 'won', ?)", [off.next, off.record.execution!.at - 1000]);
+    expect(await ourDoing(db, off.record)).toBe("the team had an emergency and couldn't make this visit.");
   });
 });

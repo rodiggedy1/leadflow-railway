@@ -6,7 +6,7 @@ import {
   CLAUDE_CUSTOMER_REPLY_CAPABILITY as capability,
   CLAUDE_CUSTOMER_TASK_ACTION as action, CHANGE_PART_CHANNEL,
   customerReplyPlanSchema, customerTaskSchema, taskActorSchema,
-  type CustomerReplyPlan, type CustomerTask, type TaskActor,
+  type ChangeFlagDecision, type CustomerReplyPlan, type CustomerTask, type TaskActor,
 } from "../../shared/claudeCustomerTasks";
 import type { getDb } from "../db";
 import { normalizePhone } from "../utils/phone";
@@ -81,6 +81,8 @@ export interface ClaudeCustomerTasksStore {
   tickItem(id: number, itemId: string, actor: TaskActor): Promise<CustomerTask>;
   completeTask(id: number, note: string | undefined, actor: TaskActor): Promise<CustomerTask>;
   reopenTask(id: number, doneAt: number, note: string): Promise<boolean>;
+  /** A person's one-tap answer to a fee, money or schedule-conflict step (./changeFlags). */
+  answerFlag(id: number, itemId: string, decision: ChangeFlagDecision, actor: TaskActor): Promise<CustomerTask>;
 }
 
 type TaskCreator = ReturnType<typeof createClaudeCustomerTaskPersistence>["createTask"];
@@ -698,6 +700,7 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
         return true;
       });
     },
+    answerFlag: async (id, itemId, decision, actor) => (await import("./changeFlags")).answerFlag(db, id, itemId, decision, taskActorSchema.parse(actor)),
     completeTask: (id, note, actor) => mutateTask(id, actor, (task, staff) => {
       requireOwner(task, staff);
       // The note is optional (owner, 2026-11-28); an empty one is saved as no note.

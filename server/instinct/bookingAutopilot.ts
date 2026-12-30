@@ -18,7 +18,7 @@ import {
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
-import { isStaffWarning, settleChangeCard } from "./changeParts";
+import { isStaffWarning, settleChangeCard, UNTOLD_LINE } from "./changeParts";
 import { SCHEDULE_NOTICE } from "../bookingVisitChangeService";
 
 type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -35,6 +35,9 @@ export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   /** A board teammate switching a team because a person asked it to (owner-approved 2026-12-25, "Approve team plan"). Instinct
    * never sets this, so a team change from a customer's text stays on the card for staff, as before. */
   teamChangeAskedByPerson?: boolean;
+  /** A coworker asked for this change in the chat: they see the notes in the answer and chose whether the customer is texted,
+   * so a short gap and "not texted" are no steps for them (./changeParts flagLines). */
+  askedByPerson?: boolean;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 export { isStaffWarning };
@@ -115,8 +118,12 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const remaining: string[] = [];
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
   // Notes for staff, never a stop and never "partly handled" (owner, 2026-12-01): late fee, short gap, money, no time given.
-  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) done.push(`Fee check: ${warning}`);
-  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${warning}`);
+  // No fee question when the change came from us (owner-approved 2026-12-30): it is noted instead.
+  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) {
+    const ours = await (await import("./changeFlags")).ourDoing(db, current);
+    done.push(ours ? `Note: No late fee: ${ours}` : `Fee check: ${warning}`);
+  }
+  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${deps.askedByPerson ? warning.replace(/^Short gap:/, "Short gap, told to the person who asked:") : warning}`);
   // Skipped, but no next visit was added (the customer may have two schedules; owner, 2026-12-29).
   for (const warning of assessment!.warnings) if (SCHEDULE_NOTICE.test(warning)) done.push(`Note: ${warning}`);
   // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
@@ -162,7 +169,7 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   // 5. Confirm with the customer (the existing confirmation steps; approved wording). Book again: the usual booking
   // confirmation text already goes to the customer when the booking is made (no second text).
   if (bookAgain) done.push("The customer gets the usual booking confirmation text.");
-  else if (deps.textCustomer === false) done.push("The customer was not texted (not asked to). The confirmation can still be sent from the card.");
+  else if (deps.textCustomer === false) done.push(`${deps.askedByPerson ? "The customer was not texted: the person who asked for this change didn't ask for a text." : UNTOLD_LINE} The confirmation can still be sent from the card.`);
   else {
     const confirmation = await confirmCustomer(db, taskId, current, task as CustomerTask & { customerPhone: string }, deps);
     if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);

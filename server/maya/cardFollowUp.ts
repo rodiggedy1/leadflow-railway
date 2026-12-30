@@ -19,9 +19,9 @@
 import { and, asc, eq, gte, inArray, like, sql } from "drizzle-orm";
 import { bookings, opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
-import { CHANGE_PART_CHANNEL } from "../../shared/claudeCustomerTasks";
+import { CHANGE_PART_CHANNEL, changeFlagOf } from "../../shared/claudeCustomerTasks";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
-import { threadMessages } from "../leads/conversationThread";
+import { threadMessages, type ThreadMessage } from "../leads/conversationThread";
 import { leadPhoneKey, listLeadCalls } from "../leads/leadCallStore";
 import { PHONE10_INDEX_HINT, samePhone10 } from "../leads/phone10";
 import { cardCustomerPhone } from "./cardAdmin";
@@ -87,10 +87,10 @@ export function cardSteps(card: CardLike): CardStep[] {
 }
 
 export type OpenCard = { id: number; quickAction: string; metadata: string | null; cardStatus: string | null };
-export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; events: CardEvent[]; history: LookHistory };
+export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; by: string; events: CardEvent[]; history: LookHistory };
 
 /** What the card's teammate has already seen: their last look, or when they first picked it up. Null while they are on it. */
-export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; seen: number; claimedAt: number; tries: number; retry: boolean; history: LookHistory } | null {
+export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; by: string; seen: number; claimedAt: number; tries: number; retry: boolean; history: LookHistory } | null {
   let seen = 0, anchor: ThreadRow | null = null, lookedAt = -1;
   const history = { looks: [] as number[], chain: 0, newsAt: 0 };
   for (const row of rows) {
@@ -111,8 +111,8 @@ export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; 
   const tries = num(look.tries), claimedAt = num(look.at);
   if (tries > 0 && now - claimedAt < LOOK_CUT_OFF_MS) return null;
   // Tried twice without an answer: left as it is until something newer comes in.
-  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false, history };
-  return { anchorId: anchor.id, seen, claimedAt, tries, retry: tries > 0, history };
+  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, by: anchor.authorName, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false, history };
+  return { anchorId: anchor.id, by: anchor.authorName, seen, claimedAt, tries, retry: tries > 0, history };
 }
 
 // ── The open cards a teammate already worked ────────────────────────────────────────────────────────────────────────
@@ -173,12 +173,18 @@ const NOT_COMING = new Set(["cancelled", "canceled", "rescheduled", "skipped", "
 
 /** Our texts this customer hasn't answered (null: no phone, or no conversation). */
 export async function unansweredBy(db: Db, phone: string | null): Promise<{ count: number; when: string | null } | null> {
+  const messages = await textsWith(db, phone);
+  if (!messages) return null;
+  const { count, lastAt } = unansweredTexts(messages);
+  return { count, when: lastAt ? easternTime(lastAt) : null };
+}
+/** The whole text conversation with this customer, oldest first (null: none). */
+export async function textsWith(db: Db, phone: string | null): Promise<ThreadMessage[] | null> {
   const key = leadPhoneKey(phone);
   if (!key) return null;
   const forms = phoneForms(key);
   const rows = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(forms.map((form) => sql`${form}`), sql`, `)}) AND ${samePhone10(forms)}`));
-  const { count, lastAt } = unansweredTexts(threadMessages(rows.map((row) => row.messageHistory)));
-  return rows.length ? { count, when: lastAt ? easternTime(lastAt) : null } : null;
+  return rows.length ? threadMessages(rows.map((row) => row.messageHistory)) : null;
 }
 
 export const cardThread = async (db: Db, cardId: number): Promise<ThreadRow[]> => (await threadsOf(db, [cardId])).get(cardId) ?? [];
@@ -310,7 +316,13 @@ async function newestInThreads(db: Db, wanted: Array<{ threadId: string; mailbox
 export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number, others: readonly Window[] = []): CardEvent[] {
   const events: CardEvent[] = [];
   const items = objectOf(card.metadata).task?.items, own = aiWindows(rows);
-  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown }>) {
+  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown; completedBy?: { id?: unknown; name?: unknown } | null; completedAt?: unknown }>) {
+    // A warning of a booking change was settled (../instinct/changeFlags): what is left may be nothing now. By LeadFlow's own
+    // check or an AI teammate it counts as an AI's doing, never by this card's own teammate.
+    if (changeFlagOf(item?.id) && item.completedBy && num(item.completedAt) > seen) {
+      const at = num(item.completedAt), byAi = /-ai$/.test(String(item.completedBy.id ?? "")), who = byAi ? whoDidIt(at, own, others, true) : "someone";
+      if (who) events.push({ at, text: `${String(item.completedBy.name ?? "Someone")} settled a step on the card: "${short(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const } : { from: "person" as const }) });
+    }
     const added = addedStepNews(item, own, others);
     if (added && added.at > seen) events.push(added);
   }
@@ -359,7 +371,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   const { wrote, sent, called, changed } = none;
   const due: LookDue[] = [];
   const windows = new Map(cards.map((card) => [card.id, { phone: leadPhoneKey(cardCustomerPhone(card.metadata)), at: aiWindows(threads.get(card.id) ?? []) }]));
-  for (const { card, seen, phone, email, anchorId, claimedAt, tries, retry, history } of watched) {
+  for (const { card, seen, phone, email, anchorId, by, claimedAt, tries, retry, history } of watched) {
     const own = windows.get(card.id)?.at ?? [], others = phone ? Array.from(windows).flatMap(([id, entry]) => (id !== card.id && entry.phone === phone ? entry.at : [])) : [];
     const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others);
     for (const row of mail.list) if (row.at > seen && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone)))) events.push({ at: row.at, text: row.text });
@@ -381,7 +393,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
       }
     }
     events.sort((a, b) => a.at - b.at);
-    if (lookIsDue(events, now, history)) due.push({ card, anchorId, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events, history });
+    if (lookIsDue(events, now, history)) due.push({ card, anchorId, by, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events, history });
   }
   if (!due.length) return [];
   // A booking change LeadFlow is still making stays with that flow; the look comes right after.
