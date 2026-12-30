@@ -390,8 +390,8 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
 }
 
 /** Did this card's customer write or call since then (texts, emails, the portal, a call that got through)? Whoever answered them. */
-export async function customerWroteSince(db: Db, card: { metadata: string | null }, since: number, now: number): Promise<boolean> {
-  const email = cardEmail(card.metadata), mail = await emailsFor(db, [{ seen: since, email }], now);
+export async function customerWroteSince(db: Db, card: { metadata?: string | null }, since: number, now: number): Promise<boolean> {
+  const email = cardEmail(card.metadata ?? null), mail = await emailsFor(db, [{ seen: since, email }], now);
   const known = Array.from(new Set((email?.from ?? []).flatMap((from) => mail.phones.get(from) ?? [])));
   const phone = leadPhoneKey(cardCustomerPhone(card.metadata)) ?? (known.length === 1 ? known[0]! : null);
   if (mail.list.some((row) => row.at > since && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone))))) return true;
