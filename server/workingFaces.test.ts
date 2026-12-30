@@ -31,9 +31,10 @@ describe("working photos in the board header", () => {
 
   it("is wired to the board's own typing signal and header photos", () => {
     const page = read("client/src/pages/CommandChatExactLive.tsx");
-    expect(page).toContain("const working = workingLabel(member.name, commandTypers.agents, commandTypers.doing);");
-    expect(page).toContain('className={`ccc-live-presence-agent bb-ai-face${working ? " is-working" : ""}`}');
-    expect(page).toContain('{working && <span className="bb-face-doing" role="status">{working}</span>}');
+    // On a call, "On a call · 0:23" takes the label's place (owner-approved 2026-12-30, ./liveCallCard.test.ts).
+    expect(page).toContain('const working = onCall ? "on a call" : workingLabel(member.name, commandTypers.agents, commandTypers.doing);');
+    expect(page).toContain('className={`ccc-live-presence-agent bb-ai-face${working ? " is-working" : ""}${onCall ? " is-on-call" : ""}`}');
+    expect(page).toContain('{onCall ? <span className="bb-face-doing is-on-call" role="status"><LiveCallFaceLabel call={onCall} /></span> : working && <span className="bb-face-doing" role="status">{working}</span>}');
     // Clicking the photo still tags the agent, as before.
     expect(page).toContain("aria-label={`Ask ${member.name}`} onClick={() => setAiMentionRequest({ name: member.name, at: Date.now() })}");
   });

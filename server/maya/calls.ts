@@ -11,6 +11,8 @@
  * - Staging (no Vapi key there): a pretend call, so the whole flow can be seen; nothing is dialled.
  */
 import type { ChatRow, MayaPostDeps, Teammate } from "./chat";
+import { agentTypingKey } from "../chatTyping";
+import { addLiveCall, endLiveCall, liveCallAnswered } from "./liveCalls";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -76,10 +78,12 @@ export async function watchAgentCall(call: { vapiCallId: string; personName: str
     try {
       const checked = await deps.check(call.vapiCallId);
       if (ENDED.includes(checked.status)) { result = checked; break; }
+      if (checked.status === "in_progress") liveCallAnswered(call.vapiCallId, now()); // the live call card (./liveCalls)
     } catch (error) {
       console.warn(`[Agent call] check of ${call.vapiCallId} failed (trying again):`, error instanceof Error ? error.message : error);
     }
   }
+  endLiveCall(call.vapiCallId); // the result takes the live call card's place
   try {
     await deps.post(callFollowUpText({ requester: call.requester, personName: call.personName, result }), { agentCall: agentCallMeta(call, result) });
   } catch (error) {
@@ -164,6 +168,9 @@ export async function startAgentCall(db: Db, message: ChatRow, teammate: Teammat
     : async (callId: string) => await router.checkAiCall({ vapiCallId: callId }) as AgentCallCheck);
   // A call from a card reports to a person, never to "@Instinct" (owner-approved 2026-12-30).
   const requester = await (await import("./askPeople")).personToTell(db, message, startedAt) ?? "";
+  // The live call card (owner-approved 2026-12-30, ./liveCalls): where the result will be posted, and the board's main chat.
+  addLiveCall(id, { keys: [agentTypingKey(message, teammate.channel), teammate.channel], teammate: teammate.name,
+    personName: input.personName, about: input.about, pretend }, startedAt);
   const run = () => watchAgentCall({ vapiCallId: id, personName: input.personName, phone: input.phone, requester, pretend }, {
     check, now: deps.nowMs, forMs: (router.AGENT_CALL_LONGEST_SECONDS + 10 * 60) * 1000, then: deps.then,
     post: (body, metadata) => chat.postMayaMessage(db, message, body, deps.post, metadata, teammate, { quote: false }),

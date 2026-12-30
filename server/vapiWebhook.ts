@@ -33,6 +33,7 @@ import { eq, or } from "drizzle-orm";
 import { ENV } from "./_core/env";
 import { parseCallBookingQuoteToolArguments, verifyCallBookingQuoteServerToken } from "./instinct/callBookingQuote";
 import { markCallEnded, markCallLive } from "./leads/liveCalls";
+import { noteLiveCallUpdate } from "./maya/liveCalls";
 
 const OWNER_ALERT_NUMBER = "+13029816191";
 
@@ -109,6 +110,10 @@ export function registerVapiWebhookRoute(app: Express): void {
       if (!msgType) {
         return res.status(400).json({ error: "Missing message.type" });
       }
+
+      // The live call card (owner-approved 2026-12-30, ./maya/liveCalls): a board teammate's call ringing, answered, who is
+      // talking and the last lines said. Memory only; other calls are ignored and nothing below changes.
+      noteLiveCallUpdate(message);
 
       // ── Tool calls (mid-call) ──────────────────────────────────────────────
       if (msgType === "tool-calls") {

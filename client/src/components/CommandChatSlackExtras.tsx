@@ -8,6 +8,7 @@
  * Formatting and link chips apply only inside team chat (ChatTextStyleContext); texts to customers look exactly as before.
  * The server (server/commandChatSlack.ts) checks every rule; this file only shows what the server allows.
  */
+import type { LiveCall } from "@/baseboard/LiveCallCard";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowUp, Download, ExternalLink, File as FileIcon, FileSpreadsheet, FileText, Loader2, Maximize2, Minus, Pin, PinOff, Plus, SmilePlus, X } from "lucide-react";
@@ -463,8 +464,11 @@ export function useTypingSender(channelKey: string) {
 
 /** Who else is typing here, and which of them are AI teammates working on an answer (owner-approved 2026-12-20);
  * `doing`: what each AI teammate is doing right now, by name ("checking the schedule"; owner-approved 2026-12-23). */
-export type TypingNow = { names: readonly string[]; agents: readonly string[]; doing?: Readonly<Record<string, string>> };
+export type TypingNow = { names: readonly string[]; agents: readonly string[]; doing?: Readonly<Record<string, string>>;
+  /** A teammate's call ringing or under way here (owner-approved 2026-12-30, @/baseboard/LiveCallCard). */
+  calls?: readonly LiveCall[] };
 const NO_TYPERS: readonly string[] = [];
+const NO_CALLS: readonly LiveCall[] = [];
 const NO_DOING: Readonly<Record<string, string>> = {};
 
 /** Who else is typing here; checked every 3 seconds while the page is visible (and right away when a message arrives). */
@@ -478,7 +482,8 @@ export function useTypers(channelKey: string, enabled = true): TypingNow {
     trpc: { context: { batch: "background" } },
   });
   return useMemo(() => ({ names: data?.typers ?? NO_TYPERS, agents: data && "agents" in data ? data.agents : NO_TYPERS,
-    doing: data && "doing" in data && data.doing ? data.doing : NO_DOING }), [data]);
+    doing: data && "doing" in data && data.doing ? data.doing : NO_DOING,
+    calls: data && "calls" in data && Array.isArray(data.calls) ? data.calls as readonly LiveCall[] : NO_CALLS }), [data]);
 }
 
 /** "Grant is checking the schedule…" when the one typing is an AI teammate who said what they're doing; otherwise the usual label. */

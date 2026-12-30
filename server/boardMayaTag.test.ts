@@ -50,7 +50,8 @@ describe("where Maya shows", () => {
 
   it("top of Command Chat: same tile as the team, a spark instead of a presence dot, a thin line before the team", () => {
     // The tile gains "is-working" while the agent works (owner-approved 2026-12-23, ./workingFaces.test.ts).
-    expect(page).toMatch(/commandAiTeam\.map\(\(member\) => \{ const working = workingLabel\(member\.name, commandTypers\.agents, commandTypers\.doing\); return <span className=\{`ccc-live-presence-agent bb-ai-face\$\{working \? " is-working" : ""\}`\}/);
+    // On a call, the tile says so (owner-approved 2026-12-30, ./liveCallCard.test.ts).
+    expect(page).toContain('commandAiTeam.map((member) => { const onCall = commandTypers.calls?.find((call) => call.teammate === member.name); const working = onCall ? "on a call" : workingLabel(member.name, commandTypers.agents, commandTypers.doing); return <span className={`ccc-live-presence-agent bb-ai-face${working ? " is-working" : ""}${onCall ? " is-on-call" : ""}`}');
     expect(page).toContain('<i className="bb-ai-face-spark" aria-hidden="true"><AiSpark /></i>');
     expect(page).toContain('<span className="bb-ai-face-divider" aria-hidden="true" />');
     // No ring on the header tile (owner: "don't like the ring around the image at the top").

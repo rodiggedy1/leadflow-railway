@@ -59,6 +59,7 @@ import { markReactivationContactBooked } from "./campaignRouter";
 import { getAgentFromRequest } from "./_core/agentAuth";
 import { personNamed, reminderOwnerKey } from "./maya/remindersAndTeams";
 import { clearTyping, markTyping, PERSON_TYPING_MS, typersFor } from "./chatTyping";
+import { liveCallsFor } from "./maya/liveCalls";
 import * as slackChat from "./commandChatSlack";
 import * as staffCalls from "./staffCalls";
 import { THREADS_MAX_WINDOW_DAYS, allReadMarks, followKey, followedReplies, latestReplyId, loadThreadsInbox, readKey, saveThreadMark, threadReadMark } from "./threadsInbox";
@@ -2842,7 +2843,10 @@ export const opsChatRouter = router({
         if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { typers: [] };
       }
       // `agents`: which of them are AI teammates working on an answer (owner-approved 2026-12-20), shown with their photo.
-      return typersFor(input.channelKey, ctx.opsCaller.id);
+      // `calls`: a board teammate's call ringing or under way here (owner-approved 2026-12-30, ./maya/liveCalls).
+      const calls = liveCallsFor(input.channelKey);
+      const typing = typersFor(input.channelKey, ctx.opsCaller.id);
+      return calls.length ? { ...typing, calls } : typing;
     }),
 
   /**

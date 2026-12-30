@@ -65,7 +65,9 @@ describe("who is typing (shared store)", () => {
     const router = read("server/opsChatRouter.ts");
     expect(router).not.toContain("const typingStore");
     expect(router).toContain("if (input.isTyping) markTyping(input.channelKey, callerId, name, PERSON_TYPING_MS);");
-    expect(router).toContain("return typersFor(input.channelKey, ctx.opsCaller.id);");
+    // A teammate's live call rides along (owner-approved 2026-12-30, ./liveCallCard.test.ts); the typers are unchanged.
+    expect(router).toContain("const typing = typersFor(input.channelKey, ctx.opsCaller.id);");
+    expect(router).toContain("return calls.length ? { ...typing, calls } : typing;");
     expect(router).toContain("if (!slackChat.typingKeyAllowed(input.channelKey, identity)) return { typers: [] };");
   });
 });
