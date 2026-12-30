@@ -69,4 +69,6 @@ Branch: `claude/send-and-close` (from main 45cdf3bc4759dd8fe96d764ccb5a5961fa38a
 
 ## Rollback
 - Code: re-release main 45cdf3bc4759dd8fe96d764ccb5a5961fa38ac83 with the usual release script.
+- Items 5 and 6 (the card fix) were released after items 1-4. To undo only the card fix, re-release main
+  396c17cf6ca9ac9814c3ec250cb1c403a4fa193b. Board messages it already posted stay as ordinary messages.
 - Database: nothing to undo (no schema or data change). Texts already sent can't be unsent.
