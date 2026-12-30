@@ -1,8 +1,10 @@
 // Send it / Don't send on a card (owner, 2026-12-30): the rules, without a database.
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { asksCustomer, cardSendBlocked, cardSendFrom, cardSendLabels, type CardSend, type CardSendItem } from "../shared/cardSends";
-import { cardSendsByCard, cardSendStatus } from "../client/src/baseboard/CardSends";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { asksCustomer, cardSendBlocked, cardSendFrom, cardSendKeepsOpen, cardSendLabels, type CardSend, type CardSendItem } from "../shared/cardSends";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CardSendView, cardSendsByCard, cardSendStatus } from "../client/src/baseboard/CardSends";
 import { CARD_SEND_TOOLS, cardSendDefinitions, cardSendItem, withWaitForOk } from "./maya/cardSends";
 import { ASK_FIRST_TOOLS, askFirstDefinitions, askFirstTools, cardPermissionNote } from "./maya/followThrough";
 
@@ -23,7 +25,12 @@ describe("the two buttons", () => {
     expect(cardSendBlocked(send(), [refund, answer])).toBe("First decide: Decide the refund for Friday");
     expect(cardSendBlocked(send({ items: [item("text_customer", { text: "We refunded you $40 today." })] }), [refund])).toBeNull();
     expect(cardSendBlocked(send(), [{ ...refund, done: true }])).toBeNull();
-    expect(cardSendBlocked(send({ only: false }), [answer])).toMatch(/still open/);
+    // Something else still open (owner, 2026-12-30: "there is nothing to click to send the text"): the buttons show, and the click leaves the card open.
+    expect(cardSendBlocked(send({ only: false }), [answer])).toBeNull();
+    expect(cardSendKeepsOpen(send({ only: false }), [answer])).toBe(true);
+    expect(cardSendKeepsOpen(send({ only: false }), [{ ...answer, done: true }])).toBe(false);
+    expect(cardSendKeepsOpen(send(), [answer])).toBe(false);
+    expect(cardSendKeepsOpen(send({ only: false, closes: false }), [answer])).toBe(false);
     // Asked for after the message was written: looked at first. Asked before: the message covers it.
     const added = (at: number) => ({ id: `added-0123456789-${at}-1`, title: "Send the receipt", done: false });
     expect(cardSendBlocked({ ...send(), at: 5000 }, [answer, added(6000)])).toBe("Something new came in: Send the receipt");
@@ -48,6 +55,35 @@ describe("the two buttons", () => {
     expect(view.byCard.get(1)!.map((entry) => entry.messageId)).toEqual([2]);
     expect([...view.closed]).toEqual([9]);
     expect(cardSendFrom("{broken \"cardSend\"")).toBeNull();
+  });
+});
+
+describe("the card in its thread", () => {
+  beforeEach(() => { vi.stubGlobal("React", React); });
+  const view = (one: CardSend, steps: Array<{ title: string; done: boolean }> = []) => renderToStaticMarkup(createElement(CardSendView,
+    { send: one, open: true, steps, busy: false, error: null, onAnswer: () => {} }));
+  it("shows who it goes to on one line, the words, and both buttons", () => {
+    const html = view(send({ items: [item("text_customer", { to: "Dana Reyes, +13025550148", text: "See you Friday." })] }));
+    expect(html).toContain("Text to <b>Dana Reyes</b><span>(302) 555-0148</span>");
+    expect(html).toContain("See you Friday.");
+    expect(html).toContain(">Don&#x27;t send</button>");
+    expect(html).toContain(">Send it</button>");
+    expect(html).toContain("Needs your OK");
+  });
+  it("keeps the buttons when something else on the card is still open, and says the card stays open", () => {
+    const html = view(send({ only: false }), [{ title: "Answer Dana", done: false }]);
+    expect(html).toContain(">Send it</button>");
+    expect(html).toContain("The card stays open: something else on it is still waiting.");
+  });
+  it("after the click: who sent it, no buttons", () => {
+    const html = view(send({ state: "sent", by: "Jo Park", answeredAt: Date.now() }));
+    expect(html).toContain("Jo Park sent it");
+    expect(html).not.toContain("<button");
+  });
+  it("a refund still to decide: no buttons, and why", () => {
+    const html = view(send(), [{ title: "Decide the refund for Friday", done: false }]);
+    expect(html).toContain("First decide: Decide the refund for Friday");
+    expect(html).not.toContain("<button");
   });
 });
 

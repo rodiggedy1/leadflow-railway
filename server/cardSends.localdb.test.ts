@@ -151,10 +151,11 @@ run("one click on a card, on a real local TiDB", () => {
     expect(await answer(row.id)).toEqual({ state: "sent", closed: true });
   });
 
-  it("a booking change that still needs a person, or another step left open, holds the click back", async () => {
+  it("another step left open: the click still sends, and the card stays open", async () => {
     const id = await task([text("All set."), finish({ only_ok_left: false, waiting_for: "staff" })]);
-    await expect(answer((await waiting(id)).id)).rejects.toThrow(/still open/);
-    expect(out).toEqual([]);
+    expect(await answer((await waiting(id)).id)).toEqual({ state: "sent", closed: false });
+    expect(out.map((entry) => entry.tool)).toEqual(["text_customer"]);
+    expect((await store().get(id))!.status).not.toBe("done");
   });
 
   it("something the customer asks for after the buttons appeared is never closed by the click", async () => {

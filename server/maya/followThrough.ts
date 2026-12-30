@@ -1179,7 +1179,7 @@ const AFTER_CALL_MS = 35 * 60_000;
 
 /** A person answered what waited on a card (./cardSends): the card is finished, unless a call is on its way, another teammate is
  * still on it, or this kind of card closes by its own proof only. No AI call. */
-export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teammate, "name">, input: { messageId: number; send: CardSend; sent: boolean; by: string; items: CardSendItem[] }): Promise<"closed" | "left"> {
+export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teammate, "name">, input: { messageId: number; send: CardSend; sent: boolean; by: string; items: CardSendItem[]; keepOpen?: boolean }): Promise<"closed" | "left"> {
   const { by, sent, send, items } = input, now = Date.now();
   const mine = new Set([teammate.name, ...(send.part ? [send.part] : [])]);
   const left = (await workOnCard(db, card.id)).filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
@@ -1196,7 +1196,8 @@ export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teamma
     return "left";
   }
   const asks = sent && items.some((item) => asksCustomer(item.text));
-  if (!send.closes && !send.only) {
+  // Something else on the card is still open (shared/cardSends cardSendKeepsOpen): sent, and the card stays open.
+  if ((!send.closes && !send.only) || input.keepOpen) {
     const check = asks ? await customerCheck(db, { root: card, phone: cardCustomerPhone(card.metadata), chosen: null, quiet: 0, requestId: input.messageId }) : undefined;
     await said({ state: "needs_you", summary: note, waitingFor: check ? { for: "customer", until: check.dueAt } : { for: "staff" } }, check);
     return "left";

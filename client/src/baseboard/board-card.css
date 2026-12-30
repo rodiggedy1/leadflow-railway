@@ -186,3 +186,47 @@ button.bb-follow-line:hover b { text-decoration: underline; }
 .bb-follow-line.is-ok > svg { color: var(--bcd-green, #15803d); }
 .bb-follow-line.is-warn > svg, .bb-follow-line.is-warn b { color: var(--bcd-amber, #b45309); }
 .bb-follow-summary { min-width: 0; }
+
+/* A message waiting on a card, in its thread (owner, 2026-12-30: "this card is ugly … there is nothing to click to send the
+   text on the card"): who it goes to on one line, the words as the customer will see them, and the two buttons. */
+.bcd-send { box-sizing: border-box; max-width: 520px; width: 100%; background: #fff; border: 1px solid #e4e4e1; border-radius: 14px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 12px; color: #2e2e2c; font-size: 15px; line-height: 1.5; text-align: left; }
+.bcd-send *, .bcd-send *::before, .bcd-send *::after { box-sizing: border-box; }
+.bcd-send-item { display: flex; flex-direction: column; gap: 10px; }
+.bcd-send-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.bcd-send-head > svg { width: 18px; height: 18px; flex-shrink: 0; }
+.bcd-send-head > svg.bcd-gmail { width: 18px; height: 14px; }
+.bcd-send-who { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcd-send-who b { font-weight: 600; }
+.bcd-send-who span { color: #858582; margin-left: 6px; }
+.bcd-send-tag { flex-shrink: 0; font-size: 12px; border-radius: 999px; padding: 3px 9px; background: #f6eee4; color: #946126; white-space: nowrap; }
+.bcd-send-tag.is-ok { background: #edf1ec; color: #3f7a57; }
+.bcd-send-tag.is-off { background: #f1f1ef; color: #858582; }
+.bcd-send-bubble { align-self: flex-end; max-width: 92%; background: #e9f1fb; color: #22324a; border-radius: 16px 16px 4px 16px; padding: 10px 14px;
+  font-size: 15px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.bcd-send-bubble.is-plain { align-self: stretch; max-width: none; background: #f6f6f5; color: #3a3a38; border-radius: 12px; }
+.bcd-send-bubble .bcd-links { white-space: normal; }
+.bcd-send-subject { font-size: 13px; color: #858582; margin-bottom: 4px; }
+.bcd-send.is-done .bcd-send-bubble { background: #f1f1ef; color: #55554f; }
+.bcd-send-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bcd-send-note { flex: 1 1 200px; font-size: 13px; color: #858582; margin: 0; }
+.bcd-send-btns { display: flex; gap: 8px; margin-left: auto; }
+.bcd-send .bcd-send-btns button { font: inherit; font-size: 14.5px; min-height: 36px; padding: 0 15px; border-radius: 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.bcd-send .bcd-send-btns button svg { width: 15px; height: 15px; }
+.bcd-send .bcd-send-btns button:disabled { opacity: .55; cursor: default; }
+.bcd-send .bcd-send-btns .bcd-send-no { background: #fff; border: 1px solid #e4e4e1; color: #2e2e2c; }
+.bcd-send .bcd-send-btns .bcd-send-yes { background: #2e2e2c; border: 1px solid #2e2e2c; color: #fff; font-weight: 500; }
+.bcd-send-done { margin: 0; font-size: 13.5px; color: #3f7a57; display: flex; align-items: center; gap: 6px; }
+.bcd-send-done.is-off { color: #858582; }
+.bcd-send-done.is-bad, .bcd-send-error { color: #9a5b3c; }
+.bcd-send-error { margin: 0; font-size: 13.5px; }
+.bcd-send-done svg { width: 16px; height: 16px; }
+@media (max-width: 540px) {
+  .bcd-send-btns { margin-left: 0; width: 100%; } .bcd-send .bcd-send-btns button { flex: 1; justify-content: center; }
+  .bcd-send-head { align-items: flex-start; } .bcd-send-head > svg { margin-top: 2px; }
+  .bcd-send-who { white-space: normal; overflow-wrap: anywhere; } .bcd-send-who span { display: block; margin-left: 0; }
+}
+/* The board resets every button; these keep the look on the board. */
+.bb-root .bcd-send .bcd-send-btns button { padding: 0 15px; }
+.bb-root .bcd-send .bcd-send-btns button.bcd-send-no { background: #fff; border: 1px solid #e4e4e1; color: #2e2e2c; }
+.bb-root .bcd-send .bcd-send-btns button.bcd-send-yes { background: #2e2e2c; border: 1px solid #2e2e2c; color: #fff; }

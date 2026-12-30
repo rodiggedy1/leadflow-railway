@@ -13,7 +13,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { and, asc, eq, like } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
-import { cardSendBlocked, cardSendFrom, isCallItem, type CardSend, type CardSendFile, type CardSendItem } from "../../shared/cardSends";
+import { cardSendBlocked, cardSendFrom, cardSendKeepsOpen, isCallItem, type CardSend, type CardSendFile, type CardSendItem } from "../../shared/cardSends";
 import type { ChatRow, MayaActionRecord, MayaToolResult, MayaTools, Teammate } from "./chat";
 import { CLOSED_AFTER_OK } from "./handoffs";
 import { changeMetadata } from "./timers";
@@ -264,7 +264,7 @@ export async function answerCardSend(db: Db, input: { messageId: number; send: b
   const told = items.filter((item) => !isCallItem(item));
   if (told.length) await (await import("../instinct/changeFlags")).settleUntold(db, { cardId: card.id, phone: (await import("./cardAdmin")).cardCustomerPhone(card.metadata) ?? told.map((item) => item.contact).find((contact) => contact && !contact.includes("@")) ?? null,
     words: told.map((item) => item.text).join("\n"), sent: input.send, person: input.person ?? { id: `clicked:${by}`.slice(0, 64), name: by } });
-  const closed = await afterCardSend(db, card, teammate, { messageId, send, by, sent: input.send, items }) === "closed";
+  const closed = await afterCardSend(db, card, teammate, { messageId, send, by, sent: input.send, items, keepOpen: cardSendKeepsOpen(send, cardSteps(card)) }) === "closed";
   refresh();
   console.info(`[Card send] ${by} ${input.send ? "sent" : "dropped"} ${row.authorName}'s message ${messageId} on card ${card.id}${closed ? ", card closed" : ""}`);
   return { state: input.send ? "sent" : "not_sent", closed };

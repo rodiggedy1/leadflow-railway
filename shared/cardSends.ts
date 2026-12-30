@@ -55,9 +55,15 @@ export function cardSendBlocked(send: Pick<CardSend, "only" | "closes" | "items"
   // Asked for after this was written: its teammate looks at it first, so the click never buries it.
   const later = open.find((step) => (addedStepAt(step.id) ?? 0) > (send.at ?? Infinity));
   if (later) return `Something new came in: ${later.title}`;
-  if (!send.only && open.length) return "Something else on this card is still open.";
   return null;
 }
+
+/** The buttons always show (owner, 2026-12-30: "there is nothing to click to send the text on the card"). When something else
+ * on the card is still open, the click sends and leaves the card open, so nothing on it is buried. */
+export function cardSendKeepsOpen(send: Pick<CardSend, "only" | "closes">, steps: ReadonlyArray<{ id?: string; done: boolean }>): boolean {
+  return send.closes && !send.only && steps.some((step) => !step.done && changeFlagOf(step.id)?.kind !== "untold");
+}
+export const KEEPS_OPEN_NOTE = "The card stays open: something else on it is still waiting.";
 
 /** The two buttons, by what waits. */
 export function cardSendLabels(items: readonly CardSendItem[]): { yes: string; no: string } {

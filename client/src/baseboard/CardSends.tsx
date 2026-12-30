@@ -4,12 +4,12 @@
  * and in its thread, made of the board card's own pieces (./BoardCard). Saved in the teammate's message (shared/cardSends.ts); a click goes to server/maya/cardSends.ts.
  */
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { Loader2, Phone } from "lucide-react";
-import { cardSendBlocked, cardSendFrom, cardSendLabels, isCallItem, type CardSend, type CardSendItem } from "@shared/cardSends";
+import { Check, Loader2, Phone } from "lucide-react";
+import { KEEPS_OPEN_NOTE, cardSendBlocked, cardSendFrom, cardSendKeepsOpen, cardSendLabels, isCallItem, type CardSend, type CardSendItem } from "@shared/cardSends";
 import { trpc } from "@/lib/trpc";
 import { useOptionalCustomerTasks } from "@/components/ClaudeCustomerTasks";
 import { timerClock } from "./AgentTimers";
-import { BoardCard, BoardPeople, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, TextBubbleIcon } from "./BoardCard";
+import { BoardPeople, CardButton, CardLink, CardPanel, DoneLine, GmailIcon, TextBubbleIcon } from "./BoardCard";
 import { CardSendSlot, type CardSendParts } from "./cardSendSlot";
 
 type Row = { messageId: number; send: CardSend };
@@ -93,7 +93,8 @@ function Words({ item, label = true, waiting }: { item: CardSendItem; label?: bo
 }
 /** Why there is nothing to click yet, or what went wrong. */
 function Notes({ send, open, steps, error }: Pick<Look, "send" | "open" | "steps" | "error">) {
-  const status = cardSendStatus(send, open), blocked = status ? null : cardSendBlocked(send, steps), problem = error ?? (status ? null : send.error ?? null);
+  const status = cardSendStatus(send, open), blocked = status ? null : cardSendBlocked(send, steps) ?? (cardSendKeepsOpen(send, steps) ? KEEPS_OPEN_NOTE : null);
+  const problem = error ?? (status ? null : send.error ?? null);
   return <>{blocked ? <p className="bcd-fine">{blocked}</p> : null}{problem ? <p className="bcd-error" role="alert">{problem}</p> : null}</>;
 }
 /** The bottom row: Don't send, then Send it on the right; once answered, the card's usual done line. */
@@ -108,16 +109,40 @@ function Foot({ send, open, steps, busy, onAnswer, lead = null, usual = null }: 
   </div>;
 }
 
-/** On its own (in the thread): the same board card, with the message on it. */
+/** In the thread, and on the board where a message stands on its own under a card (owner 2026-12-30; and "this card is ugly … there is nothing to click to send the text"): who it goes
+ * to on one line, the words as the customer will see them, and the two buttons. */
 export function CardSendView(look: Look) {
-  const { send } = look, one = send.items.length === 1 ? send.items[0]! : null, waiting = send.state === "waiting";
-  const [who, ...address] = one ? whoOf(one).split(", ") : [""];
-  return <BoardCard className={send.state === "sent" ? "is-done" : undefined} icon={iconOf(one ?? send.items[0]!)} title={one ? `${kindOf(one)} to ${who}` : `${send.items.length} messages`} label={waiting ? "Waiting for your answer" : "Message from the card"}>
-    {one ? <CardRows rows={[address.length ? ["To", address.join(", ")] : null, one.subject ? [aboutOf(one), one.subject] : null]} /> : null}
-    {send.items.map((item, index) => <Words key={index} item={item} label={!one} waiting={waiting} />)}
-    <Notes {...look} />
-    <Foot {...look} />
-  </BoardCard>;
+  const { send, open, steps, busy, error, onAnswer } = look, waiting = send.state === "waiting";
+  const status = cardSendStatus(send, open), blocked = status ? null : cardSendBlocked(send, steps);
+  const keepsOpen = !status && !blocked && cardSendKeepsOpen(send, steps), problem = error ?? (status ? null : send.error ?? null);
+  const calls = send.items.every(isCallItem), labels = cardSendLabels(send.items), answered = send.state === "sent" || send.state === "not_sent";
+  const tag = waiting && !status ? { text: "Needs your OK", tone: "" } : send.state === "sent" ? { text: calls ? "Called" : "Sent", tone: " is-ok" }
+    : send.state === "sending" && status?.tone === "busy" ? null : { text: calls ? "Not called" : "Not sent", tone: " is-off" };
+  const one = send.items.length === 1 ? send.items[0]! : null;
+  const head = (item: CardSendItem, withTag: boolean) => {
+    const [who, ...rest] = whoOf(item).split(", ");
+    return <div className="bcd-send-head">{iconOf(item)}
+      <div className="bcd-send-who">{kindOf(item)} to <b>{who}</b>{rest.length ? <span>{rest.join(", ")}</span> : null}{item.sentAt && waiting ? <span>· Sent</span> : null}</div>
+      {withTag && tag ? <span className={`bcd-send-tag${tag.tone}`}>{tag.text}</span> : null}</div>;
+  };
+  return <section className={`bcd-send${answered || !waiting ? " is-done" : ""}`} aria-label={waiting ? "Waiting for your OK" : "Message from the card"}>
+    {one ? null : <div className="bcd-send-head"><div className="bcd-send-who"><b>{send.items.length} messages</b></div>{tag ? <span className={`bcd-send-tag${tag.tone}`}>{tag.text}</span> : null}</div>}
+    {send.items.map((item, index) => <div key={index} className="bcd-send-item">
+      {head(item, Boolean(one))}
+      <div className={`bcd-send-bubble${kindOf(item) === "Text" ? "" : " is-plain"}`}>
+        {item.subject ? <div className="bcd-send-subject">{aboutOf(item)}: {item.subject}</div> : null}{item.text}
+        {item.files?.length ? <div className="bcd-links">{item.files.map((file) => <CardLink key={file.url} href={file.url}>{file.name}</CardLink>)}</div> : null}
+      </div></div>)}
+    {problem ? <p className="bcd-send-error" role="alert">{problem}</p> : null}
+    {answered ? <p className={`bcd-send-done${send.state === "sent" ? "" : " is-off"}`}>{send.state === "sent" ? <Check aria-hidden="true" /> : null}{status?.text}</p>
+      : status ? <p className={`bcd-send-done${status.tone === "bad" ? " is-bad" : " is-off"}`} role="status">{status.text}</p>
+      : blocked ? <p className="bcd-send-note">{blocked}</p>
+      : <div className="bcd-send-foot">{keepsOpen ? <p className="bcd-send-note">{KEEPS_OPEN_NOTE}</p> : null}
+        <div className="bcd-send-btns">
+          <button type="button" className="bcd-send-no" disabled={busy} onClick={() => onAnswer(false)}>{labels.no}</button>
+          <button type="button" className="bcd-send-yes" disabled={busy} onClick={() => onAnswer(true)}>{busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}{labels.yes}</button>
+        </div></div>}
+  </section>;
 }
 
 /** What the screen shows for one message right now: the saved state, or the click that was just made. */
