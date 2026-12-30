@@ -18,7 +18,7 @@ import { handoffTeammate } from "./handoffs";
 export type CardEvent = { at: number; text: string; from?: "ai" | "person"; minor?: true };
 export type CardThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null };
 /** What the card's earlier looks were: when, and how many in a row were only about an AI's own work. */
-export type LookHistory = { looks: readonly number[]; chain: number };
+export type LookHistory = { looks: readonly number[]; chain: number; /** The last look about something a customer or a person did. */ newsAt?: number };
 
 /** Wait until it has been quiet this long, but no longer than the second after the first new thing. */
 export const LOOK_QUIET_MS = 3 * 60_000;
@@ -29,7 +29,7 @@ export const LOOK_SPACING_MS = 60 * 60_000;
 export const DAY_MS = 86_400_000;
 const GRACE_MS = 2 * 60_000;
 
-const objectOf = (value: string | null | undefined): Record<string, any> => {
+export const objectOf = (value: string | null | undefined): Record<string, any> => {
   try { const parsed = JSON.parse(value ?? ""); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; }
 };
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);

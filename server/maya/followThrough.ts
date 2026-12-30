@@ -30,7 +30,10 @@ import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTit
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { ruleAnswer } from "./ruleCards";
-import { cancelTimer } from "./timers";
+import { AGENT_TIMER_MAX_DAYS, cancelTimer, changeMetadata, newTimer, type AgentTimer } from "./timers";
+import { checkGap, customerCheckAt, isMoneyStep, MONEY_QUESTION, quietChecks, readWaitingFor, saysMoneyDecision, WAITING_FOR, type WaitingFor } from "./cardDuty";
+import { isAiRow } from "./cardNews";
+import { reminderTime } from "./remindersAndTeams";
 import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -368,6 +371,8 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
     message: { type: "string", description: "Your message under the card, complete, as the team will read it. It ends your work on the card." },
     done_items: { type: "array", items: { type: "string" }, description: "On a task card: the ids of the checklist items you really finished (item-1, …). They are ticked for you." },
     // For a card they come back to (./cardFollowUp). One tool for both, so the saved instructions are reused (cheaper).
+    waiting_for: { type: "string", enum: [...WAITING_FOR], description: "With needs_you: who has the next move. customer: their answer (LeadFlow then sets a check for you, unless you set a timer yourself). approval: a person's OK on what you wrote. staff: a person has to do or decide something. date: nothing to do before a certain day. The card shows it." },
+    check_back: { type: "string", description: "With waiting_for customer or date: when to look again, \"YYYY-MM-DD HH:MM\" New York time, by how urgent this is: hours when a cleaning is coming up today or tomorrow, a day or two for a change, a few days for a quote or a review. Leave it out to let LeadFlow choose by their next cleaning." },
     nothing_new: { type: "boolean", description: "Only when you come back to a card you already worked, with needs_you: true when what came in changes nothing on it and what you said before still stands. Nothing is posted then." },
     drop_reminders: { type: "array", items: { type: "string" }, description: "Only when you come back to a card: ids of the waiting reminders on it that are not needed anymore." },
   }, required: ["outcome", "summary"] },
@@ -469,9 +474,9 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; cardRule?: CardRuleNote | null }): Promise<void> {
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardRule?: CardRuleNote | null }): Promise<void> {
   const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
-    ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}),
+    ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}),
     ...(input.cardRule ? { cardRule: input.cardRule } : {}) } };
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
@@ -509,12 +514,14 @@ type Work = {
   /** They come back to a card they already worked (./cardFollowUp): what they say is a new message in the thread. */
   look?: LookWork;
 };
+/** Who the card waits for, and when the teammate looks again (./cardDuty). */
+type Waiting = { for: WaitingFor; until?: number };
 type LookWork = {
   /** The person who has the card: only they close it. */
   owner: string | null;
   reminders: readonly WaitingReminder[];
   /** Their reminder is up: it always ends with a message, also when it fails. `tell`: who to tag then. */
-  reminder?: { check: string; tell: string | null };
+  reminder?: { check: string; tell: string | null; /** A person asked for it. */ person?: boolean };
   /** Everything up to here has been read; the thread's newest message when they started. */
   seen: number; afterId: number;
   /** When it started, and what is new (./cardNews). */
@@ -522,13 +529,38 @@ type LookWork = {
 };
 
 /** Posts how a look ended as a new message in the card's thread; the card's line then shows it. */
-async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean }): Promise<number> {
-  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from },
-    ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}) },
+async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null }): Promise<number> {
+  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from, ...(look.reminder ? { reminder: true } : {}) },
+    ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}) },
     ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}) };
   return insertId(await db.insert(opsChatMessages).values({ channel: root.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: input.text.slice(0, 8000),
     threadParentId: root.id, metadata: JSON.stringify(metadata) }));
 }
+/** Their checks in a row on this card that found nothing new, this one included. */
+async function checksInARow(db: Db, cardId: number, look: LookWork | undefined): Promise<number> {
+  if (!look?.reminder) return 0;
+  const { cardThread, seenOnCard } = await import("./cardFollowUp"), rows = await cardThread(db, cardId);
+  return quietChecks(rows, seenOnCard(rows, Date.now())?.history ?? { looks: [], chain: 0 }) + 1;
+}
+
+/** Money steps that a coworker's general "I handled it" doesn't settle (null: nothing else is known, so they stay open). What
+ * the customer did or the records show since is the teammate's to judge, as before. */
+async function heldMoneySteps(db: Db, cardId: number, look: LookWork, wanted: readonly string[] | "all"): Promise<Array<{ id: string; title: string }>> {
+  if (look.events.some((event) => !event.minor && !event.from)) return [];
+  const { cardSteps, cardThread } = await import("./cardFollowUp");
+  const said = (await cardThread(db, cardId)).filter((row) => row.authorRole !== "system" && !isAiRow(row) && row.body.trim());
+  if (!said.length || said.some((row) => saysMoneyDecision(row.body))) return [];
+  const card = await readCard(db, cardId);
+  return card ? cardSteps(card).filter((step) => !step.done && (wanted === "all" || wanted.includes(step.id)) && isMoneyStep(step.title)) : [];
+}
+
+/** LeadFlow's own check on a card that waits for the customer, by how soon their next cleaning is. */
+async function customerCheck(db: Db, input: { root: Pick<CardRow, "authorName">; phone: string | null; chosen: number | null; quiet: number; requestId: number }): Promise<AgentTimer> {
+  const { nextCleaningAt } = await import("./cardFollowUp"), now = Date.now();
+  const nextCleaning = await nextCleaningAt(db, input.phone, now).catch(() => null);
+  return { ...newTimer({ dueAt: customerCheckAt({ now, nextCleaning, chosen: input.chosen, quiet: input.quiet }), check: "See whether the customer answered", requester: input.root.authorName, requestId: input.requestId, setAt: now, sequence: 9 }), waitFor: "customer" };
+}
+
 /** What isn't worth a message by itself. */
 const QUIET_ACTIONS = new Set(["finish_card", "claim_task"]);
 
@@ -568,7 +600,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     // Asking a teammate (owner-approved 2026-12-23, ./handoffs): only while the card has asks left.
     const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
     const ask = createAskTeammate(db, root, teammate, { broadcast: deps.broadcast }, (askId) => { asks.push(askId); });
-    let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null = null;
+    let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null = null;
     // The card's paperwork is done here, not by the AI (owner-approved 2026-12-29, ./cardAdmin).
     const paperwork = createTaskPaperwork(base.run, !handoff && root.quickAction === "claude_customer_task" ? root.id : null, look?.owner ? tickFor(db, teammate) : undefined);
     let nothingNew = false;
@@ -580,7 +612,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         const said = input.outcome === "handled" ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
         const { doneItems, message } = readFinish(input);
-        const notTicked = await paperwork.finish({ outcome: said, doneItems });
+        const held = look ? await heldMoneySteps(db, root.id, look, said === "handled" ? "all" : doneItems) : [];
+        const notTicked = [...held.map((step) => `${step.id} "${step.title}": a money decision nobody settled yet; a general "I handled it" doesn't cover it. Ask in your message. ${MONEY_QUESTION}`),
+          ...await paperwork.finish({ outcome: said, doneItems: doneItems.filter((id) => !held.some((step) => step.id === id)) })];
         // A list that doesn't add up keeps the card open until they correct it.
         const outcome = notTicked.length ? "needs_you" : said;
         lastMessage = notTicked.length ? null : message || null;
@@ -589,7 +623,10 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         for (const { messageId, timer } of look?.reminders ?? []) {
           if (drop.has(timer.id) && await cancelTimer(db, messageId, timer.id, teammate.name)) dropped.push({ tool: "my_timers", ok: true, summary: `Dropped a reminder that isn't needed anymore: "${timer.check.slice(0, 120)}"`, at: Date.now() });
         }
-        finished = { outcome, summary, onlyOkLeft: outcome === "needs_you" && !notTicked.length && input.only_ok_left === true };
+        const onlyOkLeft = outcome === "needs_you" && !notTicked.length && input.only_ok_left === true;
+        const back = input.check_back ? reminderTime({ at: input.check_back }, Date.now()) : null;
+        finished = { outcome, summary, onlyOkLeft, waitingFor: outcome === "handled" ? null : notTicked.length ? "staff" : onlyOkLeft ? "approval" : readWaitingFor(input.waiting_for),
+          checkBack: back?.ok ? Math.min(back.ms, Date.now() + AGENT_TIMER_MAX_DAYS * 86_400_000) : null };
         return { output: { saved: true, ...(notTicked.length ? { notTicked, next: "The card stays open as needs_you. Correct it with finish_card (only what is really done), or write your message saying what is left." } : {}) }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
       const taken = await paperwork.claim(name);
@@ -600,8 +637,13 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       const refusal = askFirstRefusal(root.quickAction, name, input);
       if (refusal) return { output: { error: refusal } };
       // Nobody is called twice by an AI on one card unless something happened since (./cardNews).
-      const called = name === "call_person" ? await alreadyCalled(db, root.id, String(input.phone ?? ""), look?.events ?? []) : null;
+      const called = name === "call_person" ? await alreadyCalled(db, root.id, String(input.phone ?? ""), look?.reminder?.person ? [{ at: Date.now(), text: "", from: "person" }] : look?.events ?? []) : null;
       if (called) return { output: { error: called }, action: { tool: name, ok: false, summary: "Not called again: nothing new since the last call" } };
+      // Their own checks that keep finding nothing new come further apart, unless a person asked for this one (./cardDuty).
+      if (name === "set_timer" && look?.reminder && !look.reminder.person) {
+        const gap = checkGap(await checksInARow(db, root.id, look)), when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, Date.now());
+        if (gap && when.ok && when.ms < Date.now() + gap) return base.run(name, { ...input, at: undefined, inMinutes: Math.ceil(gap / 60_000) });
+      }
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
@@ -624,19 +666,32 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     result.actions.unshift(...paperwork.actions);
     result.actions.push(...dropped);
     if (!result.ok) { const failed = await fail(result.reason, result.actions, base.timers?.()); await after(); return failed; }
-    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean } | null;
+    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null;
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
     const ended: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     // A card a person has is closed by them: "handled" is a question for them.
     const state: FollowThroughState = ended === "handled" && look?.owner ? "needs_you" : ended;
-    const timers = base.timers?.();
+    let timers = base.timers?.();
     if (look && nothingNew && !timers?.length && !asks.length && result.actions.every((action) => QUIET_ACTIONS.has(action.tool))) {
       console.info(`[After the card] ${teammate.name} looked at card ${root.id} again: nothing new`);
       await after();
       return { state: "checked", asks };
     }
+    // The check on the customer's answer goes once the card moved on; a new one comes when it still waits for them.
+    for (const { messageId, timer } of look?.reminders ?? []) if (timer.waitFor) await cancelTimer(db, messageId, timer.id, teammate.name);
+    let waiting: Waiting | null = null;
+    if (state === "needs_you" && outcome?.waitingFor) {
+      const { waitingReminders } = await import("./cardFollowUp");
+      const kept = (await waitingReminders(db, root.id)).map((entry) => entry.timer);
+      if (!timers?.length && !kept.length) {
+        if (outcome.waitingFor === "customer") timers = [await customerCheck(db, { root, phone: cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata), chosen: outcome.checkBack, quiet: await checksInARow(db, root.id, look), requestId: replyId })];
+        else if (outcome.waitingFor === "date" && outcome.checkBack) timers = [newTimer({ dueAt: outcome.checkBack, check: outcome.summary || "Look at this card again", requester: root.authorName, requestId: replyId, setAt: Date.now(), sequence: 9 })];
+      }
+      const due = [...(timers ?? []), ...kept].map((timer) => timer.dueAt);
+      waiting = { for: outcome.waitingFor, ...(due.length ? { until: Math.min(...due) } : {}) };
+    }
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    const how = { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, onlyOkLeft: outcome?.onlyOkLeft };
+    const how = { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, onlyOkLeft: outcome?.onlyOkLeft, waitingFor: waiting };
     let savedId = replyId;
     if (look) savedId = await postLook(db, root, teammate, look, how);
     else await finishCard(db, replyId, trigger, { ...how, handoff });
@@ -723,7 +778,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
     records ? LOOK_FIRST_READ : LOOK_FIRST, "",
     FOLLOW_THROUGH_PLAYBOOK, "",
     FOLLOW_THROUGH_LEAVE_FOR_PERSON, "",
-    "ON A TASK CARD, LeadFlow ticks exactly the done_items you give in finish_card, and closes the task when you end it as handled.",
+    "ON A TASK CARD, LeadFlow ticks exactly the done_items you give in finish_card, and closes the task when you end it as handled. A step about money (a refund, a charge, a fee, a credit) is done only when the records show it or a person said what was decided; \"I handled it\" alone doesn't settle it.",
     "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself, with your message in it (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings.",
     ...(records ? ["", records.note] : []),
   ].join("\n");
@@ -738,7 +793,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
 
 /** A reminder set on a card is up (./live timerWake): the teammate checks it with the whole card in front of them, and can
  * finish the card. Waits while someone is on the card. "skipped": the card isn't open anymore. */
-export async function lookForReminder(db: Db, deps: FollowThroughDeps, input: { cardId: number; anchorId: number; teammate: Teammate; reminder: { check: string; tell: string | null; note: string } }, waitMs = 2_000): Promise<FollowThroughState | "skipped"> {
+export async function lookForReminder(db: Db, deps: FollowThroughDeps, input: { cardId: number; anchorId: number; teammate: Teammate; reminder: { check: string; tell: string | null; note: string; person?: boolean } }, waitMs = 2_000): Promise<FollowThroughState | "skipped"> {
   for (let tries = 0; inFlight.has(input.cardId) && tries < 150; tries += 1) await new Promise((resolve) => setTimeout(resolve, waitMs));
   const mine = !inFlight.has(input.cardId);
   if (mine) inFlight.add(input.cardId);
@@ -875,19 +930,37 @@ const APPROVED_SENDS = new Set(["text_customer", "email_customer", "send_payment
  * marked done. Left open when nothing was sent, when anything in the answer didn't work or still needs a person, or when
  * another teammate's part is unfinished. No AI call. Never throws.
  */
-export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "threadParentId" | "authorName" | "authorRole">, teammate: Pick<Teammate, "name">, actions: readonly unknown[],
+export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "threadParentId" | "authorName" | "authorRole"> & { body?: string | null }, teammate: Pick<Teammate, "name">, actions: readonly unknown[],
   deps: Pick<FollowThroughDeps, "broadcast">): Promise<"closed" | "left"> {
   try {
     const cardId = message.threadParentId;
     if (!cardId || message.authorRole === "system" || !message.authorName) return "left";
     const sent = actions.some((raw) => { const action = raw as { tool?: unknown; ok?: unknown } | null; return Boolean(action && action.ok === true && typeof action.tool === "string" && APPROVED_SENDS.has(action.tool)); });
     if (!sent || leftForPerson(actions)) return "left";
-    const work = await workOnCard(db, cardId);
-    const waiting = work.filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
-    if (waiting.length !== 1 || waiting[0].state !== "needs_you" || !waiting[0].onlyOkLeft || leftForPerson(work.flatMap((entry) => entry.actions))) return "left";
-    if (await chainOutcome(db, cardId) === "going") return "left";
     const card = await readCard(db, cardId);
-    if (!card) return "left";
+    const { cardIsOpen, cardSteps, waitingReminders } = await import("./cardFollowUp");
+    if (!card || !cardIsOpen(card)) return "left";
+    const texts = actions.flatMap((raw) => { const action = raw as { tool?: unknown; sent?: unknown } | null; return action && APPROVED_SENDS.has(String(action.tool)) && typeof action.sent === "string" ? [action.sent] : []; });
+    const work = await workOnCard(db, cardId);
+    // Their OK on a text settles no money by itself, unless that text or their message says what was decided.
+    const money = cardSteps(card).filter((step) => !step.done && isMoneyStep(step.title));
+    const held = money.length > 0 && !texts.some(saysMoneyDecision) && !saysMoneyDecision(message.body ?? "");
+    const waiting = work.filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
+    if (held || waiting.length !== 1 || waiting[0].state !== "needs_you" || !waiting[0].onlyOkLeft || leftForPerson(work.flatMap((entry) => entry.actions))) {
+      // The text went out and the card stays open: it says what it waits for now, with a check on the customer's answer.
+      const last = waiting.at(-1), asks = texts.some((text) => text.includes("?"));
+      if (last?.state === "needs_you" && (held || asks)) {
+        const kept = (await waitingReminders(db, cardId)).map((entry) => entry.timer);
+        const check = !held && !kept.length ? await customerCheck(db, { root: card, phone: cardCustomerPhone(card.metadata), chosen: null, quiet: 0, requestId: last.id }) : null;
+        const due = [...kept, ...(check ? [check] : [])].map((timer) => timer.dueAt);
+        await changeMetadata(db, last.id, (metadata) => ({ ...metadata, ...(check ? { agentTimers: [...(Array.isArray(metadata.agentTimers) ? metadata.agentTimers : []), check] } : {}),
+          agentFollowThrough: { ...metadata.agentFollowThrough, onlyOkLeft: undefined, waitingFor: { for: held ? "staff" : "customer", ...(due.length ? { until: Math.min(...due) } : {}) },
+            summary: held ? `The message went out. Still open: "${money[0]!.title}". ${MONEY_QUESTION}` : "The message went out; waiting for the customer's answer." } }));
+        try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ }
+      }
+      return "left";
+    }
+    if (await chainOutcome(db, cardId) === "going") return "left";
     const closed = await closeHandledTask(db, card, [teammate.name], { by: message.authorName });
     if (closed !== "closed") return "left";
     // The line on the card then says "Handled by", not "needs you", with when and how it was finished: the board plays the

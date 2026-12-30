@@ -406,7 +406,8 @@ export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStream
 /** `at` (owner-approved done cards, 2026-12-23): when the step was done, for the "What Maya did" list on the card.
  * `sent` (owner-approved 2026-12-23): the exact words of a text, email or portal reply that went out, shown in a quote
  * under the agent's message (the summary keeps only the start). Display only: nothing reads it to decide anything. */
-export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string };
+/** `moneyAsked`: a money step was left open and the person is asked what was decided (./handledByPerson). */
+export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string; moneyAsked?: true };
 export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
