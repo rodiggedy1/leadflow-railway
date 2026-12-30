@@ -50,9 +50,9 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
       const at = typeof value?.at === "number" && Number.isFinite(value.at) ? value.at : message.ts;
       const state: FollowThroughState = saved === "working" && nowMs - at >= FOLLOW_THROUGH_STUCK_MS ? "failed" : saved;
       const actions = (Array.isArray(parsed.mayaActions) ? parsed.mayaActions : []).flatMap((item: unknown) => {
-        const action = item as { tool?: unknown; ok?: unknown; summary?: unknown; at?: unknown } | null;
+        const action = item as { tool?: unknown; ok?: unknown; summary?: unknown; at?: unknown; recovered?: unknown } | null;
         return action && typeof action.tool === "string" && typeof action.summary === "string"
-          ? [{ tool: action.tool, ok: action.ok !== false, summary: action.summary, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null }] : [];
+          ? [{ tool: action.tool, ok: action.ok !== false, summary: action.summary, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null, ...(action.recovered === true ? { recovered: true } : {}) }] : [];
       });
       entries.set(cardId, [...(entries.get(cardId) ?? []), { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at,
         startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions, handoff: Boolean(value?.handoff && typeof value.handoff === "object") }]);

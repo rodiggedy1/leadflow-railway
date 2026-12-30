@@ -94,6 +94,8 @@ export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; 
     const meta = objectOf(row.metadata), work = meta.agentFollowThrough;
     if (!work) continue;
     if (work.state === "working") return null;
+    // A look that was cut off saw nothing: it is tried once more from where the last finished one left off (./resumeWork).
+    if (work.look && work.state === "failed") continue;
     if (!work.handoff) anchor = row;
     // Counted from when they picked it up: what came in while they worked is still new.
     seen = Math.max(seen, work.look ? num(work.look.seen) : work.handoff ? 0 : row.at, num(meta.agentLook?.seen));
@@ -282,12 +284,13 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
 /** Takes the look: only one server gets it. */
 export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimedAt" | "tries" | "seen" | "upTo">, now: number): Promise<boolean> {
   return changeMetadata(db, due.anchorId, (metadata) => num(metadata.agentLook?.at) !== due.claimedAt ? null
-    : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1 } });
+    // What is done during the look is noted beside it (./resumeWork): kept for a second try, empty for a new look.
+    : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1 }, agentWork: due.tries && Array.isArray(metadata.agentWork) ? metadata.agentWork : [] });
 }
 
 /** The look is over: everything up to here was seen. */
 export async function finishLook(db: Db, anchorId: number, seen: number, now: number): Promise<void> {
-  await changeMetadata(db, anchorId, (metadata) => ({ ...metadata, agentLook: { at: now, seen, tries: 0 } }));
+  await changeMetadata(db, anchorId, ({ agentWork: _noted, ...metadata }) => ({ ...metadata, agentLook: { at: now, seen, tries: 0 } }));
 }
 
 export type WaitingReminder = { messageId: number; timer: AgentTimer };

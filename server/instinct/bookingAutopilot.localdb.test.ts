@@ -18,6 +18,7 @@ import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFl
 import { changesNeedStaff, leftoversReady } from "./changeParts";
 import { teammateForCard } from "../maya/followThrough";
 import { eventsOnCard } from "../maya/cardFollowUp";
+import { finishInterruptedChanges, forgetInterruptedChanges } from "./interruptedChanges";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -663,5 +664,76 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM team_day_unavailability");
     await pool.query("INSERT INTO emergency_job_offers (caseId, leadflowJobId, teamId, teamName, status, offeredAtMs) VALUES (1, ?, 1, 'Other (Fictional)', 'won', ?)", [off.next, off.record.execution!.at - 1000]);
     expect(await ourDoing(db, off.record)).toBe("the team had an emergency and couldn't make this visit.");
+  });
+
+  // Cut off partway (owner-approved 2026-12-30, fix 4): the change was made, and the app restarted before the rest.
+  describe("a change cut off after it was made", () => {
+    /** Made by the AI `minutes` ago, then nothing. */
+    async function cutOff(minutes: number, change: (record: BookingActionRecord) => BookingActionRecord = record => record, options: { days?: number; extra?: string[] } = {}) {
+      const c = await customer({ recurrence: "one-time", nextInDays: options.days ?? 60 + 7 * (seq % 40) }), newDate = addDays(c.nextDate, 3), quote = "move my cleaning three days later at 2pm";
+      const { id, sessionId } = await request(c, `Hi, can we ${quote}?`, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "14:00", evidenceQuote: quote }, options.extra);
+      await actions.executeBookingAction(db, id, { revision: 1, jobId: c.next, availabilityConfirmed: true }, { id: "leadflow-ai", name: "LeadFlow AI" }, { claimTask: false });
+      await actions.verifyBookingAction(db, id, { id: "leadflow-ai", name: "LeadFlow AI" });
+      const at = Date.now() - minutes * 60_000;
+      const [[row]] = await pool.query("SELECT id, metadata FROM ops_chat_messages WHERE activeDedupKey = ?", [`claude-booking-action:v1:${id}`]) as any;
+      const record = JSON.parse(row.metadata) as BookingActionRecord;
+      await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(change({ ...record, execution: { ...record.execution!, at } })), row.id]);
+      return { ...c, id, sessionId, newDate };
+    }
+    const finish = (f: ReturnType<typeof fakes>) => { forgetInterruptedChanges(); return finishInterruptedChanges(db, Date.now(), f.deps); };
+
+    it("soon after: the customer is confirmed once, the card says what was done and closes; run again, nothing more happens", async () => {
+      const c = await cutOff(20), f = fakes();
+      expect(await finish(f)).toEqual([c.id]);
+      expect(f.texts).toHaveLength(1); expect(f.texts[0]).toMatchObject({ to: c.phone, content: expect.stringMatching(/has been moved to .+ at 2:00 PM/) });
+      const record = (await view(c.id)).record;
+      expect(record.autopilot).toMatchObject({ outcome: "resolved", remaining: [] });
+      expect(record.autopilot!.done.join(" ")).toMatch(/Rescheduled .+ Verified: .+ Confirmation sent to the customer/);
+      expect((await taskOf(c.id))!.status).toBe("done");
+      expect(await finish(f)).toEqual([]); expect(f.texts).toHaveLength(1);
+    });
+    it("a change still being made, one a person made, or with the switch off is left alone", async () => {
+      const running = await cutOff(5), staff = await cutOff(20, record => ({ ...record, execution: { ...record.execution!, by: { id: "staff-7", name: "Jo Park" } } }));
+      const f = fakes();
+      expect(await finish(f)).toEqual([]);
+      const off = await cutOff(20), none = fakes({});
+      expect(await finish(none)).toEqual([]); expect(none.texts).toHaveLength(0);
+      for (const { id } of [running, staff, off]) expect((await view(id)).record.autopilot).toBeUndefined();
+      await finish(f); expect(f.texts).toHaveLength(1);
+    });
+    it("a text that was going out is never sent again: found in the conversation it counts as sent, otherwise a person checks", async () => {
+      const sending = (record: BookingActionRecord): BookingActionRecord => ({ ...record, confirmation: { ...record.confirmation!, status: "sending", by: { id: "leadflow-ai", name: "LeadFlow AI" }, at: record.execution!.at } });
+      const found = await cutOff(20, sending), text = (await view(found.id)).record.confirmation!.text;
+      const history = await historyOf(found.sessionId);
+      await pool.query("UPDATE conversation_sessions SET messageHistory = ? WHERE id = ?", [JSON.stringify([...history, { role: "assistant", content: text, ts: Date.now() - 19 * 60_000 }]), found.sessionId]);
+      const unknown = await cutOff(20, sending), f = fakes();
+      expect((await finish(f)).sort()).toEqual([found.id, unknown.id].sort());
+      expect(f.texts).toHaveLength(0);
+      expect((await view(found.id)).record).toMatchObject({ autopilot: { outcome: "resolved" }, confirmation: { status: "sent" } });
+      expect((await taskOf(found.id))!.status).toBe("done");
+      expect((await view(unknown.id)).record.autopilot).toMatchObject({ outcome: "open", remaining: ["The customer confirmation may have been sent: check the conversation, then record it on the card."] });
+      expect((await taskOf(unknown.id))!.status).not.toBe("done");
+    });
+    it("hours later, or when someone already texted the customer: not texted by itself; the card says it's still to send", async () => {
+      const old = await cutOff(5 * 60), answered = await cutOff(20);
+      const history = await historyOf(answered.sessionId);
+      await pool.query("UPDATE conversation_sessions SET messageHistory = ? WHERE id = ?", [JSON.stringify([...history, { role: "assistant", content: "All set for Friday, see you then!", ts: Date.now() - 5 * 60_000 }]), answered.sessionId]);
+      const f = fakes();
+      expect((await finish(f)).sort()).toEqual([old.id, answered.id].sort());
+      expect(f.texts).toHaveLength(0);
+      for (const { id } of [old, answered]) {
+        expect((await view(id)).record).toMatchObject({ autopilot: { remaining: ["The customer confirmation was not sent: send it from the card."] }, confirmation: { status: "ready" } });
+        expect((await taskOf(id))!.status).not.toBe("done");
+      }
+    });
+    it("a possible fee is still asked about, and the other request on the card stays open", async () => {
+      const c = await cutOff(20, record => ({ ...record, execution: { ...record.execution!, lateRescheduleWarning: true } }), { extra: ["Send the invoice"] }), f = fakes();
+      expect(await finish(f)).toEqual([c.id]);
+      const task = (await taskOf(c.id))!;
+      expect(task.status).not.toBe("done");
+      expect((await view(c.id)).record.autopilot!.done.join(" ")).toContain("Fee check: Within 24 hours");
+      expect(task.items.filter(item => !item.completedBy).map(item => item.title).join(" | ")).toMatch(/Send the invoice/);
+      expect(task.items.some(item => /fee/i.test(item.title) && !item.completedBy)).toBe(true);
+    });
   });
 });
