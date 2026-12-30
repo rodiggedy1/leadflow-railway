@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Loader2 } from "lucide-react";
 import { Face } from "./BoardCard";
 import { listNames } from "./agentHandoffsModel";
 
@@ -16,9 +16,13 @@ type FollowAction = { tool: string; ok: boolean; summary: string; at: number | n
  * order, and who was asked while the card waits for them. One teammate: `team` is just them.
  */
 export type FollowThroughInfo = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number;
-  actions: FollowAction[]; team: string[]; askedName?: string | null };
+  actions: FollowAction[]; team: string[]; askedName?: string | null;
+  /** With "needs_you" (owner-approved 2026-12-30): who the card waits for, and when the teammate looks again by itself. */
+  waitingFor?: { for: WaitingFor; until: number | null } | null };
+export type WaitingFor = "customer" | "approval" | "staff" | "date";
+const WAITING: readonly WaitingFor[] = ["customer", "approval", "staff", "date"];
 const STATES: readonly FollowThroughState[] = ["working", "asked", "handled", "needs_you", "checked", "failed"];
-type Entry = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number; actions: FollowAction[]; handoff: boolean };
+type Entry = { name: string; state: FollowThroughState; summary: string | null; at: number; startedAt: number; actions: FollowAction[]; handoff: boolean; waitingFor?: FollowThroughInfo["waitingFor"] };
 type FeedMessage = { threadParentId: number | null; role: string; from: string; metadata: string | null; ts: number };
 
 /**
@@ -36,7 +40,7 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
   for (const message of messages) {
     if (!message.threadParentId || message.role !== "agent" || !message.metadata?.includes("agentFollowThrough") && !message.metadata?.includes("agentHandoff")) continue;
     try {
-      const parsed = JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown; handoff?: unknown };
+      const parsed = JSON.parse(message.metadata) as { agentFollowThrough?: { cardId?: unknown; state?: unknown; summary?: unknown; at?: unknown; handoff?: unknown; waitingFor?: { for?: unknown; until?: unknown } };
         mayaActions?: unknown; agentHandoff?: { cardId?: unknown; to?: unknown } };
       const ask = parsed.agentHandoff;
       if (ask && typeof ask.cardId === "number" && typeof ask.to === "string") {
@@ -55,7 +59,8 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
           ? [{ tool: action.tool, ok: action.ok !== false, summary: action.summary, at: typeof action.at === "number" && Number.isFinite(action.at) ? action.at : null }] : [];
       });
       entries.set(cardId, [...(entries.get(cardId) ?? []), { name: message.from, state, summary: typeof value?.summary === "string" && value.summary.trim() ? value.summary.trim() : null, at,
-        startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions, handoff: Boolean(value?.handoff && typeof value.handoff === "object") }]);
+        startedAt: Number.isFinite(message.ts) ? Math.min(message.ts, at) : at, actions, handoff: Boolean(value?.handoff && typeof value.handoff === "object"),
+        waitingFor: WAITING.includes(value?.waitingFor?.for as WaitingFor) ? { for: value!.waitingFor!.for as WaitingFor, until: typeof value!.waitingFor!.until === "number" ? value!.waitingFor!.until : null } : null }]);
     } catch { /* not a follow-through message */ }
   }
   const byCard = new Map<number, FollowThroughInfo>();
@@ -67,7 +72,7 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
     const chain = sorted.slice(rootIndex);
     const root = chain[0]!;
     if (chain.length === 1 && root.state !== "asked") {
-      byCard.set(cardId, { name: root.name, state: root.state, summary: root.summary, at: root.at, startedAt: root.startedAt, actions: root.actions, team: [root.name] });
+      byCard.set(cardId, { name: root.name, state: root.state, summary: root.summary, at: root.at, startedAt: root.startedAt, actions: root.actions, team: [root.name], ...(root.waitingFor ? { waitingFor: root.waitingFor } : {}) });
       return;
     }
     const team = chain.map(entry => entry.name).filter((name, index, all) => all.indexOf(name) === index);
@@ -81,7 +86,7 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
     else if (last.state === "asked") {
       const asked = (asks.get(cardId) ?? []).filter(ask => ask.at >= last.startedAt).map(ask => ask.to);
       byCard.set(cardId, { ...base, name: last.name, state: stuck ? stuck.state : "asked", summary: stuck?.summary ?? last.summary, askedName: asked[asked.length - 1] ?? null });
-    } else if (stuck) byCard.set(cardId, { ...base, state: stuck.state, summary: stuck.summary });
+    } else if (stuck) byCard.set(cardId, { ...base, state: stuck.state, summary: stuck.summary, ...(stuck.waitingFor ? { waitingFor: stuck.waitingFor } : {}) });
     else byCard.set(cardId, { ...base, state: chain.every(entry => entry.state === "checked") ? "checked" : "handled",
       summary: [...chain].reverse().find(entry => entry.summary)?.summary ?? null });
   });
@@ -92,13 +97,18 @@ export function followThroughByCard(messages: ReadonlyArray<FeedMessage>, nowMs:
 const names = (team: readonly string[]) => listNames(team);
 
 /** What the line says. */
-export function followThroughText(info: FollowThroughInfo): { label: string; tone: "ok" | "warn" | "busy" } {
+const checksAt = (until: number | null, nowMs: number) => (until && until > nowMs ? `, checks ${new Date(until).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "");
+export function followThroughText(info: FollowThroughInfo, nowMs: number = Date.now()): { label: string; tone: "ok" | "warn" | "busy" | "wait" } {
   const first = info.name.split(/\s+/)[0] || info.name;
   const team = info.team?.length ? info.team : [info.name];
   if (info.state === "working") return { label: `${first} is on it…`, tone: "busy" };
   if (info.state === "asked") return { label: info.askedName ? `${first} asked ${info.askedName.split(/\s+/)[0]}…` : `${first} asked a teammate…`, tone: "busy" };
   if (info.state === "handled") return { label: `Handled by ${names(team)}`, tone: "ok" };
   if (info.state === "checked") return { label: `Checked by ${names(team)}`, tone: "ok" };
+  const waiting = info.state === "needs_you" ? info.waitingFor : null;
+  if (waiting?.for === "customer") return { label: `${first}: waiting for the customer${checksAt(waiting.until, nowMs)}`, tone: "wait" };
+  if (waiting?.for === "date" && waiting.until && waiting.until > nowMs) return { label: `${first}: waiting${checksAt(waiting.until, nowMs)}`, tone: "wait" };
+  if (waiting?.for === "approval") return { label: `${first}: needs your OK`, tone: "warn" };
   if (info.state === "needs_you") return { label: `${first}: needs you`, tone: "warn" };
   return { label: `${first} couldn't finish this one`, tone: "warn" };
 }
@@ -109,7 +119,7 @@ export function FollowThroughLine({ cardId, onOpen }: { cardId: number; onOpen?:
   const info = useContext(FollowThroughCards)?.get(cardId);
   if (!info) return null;
   const { label, tone } = followThroughText(info);
-  const Icon = tone === "busy" ? Loader2 : tone === "ok" ? CheckCircle2 : AlertCircle;
+  const Icon = tone === "busy" ? Loader2 : tone === "ok" ? CheckCircle2 : tone === "wait" ? Clock : AlertCircle;
   // Several teammates on the card: their faces side by side (the one asked joins while they're being asked).
   const faces = info.state === "asked" && info.askedName ? [info.name, info.askedName] : tone === "ok" && info.team?.length > 1 ? info.team : [info.name];
   const body = <>

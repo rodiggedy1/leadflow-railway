@@ -21,7 +21,9 @@ type Db = any;
 export type AgentTimerStatus = "waiting" | "checking" | "done" | "cancelled" | "failed";
 /** requestId: the message that asked for it (the teammate reads that conversation when woken). */
 export type AgentTimer = { id: string; dueAt: number; check: string; requester: string; requestId: number; setAt: number; status: AgentTimerStatus;
-  note?: string | null; by?: string | null; firedAt?: number | null };
+  note?: string | null; by?: string | null; firedAt?: number | null;
+  /** LeadFlow's own check on a card that waits for the customer (./cardDuty): it goes when the card moves on. */
+  waitFor?: "customer" };
 
 /** How far back the minute check looks for timers still waiting (a timer can be set up to this far ahead). */
 export const AGENT_TIMER_MAX_DAYS = 30;

@@ -26,6 +26,7 @@ import { leadPhoneKey, listLeadCalls } from "../leads/leadCallStore";
 import { PHONE10_INDEX_HINT, samePhone10 } from "../leads/phone10";
 import { cardCustomerPhone } from "./cardAdmin";
 import { addedStepNews, aiWindows, callIsMinor, customerNews, isAiRow, lookIsDue, onlyFromAi, shortText as short, whoDidIt, type CardEvent, type CardThreadRow as ThreadRow, type LookHistory, type Window } from "./cardNews";
+import { unansweredTexts } from "./cardDuty";
 import { CUSTOMER_EMAIL_RECEIPT_CHANNEL } from "../instinct/claudeCustomerEmail";
 import { handoffTeammate } from "./handoffs";
 import { changeMetadata, easternTime, timersFromMetadata, type AgentTimer } from "./timers";
@@ -91,7 +92,7 @@ export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tri
 /** What the card's teammate has already seen: their last look, or when they first picked it up. Null while they are on it. */
 export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; seen: number; claimedAt: number; tries: number; retry: boolean; history: LookHistory } | null {
   let seen = 0, anchor: ThreadRow | null = null, lookedAt = -1;
-  const history = { looks: [] as number[], chain: 0 };
+  const history = { looks: [] as number[], chain: 0, newsAt: 0 };
   for (const row of rows) {
     const meta = objectOf(row.metadata), work = meta.agentFollowThrough;
     if (!work) continue;
@@ -99,6 +100,7 @@ export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; 
     if (!work.handoff) anchor = row;
     // Every look is noted on the message it started from: how many today, and how many in a row were only about the AI's own work.
     if (Array.isArray(meta.agentLook?.looks)) history.looks.push(...meta.agentLook.looks.filter((at: unknown) => num(at) > now - DAY_MS));
+    history.newsAt = Math.max(history.newsAt, num(meta.agentLook?.newsAt));
     if (num(meta.agentLook?.at) > lookedAt) { lookedAt = num(meta.agentLook?.at); history.chain = num(meta.agentLook?.chain); }
     // Counted from when they picked it up: what came in while they worked is still new.
     seen = Math.max(seen, work.look ? num(work.look.seen) : work.handoff ? 0 : row.at, num(meta.agentLook?.seen));
@@ -151,6 +153,32 @@ async function threadsOf(db: Db, cardIds: number[]): Promise<Map<number, ThreadR
     for (const row of rows) out.set(row.cardId, [...(out.get(row.cardId) ?? []), { ...row, at: msOf(row.createdAt) }]);
   }
   return out;
+}
+
+/** The start of the customer's next cleaning in the coming two weeks (null: none, or no phone). */
+export async function nextCleaningAt(db: Db, phone: string | null, now: number): Promise<number | null> {
+  const key = leadPhoneKey(phone);
+  if (!key) return null;
+  const { easternToMs, easternWallTime } = await import("../leads/leadFollowUpRules");
+  const dayOf = (ms: number) => { const wall = easternWallTime(ms); return `${wall.year}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`; };
+  const rows = rowsOf(await db.execute(sql`SELECT jobDate, serviceDateTime, bookingStatus FROM leadflow_jobs WHERE jobDate BETWEEN ${dayOf(now)} AND ${dayOf(now + 14 * DAY_MS)}
+    AND RIGHT(REGEXP_REPLACE(customerPhone, '[^0-9]', ''), 10) = ${key}`));
+  const starts = rows.filter((row) => !NOT_COMING.has(String(row.bookingStatus).trim().toLowerCase())).flatMap((row) => {
+    const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(row.jobDate)), time = /[T ](\d{2}):(\d{2})/.exec(String(row.serviceDateTime ?? ""));
+    return day ? [easternToMs(Number(day[1]), Number(day[2]), Number(day[3]), time ? Number(time[1]) : 9, time ? Number(time[2]) : 0)] : [];
+  }).filter((at) => at > now);
+  return starts.length ? Math.min(...starts) : null;
+}
+const NOT_COMING = new Set(["cancelled", "canceled", "rescheduled", "skipped", "completed", "missing_from_launch27"]);
+
+/** Our texts this customer hasn't answered (null: no phone, or no conversation). */
+export async function unansweredBy(db: Db, phone: string | null): Promise<{ count: number; when: string | null } | null> {
+  const key = leadPhoneKey(phone);
+  if (!key) return null;
+  const forms = phoneForms(key);
+  const rows = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} messageHistory FROM conversation_sessions WHERE leadPhone IN (${sql.join(forms.map((form) => sql`${form}`), sql`, `)}) AND ${samePhone10(forms)}`));
+  const { count, lastAt } = unansweredTexts(threadMessages(rows.map((row) => row.messageHistory)));
+  return rows.length ? { count, when: lastAt ? easternTime(lastAt) : null } : null;
 }
 
 export const cardThread = async (db: Db, cardId: number): Promise<ThreadRow[]> => (await threadsOf(db, [cardId])).get(cardId) ?? [];
@@ -367,7 +395,7 @@ export const lookChain = (due: Pick<LookDue, "history" | "events">) => (onlyFrom
 export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimedAt" | "tries" | "seen" | "upTo" | "history" | "events">, now: number): Promise<boolean> {
   return changeMetadata(db, due.anchorId, (metadata) => num(metadata.agentLook?.at) !== due.claimedAt ? null
     : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1,
-      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due) } });
+      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due), newsAt: onlyFromAi(due.events) ? due.history.newsAt ?? 0 : now } });
 }
 
 /** The look is over: everything up to here was seen. */
@@ -407,6 +435,7 @@ export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last" 
     "- Everything settled: finish_card \"handled\", so the card closes. Say who or what settled it.",
     "- Something still open: do your part now, then finish_card \"needs_you\" and say only what is still left, as it stands now. Your message replaces what you said before: rewrite a draft the news made out of date, or say it isn't needed anymore.",
     "- A promise a coworker made, a refund, a payment, a complaint or a question nobody answered is not settled because time passed or the customer went quiet.",
+    "- Say who has the next move with waiting_for. For the customer, LeadFlow sets a check for you; don't write to them again before they had time to answer.",
     "- A waiting reminder that no longer makes sense: put its id in drop_reminders. Keep one that is still needed; the card then stays open until it's checked.",
     ...(input.reminder ? [] : ["- What came in has nothing to do with this card, or changes nothing on it: finish_card \"needs_you\" with nothing_new true. Then nothing is posted."]),
     ...(input.owner ? [`- ${input.owner} HAS THIS CARD. It's theirs to close: don't take over what they are doing. Tick what is done, and if nothing is left say so and ask @${input.owner} whether to close it.`] : []),
@@ -422,7 +451,8 @@ export function cardThreadNote(card: CardLike & { id: number }, author: string):
   const owner = personWithCard(card), open = cardSteps(card).filter((step) => !step.done);
   return [
     `THIS THREAD IS ON A CARD THAT IS STILL OPEN (id ${card.id}).${owner ? ` ${owner} has it.` : ""}${open.length ? ` Its open steps: ${open.map((step) => `${step.id} "${step.title}"`).join("; ")}.` : ""}`,
-    `When ${author} says it is handled, done or not needed anymore, close it before you reply: complete_task with taskId ${card.id}, forPerson "${author}" and a short note of what they said.${owner && owner !== author ? ` ${owner} has this card, so close it only when ${owner} says so, or when ${author} says they are taking it over from ${owner}.` : ""}`,
-    "If they say only part of it is done, don't close it: say what is still open. A question, a plan (\"I'll call them\") or an OK for a text is not \"handled\". Never close it on your own.",
+    `When ${author} says it is handled, done or not needed anymore, close it before you reply: complete_task with taskId ${card.id}, forPerson "${author}" and a short note of what they said${open.length > 1 ? " (whole_card true only when their words cover every open step)" : ""}.${owner && owner !== author ? ` ${owner} has this card, so close it only when ${owner} says so, or when ${author} says they are taking it over from ${owner}.` : ""}`,
+    "If they say only part of it is done, give just those steps in items: the card stays open, and you say what is left. If you can't tell which steps they mean, ask one short question that names them.",
+    "\"I handled it\" never settles money by itself (a refund, a charge, a fee, a credit): ask what was decided. A question, a plan (\"I'll call them\") or an OK for a text is not \"handled\". Never close it on your own.",
   ].join(" ");
 }

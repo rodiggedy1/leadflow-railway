@@ -48,6 +48,8 @@
  *   "booked" count (getUnifiedBookingDetails), and the Metrics page overview (metricsOverview). Read-only.
  * - board_history (owner-approved 2026-12-21, ./boardMemory): search the board's whole history. Read-only.
  */
+import { isMoneyStep, isMoneyText } from "./cardDuty";
+import { moneySettled, saidByPerson, stepsHandled, stillOpenNote, type Handled } from "./handledByPerson";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import { sentText } from "./sentText";
@@ -136,9 +138,11 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
     { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
     { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
-    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). The id of another card on the board works too, with forPerson, when that person says it's handled. When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
+    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). The id of another card on the board works too, with forPerson, when that person says it's handled. When they covered only some of its steps, give items: only those are ticked and the task stays open. A general \"I handled it\" never settles a refund, charge, fee or credit: ask what was decided. When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
       input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done."),
-        forPerson: string("Optional: who it is closed out for, by name (\"me\" means the person who asked you). Leave empty to close it as yourself.") }, required: ["taskId"] } },
+        forPerson: string("Optional: who it is closed out for, by name (\"me\" means the person who asked you). Leave empty to close it as yourself."),
+        items: { type: "array", items: { type: "string" }, description: "Optional: the ids of the only steps they covered, for example item-1." },
+        whole_card: { type: "boolean", description: "With forPerson on a task with several open steps: true only when they said all of it is done." } }, required: ["taskId"] } },
     { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
     { name: "find_team_member", description: "Find a cleaner by name: their full name, phone number and language (the cleaner profiles).",
       input_schema: { type: "object", properties: { name: string("The name, or part of it.") }, required: ["name"] } },
@@ -563,6 +567,14 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     return staff.length === 1 ? { id: String(staff[0].id), name: staff[0].name ?? found } : null;
   }
 
+  /** The card stays open: what was ticked, what is left, and the question about the money when that is why (./handledByPerson). */
+  function moneyOpen(id: number, handled: Handled, person?: string): MayaToolResult {
+    const { tick, held, left } = handled, names = (steps: Array<{ title: string }>) => steps.map((step) => `"${step.title}"`).join(", ");
+    const ticked = tick.length ? `Ticked ${names(tick)} on card #${id}${person ? ` for ${person}` : ""}. ` : "";
+    return { output: { ticked: tick, stillOpen: [...held, ...left], next: stillOpenNote(handled) },
+      action: { tool: "complete_task_item", ok: true, summary: `${ticked}Still open: ${names([...held, ...left])}`, ...(held.length ? { moneyAsked: true as const } : {}) } };
+  }
+
   /** complete_task on a board card that isn't a task: Mark done in the person's name, with that button's own rules. */
   async function closeCardFor(id: number, forPerson: string, note: string): Promise<MayaToolResult> {
     const name = "complete_task";
@@ -572,6 +584,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     if (!forPerson) return fail(name, "Say who it's done for (forPerson): this card is closed when a person says it's handled.");
     const person = await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson);
     if (!person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+    if (saidByPerson(message) && (card.quickAction === "payment_recovery" || isMoneyText(card.body)) && !await moneySettled(db, message)) return moneyOpen(id, { tick: [], held: [{ id: String(id), title: card.body.replace(/\s+/g, " ").slice(0, 160) }], left: [] });
     const result = await applyBoardCardAction(db, { messageId: id, action: "done", actor: person.name, note: [`Closed by ${ACTOR.name} for ${person.name}.`, note].filter(Boolean).join(" ") }, now());
     if (result.ok) return done(name, { done: true, closedFor: person.name }, `Marked card #${id} done for ${person.name}`);
     if (result.reason === "already_done") return done(name, { done: true }, `Card #${id} was already done`);
@@ -878,7 +891,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const id = positive(input.taskId);
         const itemId = text(input.itemId);
         if (!id || !itemId) return fail(name, "Give the task id and the item id.");
-        const task = await (await tasksStore()).completeItem(id, itemId, { ...ACTOR });
+        const store = await tasksStore(), step = saidByPerson(message) ? (await store.get(id).catch(() => null))?.items.find((item) => item.id === itemId && !item.completedBy) : null;
+        if (step && isMoneyStep(step.title) && !await moneySettled(db, message)) return moneyOpen(id, { tick: [], held: [step], left: [] });
+        const task = await store.completeItem(id, itemId, { ...ACTOR });
         return done(name, { task: taskSummary(task as never) }, `Ticked ${itemId} on task #${id}`);
       }
       case "complete_task": {
@@ -890,9 +905,21 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
         // Closing it out for someone (owner-approved 2026-12-20): in their name, taken over from whoever had it.
         const forPerson = text(input.forPerson);
-        if (forPerson) {
-          const person = await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson);
-          if (!person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+        const person = forPerson ? await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson) : null;
+        if (forPerson && !person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+        // Only what the person covered, and never an open money decision by a general "I handled it" (./handledByPerson).
+        const open = current.items.filter((item) => !item.completedBy);
+        if (saidByPerson(message) && open.length) {
+          const items = (Array.isArray(input.items) ? input.items : []).filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim());
+          const handled = stepsHandled(open, { items, wholeCard: input.whole_card === true, person: person?.name ?? null, settled: !open.some((step) => isMoneyStep(step.title)) || await moneySettled(db, message) });
+          if (typeof handled === "string") return { output: { error: handled } };
+          if (handled.held.length || handled.left.length) {
+            if (!person && current.owner && current.owner.id !== ACTOR.id) return fail(name, `Task #${id} is claimed by ${current.owner.name}; only they can mark it done.`);
+            for (const step of handled.tick) await store.tickItem(id, step.id, person ?? { ...ACTOR });
+            return moneyOpen(id, handled, person?.name);
+          }
+        }
+        if (person) {
           const previous = current.owner && current.owner.id !== person.id ? current.owner : null;
           if (!current.owner) await store.claimTask(id, person);
           else if (previous) await store.claimTask(id, person, previous.id);
