@@ -760,6 +760,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     // No clear answer from the email service: it may have gone out, so it is never sent again and a person checks.
     const unclear = await fromCard({ card: (who, date) => { sender.fail = "socket hang up"; return mail(who, date); }, said: (date) => `could we move to ${long(date)} instead?` });
     expect((await view(unclear.output.taskId)).record).toMatchObject({ confirmation: { status: "sending" }, autopilot: { outcome: "open", remaining: [expect.stringContaining("may have been sent")] } });
+    // These bare cards aren't whole ones: the next test file reads every card.
+    await pool.query("DELETE FROM ops_chat_messages WHERE body = 'Email' AND quickAction = 'claude_customer_task'");
   });
 
   it("NOT ASKED (no words, words they never wrote, or a person is texting them): nothing is sent, and telling them stays a step", async () => {
