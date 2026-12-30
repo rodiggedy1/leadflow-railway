@@ -48,6 +48,7 @@
  *   "booked" count (getUnifiedBookingDetails), and the Metrics page overview (metricsOverview). Read-only.
  * - board_history (owner-approved 2026-12-21, ./boardMemory): search the board's whole history. Read-only.
  */
+import { felixSwitch, isFelix } from "./felixPause";
 import { isMoneyStep, isMoneyText } from "./cardDuty";
 import { moneySettled, saidByPerson, stepsHandled, stillOpenNote, type Handled } from "./handledByPerson";
 import { CARD_SEND_TOOLS, WAIT_ONLY_ON_CARD, withWaitForOk } from "./cardSends";
@@ -1020,6 +1021,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
       case "set_timer": {
         if (!canWake) return fail(name, "Timers can't be set from here.");
+        // Felix on his own (owner, 2026-12-30, ./felixPause): while it's off, his timers would never run, so none is set.
+        if (isFelix(deps.teammate?.name) && !(await felixSwitch()).on) return fail(name, "Your own follow-ups are paused in Settings, so a timer can't be set now. Say so, and that someone on the team needs to check back themselves.");
         const check = text(input.check);
         if (check.length < 5) return fail(name, "Say what to check then and what to do.");
         const when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, now());

@@ -43,7 +43,8 @@ const emails: any[] = [];
 const refreshed: number[] = [];
 let switchOn = true;
 const deps: FollowThroughDeps = {
-  switchOn: async () => switchOn, client: () => client, model: "test-model", system: async (teammate) => `You are ${teammate.name}.`,
+  // Felix on his own (owner, 2026-12-30): on here; off is tested in felixPause.localdb.test.ts.
+  switchOn: async () => switchOn, felix: async () => ({ on: true, since: null }), client: () => client, model: "test-model", system: async (teammate) => `You are ${teammate.name}.`,
   tools: (message, teammate) => createMayaTools(db, message, { teammate, nowMs: () => NOW, post: { broadcast: deps.broadcast, push: deps.push }, continueAfterCall: async () => undefined }),
   broadcast: vi.fn(), push: vi.fn(async () => undefined),
   cardTools: (card, teammate) => createCardTools(db, card, teammate, {

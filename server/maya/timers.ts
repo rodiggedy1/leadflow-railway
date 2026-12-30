@@ -11,6 +11,7 @@
  *   scheduled jobs (production only; it covers a restart). Claiming the timer first means it never runs twice.
  */
 import { and, desc, eq, gte, like } from "drizzle-orm";
+import { FELIX_PAUSED_NOTE } from "./felixPause";
 import { opsChatMessages } from "../../drizzle/schema";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -151,7 +152,8 @@ export async function messagesWithWaitingTimers(db: Db, nowMs: number, teammateN
   return (Array.isArray(rows) ? rows : []) as TimerRow[];
 }
 
-export type TimerWake = (row: TimerRow, timer: AgentTimer) => Promise<"answered" | "failed" | "skipped">;
+/** "paused": the teammate's own follow-ups are paused in Settings (./felixPause); the timer ends without an AI call. */
+export type TimerWake = (row: TimerRow, timer: AgentTimer) => Promise<"answered" | "failed" | "skipped" | "paused">;
 
 /** Checks one timer if it is due: claims it, wakes the teammate, and records how it went. Never throws. */
 export async function fireTimer(db: Db, messageId: number, timerId: string, nowMs: number, wake: TimerWake,
@@ -161,12 +163,12 @@ export async function fireTimer(db: Db, messageId: number, timerId: string, nowM
     const claimed = await claimDueTimer(db, messageId, timerId, nowMs);
     if (!claimed) return "not_due";
     refresh(claimed.row);
-    let outcome: "answered" | "failed" | "skipped" = "failed";
+    let outcome: "answered" | "failed" | "skipped" | "paused" = "failed";
     try { outcome = await wake(claimed.row, claimed.timer); } catch (error) {
       console.error(`[Agent timer] ${claimed.row.authorName}'s timer ${timerId} stopped:`, error instanceof Error ? error.message : error);
     }
     const finished = await finishTimer(db, messageId, timerId, outcome === "answered" ? "done" : "failed",
-      outcome === "skipped" ? "The AI teammates are switched off" : outcome === "failed" ? "The check could not run" : null);
+      outcome === "skipped" ? "The AI teammates are switched off" : outcome === "paused" ? FELIX_PAUSED_NOTE : outcome === "failed" ? "The check could not run" : null);
     if (finished) refresh(finished.row);
     return outcome === "answered" ? "fired" : "failed";
   } catch (error) {

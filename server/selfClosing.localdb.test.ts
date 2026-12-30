@@ -11,6 +11,10 @@ const outside = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock("./openphone", () => new Proxy({ sendSms: async (input: unknown) => { outside.calls.push(input); return { success: true }; } } as Record<string, unknown>,
   { get: (target, key) => (key in target ? target[key as string] : key === "then" ? undefined : () => { outside.calls.push(key); }), has: () => true }));
 
+// Felix on his own (owner, 2026-12-30): on for these tests of how his cards wait for him; the last test turns it off.
+const felixState = vi.hoisted(() => ({ on: true }));
+vi.mock("./maya/felixPause", async (original) => ({ ...(await original<typeof import("./maya/felixPause")>()), felixSwitch: async () => ({ on: felixState.on, since: null }) }));
+
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const run = url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url) ? describe : describe.skip;
 const NOW = Date.parse("2026-12-29T15:00:00-05:00"), MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -144,6 +148,19 @@ run("self-closing cards", { timeout: 120_000 }, () => {
     expect(await doneNote(free)).toBeNull();
     expect(await closeHandledCards(db, NOW, { broadcast: () => {}, teammatesOn: async () => false })).toBe(1);
     expect(await doneNote(free)).toContain("team arrived");
+  });
+
+  it("Felix on his own off (2026-12-30): his cards wait for nobody, so a tap closes them as before AI teammates worked them", async () => {
+    const { closeArrivalCardsFor } = await import("./selfClosing");
+    const jobId = await job("in_progress"); await history(jobId, "arrived", NOW - MINUTE);
+    const at = NOW - 3 * MINUTE;
+    const cards = [await card("possible_noshow", {}, { cleanerJobId: jobId, at }), await card("post_start_overdue", {}, { cleanerJobId: jobId, at }),
+      await card("noshow_alert", {}, { cleanerJobId: jobId, at })];
+    felixState.on = false;
+    try {
+      expect(await closeArrivalCardsFor(db, [jobId], NOW)).toBe(3);
+      for (const id of cards) expect(await doneNote(id)).toContain("team arrived");
+    } finally { felixState.on = true; }
   });
 
   it("the teammate looks first on every other kind too (restored 2026-12-29): solved in the first minutes, the card still goes to them", async () => {

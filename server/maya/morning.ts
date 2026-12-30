@@ -399,6 +399,8 @@ export type MorningDeps = MayaPostDeps & {
   /** Makes the write-up's PDF and stores it (./documents); without it, or if it fails, the write-up shows in the post. */
   document?: DocumentStore;
   switchOn(): Promise<boolean>;
+  /** Felix on his own (./felixPause; owner, 2026-12-30). Tests pass their own; live reads Settings. */
+  felix?(): Promise<import("./felixPause").FelixSwitch>;
   client(): MayaClient | null;
   model: string;
   system(teammate: Teammate): Promise<SystemPrompt>;
@@ -559,7 +561,15 @@ export async function startMorningUpdates(db: Db, deps: MorningDeps, trigger: Ru
   const now = deps.nowMs ?? Date.now;
   try {
     if (!await deps.switchOn()) return { started: false, reason: "The AI teammates are switched off in Settings." };
-    const agents = await loadDuties(db);
+    let agents = await loadDuties(db);
+    // Felix on his own off (owner, 2026-12-30, ./felixPause): the 7:00 AM check runs without him; a person's Refresh still asks him.
+    if (trigger === "schedule") {
+      const { felixSwitch, mayStartAlone } = await import("./felixPause");
+      const felix = await (deps.felix ?? felixSwitch)().catch(() => ({ on: false, since: null }));
+      const all = agents.length;
+      agents = agents.filter((agent) => mayStartAlone(agent.name, felix));
+      if (all && !agents.length) return { started: false, reason: "Felix's own work is paused in Settings." };
+    }
     if (!agents.length) return { started: false, reason: "No AI teammate has duties yet." };
     const claim = await claimRun(db, trigger, now());
     if (!claim.ok) return { started: false, reason: claim.reason };

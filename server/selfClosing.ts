@@ -156,11 +156,17 @@ const TEAMMATE_FIRST = SELF_CLOSING_KINDS.filter(kind => kind !== "noshow_alert"
 /** The cards among these an AI teammate still has to work, or is working now: they close on the first check after that (owner,
  * 2026-12-29: "preserve the full capabilities of the system"). A card no teammate picks up (a person claimed it, too old, a
  * finished task) and every card while the AI teammates are off wait for nobody. */
-async function stillWithTeammate(db: Db, cards: Card[], now: number, teammatesOn?: () => Promise<boolean>): Promise<Set<number>> {
+async function stillWithTeammate(db: Db, cards: Card[], now: number, teammatesOn?: () => Promise<boolean>,
+  felixOn?: () => Promise<import("./maya/felixPause").FelixSwitch>): Promise<Set<number>> {
   // Picked up within half an hour, and at most half an hour's work: an older card never waits, and needs no reading here.
-  const mine = cards.filter(card => TEAMMATE_FIRST.includes(card.kind) && now - card.at < HOUR_MS);
+  let mine = cards.filter(card => TEAMMATE_FIRST.includes(card.kind) && now - card.at < HOUR_MS);
   if (!mine.length || !await (teammatesOn ?? (await import("./maya/chat")).mayaSwitchOn)()) return new Set();
-  const { FOLLOW_THROUGH_MAX_AGE_MS, followKey, needsFollowThrough, readFollowKey } = await import("./maya/followThrough");
+  const { FOLLOW_THROUGH_MAX_AGE_MS, followKey, followThroughTeammate, needsFollowThrough, readFollowKey } = await import("./maya/followThrough");
+  // Felix on his own off (owner, 2026-12-30, ./maya/felixPause): his cards wait for nobody, as before AI teammates worked them.
+  const { felixSwitch, mayStartAlone } = await import("./maya/felixPause");
+  const felix = await (felixOn ?? felixSwitch)();
+  mine = mine.filter(card => mayStartAlone(followThroughTeammate(card.kind)?.name, felix, card.at));
+  if (!mine.length) return new Set();
   const replies = await db.select({ key: opsChatMessages.activeDedupKey, metadata: opsChatMessages.metadata, at: opsChatMessages.createdAt }).from(opsChatMessages)
     .where(inArray(opsChatMessages.activeDedupKey, mine.map(card => followKey(card.id))));
   const taken = new Map(replies.map(row => [readFollowKey(row.key), row] as const));

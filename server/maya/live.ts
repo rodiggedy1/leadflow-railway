@@ -10,6 +10,7 @@ import { startAgentTyping, startAgentWorking } from "../chatTyping";
 import { dutiesFor, dutiesInstructions, elevenLabsSpeech, mp3Seconds, startMorningUpdates, voiceFor, type MorningDeps } from "./morning";
 import { pagesLine } from "./pageAccess";
 import { recentBoardActivity } from "./boardMemory";
+import { felixSwitch, mayStartAlone } from "./felixPause";
 
 /** Maya's instructions (or a board teammate's: Maya's with their own name, job, chat and voice), then how to read
  * Instinct's records and Instinct's rules, then the company knowledge. In two parts (owner-approved 2026-12-29, AI cost
@@ -152,6 +153,9 @@ export function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: May
       if (!card || !timer.closedAt || !await deps.switchOn() || !await reopenUnanswered(db, card.id, timer)) return "answered";
       card = await readChatRow(db, card.id);
     }
+    // Felix on his own (owner, 2026-12-30, ./felixPause): while it's off, his timers end here, before any AI call. LeadFlow's own
+    // check above (re-opening a card whose question went unanswered) still runs.
+    if (!mayStartAlone(teammate.name, await felixSwitch())) return "paused";
     if (card && onCard && cardIsOpen(card)) {
       if (!await deps.switchOn()) return "skipped";
       const tell = await personToTell(db, request, Date.now());

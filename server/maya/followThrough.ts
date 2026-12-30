@@ -29,6 +29,7 @@ import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTit
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { ruleAnswer } from "./ruleCards";
+import { felixSwitch, mayStartAlone, type FelixSwitch } from "./felixPause";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, changeMetadata, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 import { checkGap, customerCheckAt, isMoneyStep, MONEY_QUESTION, quietChecks, readWaitingFor, saysMoneyDecision, WAITING_FOR, type WaitingFor } from "./cardDuty";
 import { isAiRow } from "./cardNews";
@@ -410,6 +411,8 @@ export type FollowThroughDeps = MayaDeps & {
   cardTools?(card: ChatRow, teammate: Teammate): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner }>;
   /** Who a teammate asks before texting (./askPeople: the staff online now, else the owner). */
   askPeople?(): Promise<string[]>;
+  /** Felix on his own (./felixPause; owner, 2026-12-30). Tests pass their own; live reads Settings. */
+  felix?(): Promise<FelixSwitch>;
 };
 
 /** Who to ask, never throwing (nobody when the list can't be read). */
@@ -1280,11 +1283,19 @@ export async function finishStuckClaims(db: Db, nowMs: number, deps: Pick<Follow
 /** The every-minute check: asks past their 10 minutes become "Needs you"; asks waiting (after a restart) are picked up;
  * then the new cards, a few at a time. Returns how many it started. The work runs in the background (each card and each ask
  * is claimed first, so nothing is picked up twice). Never throws. */
+/** The card's teammate may be started on it by LeadFlow (./felixPause). */
+function startsAlone(card: Pick<CardRow, "quickAction" | "createdAt">, felix: FelixSwitch): boolean {
+  return mayStartAlone(followThroughTeammate(card.quickAction)?.name, felix, card.createdAt);
+}
+
 export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, nowMs: number): Promise<number> {
   try {
     // Stuck "On it…" spinners are finished even while the switch is off (they're left from earlier work).
     await finishStuckClaims(db, nowMs, deps);
     if (!await deps.switchOn()) return 0;
+    // Felix on his own (owner, 2026-12-30, ./felixPause): while it's off he is started for nothing below, and nobody is
+    // started in his place. Everything else (the other teammates, timeouts, LeadFlow's own checks) runs as before.
+    const felix = await (deps.felix ?? felixSwitch)().catch(() => ({ on: false, since: null }));
     const { pickUp, overdue } = await waitingAsks(db, nowMs).catch(() => ({ pickUp: [], overdue: [] }));
     for (const ask of overdue) {
       if (inFlight.has(ask.handoff.cardId)) continue;
@@ -1301,28 +1312,31 @@ export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, now
     for (const ask of pickUp) {
       if (inFlight.size >= FOLLOW_THROUGH_BATCH) break;
       if (inFlight.has(ask.handoff.cardId)) continue;
+      // An ask to Felix while he's off waits, then times out like any unanswered ask (the card says so; nobody else takes it).
+      if (!mayStartAlone(ask.handoff.to, felix)) continue;
       inFlight.add(ask.handoff.cardId); started += 1;
       void runHandoffs(db, deps, ask.handoff.cardId, [ask.id]).catch(() => undefined).finally(() => { inFlight.delete(ask.handoff.cardId); });
     }
     if (inFlight.size >= FOLLOW_THROUGH_BATCH) return started;
-    const cards = (await cardsToFollowThrough(db, nowMs, pickUpLate)).filter((card) => !inFlight.has(card.id)).slice(0, FOLLOW_THROUGH_BATCH - inFlight.size);
+    const cards = (await cardsToFollowThrough(db, nowMs, pickUpLate)).filter((card) => !inFlight.has(card.id) && startsAlone(card, felix)).slice(0, FOLLOW_THROUGH_BATCH - inFlight.size);
     for (const card of cards) {
       inFlight.add(card.id); pickUpLate.delete(card.id);
       void followThroughCard(db, card, deps).catch(() => "failed" as const).finally(() => { inFlight.delete(card.id); });
     }
     if (cards.length || inFlight.size >= FOLLOW_THROUGH_BATCH) return started + cards.length;
     // Work cut off partway gets its second try (./resumeWork).
-    const [cutOff] = (await workToResume(db, nowMs)).filter((entry) => !inFlight.has(entry.cardId));
+    const [cutOff] = (await workToResume(db, nowMs)).filter((entry) => !inFlight.has(entry.cardId) && mayStartAlone(entry.authorName, felix));
     if (cutOff) {
       inFlight.add(cutOff.cardId);
       void resumeCard(db, deps, cutOff).finally(() => { inFlight.delete(cutOff.cardId); });
       return started + 1;
     }
     // Nothing new to pick up: a card already worked where something happened since (./cardFollowUp).
-    const [due] = (await (await import("./cardFollowUp")).cardsToLookAt(db, nowMs)).filter((look) => !inFlight.has(look.card.id));
+    const [due] = (await (await import("./cardFollowUp")).cardsToLookAt(db, nowMs)).filter((look) => !inFlight.has(look.card.id)
+      && mayStartAlone((handoffTeammate(look.by) ?? followThroughTeammate(look.card.quickAction))?.name, felix));
     if (!due) {
       if (nowMs - neverCheckedAt < NEVER_PICKED_UP_EVERY_MS) return started;
-      const [late] = (await cardsNeverPickedUp(db, nowMs)).filter((card) => !inFlight.has(card.id));
+      const [late] = (await cardsNeverPickedUp(db, nowMs)).filter((card) => !inFlight.has(card.id) && startsAlone(card, felix));
       if (!late) { neverCheckedAt = nowMs; return started; }
       inFlight.add(late.id);
       void followThroughCard(db, late, deps).catch(() => "failed" as const).finally(() => { inFlight.delete(late.id); });

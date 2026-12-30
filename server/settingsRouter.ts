@@ -610,6 +610,23 @@ export const settingsRouter = router({
     return { enabled: input.enabled };
   }),
 
+  /** Felix on his own (owner, 2026-12-30, ./maya/felixPause): off from this release on. Off: LeadFlow never starts Felix by itself
+   * (new cards, looks again, timers, hand-offs, the 7:00 AM check); a person tagging or replying to him still gets him. Admin only. */
+  felixOnOwn: adminAgentProcedure.query(async () => {
+    const { felixSwitch } = await import("./maya/felixPause");
+    return { enabled: (await felixSwitch()).on };
+  }),
+  setFelixOnOwn: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { FELIX_ON_OWN_SETTING, felixSwitchValue } = await import("./maya/felixPause");
+    const value = felixSwitchValue(input.enabled, Date.now());
+    await db.insert(appSettings).values({ key: FELIX_ON_OWN_SETTING, value, label: "Felix works on his own",
+      description: "Off: Felix answers only when a person tags or replies to him; LeadFlow doesn't start him on cards, timers, hand-offs or the morning check. On: as before. Settings → Felix on his own.", fieldType: "text" })
+      .onDuplicateKeyUpdate({ set: { value } });
+    return { enabled: input.enabled };
+  }),
+
   /** Rolling native recurring visits (owner-approved 2026-11-30): the switch (off by default), the last run, and "Run now"
    * (same work as the nightly run; refused while switched off). Admin staff only. */
   nativeRecurrence: adminAgentProcedure.query(async () => {
