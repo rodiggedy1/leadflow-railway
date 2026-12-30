@@ -12,6 +12,7 @@ import { nativeBookingFrequency, NATIVE_BOOKING_OPERATIONAL_ORIGIN } from "../bo
 import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
+import { formatBookingDate, isAutomaticSkipConfirmation } from "../../shared/claudeBookingActions";
 
 const url = process.env.BOOKING_ACTIONS_TEST_DB;
 const local = Boolean(url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url));
@@ -132,6 +133,47 @@ run("Phase A booking changes on a real local TiDB", { timeout: 120_000 }, () => 
     const after = await jobsOf(s.b);
     expect(after.filter(row => row.jobDate === addDays(s.nextDate, 14))).toHaveLength(1);
     expect(after).toHaveLength(6);
+  });
+
+  // Owner, 2026-12-30: Instinct said the next cleaning was the 8th, the skip text said the 15th (the schedule's own next date).
+  const skipNamed = async (phone: string, s: { nextDate: string; next: number }) => {
+    const id = await task(phone, "please skip that one", { type: "skip_visit", visitDate: s.nextDate, newDate: null, newTime: null, evidenceQuote: "skip that one" });
+    await execute(id, s.next);
+    const verified = await verify(id);
+    expect(verified.status).toBe("verified");
+    return { id, text: verified.confirmation!.text };
+  };
+  it("SKIP text names the customer's real next cleaning: an extra visit before the schedule's own next date", async () => {
+    const phone = newPhone(), s = await runningSeries(phone);
+    await visit(s.b, addDays(s.nextDate, 2)); // e.g. a cleaning moved onto an off-pattern day
+    const { text } = await skipNamed(phone, s);
+    expect(text).toContain(`Your next cleaning is ${formatBookingDate(addDays(s.nextDate, 2))} at 10:00 AM.`);
+    expect(text).not.toContain(formatBookingDate(addDays(s.nextDate, 7)));
+    expect((await jobsOf(s.b)).filter(row => row.jobDate === addDays(s.nextDate, 7))).toHaveLength(1); // the schedule itself carries on as before
+  });
+  it("SKIP text names the customer's real next cleaning: another booking of theirs at the same address", async () => {
+    const phone = newPhone(), s = await runningSeries(phone);
+    const other = await booking(phone, addDays(s.nextDate, 4), { recurrence: "one-time" });
+    await visit(other, addDays(s.nextDate, 4));
+    const { text } = await skipNamed(phone, s);
+    expect(text).toContain(`Your next cleaning is ${formatBookingDate(addDays(s.nextDate, 4))} at 10:00 AM.`);
+  });
+  it("SKIP text never names another customer's cleaning at the same address; with nothing sooner it names the schedule's next date as before", async () => {
+    const phone = newPhone(), s = await runningSeries(phone);
+    const stranger = await booking(newPhone(), addDays(s.nextDate, 2), { recurrence: "one-time" });
+    await visit(stranger, addDays(s.nextDate, 2));
+    const { text } = await skipNamed(phone, s);
+    expect(text).toBe(`Hi Fictional, your cleaning on ${formatBookingDate(s.nextDate)} has been skipped. Your next cleaning is ${formatBookingDate(addDays(s.nextDate, 7))} at 10:00 AM. – Maids in Black`);
+  });
+  it("SKIP text is brought up to date when the named cleaning moves before it is sent; an edited text is left alone", async () => {
+    const phone = newPhone(), s = await runningSeries(phone);
+    const extra = await visit(s.b, addDays(s.nextDate, 2));
+    const { id } = await skipNamed(phone, s);
+    await db.update(leadflowJobs).set({ jobDate: addDays(s.nextDate, 3), serviceDateTime: iso(addDays(s.nextDate, 3), "10:00") }).where(eq(leadflowJobs.id, extra));
+    const refreshed = await actions.refreshTextsToFinalState(db, id);
+    expect(refreshed!.confirmation!.text).toContain(`Your next cleaning is ${formatBookingDate(addDays(s.nextDate, 3))} at 10:00 AM.`);
+    expect(isAutomaticSkipConfirmation("Hi Fictional, your cleaning on Friday, January 1 has been skipped. See you on the 8th! – Maids in Black",
+      { customerName: "Fictional Maya Lane", date: "2027-01-01" })).toBe(false);
   });
 
   it("SKIP: when the next visit already exists it is kept as is (no duplicate)", async () => {

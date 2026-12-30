@@ -6,7 +6,7 @@
  * hold, sends a message or contacts anyone (the team notice for instructions is only prepared and tracked here; the
  * router hands it to the existing text-sending function). Launch27 visits are never touched.
  */
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import {
   bookingCashAppPayments, bookingPaymentProfiles, bookings, bookingSeries, cleanerProfiles, leadflowJobs,
@@ -15,7 +15,7 @@ import {
 import {
   BOOKING_ACTION_CHANNEL, BOOKING_ACTION_QUICK_ACTION, CLAUDE_BOOKING_ACTIONS_ENABLED, bookingActionKey, dismissedBookingActionKey,
   bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, formatArrivalWindow, formatBookingDate,
-  bookingActionTypeSchema, formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
+  isAutomaticSkipConfirmation, bookingActionTypeSchema, formatBookingTime, isVisitChangeType, modelBookingActionSchema, modelTeamTranslationsSchema, teamLanguageOf, teamNoticeDraft,
   TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionAssessment, type BookingActionRecord, type BookingActionRequest, type BookingActionView,
   type Autopilot, type BookingActionVisit, type TeamLanguage, type TeamNotice, type TeamRecipient,
 } from "../../shared/claudeBookingActions";
@@ -955,6 +955,38 @@ function visitChangeNote(number: string, job: JobRow, change: NonNullable<NonNul
   if (change.kind === "update_instructions") return `Added cleaning instructions to booking ${number} visit ${job.jobDate}${scope}${next}`;
   return `Reassigned booking ${number} visit ${job.jobDate} from ${job.teamName ?? "no team"} to ${change.team!.name}${scope}${next}`;
 }
+type NextVisit = { date: string; time: string | null; arrivalWindow: BookingActionVisit["arrivalWindow"] };
+/** The customer's real next cleaning after a skipped visit (owner, 2026-12-30: Instinct said the 8th, the skip text said the
+ * 15th): the earliest active visit after the skipped date on the same booking, or on another of the customer's bookings at the
+ * same address (same phone), not only the next date of the skipped visit's repeat pattern. Null when there is none. */
+async function nextCleaningAfter(q: Tx, skippedJobId: number, skippedDate: string): Promise<(NextVisit & { jobId: number }) | null> {
+  const [skipped] = await q.select().from(leadflowJobs).where(eq(leadflowJobs.id, skippedJobId)).limit(1);
+  if (!skipped) return null;
+  const address = skipped.jobAddress;
+  const sameCustomer = [
+    skipped.bookingId ? eq(leadflowJobs.bookingId, skipped.bookingId) : null,
+    skipped.customerPhone && address ? and(eq(leadflowJobs.customerPhone, skipped.customerPhone), eq(leadflowJobs.jobAddress, address)) : null,
+  ].filter((condition): condition is NonNullable<typeof condition> => condition !== null);
+  if (!sameCustomer.length) return null;
+  const rows = (await q.select().from(leadflowJobs).where(and(gt(leadflowJobs.jobDate, skippedDate), or(...sameCustomer)))
+    .orderBy(asc(leadflowJobs.jobDate), asc(leadflowJobs.id))).filter(row => row.id !== skipped.id && row.bookingId !== null && jobActive(row));
+  const firstDate = rows[0]?.jobDate;
+  const sameDay = rows.filter(row => row.jobDate === firstDate);
+  const bookingRows = sameDay.length ? await q.select().from(bookings).where(inArray(bookings.id, sameDay.map(row => row.bookingId!))) : [];
+  const visits = sameDay.flatMap(row => { const booking = bookingRows.find(candidate => candidate.id === row.bookingId); return booking ? [visitOf(booking, row)] : []; })
+    .sort((a, b) => (a.time ?? "99:99").localeCompare(b.time ?? "99:99"));
+  const first = visits[0];
+  return first ? { jobId: first.jobId, date: first.date, time: first.time, arrivalWindow: first.arrivalWindow } : null;
+}
+/** The next cleaning named in a skip confirmation: the customer's real next cleaning. When that is the schedule's own next
+ * visit on its planned date, the wording is exactly as before. */
+async function skipConfirmationNext(q: Tx, execution: NonNullable<BookingActionRecord["execution"]>): Promise<NextVisit | null> {
+  const continuation = execution.change?.continuation ?? null;
+  const pattern = continuation ? { date: continuation.date, time: continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null;
+  const earliest = await nextCleaningAfter(q, execution.jobId, execution.previous.date);
+  if (!earliest || (pattern && (pattern.date < earliest.date || (continuation!.jobId === earliest.jobId && earliest.date === pattern.date)))) return pattern;
+  return { date: earliest.date, time: earliest.time, arrivalWindow: earliest.arrivalWindow };
+}
 type UpdateCanonical = (tx: Tx, input: { bookingId: number; requestedLocalDate: string; requestedLocalTime: string; rescheduleMode: "visit" | "subsequent" }) => Promise<unknown>;
 async function recordFailure(db: Db, taskId: number, actor: TaskActor, error: unknown): Promise<void> {
   try {
@@ -999,8 +1031,7 @@ export async function verifyBookingAction(db: Db, taskId: number, actor: TaskAct
       ...(change?.extras ? { extras: { items: change.extras.items, afterCents: change.extras.afterCents } } : {}),
       date: execution.expected.date ?? execution.previous.date, time: execution.expected.time, arrivalWindow: execution.expected.arrivalWindow,
       ...(execution.series ? { scope: "future" as const, recurrence: execution.series.recurrence } : {}),
-      ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
-        ? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null } : {}) });
+      ...(change ? { scope: change.scope, next: change.kind === "skip_visit" ? await skipConfirmationNext(tx, execution) : null } : {}) });
     const item = record.itemId ? lockedTask.items.find(candidate => candidate.id === record.itemId) : undefined;
     if (item && !item.completedBy && lockedTask.status !== "done") {
       // Existing checklist semantics: the approving staff member, noted as executed and verified by LeadFlow.
@@ -1052,12 +1083,15 @@ export async function refreshTextsToFinalState(db: Db, taskId: number): Promise<
         ...(change?.extras ? { extras: { items: change.extras.items, afterCents: change.extras.afterCents } } : {}),
         date: visit?.date ?? execution.expected.date ?? execution.previous.date, time: visit ? visit.time : execution.expected.time,
         arrivalWindow: visit ? visit.arrivalWindow : execution.expected.arrivalWindow,
-        ...(change ? { scope: change.scope, next: change.kind === "skip_visit" && change.continuation
-          ? following ?? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null } : {}) });
+        ...(change ? { scope: change.scope, next: change.kind === "skip_visit"
+          ? following ?? (change.continuation ? { date: change.continuation.date, time: change.continuation.time, arrivalWindow: execution.expected.arrivalWindow } : null) : null } : {}) });
       const target = record.request.type === "skip_visit" ? null : await visitNow(change?.extras?.jobId ?? execution.jobId);
-      const following = change?.kind === "skip_visit" && change.continuation ? await visitNow(change.continuation.jobId) : null;
+      // A skip names the customer's real next cleaning as it is now (owner, 2026-12-30), not only the schedule's own next visit.
+      const following = change?.kind === "skip_visit" ? await nextCleaningAfter(tx, execution.jobId, execution.previous.date) : null;
       const text = confirmationFor(target, following);
-      if (record.confirmation.text === confirmationFor(null, null) && text !== record.confirmation.text) next = { ...next, confirmation: { ...record.confirmation, text } };
+      const automatic = record.confirmation.text === confirmationFor(null, null) || (change?.kind === "skip_visit"
+        && isAutomaticSkipConfirmation(record.confirmation.text, { customerName, date: execution.expected.date ?? execution.previous.date }));
+      if (automatic && text !== record.confirmation.text) next = { ...next, confirmation: { ...record.confirmation, text } };
     }
     // The team message (instructions and extras), drafted before the change: the same template with the final date and time.
     const notice = record.teamNotice;

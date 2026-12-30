@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SMS_HISTORY_AND_RECORDS_INSTRUCTIONS } from "./smsBookingQuoteGeneration";
-import { bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, modelBookingActionSchema } from "../../shared/claudeBookingActions";
+import { bookingActionRecordSchema, bookingActionRequestSchema, bookingConfirmationText, isAutomaticSkipConfirmation, modelBookingActionSchema } from "../../shared/claudeBookingActions";
 import { attachProposedBookingAction } from "./claudeBookingActions";
 
 const ADDED = "\nOTHER VISIT CHANGES (";
@@ -104,6 +104,14 @@ describe("draft confirmation texts (staff review and can edit before sending)", 
       .toBe("Hi Maya, your cleaning on Saturday, December 5 has been skipped. Your next cleaning is Saturday, December 12 at 10:00 AM. – Maids in Black");
     expect(bookingConfirmationText({ ...common, type: "skip_visit", next: { date: "2026-12-12", time: "08:00", arrivalWindow: { start: "08:00", end: "12:00" } } }))
       .toContain("Your next cleaning is Saturday, December 12, with your arrival window of 8:00 AM–12:00 PM.");
+  });
+  it("a skip text is still automatic whichever next cleaning it names; a person's edit is not (owner, 2026-12-30)", () => {
+    const who = { customerName: "Maya Lane", date: "2026-12-05" };
+    for (const next of [null, { date: "2026-12-08", time: "10:00", arrivalWindow: null }, { date: "2026-12-19", time: "08:00", arrivalWindow: { start: "08:00", end: "12:00" } }])
+      expect(isAutomaticSkipConfirmation(bookingConfirmationText({ ...common, type: "skip_visit", next }), who)).toBe(true);
+    expect(isAutomaticSkipConfirmation("Hi Maya, your cleaning on Saturday, December 5 has been skipped. Your next cleaning is Tuesday, December 8 at 10:00 AM, see you then! – Maids in Black", who)).toBe(false);
+    expect(isAutomaticSkipConfirmation("Hi Maya, your cleaning on Saturday, December 5 has been skipped. Your next cleaning is Saturday, December 12 at 10:00 AM. – Maids in Black", { ...who, date: "2026-12-06" })).toBe(false);
+    expect(isAutomaticSkipConfirmation("Hi Maya, no cleaning this Saturday. – Maids in Black", who)).toBe(false);
   });
   it("instructions and team say which visits", () => {
     expect(bookingConfirmationText({ ...common, type: "update_instructions", scope: "visit" }))

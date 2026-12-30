@@ -13,7 +13,7 @@ import { businessLocalDateTimeToUtcMs } from "../utils/businessTime";
 import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./claudeCustomerTasksStore";
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
-import { TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
+import { formatBookingDate, TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
 import { answerFlag, flagsNotSettled, forgetFlagCheck, NO_FEE_QUESTION, ourDoing, recheckChangeFlags, settleUntold } from "./changeFlags";
 import { createMayaTools } from "../maya/tools";
 import { CHANGE_FLAG_ANSWERS } from "../../shared/claudeCustomerTasks";
@@ -141,7 +141,9 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect(done).toContain("Verified: The visit is skipped and no next visit was added;");
     expect(done).toMatch(/Note: This customer already has a cleaning on .+ They may have two schedules\./);
     expect(f.texts).toHaveLength(1);
-    expect(f.texts[0].content).toMatch(/has been skipped\. – Maids in Black$/);
+    // The customer's real next cleaning is named, even on the other booking (owner, 2026-12-30).
+    expect(f.texts[0].content).toMatch(/has been skipped\. Your next cleaning is .+ at 10:00 AM\. – Maids in Black$/);
+    expect(f.texts[0].content).toContain(`Your next cleaning is ${formatBookingDate(other.nextDate)} at 10:00 AM.`);
     expect((await taskOf(id))!.status).toBe("done");
   });
 

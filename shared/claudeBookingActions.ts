@@ -381,6 +381,17 @@ export function bookingConfirmationText(input: { customerName: string | null; ty
     : `${formatBookingDate(input.date)} at ${formatBookingTime(input.time!)}`;
   return `${greeting} you're all set! Your cleaning has been moved to ${when}. – Maids in Black`;
 }
+/** Whether a skip confirmation is still in the automatic wording above, whichever next cleaning it names (owner, 2026-12-30),
+ * so it can be brought up to date; a text a person edited is left as it is. */
+export function isAutomaticSkipConfirmation(text: string, input: { customerName: string | null; date: string }): boolean {
+  const end = " – Maids in Black";
+  const plain = bookingConfirmationText({ customerName: input.customerName, type: "skip_visit", date: input.date, time: null, arrivalWindow: null });
+  if (text === plain) return true;
+  const head = `${plain.slice(0, -end.length)} Your next cleaning is `, tail = `.${end}`;
+  if (!text.startsWith(head) || !text.endsWith(tail) || text.length <= head.length + tail.length) return false;
+  return /^[A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}(?: at \d{1,2}:\d{2} [AP]M|, with your arrival window of \d{1,2}:\d{2} [AP]M–\d{1,2}:\d{2} [AP]M)?$/
+    .test(text.slice(head.length, -tail.length));
+}
 
 // ───────────── Team notice text (owner-approved templates, 2026-11-29) ─────────────
 // Fixed word lists (not the browser's or server's locale data), so the card and the server build the same text.
