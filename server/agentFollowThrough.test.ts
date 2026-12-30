@@ -111,6 +111,12 @@ describe("what the teammate is told", () => {
     expect(note).toContain("LOOK FIRST");
     expect(note).toContain("finish_card");
   });
+  it("a reschedule or arrival-time change is made for the customer, never asked of the team first (owner, 2026-12-30)", () => {
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/16\. Reschedule request \(portal, text, email or call\): move the cleaning \(change_booking, reschedule\)[^\n]*Never ask or text the team first, and never wait for them to say yes\./);
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/21\. Arrival time change \(also for tomorrow\): do it right away \(change_booking\)[^\n]*Never ask or text the team first, and never wait for them to say yes: LeadFlow tells the team\./);
+    // Only a refusal from change_booking leaves it for a person.
+    expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/21\. [^\n]*Only if change_booking says it can't be done, leave it for a person/);
+  });
   it("all 39 items of the owner's list, and what stays with a person", () => {
     for (let item = 1; item <= 39; item++) expect(FOLLOW_THROUGH_PLAYBOOK, `item ${item}`).toMatch(new RegExp(`(^|\\n)${item}\\. `));
     expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/key under the mat[^\n]*If the cleaning is today, text the team/);
