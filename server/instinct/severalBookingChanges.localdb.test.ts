@@ -494,6 +494,11 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
       [card.id, JSON.stringify({ cardSend: draft })])) as any)[0].insertId);
     const onBoard = async () => rows(await pool.query("SELECT COUNT(*) AS n FROM ops_chat_messages WHERE channel = 'command' AND threadParentId IS NULL AND id > ?", [card.id]))[0].n;
     const boardBefore = await onBoard();
+    // The number next to each board's name in the board list, as the sidebar gets it.
+    const { boardUnreadCounts } = await import("../boardRooms");
+    const { routeFeed } = await import("../boardRouting");
+    const owner = { key: "owner@example.com", legacyKey: "owner", agentId: 1, name: "Test Owner", names: ["Test Owner"], canModerate: true } as any;
+    const sidebarBefore = await boardUnreadCounts(db as any, owner);
 
     const later = await textIn(c.phone, "Actually make it 1:30 instead", "Move the cleaning again",
       [{ title: "Move it to 1:30", quote: "make it 1:30 instead", action: { type: "reschedule_visit", visitDate: c.date, newDate: c.date, newTime: "13:30" } }], first.sessionId);
@@ -506,6 +511,13 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
     expect(news[0].body).toBe("Cora came back with another request: “Actually make it 1:30 instead”. I've added it to their card.");
     expect(JSON.parse(news[0].metadata)).toMatchObject({ cardNews: { cardId: card.id }, customerPhone: c.phone });
     expect(await onBoard()).toBe(boardBefore + 1);
+    // The message is sorted onto the card's own board, and that board's number in the board list goes up by it.
+    const { refs } = await routeFeed(db as any, { messageIds: [card.id, news[0].id], teamSessionIds: [] });
+    const board = refs[`m:${card.id}`]?.board;
+    expect(board).toBeTruthy();
+    expect(refs[`m:${news[0].id}`]?.board).toBe(board);
+    const sidebarAfter = await boardUnreadCounts(db as any, owner);
+    expect(sidebarAfter[board!]! - sidebarBefore[board!]!).toBe(1);
     // Texted the final time once; the earlier step is answered by it, the old draft no longer goes out, and the card is done.
     expect(confirmations(c.phone)).toBe(1);
     expect(texts.filter(text => text.to === c.phone)[0].content).toMatch(/1:30/);
