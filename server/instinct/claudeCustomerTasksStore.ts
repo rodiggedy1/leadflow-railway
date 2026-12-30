@@ -77,6 +77,8 @@ export interface ClaudeCustomerTasksStore {
   get(id: number): Promise<CustomerTask | null>;
   claimTask(id: number, actor: TaskActor, expectedOwnerId?: string): Promise<CustomerTask>;
   completeItem(id: number, itemId: string, actor: TaskActor): Promise<CustomerTask>;
+  /** An AI teammate ticks a step it can see is done on a card someone else has (owner-approved 2026-12-30). Never claims, never closes. */
+  tickItem(id: number, itemId: string, actor: TaskActor): Promise<CustomerTask>;
   completeTask(id: number, note: string | undefined, actor: TaskActor): Promise<CustomerTask>;
 }
 
@@ -664,6 +666,14 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       if (task.status !== "unclaimed") return fail("CONFLICT", "This task cannot be claimed.");
       const now = Date.now(); task.owner = staff; task.status = "claimed"; task.claimedAt = now;
       task.activity.push({ action: "claimed", actor: staff, at: now, note: null }); return true;
+    }),
+    tickItem: (id, itemId, actor) => mutateTask(id, actor, (task, staff) => {
+      const item = task.items.find(item => item.id === itemId);
+      if (!item) return fail("NOT_FOUND", "Checklist item not found.");
+      if (item.completedBy) return false;
+      if (task.status === "done") return fail("CONFLICT", "This task is already done.");
+      const now = Date.now(); item.completedBy = staff; item.completedAt = now;
+      task.activity.push({ action: "item_completed", actor: staff, at: now, note: item.id }); return true;
     }),
     completeItem: (id, itemId, actor) => mutateTask(id, actor, (task, staff) => {
       requireOwner(task, staff);

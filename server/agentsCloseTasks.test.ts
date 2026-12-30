@@ -43,7 +43,7 @@ describe("a finished task closes unless the card shows something still for a per
 
   it("is wired in: a handled card closes its task; a hand-off closes after the asks are answered; Instinct's handled card closes", () => {
     const follow = read("server/maya/followThrough.ts");
-    expect(follow).toContain('if (state === "handled" && !handoff && !leftForPerson(result.actions) && (root.id === trigger.id || await nothingElseLeft(db, root.id))) await closeHandledTask(db, root, [teammate.name]);');
+    expect(follow).toMatch(/if \(state === "handled" && !handoff && !leftForPerson\((result\.)?actions\) && \(\(root\.id === trigger\.id && !look\) \|\| await nothingElseLeft\(db, root\.id\)\)[\s\S]{0,140}await closeHandledTask\(db, root, \[teammate\.name\]\);/);
     expect(follow).toMatch(/if \(leftForPerson\(names\.flatMap[\s\S]*?\)\) return outcome;\n\s+const closed = await closeHandledTask/);
     expect(read("server/maya/handoffs.ts")).toContain('if (task.status === "unclaimed" && !task.owner && names[0]) {');
     expect(read("server/instinct/instinctHandledWork.ts")).toContain('{ closeWhenAllDone: true, mergeIntoOpenTask: { itemPrefix: "handled" } }');

@@ -266,6 +266,18 @@ export async function leftoversReady(db: Q, cards: Array<{ id: number; metadata?
     return task.items.some(item => !item.completedBy && !isChangeStep(item.id, task.id, records));
   }).map(task => task.id));
 }
+/** Cards with a booking change LeadFlow is making right now: a teammate coming back to the card waits for it
+ * (../maya/cardFollowUp). A change that has waited longer than that is waiting for a person, and is left to them. */
+export async function changesRunning(db: Q, cards: Array<{ id: number; metadata?: unknown }>): Promise<Set<number>> {
+  const tasks = cards.map(card => ({ id: card.id, changes: changeTaskIds({ id: card.id, items: decode(card.metadata)?.task?.items ?? [] } as never) }));
+  const ids = tasks.flatMap(task => task.changes);
+  if (!ids.length) return new Set();
+  const fresh = new Set(rowsOf(await db.execute(sql`SELECT activeDedupKey FROM ops_chat_messages
+    WHERE activeDedupKey IN (${sql.join(ids.map(id => sql`${bookingActionKey(id)}`), sql`, `)}) AND createdAt > NOW() - INTERVAL 15 MINUTE`)).map(row => String(row.activeDedupKey)));
+  if (!fresh.size) return new Set();
+  const records = await recordsOf(db, ids);
+  return new Set(tasks.filter(task => task.changes.some(id => fresh.has(bookingActionKey(id)) && !records.get(id)?.record.autopilot)).map(task => task.id));
+}
 /** This step is one of the card's booking changes (not another request, nor a change that couldn't be used). */
 const isChangeStep = (stepId: string, cardId: number, records: Awaited<ReturnType<typeof recordsOf>>) => {
   const partId = changePartIdOf(stepId);

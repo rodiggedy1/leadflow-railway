@@ -53,13 +53,14 @@ export const LOOK_FIRST_READ = "LOOK FIRST: read the customer's records at the e
 type Finish = { outcome: "handled" | "needs_you"; doneItems: string[] };
 const itemIds = (value: unknown): string[] => (Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string" && Boolean(id.trim())).map((id) => id.trim());
 
-/** The paperwork of one task card. `taskId` null (not a task, or helping on someone else's card): nothing is claimed or ticked. */
-export function createTaskPaperwork(run: MayaTools["run"], taskId: number | null) {
+/** The paperwork of one task card. `taskId` null (not a task, or helping on someone else's card): nothing is claimed or ticked.
+ * `tick`: a person has the task (./cardFollowUp): the steps are ticked for them and the task stays theirs. */
+export function createTaskPaperwork(run: MayaTools["run"], taskId: number | null, tick?: MayaTools["run"]) {
   const actions: MayaActionRecord[] = [];
-  let claimed = taskId === null;
+  let claimed = taskId === null || Boolean(tick);
   const step = async (name: string, input: Record<string, unknown>): Promise<MayaToolResult> => {
     let result: MayaToolResult;
-    try { result = await run(name, input); }
+    try { result = await (tick && name === "complete_task_item" ? tick : run)(name, input); }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       result = { output: { error: message }, action: { tool: name, ok: false, summary: message.slice(0, 200) } };
@@ -83,7 +84,7 @@ export function createTaskPaperwork(run: MayaTools["run"], taskId: number | null
      * called handled with an item they left out of their own list. */
     async finish(finish: Finish): Promise<string[]> {
       if (taskId === null || !finish.doneItems.length) return [];
-      const taken = await this.claim("finish_card");
+      const taken = tick ? null : await this.claim("finish_card");
       if (taken) return [taken];
       const problems: string[] = [];
       let items: Array<{ id?: unknown; done?: unknown }> = [];

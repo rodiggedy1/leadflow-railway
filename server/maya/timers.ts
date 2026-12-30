@@ -85,6 +85,20 @@ function changedRows(result: unknown): number {
   return Number((first as { affectedRows?: number })?.affectedRows ?? (result as { rowsAffected?: number })?.rowsAffected ?? 0);
 }
 
+/** Changes a message's metadata only if it hasn't changed since it was read; tries again a few times. Saved the way every
+ * message here is saved: the searches on it (waiting timers above all) go by that text, so never JSON_SET. False: nothing changed. */
+export async function changeMetadata(db: Db, messageId: number, change: (metadata: Record<string, any>) => Record<string, any> | null): Promise<boolean> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await readTimerRow(db, messageId);
+    if (!row || row.metadata === null) return false;
+    const next = change(JSON.parse(row.metadata));
+    if (!next) return false;
+    const result = await db.update(opsChatMessages).set({ metadata: JSON.stringify(next) }).where(and(eq(opsChatMessages.id, messageId), eq(opsChatMessages.metadata, row.metadata)));
+    if (changedRows(result) > 0) return true;
+  }
+  return false;
+}
+
 /** Changes one timer only if the message hasn't changed since it was read (so two servers, or a plan update, never
  * overwrite each other); tries again a few times. `decide` returns the change, or null to leave it. */
 async function updateTimer(db: Db, messageId: number, timerId: string, decide: (timer: AgentTimer, row: TimerRow) => Partial<AgentTimer> | null): Promise<{ row: TimerRow; timer: AgentTimer } | null> {

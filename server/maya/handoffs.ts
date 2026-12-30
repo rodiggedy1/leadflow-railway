@@ -17,7 +17,7 @@
  *   on/off switch, like the rest of the follow-through.
  */
 import type Anthropic from "@anthropic-ai/sdk";
-import { and, eq, gte, inArray, like } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
 import { LOOK_FIRST, LOOK_FIRST_READ, type RecordsFirst } from "./cardAdmin";
 import { boardChatTeammates, MAYA_TEAMMATE, type ChatRow, type MayaToolResult, type Teammate } from "./chat";
@@ -234,11 +234,28 @@ const STATE_OF = (metadata: string | null): string | null => {
   try { return (JSON.parse(metadata ?? "{}") as { agentFollowThrough?: { state?: string } }).agentFollowThrough?.state ?? null; } catch { return null; }
 };
 
+/** The last time the card's teammate came back to it (./cardFollowUp): how it ended, and the thread's newest message then. */
+async function latestLook(db: Db, cardId: number): Promise<{ state: string | null; afterId: number } | null> {
+  const rows = await db.select({ metadata: opsChatMessages.metadata }).from(opsChatMessages)
+    .where(and(eq(opsChatMessages.threadParentId, cardId), like(opsChatMessages.metadata, "%\"agentFollowThrough\"%\"look\"%"))).orderBy(desc(opsChatMessages.id)).limit(5) as ThreadState[];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    try {
+      const afterId = (JSON.parse(row.metadata ?? "{}") as { agentFollowThrough?: { look?: { afterId?: unknown } } })?.agentFollowThrough?.look?.afterId;
+      if (typeof afterId === "number") return { state: STATE_OF(row.metadata), afterId };
+    } catch { /* not a look */ }
+  }
+  return null;
+}
+
 /** How the asks on a card stand: still going (an ask unanswered or a teammate still working), or ended, and how. */
 export async function chainOutcome(db: Db, cardId: number): Promise<"going" | "handled" | "needs_you" | "none"> {
-  const asks = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
+  const found = await db.select({ id: opsChatMessages.id }).from(opsChatMessages)
     .where(like(opsChatMessages.activeDedupKey, `${ASK_KEY_PREFIX}${cardId}:%`)) as Array<{ id: number }>;
-  if (!Array.isArray(asks) || !asks.length) return "none";
+  if (!Array.isArray(found) || !found.length) return "none";
+  // Once the card's teammate looked at it again (./cardFollowUp), only what was asked in that look counts.
+  const look = await latestLook(db, cardId);
+  const asks = look ? found.filter((row) => row.id > look.afterId) : found;
+  if (!asks.length) return "none";
   const answers = await db.select({ key: opsChatMessages.activeDedupKey, metadata: opsChatMessages.metadata }).from(opsChatMessages)
     .where(inArray(opsChatMessages.activeDedupKey, asks.map((row) => answerKey(row.id)))) as ThreadState[];
   const list = Array.isArray(answers) ? answers : [];
@@ -248,9 +265,9 @@ export async function chainOutcome(db: Db, cardId: number): Promise<"going" | "h
   // A teammate who passed it on ("asked") is finished once the one they asked answered (counted in `asks` above).
   if (states.some((state) => state !== "handled" && state !== "checked" && state !== "asked")) return "needs_you";
   // Anyone on the card who said a person still has to do something keeps it open too.
-  const first = await db.select({ metadata: opsChatMessages.metadata }).from(opsChatMessages)
+  const first = look ? [] : await db.select({ metadata: opsChatMessages.metadata }).from(opsChatMessages)
     .where(eq(opsChatMessages.activeDedupKey, `follow:${cardId}`)).limit(1) as ThreadState[];
-  const firstState = Array.isArray(first) && first[0] ? STATE_OF(first[0].metadata) : null;
+  const firstState = look ? look.state : Array.isArray(first) && first[0] ? STATE_OF(first[0].metadata) : null;
   if (firstState === "needs_you" || firstState === "failed") return "needs_you";
   return "handled";
 }
