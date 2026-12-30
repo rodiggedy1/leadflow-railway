@@ -13,10 +13,11 @@ see them. Now every match is listed again, best first. The rest of change 2 (tab
 | Card | Before self-closing | Since release 1 | Now |
 |---|---|---|---|
 | No check-in, still not started, late-team call result | A tap on "On my way" or "Arrived" left the card open, so Felix always looked at it: told the customer, got an ETA, checked again | The tap closed it, also when Felix had not looked yet | It closes on the first check after Felix has worked it |
+| My Home request to move or add extras, text that didn't deliver, imported booking change, sync alert, Gmail notice, "our reply didn't send" task | The teammate always looked at it | Solved in its first minutes, it could close before the teammate looked | It closes on the first check after the teammate has worked it |
 | No-show, no ETA | A tap took the card away | The same | The same |
 
 A card doesn't wait when a person claimed it, when the AI teammates are switched off, or after 30 minutes (no teammate picks up
-a card that old). Every other self-closing rule is unchanged.
+a card that old). What counts as proof is unchanged.
 
 ## Files
 

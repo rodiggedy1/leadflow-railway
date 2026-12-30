@@ -146,6 +146,39 @@ run("self-closing cards", { timeout: 120_000 }, () => {
     expect(await doneNote(free)).toContain("team arrived");
   });
 
+  it("the teammate looks first on every other kind too (restored 2026-12-29): solved in the first minutes, the card still goes to them", async () => {
+    const { cardsToFollowThrough, claimCard, finishCard } = await import("./maya/followThrough");
+    const customer = phone(), to = phone(), jobId = await job(null);
+    await staffText(customer, NOW - 30_000);
+    await pool.query("INSERT INTO field_mgmt_log (cleanerJobId, step, recipientPhone, deliveryStatus, firedAt, success) VALUES (?,'invented',?,'delivered',?,1)", [jobId, to, utc(NOW - 30_000)]);
+    const moved = await visit({ date: "2027-01-05" }), extras = await visit({ date: "2027-01-02", extras: '["inside_fridge"]' });
+    await visit({ date: "2027-02-10", bookingId: 9101 });
+    await pool.query("INSERT INTO cron_heartbeats (jobName, ranAt, resultSummary) VALUES ('gmail-health-check',?,'ok')", [utc(NOW - 10_000)]);
+    const ids = [await task(customer, [{ id: "reply-failure-review", title: REVIEW }]), await card("sms_undelivered", { phone: to }, { cleanerJobId: jobId }),
+      await portalCard("reschedule", moved), await portalCard("add_extras", extras, { extras: [{ id: "inside_fridge", label: "Inside fridge", quantity: 1 }] }),
+      await change("added", 9101, { to: "2027-02-10" }), await card("gmail_reauth_required", {}), await card("sync_mismatch", { date: TODAY })];
+    // All of them two minutes old, each with its proof already there.
+    await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id IN (?)", [utc(NOW - 2 * MINUTE), ids]);
+    await pool.query("UPDATE customer_portal_service_requests SET createdAt = ?", [utc(NOW - 2 * HOUR)]);
+    await card("sync_ok", { date: TODAY }, { at: NOW - 30_000 });
+    const closedNow = async () => { const out: number[] = []; for (const id of ids) { const row = await read(id); if (row.meta.boardCard?.doneBy || row.meta.resolution || row.meta.task?.status === "done") out.push(id); } return out; };
+    expect(await check()).toBe(0);
+    const waiting = (await cardsToFollowThrough(db, NOW)).filter((row: any) => ids.includes(row.id));
+    expect(waiting.map((row: any) => row.id)).toEqual(ids);
+    // Once the teammate has finished with them, each closes on its proof as before.
+    for (const row of waiting) {
+      const replyId = (await claimCard(db, row, { name: "Maya", channel: "command" } as any))!;
+      await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [utc(NOW), replyId]);
+    }
+    expect(await check()).toBe(0);
+    for (const row of waiting) {
+      const [[reply]] = await pool.query("SELECT id FROM ops_chat_messages WHERE threadParentId = ? AND authorRole = 'agent'", [row.id]) as any;
+      await finishCard(db, reply.id, row, { state: "checked", text: "Looked at it.", summary: "Looked at it." });
+    }
+    expect(await check()).toBe(ids.length);
+    expect(await closedNow()).toEqual(ids);
+  });
+
   it("team app marks count for LeadFlow visits, and a card a person claimed keeps their claim", async () => {
     const visitId = await visit({ date: TODAY }), jobId = await job("completed", { bookingId: -visitId });
     await pool.query("INSERT INTO cleaner_portal_job_progress (leadflowJobId, cleanerProfileId, teamId, jobStatus, arrivedAt, updatedAt, createdAt) VALUES (?,1,1,?,?,?,?)",
