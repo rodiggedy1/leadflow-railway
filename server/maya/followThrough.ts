@@ -382,6 +382,9 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
     // For a card they come back to (./cardFollowUp). One tool for both, so the saved instructions are reused (cheaper).
     nothing_new: { type: "boolean", description: "Only when you come back to a card you already worked, with needs_you: true when what came in changes nothing on it and what you said before still stands. Nothing is posted then." },
     drop_reminders: { type: "array", items: { type: "string" }, description: "Only when you come back to a card: ids of the waiting reminders on it that are not needed anymore." },
+    // One job, one card (../instinct/sameJob).
+    same_job_as: { type: "number", description: "Only when you were shown this customer's other open cards: the id of the card about the very same job. The newer of the two is closed into the older one." },
+    also_needed: { type: "array", items: { type: "string" }, description: "With same_job_as: ids of steps on the newer card that the older one doesn't have yet." },
   }, required: ["outcome", "summary"] },
 };
 
@@ -519,7 +522,7 @@ async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWor
     threadParentId: root.id, metadata: JSON.stringify(metadata) }));
 }
 /** What isn't worth a message by itself. */
-const QUIET_ACTIONS = new Set(["finish_card", "claim_task"]);
+const QUIET_ACTIONS = new Set(["finish_card", "claim_task", "same_job"]);
 
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws.
  * `asks` are the teammates they asked (./handoffs), to start once they are finished. */
@@ -586,6 +589,19 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         const said = input.outcome === "handled" ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
         const { doneItems, message } = readFinish(input);
+        // The same job as another open card of this customer: one of the two goes on (../instinct/sameJob).
+        if (typeof input.same_job_as === "number" && !handoff && root.quickAction === "claude_customer_task") {
+          const joined = asks.length ? "You asked a teammate on this card, so it stays its own card." : await (await import("../instinct/sameJob")).joinSameJob(db, { cardId: root.id, otherId: input.same_job_as,
+            alsoNeeded: Array.isArray(input.also_needed) ? input.also_needed.map(String) : [], teammate: { name: teammate.name, actor: (await import("./tools")).teammateIdentity(teammate).actor } });
+          if (typeof joined === "string") return { output: { error: `${joined} Nothing was joined: finish this card without same_job_as.` } };
+          dropped.push({ tool: "same_job", ok: true, summary: `Put this on card #${joined.kept}, the same job, and closed #${joined.closed}`, at: Date.now() });
+          try { deps.broadcast("new_message", { channel, threadParentId: joined.kept }); } catch { /* screen refresh only */ }
+          if (joined.closed === root.id) {
+            lastMessage = message || `This is the same job as card #${joined.kept}, so it goes on there.`;
+            finished = { outcome: "handled", summary: summary || `Same job as card #${joined.kept}.`, onlyOkLeft: false };
+            return { output: { saved: true, joined: `This card is closed. The work goes on in card ${joined.kept}.` }, action: { tool: name, ok: true, summary: `Handled: ${summary}` } };
+          }
+        }
         // A fee or money is a person's answer, and a schedule conflict is done only once it's gone (../instinct/changeFlags).
         const notYet = await flagsOpen(doneItems);
         const notTicked = [...Array.from(notYet, ([id, why]) => `${id}: ${why}`), ...await paperwork.finish({ outcome: said, doneItems: doneItems.filter((id) => !notYet.has(id)) })];
@@ -619,7 +635,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const records = await readRecordsFirst(base, cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata));
     // Booking changes on this same card that wait for staff (one request, one card): the teammate does the rest around them.
     const staffChanges = !handoff && root.quickAction === "claude_customer_task" ? await (await import("../instinct/changeParts")).changesForStaffNote(db, root).catch(() => null) : null;
-    const note = [resume?.note, work.note(records), staffChanges].filter(Boolean).join("\n\n");
+    const others = !handoff && root.quickAction === "claude_customer_task"
+      ? await (async () => { const jobs = await import("../instinct/sameJob"); return jobs.otherCardsNote(await jobs.otherOpenCards(db, root.id)); })().catch(() => null) : null;
+    const note = [resume?.note, work.note(records), staffChanges, others].filter(Boolean).join("\n\n");
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
     const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...askFirstDefinitions(extra.definitions, root.quickAction), ...(canAsk ? [askTeammateTool()] : []), FINISH_CARD_TOOL];
     const lookTag = { source: "card" as const, kind: `look:${root.quickAction}`, agent: teammate.name, refId: root.id };
