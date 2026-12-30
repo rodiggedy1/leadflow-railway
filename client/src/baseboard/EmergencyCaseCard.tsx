@@ -9,6 +9,8 @@ import { MessageSquare, Siren, StickyNote } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { BoardCard, CardButton, CardConfirm, CardPanel, CardRows, ClaimFoot, DoneLine, useBoardCardClaim } from "./BoardCard";
+import { ChangeStrip } from "./ChangeCard";
+import { teamStrip } from "./changeCardModel";
 import "./lockout-classic.css";
 
 const first = (name: string | null | undefined) => String(name ?? "").trim().replace(/^team\s+/i, "").split(/\s+/)[0] || "them";
@@ -81,7 +83,8 @@ export function EmergencyCaseCard({ messageId }: { messageId: number }) {
       const open = active && ["confirmed", "offered", "office"].includes(job.state);
       return <li key={job.jobId}><Siren aria-hidden="true" /><div>
         <div className="bcd-what">{job.customerName} <small>{[job.town, job.timeLabel, job.service].filter(Boolean).join(" · ")}</small></div>
-        <p className="bcd-snote">{jobLine(job)}{job.offeredTo.length && job.state !== "taken" ? `: ${job.offeredTo.join(", ")}` : ""}</p>
+        {job.state === "taken" && job.takenBy ? <ChangeStrip strip={teamStrip(meta.teamName, job.takenBy.teamName, job.takenBy.laterTime ? `can come at ${job.takenBy.laterTime}` : null)} />
+          : <p className="bcd-snote">{jobLine(job)}{job.offeredTo.length && job.state !== "taken" ? `: ${job.offeredTo.join(", ")}` : ""}</p>}
         {job.skipped.length > 0 && job.state !== "taken" && <p className="bcd-snote">Not offered: {job.skipped.join(", ")}</p>}
         {open && <div className="bcd-foot">
           <CardButton disabled={busy} onClick={() => offerAgain.mutate({ messageId, jobId: job.jobId })}>Offer again</CardButton>

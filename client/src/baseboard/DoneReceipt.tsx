@@ -134,12 +134,21 @@ export type DoneCardProps = {
   senderDone?: boolean;
   /** Several teammates worked on it (agents asking each other, owner-approved 2026-12-23): all their names and faces. */
   team?: string[];
+  /** The change card (./ChangeCard): the date strip and chips, above the steps. */
+  body?: ReactNode;
+  /** Replaces "What Maya did" (the change card says "What happened"). */
+  stepsLabel?: string;
+  /** Replaces the small words after the pill ("Handled automatically · 8:09 AM"). */
+  note?: string | null;
+  /** Another receipt below already stamps it: no stamp and no done moment here. */
+  quiet?: boolean;
 };
 
-export function DoneCard({ momentKey, agent, state, icon, title, sub, label, steps, startedAt, closedAt, closer = null, footer, extra, attached = false, verb = "Closed", senderDone = false, team = [] }: DoneCardProps) {
+export function DoneCard({ momentKey, agent, state, icon, title, sub, label, steps, startedAt, closedAt, closer = null, footer, extra, attached = false, verb = "Closed", senderDone = false, team = [],
+  body, stepsLabel, note, quiet = false }: DoneCardProps) {
   const closed = state === "closed";
-  const { ref, phase } = useDoneMoment(momentKey, closedAt, closed, steps.length);
-  const status = statusLine(state, agent.name, closedAt, startedAt, closer, verb, team);
+  const { ref, phase } = useDoneMoment(momentKey, closedAt, closed && !quiet, steps.length);
+  const status = { ...statusLine(state, agent.name, closedAt, startedAt, closer, verb, team), ...(note !== undefined ? { note } : {}) };
   const several = team.length > 1;
   const first = firstName(agent.name) || agent.name;
   const className = ["bdr-card", `is-${state}`, phase === "ready" ? "is-ready" : "", phase === "playing" || phase === "slam" ? "is-playing" : "",
@@ -152,10 +161,11 @@ export function DoneCard({ momentKey, agent, state, icon, title, sub, label, ste
     <BoardCard className={className} label={label} icon={icon} title={title} sub={sub}
       top={<div className="bdr-status" style={delay(0)}><span className={`bdr-pill is-${state}`}><PillIcon state={state} />{status.label}</span>
         {status.note ? <small>{status.note}</small> : null}</div>}>
-      {closed ? <Stamp colour={colourOf(agent.name)} burst={phase === "slam"} /> : null}
+      {closed && !quiet ? <Stamp colour={colourOf(agent.name)} burst={phase === "slam"} /> : null}
+      {body}
       <div className="bdr-did">
-        <div className="bdr-did-label">{several ? <span className="bdr-faces">{team.map(name => <Face key={name} name={name} agent photo={name === agent.name ? agent.photo : undefined} />)}</span>
-          : <Face name={agent.name} agent photo={agent.photo} />}What {several ? listNames(team) : first} did</div>
+        <div className="bdr-did-label">{stepsLabel ? stepsLabel : <>{several ? <span className="bdr-faces">{team.map(name => <Face key={name} name={name} agent photo={name === agent.name ? agent.photo : undefined} />)}</span>
+          : <Face name={agent.name} agent photo={agent.photo} />}What {several ? listNames(team) : first} did</>}</div>
         <ol className="bdr-steps">{steps.map((step, index) => <li key={index} className={`is-${step.kind}`} style={delay(120 + index * STEP_GAP)}>
           <Tick kind={step.kind} />
           <div className="bdr-what">{several && step.by ? <b className="bdr-who">{firstName(step.by) || step.by}</b> : null}{step.text}

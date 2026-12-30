@@ -21,7 +21,8 @@ import { ClosedBy, DoneCard } from "@/baseboard/DoneReceipt";
 import { taskReceipt } from "@/baseboard/doneReceiptModel";
 import { CardFold } from "@/baseboard/CardFold";
 import { BoardCard, CardButton, CardLink, CardPanel, CardRows, DoneLine, GmailIcon, HasIt, TextBubbleIcon, NoLineYet } from "@/baseboard/BoardCard";
-import { BoardBookingChange, BoardChangePart } from "@/baseboard/BoardBookingChange";
+import { BoardBookingChange, BoardChangePart, bookingChangeStrip } from "@/baseboard/BoardBookingChange";
+import { ChangeStrip } from "@/baseboard/ChangeCard";
 import { ChangePartPanels, ClaudeBookingChangePanel, InstinctCompactCard, ManualBookingNotice, bookingChangeHistory, bookingChangeStatus, instinctOutcome, manualBookingStatus, useBookingChange, useChangeParts, useManualBookingChange } from "./ClaudeBookingChangePanel";
 import { InstinctStepsList, InstinctWorkCard, SlimDoneCard, instinctHandledAt, instinctSlim } from "./InstinctCompletion";
 import { FlagAnswers, OpenFlag } from "./ChangeFlagSteps";
@@ -582,6 +583,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     followThrough, handledAt, first, quote: excerpt ? (excerpt.length > 180 ? `${excerpt.slice(0, 177)}…` : excerpt) : null,
     source: call ? "call" : "email" in task ? "email" : "text" }) : null;
   const receiptPhoto = receipt && receipt.agent === announcer.name ? announcer.photo : undefined;
+  // The change card (owner-approved demo 2026-12-30): a move, skip, cancel or new team shows the date strip, so the
+  // steps don't repeat the same dates.
+  const receiptStrip = receipt && bookingView ? bookingChangeStrip(bookingView) : null;
   const conversationLinks = <div className="bdr-links">
     {"call" in task ? <CustomerTaskCallEvidence task={task} />
       : canOpenConversation ? <CardLink onClick={() => { if (onOpenConversation) onOpenConversation(task); }}>{"email" in task ? "Open the email thread" : "Open the conversation"}</CardLink> : null}
@@ -591,7 +595,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     senderDone={receipt.state === "closed" && !receipt.closer && receipt.agent === announcer.name}
     label={`Task: ${task.title}`} icon={cardIcon} title={receipt.title}
     sub={<>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>}
-    steps={receipt.steps} startedAt={receipt.startedAt} closedAt={receipt.closedAt} closer={receipt.closer}
+    steps={receiptStrip ? receipt.steps.map(({ change: _shown, ...step }) => step) : receipt.steps} startedAt={receipt.startedAt}
+    body={receiptStrip ? <ChangeStrip strip={receiptStrip} /> : undefined} closedAt={receipt.closedAt} closer={receipt.closer}
     extra={<>{boardFlags}{sends?.panels}{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
     footer={receipt.state === "closed"
       ? <>{receipt.closer ? <ClosedBy name={task.completedBy?.name ?? receipt.closer} at={receipt.closedAt} agent={false} />

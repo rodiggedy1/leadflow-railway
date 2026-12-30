@@ -1,0 +1,42 @@
+/* The change card (owner-approved demo "My Home change card", 2026-12-30). Every rule is scoped to a .bcc-* class. */
+.bcc-strip { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; background: var(--bcd-inset, #f6f5f1); border-radius: 14px; padding: 14px 16px; }
+.bcc-tile { display: flex; align-items: center; gap: 12px; flex: 1 1 200px; min-width: 0; }
+.bcc-box { flex: none; width: 54px; height: 60px; border-radius: 10px; background: #fff; border: 1px solid var(--bcd-border, #e4e3de); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; line-height: 1.05; position: relative; color: var(--bcd-title, #1f1f1d); }
+.bcc-box small { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; color: var(--bcd-label, #6f6f6a); }
+.bcc-box b { font-size: 22px; font-weight: 650; margin: 2px 0; }
+.bcc-box.is-icon svg { width: 22px; height: 22px; color: var(--bcd-label, #6f6f6a); }
+.bcc-words { display: flex; flex-direction: column; min-width: 0; }
+.bcc-label { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--bcd-label, #6f6f6a); }
+.bcc-when { font-size: 15.5px; font-weight: 600; color: var(--bcd-title, #1f1f1d); overflow-wrap: anywhere; }
+.bcc-arrow { flex: none; width: 18px; height: 18px; color: #9a9a94; }
+
+/* What it was: crossed out in red. */
+.bcc-tile.is-off .bcc-label { color: #b4472f; }
+.bcc-tile.is-off .bcc-box::after { content: ""; position: absolute; left: 9px; right: 9px; top: 50%; height: 2px; background: #b4472f; transform: rotate(-14deg); border-radius: 2px; }
+.bcc-tile.is-off .bcc-box b, .bcc-tile.is-off .bcc-box svg { color: #8f8f89; }
+/* What it is now: green. */
+.bcc-tile.is-new .bcc-label { color: #3f7a57; }
+.bcc-tile.is-new .bcc-box { border: 1.5px solid #3f7a57; }
+.bcc-tile.is-new .bcc-box b { color: #2f5e43; }
+/* What someone asked for (not done yet): dashed. */
+.bcc-tile.is-ask .bcc-label { color: #946126; }
+.bcc-tile.is-ask .bcc-box { border: 1.5px dashed #c08a4a; }
+
+.bcc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bcc-chip { font-size: 13.5px; color: var(--bcd-title, #1f1f1d); background: #f1f0ec; border-radius: 999px; padding: 4px 11px; max-width: 100%; overflow-wrap: anywhere; }
+.bcc-chip.is-reason { background: #f8ece6; color: #8a4a35; }
+.bcc-chip.is-warn { background: #f8efe6; color: #946126; }
+
+/* The strip reads as one with the card's pieces. */
+.bdr-card .bcc-strip + .bcc-chips { margin-top: -4px; }
+
+@media (max-width: 560px) {
+  .bcc-strip { padding: 12px; gap: 10px; }
+  .bcc-arrow { transform: rotate(90deg); margin-left: 18px; }
+  .bcc-tile { flex-basis: 100%; }
+}
+
+/* "What happened" as in the approved demo (owner, 2026-12-30): on the card itself under a thin line, not in a grey box. */
+.bdr-card:has(.bcc-strip) .bdr-did { background: transparent; border-radius: 0; border-top: 1px solid #EEECE6; padding: 14px 0 2px; }
+.bdr-card:has(.bcc-strip) .bdr-did-label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #6B6C66; }

@@ -161,6 +161,9 @@ run("Reminder emails and My Home changes (local database)", { timeout: 300_000 }
     expect(cards.length).toBeGreaterThanOrEqual(2);
     expect(cards.at(-1).body).toContain("Customer moved their cleaning in My Home");
     expect(cards.at(-1).body).toContain("Only this cleaning moved");
+    // The change card (2026-12-30): the same facts as data, for the board's date strip.
+    expect(JSON.parse(cards.at(-1).metadata).card).toMatchObject({ from: { date: before[0].jobDate }, to: { date: addDays(today(), 4) }, next: null,
+      oneTime: false, payment: false, lateFee: false });
     expect(texts.calls.every(t => t.to === "+12028885362")).toBe(true);
     expect(texts.calls.length).toBe(2);
     const [activity] = await pool.query("SELECT metadata FROM ops_chat_messages WHERE channel = 'booking_activity' AND body = 'Booking change (customer_portal)'") as any;
@@ -204,6 +207,10 @@ run("Reminder emails and My Home changes (local database)", { timeout: 300_000 }
     const cards = await db.select().from(opsChatMessages).where(eq(opsChatMessages.quickAction, "customer_portal_visit_changed"));
     expect(cards.some((card: any) => card.body.includes("Customer skipped a cleaning in My Home") && card.body.includes("Reason: Traveling"))).toBe(true);
     expect(cards.some((card: any) => card.body.includes("Customer cancelled their cleaning in My Home"))).toBe(true);
+    const skipCard = cards.map((card: any) => JSON.parse(card.metadata)).find((meta: any) => meta.change === "skipped" && meta.jobId === weekly.visits[0]);
+    expect(skipCard.card).toMatchObject({ to: null, next: skipped.nextVisitDate ?? null, reason: "Traveling", oneTime: false });
+    const cancelCard = cards.map((card: any) => JSON.parse(card.metadata)).find((meta: any) => meta.change === "cancelled" && meta.jobId === once.visits[0]);
+    expect(cancelCard.card).toMatchObject({ to: null, next: null, oneTime: true });
     expect(texts.calls.every(t => t.to === "+12028885362")).toBe(true);
   });
 

@@ -99,7 +99,9 @@ export async function moveVisitFromPortal(db: Db, account: Pick<CustomerPortalAc
   await refreshAfterChange(job.id, booking!.id);
   const from = `${longDate(job.jobDate)}${previousTime ? `, ${clock(previousTime)}` : ""}`;
   const to = `${longDate(input.newDate)}, ${clock(newTime)}`;
-  await tellOffice(db, account, { kind: "moved", jobId: job.id, bookingId: booking!.id, lines: [
+  await tellOffice(db, account, { kind: "moved", jobId: job.id, bookingId: booking!.id,
+    card: { from: { date: job.jobDate, time: previousTime ?? null }, to: { date: input.newDate, time: newTime }, next: null, service: job.serviceName || "Home cleaning",
+      address: job.jobAddress || null, team: job.teamName || null, reason: null, oneTime: !visit.recurring, payment: false, lateFee: lateReschedule }, lines: [
     `Moved: ${from} → ${to}`, `Service: ${job.serviceName || "Home cleaning"}`, job.jobAddress ? `Address: ${job.jobAddress}` : null,
     job.teamName ? `Team: ${job.teamName}. Please check the team is free on the new day.` : "No team yet on the new day.",
     visit.recurring ? "Only this cleaning moved; the regular schedule is unchanged." : null,
@@ -126,7 +128,9 @@ export async function skipOrCancelVisitFromPortal(db: Db, account: Pick<Customer
   }
   await refreshAfterChange(job.id, booking!.id);
   const next = result.nextVisit?.date ?? null;
-  await tellOffice(db, account, { kind: recurring ? "skipped" : "cancelled", jobId: job.id, bookingId: booking!.id, lines: [
+  await tellOffice(db, account, { kind: recurring ? "skipped" : "cancelled", jobId: job.id, bookingId: booking!.id,
+    card: { from: { date: job.jobDate, time: visit.time ?? null }, to: null, next: recurring ? next : null, service: job.serviceName || "Home cleaning",
+      address: job.jobAddress || null, team: job.teamName || null, reason, oneTime: !recurring, payment: Boolean(result.record.paymentAttention?.length), lateFee: false }, lines: [
     `${recurring ? "Skipped" : "Cancelled"}: ${longDate(job.jobDate)}${visit.time ? `, ${clock(visit.time)}` : ""}`,
     `Service: ${job.serviceName || "Home cleaning"}`, job.jobAddress ? `Address: ${job.jobAddress}` : null, job.teamName ? `Team: ${job.teamName}` : null,
     reason ? `Reason: ${reason}` : null, recurring ? (next ? `The regular schedule continues; next cleaning ${longDate(next)}.` : result.scheduleNotice ?? "The regular schedule continues.") : "This was a one-time cleaning.",
@@ -140,15 +144,21 @@ async function refreshAfterChange(jobId: number, bookingId: number) {
   catch (error) { console.error("[CustomerPortalVisitChange] field jobs refresh failed", error); }
 }
 
+/** What the board's change card shows (dates as YYYY-MM-DD, times as HH:MM). */
+export type VisitChangeCard = { from: { date: string; time: string | null }; to: { date: string; time: string | null } | null; next: string | null;
+  service: string; address: string | null; team: string | null; reason: string | null; oneTime: boolean; payment: boolean; lateFee: boolean };
+
 const OFFICE_SMS = "+12028885362";
 const TITLE = { moved: "Customer moved their cleaning in My Home", skipped: "Customer skipped a cleaning in My Home", cancelled: "Customer cancelled their cleaning in My Home" } as const;
 /** The office's Command Chat card and office text (as for every My Home request), saying what changed. Never throws. */
 async function tellOffice(db: Db, account: Pick<CustomerPortalAccount, "customerName" | "customerPhone">,
-  input: { kind: keyof typeof TITLE; jobId: number; bookingId: number; lines: Array<string | null> }) {
+  input: { kind: keyof typeof TITLE; jobId: number; bookingId: number; card?: VisitChangeCard; lines: Array<string | null> }) {
   const body = [TITLE[input.kind], `${account.customerName} · ${account.customerPhone}`, ...input.lines].filter((line): line is string => Boolean(line)).join("\n");
   try {
+    // `card`: the same facts as the lines, as data, for the board's change card (owner-approved demo 2026-12-30). The office text is unchanged.
     await db.insert(opsChatMessages).values({ channel: "command", cleanerJobId: null, authorName: "Customer Portal", authorRole: "system", body,
-      quickAction: "customer_portal_visit_changed", metadata: JSON.stringify({ change: input.kind, jobId: input.jobId, bookingId: input.bookingId, customerName: account.customerName }) });
+      quickAction: "customer_portal_visit_changed", metadata: JSON.stringify({ change: input.kind, jobId: input.jobId, bookingId: input.bookingId, customerName: account.customerName,
+        ...(input.card ? { card: { ...input.card, phone: account.customerPhone || null } } : {}) }) });
     (await import("./sseBroadcast")).broadcastOpsUpdate("new_message", { channel: "command" });
   } catch (error) { console.error("[CustomerPortalVisitChange] Command Chat card failed:", error); }
   try {

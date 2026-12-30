@@ -125,6 +125,7 @@ import { AgentPostBody } from "@/baseboard/AgentPostBody";
 import { AgentDoneMessage } from "@/baseboard/AgentDoneMessage";
 import { answerThreadId, paragraphs, postPartsFrom } from "@/baseboard/agentPostModel";
 import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
+import { MY_HOME_CHANGE, MY_HOME_REQUEST, MyHomeChangeCard, PortalRequestCard, changeCardStatus } from "@/baseboard/BoardChangeCards";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
 import { readOpenMessage, searchResultLink, withoutOpenMessage } from "@/baseboard/boardSearchModel";
 import { showBoard } from "@/baseboard/boardNav";
@@ -3047,10 +3048,11 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     // do too (owner, 2026-12-29), also when a teammate had left them for a person; a teammate's own finish stays theirs.
     const byLeadFlow = followDone && followDone.state !== "needs_you" ? null : leadflowClosed(message.metadata, message.ts);
     // The message stays; under it the green line, and the card opens below the line (owner, 2026-12-23).
-    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false) => <div id={`ccc-command-message-${message.id}`} className="bb-card-host">
+    // `keepOpen`: My Home change cards never fold (owner, 2026-12-30: "keep them open and don't close these ones").
+    const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false, keepOpen = false) => <div id={`ccc-command-message-${message.id}`} className="bb-card-host">
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>
       <CardFold cardKey={`card:${message.id}`} info={byLeadFlow ? leadflowFold(byLeadFlow) : followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
-        startedAt: followDone.startedAt, doneAt: followDone.at } : null}><CardSendHost cardId={message.id}><ReceiptBelow.Provider value={Boolean(byLeadFlow)}>{card}</ReceiptBelow.Provider>{byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone
+        startedAt: followDone.startedAt, doneAt: followDone.at } : null} {...(keepOpen ? { info: null } : {})}><CardSendHost cardId={message.id}><ReceiptBelow.Provider value={Boolean(byLeadFlow)}>{card}</ReceiptBelow.Provider>{byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone
         ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
         : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardSendHost></CardFold>{cardChat}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
@@ -3066,6 +3068,19 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     if (message.quickAction === "launch27_change") {
       const who = poster(BOARD_PERSONAS.felix);
       return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
+    }
+    // My Home changes (owner-approved demo 2026-12-30): the change card, done when nothing is left to do; a move the
+    // customer only asked for waits as "Over to you". Maya's AI still writes her line, from what the card says.
+    if (message.quickAction === MY_HOME_CHANGE || message.quickAction === MY_HOME_REQUEST) {
+      const who = poster(BOARD_PERSONAS.maya);
+      const status = changeCardStatus(message.quickAction, message.body, message.metadata);
+      if (status) {
+        const quiet = Boolean(byLeadFlow || (followDone && followDone.state !== "needs_you"));
+        const card = message.quickAction === MY_HOME_CHANGE
+          ? <MyHomeChangeCard message={message} at={message.ts} agent={who} quiet={quiet} />
+          : <PortalRequestCard message={message} at={message.ts} agent={who} quiet={quiet} />;
+        return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={status} />, card, false, true);
+      }
     }
     if (confirmationReply) return <div id={`ccc-command-message-${message.id}`}><BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata ?? null} /></div>;
     if (resolvedCallHandoff) {
@@ -4925,6 +4940,13 @@ function ThreadRootCard({ entry }: { entry: ThreadEntryLike }) {
   if (message.quickAction === "launch27_change") return boardLook ? <BoardLaunch27Card message={message} /> : <LiveLaunch27ChangeCard message={message} />;
   if (message.quickAction === "lockout_case") return <LockoutCaseCard messageId={message.id} />;
   if (message.quickAction === "emergency_case") return <EmergencyCaseCard messageId={message.id} />;
+  // My Home changes (owner, 2026-12-30: "also need the same cards in threads"): the same change card as on the board.
+  if (boardLook && (message.quickAction === MY_HOME_CHANGE || message.quickAction === MY_HOME_REQUEST) && changeCardStatus(message.quickAction, message.body, message.metadata)) {
+    const maya = { name: BOARD_PERSONAS.maya.name, photo: BOARD_PERSONAS.maya.photo };
+    return message.quickAction === MY_HOME_CHANGE
+      ? <MyHomeChangeCard message={message} at={message.ts} agent={maya} />
+      : <PortalRequestCard message={message} at={message.ts} agent={maya} />;
+  }
   const confirmationReply = confirmationReplyFromMessage(message);
   if (confirmationReply) return boardLook ? <BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata} /> : <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   const callHandoff = callHandoffFromMessage(message);
@@ -4955,6 +4977,7 @@ function threadRootHasCard(entry: ThreadEntryLike): boolean {
   if (entry.id === undefined) return false;
   const message = threadEntryMessage({ ...entry, id: entry.id });
   return ["payment_recovery", "launch27_change", "lockout_case", "emergency_case", CLAUDE_CUSTOMER_TASK_ACTION].includes(message.quickAction ?? "")
+    || ((message.quickAction === MY_HOME_CHANGE || message.quickAction === MY_HOME_REQUEST) && Boolean(changeCardStatus(message.quickAction, message.body, message.metadata)))
     || Boolean(confirmationReplyFromMessage(message) || callHandoffFromMessage(message) || (message.role === "system" && systemAlertView(message.body)));
 }
 
