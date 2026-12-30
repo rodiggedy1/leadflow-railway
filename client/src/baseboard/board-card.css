@@ -51,6 +51,9 @@
 .bcd-link svg { width: 16px; height: 16px; }
 .bcd-fine { font-size: 13.5px; color: var(--bcd-label); margin: 0; }
 .bcd-body .bcd-fine { margin-top: 12px; }
+.bcd-flag { margin-top: 12px; }
+.bcd-flag .bcd-fine { margin-top: 0; }
+.bcd-flag-answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 
 /* A visit or a before/after pair (white, green for the new one, amber for a cancelled one). */
 .bcd-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

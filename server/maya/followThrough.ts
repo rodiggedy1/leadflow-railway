@@ -24,7 +24,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, like, lte, ne, or, sql } from
 import { opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
-import { CHANGE_PART_CHANNEL, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
+import { CHANGE_PART_CHANNEL, changeFlagOf, isDecisionStep, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
 import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
@@ -108,6 +108,16 @@ export function followThroughTeammate(quickAction: string | null | undefined): T
   if (!who) return null;
   if (who.board === COMMAND) return MAYA_TEAMMATE;
   return boardChatTeammates(who.board).find((mate) => mate.name === who.name) ?? MAYA_TEAMMATE;
+}
+
+/** The teammate for this card. A task where only a schedule conflict or a short gap is left (../instinct/changeFlags) is Grant's: the schedule is his. */
+export function teammateForCard(card: Pick<ChatRow, "quickAction" | "metadata">): Teammate | null {
+  if (card.quickAction === "claude_customer_task") {
+    const items = (parse(card.metadata).task as { items?: Array<{ id?: unknown; completedBy?: unknown }> } | undefined)?.items;
+    const open = (Array.isArray(items) ? items : []).filter((item) => !item?.completedBy && !isDecisionStep(item?.id));
+    if (open.length && open.every((item) => ["conflict", "gap"].includes(changeFlagOf(item.id)?.kind ?? ""))) return handoffTeammate("Grant") ?? MAYA_TEAMMATE;
+  }
+  return followThroughTeammate(card.quickAction);
 }
 
 function parse(metadata: string | null | undefined): Record<string, unknown> {
@@ -603,6 +613,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null = null;
     // The card's paperwork is done here, not by the AI (owner-approved 2026-12-29, ./cardAdmin).
     const paperwork = createTaskPaperwork(base.run, !handoff && root.quickAction === "claude_customer_task" ? root.id : null, look?.owner ? tickFor(db, teammate) : undefined);
+    const flagsOpen = async (ids: string[] | null): Promise<Map<string, string>> => root.quickAction !== "claude_customer_task" || (ids && !ids.some((id) => changeFlagOf(id))) ? new Map()
+      : (await import("../instinct/changeFlags")).flagsNotSettled(db as never, root.id, ids);
     let nothingNew = false;
     const dropped: MayaActionRecord[] = [];
     let lastMessage: string | null = null;
@@ -612,9 +624,13 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         const said = input.outcome === "handled" ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
         const { doneItems, message } = readFinish(input);
-        const held = look ? await heldMoneySteps(db, root.id, look, said === "handled" ? "all" : doneItems) : [];
+        // A fee or money is a person's answer, and the other warnings are done only once they're gone (../instinct/changeFlags).
+        const notYet = await flagsOpen(doneItems);
+        const held = (look ? await heldMoneySteps(db, root.id, look, said === "handled" ? "all" : doneItems) : []).filter((step) => !changeFlagOf(step.id));
+        const notDone = new Set([...held.map((step) => step.id), ...Array.from(notYet.keys())]);
         const notTicked = [...held.map((step) => `${step.id} "${step.title}": a money decision nobody settled yet; a general "I handled it" doesn't cover it. Ask in your message. ${MONEY_QUESTION}`),
-          ...await paperwork.finish({ outcome: said, doneItems: doneItems.filter((id) => !held.some((step) => step.id === id)) })];
+          ...doneItems.filter((id) => notYet.has(id)).map((id) => `${id}: ${notYet.get(id)}`),
+          ...await paperwork.finish({ outcome: said, doneItems: doneItems.filter((id) => !notDone.has(id)) })];
         // A list that doesn't add up keeps the card open until they correct it.
         const outcome = notTicked.length ? "needs_you" : said;
         lastMessage = notTicked.length ? null : message || null;
@@ -628,6 +644,10 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         finished = { outcome, summary, onlyOkLeft, waitingFor: outcome === "handled" ? null : notTicked.length ? "staff" : onlyOkLeft ? "approval" : readWaitingFor(input.waiting_for),
           checkBack: back?.ok ? Math.min(back.ms, Date.now() + AGENT_TIMER_MAX_DAYS * 86_400_000) : null };
         return { output: { saved: true, ...(notTicked.length ? { notTicked, next: "The card stays open as needs_you. Correct it with finish_card (only what is really done), or write your message saying what is left." } : {}) }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
+      }
+      if ((name === "complete_task" || name === "complete_task_item") && Number(input.taskId) === root.id && !input.forPerson) {
+        const [why] = Array.from((await flagsOpen(name === "complete_task" ? null : [String(input.itemId)])).entries());
+        if (why) return { output: { error: `${why[0]}: ${why[1]}.` } };
       }
       const taken = await paperwork.claim(name);
       if (taken) return { output: { error: `${taken} Nothing was done. Someone else has this task now: read the card's thread, and only do what they aren't doing, or finish the card.` } };
@@ -714,7 +734,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
 
 /** One card: claim, wake the teammate, save how it went, then start the teammates they asked. Never throws. */
 export async function followThroughCard(db: Db, card: CardRow, deps: FollowThroughDeps): Promise<FollowThroughState | "taken" | "skipped"> {
-  const teammate = followThroughTeammate(card.quickAction);
+  const teammate = teammateForCard(card);
   if (!teammate) return "skipped";
   const replyId = await claimCard(db, card, teammate);
   if (!replyId) return "taken";
@@ -804,7 +824,8 @@ export async function lookForReminder(db: Db, deps: FollowThroughDeps, input: { 
 /** Something new on a card (./cardFollowUp cardsToLookAt): claimed first, so one server looks at it once. Never throws. */
 export async function lookAgain(db: Db, deps: FollowThroughDeps, due: LookDue): Promise<FollowThroughState | "taken" | "skipped"> {
   try {
-    const teammate = followThroughTeammate(due.card.quickAction);
+    // Whoever worked the card comes back to it.
+    const teammate = handoffTeammate(due.by) ?? followThroughTeammate(due.card.quickAction);
     // A teammate's ask on the card still waiting for its answer decides how it ends first.
     if (!teammate || await chainOutcome(db, due.card.id) === "going") return "skipped";
     const { claimLook, finishLook, lookChain } = await import("./cardFollowUp");
@@ -916,7 +937,8 @@ async function workOnCard(db: Db, cardId: number): Promise<SavedWork[]> {
 }
 const ENDED_WELL = new Set(["handled", "checked", "asked"]);
 
-async function nothingElseLeft(db: Db, cardId: number): Promise<boolean> {
+/** Nobody on the card is waiting for anything (what a booking change leaves open is checked by its own steps). */
+export async function nothingElseLeft(db: Db, cardId: number): Promise<boolean> {
   const work = await workOnCard(db, cardId);
   return work.every((entry) => entry.state !== null && ENDED_WELL.has(entry.state)) && !leftForPerson(work.flatMap((entry) => entry.actions));
 }
@@ -944,7 +966,11 @@ export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "thr
     const work = await workOnCard(db, cardId);
     // Their OK on a text settles no money by itself, unless that text or their message says what was decided.
     const money = cardSteps(card).filter((step) => !step.done && isMoneyStep(step.title));
-    const held = money.length > 0 && !texts.some(saysMoneyDecision) && !saysMoneyDecision(message.body ?? "");
+    // Nor does it settle a schedule conflict that is still there (../instinct/changeFlags).
+    const clash = card.quickAction !== "claude_customer_task" ? [] : cardSteps(card).filter((step) => !step.done && changeFlagOf(step.id)?.kind === "conflict");
+    const stillThere = clash.length ? await (await import("../instinct/changeFlags")).flagsNotSettled(db as never, cardId, clash.map((step) => step.id)) : new Map<string, string>();
+    const [open] = [...(texts.some(saysMoneyDecision) || saysMoneyDecision(message.body ?? "") ? [] : money), ...clash.filter((step) => stillThere.has(step.id))];
+    const held = Boolean(open);
     const waiting = work.filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
     if (held || waiting.length !== 1 || waiting[0].state !== "needs_you" || !waiting[0].onlyOkLeft || leftForPerson(work.flatMap((entry) => entry.actions))) {
       // The text went out and the card stays open: it says what it waits for now, with a check on the customer's answer.
@@ -955,7 +981,7 @@ export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "thr
         const due = [...kept, ...(check ? [check] : [])].map((timer) => timer.dueAt);
         await changeMetadata(db, last.id, (metadata) => ({ ...metadata, ...(check ? { agentTimers: [...(Array.isArray(metadata.agentTimers) ? metadata.agentTimers : []), check] } : {}),
           agentFollowThrough: { ...metadata.agentFollowThrough, onlyOkLeft: undefined, waitingFor: { for: held ? "staff" : "customer", ...(due.length ? { until: Math.min(...due) } : {}) },
-            summary: held ? `The message went out. Still open: "${money[0]!.title}". ${MONEY_QUESTION}` : "The message went out; waiting for the customer's answer." } }));
+            summary: held ? `The message went out. Still open: "${open!.title}".${money.includes(open!) ? ` ${MONEY_QUESTION}` : ""}` : "The message went out; waiting for the customer's answer." } }));
         try { deps.broadcast("new_message", { channel: card.channel ?? COMMAND, threadParentId: cardId }); } catch { /* screen refresh only */ }
       }
       return "left";
@@ -1036,6 +1062,7 @@ export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, now
         try { deps.broadcast("new_message", { channel: ask.channel ?? COMMAND, threadParentId: ask.handoff.cardId }); } catch { /* screen refresh only */ }
       }
     }
+    await (await import("../instinct/changeFlags")).recheckChangeFlags(db as never, nowMs, deps.broadcast as never);
     if (inFlight.size >= FOLLOW_THROUGH_BATCH) return 0;
     let started = 0;
     for (const ask of pickUp) {

@@ -340,7 +340,8 @@ run("one request, one card, one agent, on a real local TiDB", { timeout: 180_000
       await runAll(sent.sessionId, sent.messageId);
       if (!more) continue;
       const [card] = await visible(sent.sessionId);
-      expect(card.items.map(item => Boolean(item.completedBy))).toEqual([true, false]);
+      // The conflict is a step of its own on the card (owner-approved 2026-12-30).
+      expect(card.items.map(item => [item.id.replace(/\d+$/, ""), Boolean(item.completedBy)])).toEqual([["item-", true], ["item-", false], ["flag-conflict-", false]]);
       expect(await changesNeedStaff(db, card)).toBe(true);
       expect(await closeHandledTask(db, { id: card.id, quickAction: "claude_customer_task" }, ["Maya"])).toBe("left");
       expect((await visible(sent.sessionId))[0].status).toBe("unclaimed");

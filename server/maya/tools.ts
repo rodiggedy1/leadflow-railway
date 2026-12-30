@@ -761,7 +761,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           `Task #${taskId} "${title}": already on the customer's card`);
         if (!attached || changeId === null) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
-        const outcome = await runBookingAutopilot(db, changeId, { ...(team ? { teamChangeAskedByPerson: true } : {}),
+        const outcome = await runBookingAutopilot(db, changeId, { ...(team ? { teamChangeAskedByPerson: true } : {}), ...(saidByPerson(message) ? { askedByPerson: true } : {}),
           readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
         // Booking CRM and the schedule show the change straight away (owner, 2026-12-25), the same signal Instinct's changes send.
         if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }

@@ -147,11 +147,11 @@ describe("the new table (owner-approved: one table)", () => {
     expect(manifest.find((one) => one.id === "0094_create_booking_team_preferences").sha256).toBe("7128aa4fb936f093a80812e8fcb06f9f70009f913e3c8273374e14f46d504942");
     expect(manifest.find((one) => one.id === "0095_add_booking_team_preference_kind").sha256).toBe("66c4985c5f0714da3e8d99ff190fb86067538671f5a08d1994b4db2c256a096b");
   });
-  it("only emergencyCase.ts names the table", () => {
+  it("only emergencyCase.ts names the table (and changeFlags.ts, which only reads whether the team had an emergency)", () => {
     const files: string[] = [];
     const walk = (dir: string) => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (statSync(path).isDirectory()) walk(path); else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) files.push(path); } };
     walk(resolve(__dirname)); walk(resolve(__dirname, "../client/src")); walk(resolve(__dirname, "../shared"));
-    expect(files.filter((path) => readFileSync(path, "utf8").includes("emergency_job_offers")).map((path) => path.slice(path.lastIndexOf("/") + 1))).toEqual(["emergencyCase.ts"]);
+    expect(files.filter((path) => readFileSync(path, "utf8").includes("emergency_job_offers")).map((path) => path.slice(path.lastIndexOf("/") + 1))).toEqual(["emergencyCase.ts", "changeFlags.ts"]);
   });
 });
 
