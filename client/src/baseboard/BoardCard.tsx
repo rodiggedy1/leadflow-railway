@@ -6,6 +6,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { readBoardCardState, type BoardCardState } from "@shared/boardCardState";
+import { useCardSendSlot } from "./cardSendSlot";
 import "./board-card.css";
 
 /** Who is signed in, and a team member's photo by name (the board provides both). */
@@ -29,6 +30,7 @@ export function BoardCard({ icon, title, sub, tag, tagTone = "info", label, clas
   /** Above the title (the done card's "Done" pill, owner-approved 2026-12-23). */
   top?: ReactNode; children?: ReactNode;
 }) {
+  const sends = useCardSendSlot(1);
   return <section className={`bcd-card${className ? ` ${className}` : ""}`} aria-label={label}>
     {top}
     <header className="bcd-head">
@@ -37,6 +39,7 @@ export function BoardCard({ icon, title, sub, tag, tagTone = "info", label, clas
       {tag ? <span className={`bcd-tag${tagTone === "warn" ? " is-warn" : tagTone === "ok" ? " is-ok" : ""}`}>{tag}</span> : null}
     </header>
     {children}
+    {sends ? <>{sends.panels}{sends.foot(null, null)}</> : null}
   </section>;
 }
 
@@ -142,22 +145,25 @@ export function ClaimFoot({ claim, actions, confirm, doneLabel = "Done", canClai
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const { state, mine, busy, error, run } = claim;
-  const receiptBelow = useContext(ReceiptBelow);
+  const receiptBelow = useContext(ReceiptBelow), sends = useCardSendSlot(2);
   if (state.doneBy && receiptBelow) return null;
   if (state.doneBy) return <DoneLine label={doneLabel} name={state.doneBy} at={state.doneAt} note={state.note} />;
   const primary = claimPrimary ?? !actions;
+  const row = (dark: boolean) => <>
+      {state.claimedBy ? <HasIt name={state.claimedBy} /> : null}
+      {!state.claimedBy && canClaim && <CardButton primary={dark} disabled={busy} onClick={() => run("claim")}>{busy ? <Loader2 className="animate-spin" /> : null}Claim</CardButton>}
+      {state.claimedBy && !mine && <CardButton primary={dark} disabled={busy} title={`Take over from ${state.claimedBy}`} onClick={() => run("take_over")}>Take over</CardButton>}
+      {mine && <CardButton primary={dark} disabled={busy} onClick={() => setNoting(true)}>Mark done</CardButton>}
+      {actions}
+    </>;
   return <>
+    {sends?.panels}
     {confirm ?? (noting ? <CardConfirm text="Mark this done?" small="Add a note for the team if it helps (optional).">
       <textarea aria-label="Note (optional)" value={note} maxLength={500} disabled={busy} onChange={(event) => setNote(event.target.value)} placeholder="What did you do?" />
       <CardButton disabled={busy} onClick={() => setNoting(false)}>Cancel</CardButton>
       <CardButton primary disabled={busy} onClick={() => { run("done", note.trim() || undefined); setNoting(false); setNote(""); }}>{busy ? <Loader2 className="animate-spin" /> : null}Mark done</CardButton>
-    </CardConfirm> : <div className="bcd-foot">
-      {state.claimedBy ? <HasIt name={state.claimedBy} /> : null}
-      {!state.claimedBy && canClaim && <CardButton primary={primary} disabled={busy} onClick={() => run("claim")}>{busy ? <Loader2 className="animate-spin" /> : null}Claim</CardButton>}
-      {state.claimedBy && !mine && <CardButton primary={primary} disabled={busy} title={`Take over from ${state.claimedBy}`} onClick={() => run("take_over")}>Take over</CardButton>}
-      {mine && <CardButton primary={primary} disabled={busy} onClick={() => setNoting(true)}>Mark done</CardButton>}
-      {actions}
-    </div>)}
+    </CardConfirm> : sends ? sends.foot(row(false), <div className="bcd-foot">{row(primary)}</div>) : <div className="bcd-foot">{row(primary)}</div>)}
+    {confirm && sends ? sends.foot(null, null) : null}
     {error && <p className="bcd-error" role="alert">{error}</p>}
   </>;
 }

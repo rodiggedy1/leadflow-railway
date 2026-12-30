@@ -15,7 +15,7 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
-import { CardSendsOnCard } from "@/baseboard/CardSends";
+import { PopupSendButtons, popupSendLabel, popupSendNote, useCardSends } from "@/baseboard/CardSends";
 import { FollowThroughCards, FollowThroughLine } from "@/baseboard/followThroughLine";
 import { ClosedBy, DoneCard } from "@/baseboard/DoneReceipt";
 import { taskReceipt } from "@/baseboard/doneReceiptModel";
@@ -456,6 +456,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const name = task.customerName || (call?.provider === "openphone" ? "Caller" : "Customer");
   const contact = "email" in task ? task.email.fromEmail : task.customerPhone;
   const done = task.status === "done";
+  const sends = useCardSends(task.id, task.items.map((item) => ({ id: item.id, title: item.title, done: item.completedBy !== null })), done);
   // Launch27 or unclear booking: always "Manual action required", never an automated or verified status.
   const manual = useManualBookingChange(task, booking.data);
   const closedByAi = done && /^[a-z]+-ai$/.test(task.completedBy?.id ?? "");
@@ -497,12 +498,12 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const canOpenConversation = !call && Boolean(onOpenConversation) && ("email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0);
   // Claim / Take over / Mark done: the same buttons on the card and in the popup footer (owner, 2026-12-07: never removed).
   const taskButtons = (footer = false) => <>
-    {task.status === "unclaimed" && <button type="button" className="cct-primary" disabled={busy || !callerId}
+    {task.status === "unclaimed" && <button type="button" className={footer && sends?.ready ? undefined : "cct-primary"} disabled={busy || !callerId}
       onClick={() => void update(() => actions.claim(task.id))}>{busy ? <><Loader2 aria-hidden="true" />Claiming…</> : footer ? "Claim task" : "Claim"}</button>}
-    {task.status === "claimed" && !mine && task.owner && <button type="button" className="cct-primary" disabled={busy || !callerId}
+    {task.status === "claimed" && !mine && task.owner && <button type="button" className={footer && sends?.ready ? undefined : "cct-primary"} disabled={busy || !callerId}
       title={`Take over from ${task.owner.name}`} onClick={() => void update(() => actions.claim(task.id, task.owner!.id))}>
       {busy ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button>}
-    {editable && <button type="button" className={footer && !bookingStep ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
+    {editable && <button type="button" className={footer && !bookingStep && !sends?.ready ? "cct-primary" : undefined} disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
       onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</button>}
   </>;
   const checklist = <ul className="cct-items">{task.items.map((item) => {
@@ -546,8 +547,9 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
   const waitingForOk = Boolean(bookingView && bookingView.record.status === "proposed" && bookingView.record.autopilot?.outcome !== "resolved" && (!manual || manual.source === "both"));
   const boardTag = bookingLink ? "Card link sent" : status && status.tone === "warning" && !bookingView ? status.text : null;
   const openButton = <CardButton aria-haspopup="dialog" aria-label={`Task details: ${task.title}`} onClick={open}>Open task</CardButton>;
-  const footButtons = <div className="bcd-foot">
-        {task.status === "claimed" && task.owner ? <HasIt name={task.owner.name} /> : null}
+  const hasIt = task.status === "claimed" && task.owner ? <HasIt name={task.owner.name} /> : null;
+  const usualFoot = <div className="bcd-foot">
+        {hasIt}
         {openButton}
         {task.status === "unclaimed" && <CardButton primary disabled={busy || !callerId} onClick={() => void update(() => actions.claim(task.id))}>
           {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}{busy ? "Claiming…" : "Claim"}</CardButton>}
@@ -556,8 +558,10 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
         {editable && <CardButton primary disabled={busy || !canComplete} title="Confirm all actions in this task are complete"
           onClick={() => { if (!canComplete || busy) return; setError(""); setNote(""); setConfirmOpen(true); }}>Mark done</CardButton>}
       </div>;
+  // A message or call waiting for a click (owner, 2026-12-30): its buttons are this row, Send it on the right. Claim is in Open task.
+  const footButtons = sends ? sends.foot(<>{hasIt}{openButton}</>, usualFoot) : usualFoot;
   const boardFoot = done ? <DoneLine name={task.completedBy?.name || "Staff"} at={task.completedAt} note={task.completionNote} />
-    : waitingForOk && !parts.length ? null
+    : waitingForOk && !parts.length ? sends?.foot(null, null) ?? null
     : <>{instinctDone && !bookingView?.record.execution ? <DoneLine label="Handled" name={announcer.name} agent photo={announcer.photo} at={handledAt ?? instinct?.record.execution?.at ?? null} /> : null}
       {footButtons}</>;
   // Done cards (owner-approved demo, 2026-12-23): when an AI teammate did the work, the card becomes the done card: what
@@ -577,7 +581,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     label={`Task: ${task.title}`} icon={cardIcon} title={receipt.title}
     sub={<>{name}{contact && contact !== name ? ` · ${displayContact(contact)}` : ""}</>}
     steps={receipt.steps} startedAt={receipt.startedAt} closedAt={receipt.closedAt} closer={receipt.closer}
-    extra={<>{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
+    extra={<>{sends?.panels}{task.completionNote ? <p className="bcd-done-note">“{task.completionNote}”</p> : null}{error ? <p className="bcd-error" role="alert">{error}</p> : null}</>}
     footer={receipt.state === "closed"
       ? <>{receipt.closer ? <ClosedBy name={task.completedBy?.name ?? receipt.closer} at={receipt.closedAt} agent={false} />
         : <ClosedBy name={receipt.agent} photo={receiptPhoto} at={receipt.closedAt} />}{conversationLinks}</>
@@ -604,10 +608,10 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {bookingView && <BoardBookingChange task={task} view={bookingView} manual={manual} onEdit={open} />}
       {parts.map((entry) => <BoardChangePart key={entry.part.id} part={entry.part} view={entry.data} onEdit={open} />)}
       {moreToDo && openSteps.filter((item) => !parts.some((entry) => entry.part.items[0]!.id === item.id)).map((item) => <p key={item.id} className="bcd-fine">Still to do: {item.title}</p>)}
+      {done ? null : sends?.panels}
       {boardFoot}
     </BoardCard>
     <FollowThroughLine cardId={task.id} /></>}
-    <CardSendsOnCard cardId={task.id} />
     </CardFold>
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
@@ -643,7 +647,8 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {conversationLink}
     </>}
     {expanded && <PopupFooterSlot.Provider value={inline ? footerSlot : null}><div className="cct-card-body">
-      <CardSendsOnCard cardId={task.id} />
+      {sends?.looks.map((look, index) => <div key={index}>{look.send.items.map((item, at) => <PopupMessage key={at} label={popupSendLabel(item)}>{item.text}{item.files?.map((file) => <a key={file.url} className="cct-conversation-link" href={file.url} target="_blank" rel="noreferrer">{file.name}</a>)}</PopupMessage>)}
+        {popupSendNote(look) ? <p className="cct-feedback">{popupSendNote(look)}</p> : null}</div>)}
       {!bookingLed && <>
         <PopupRequest kicker={call ? call.provider === "openphone" ? "Phone call" : "AI call" : "email" in task ? "Email" : "Customer request"} title={task.title} />
         {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : askerFirst ? `${askerFirst} asked` : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"
@@ -671,7 +676,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {inline && expanded && <footer className="cct-popup-foot">{"call" in task ? <CustomerTaskCallEvidence task={task} />
       : <button type="button" className="cct-conversation-link" disabled={!canOpenConversation} onClick={() => { if (canOpenConversation && onOpenConversation) onOpenConversation(task); }}>
         <MessageCircle aria-hidden="true" />Open conversation</button>}
-      <div className="cct-popup-actions"><span className="cct-popup-slot" ref={setFooterSlot} />{taskButtons(true)}</div></footer>}
+      <div className="cct-popup-actions"><span className="cct-popup-slot" ref={setFooterSlot} />{taskButtons(true)}{sends?.looks.map((look, index) => <PopupSendButtons key={index} look={look} />)}</div></footer>}
     <Dialog open={confirmOpen} onOpenChange={(open) => { if (!busy) setConfirmOpen(open); }}>
       <DialogContent className="cct-confirm-dialog" {...look}><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
         <DialogDescription className="sr-only">Staff confirmation only</DialogDescription>

@@ -105,6 +105,7 @@
 
 /* Bottom row: buttons on the right; who has it on the left; the green done line. */
 .bcd-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.bcd-foot.is-answer { justify-content: flex-end; }
 .bcd-btn { font: inherit; font-size: 15px; font-weight: 450; min-height: 40px; padding: 0 17px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; text-decoration: none; white-space: nowrap; }
 .bcd-btn svg { width: 16px; height: 16px; }
 .bcd-btn:disabled { opacity: .55; cursor: default; }
@@ -130,6 +131,7 @@
   .bcd-facts { grid-template-columns: 100px minmax(0, 1fr); }
   .bcd-compare { grid-template-columns: 1fr; }
   .bcd-foot { justify-content: flex-start; }
+  .bcd-foot.is-answer { justify-content: flex-end; gap: 8px; }
   .bcd-has { margin-right: 0; flex-basis: 100%; }
   .bcd-btn { white-space: normal; }
 }
@@ -158,6 +160,7 @@
 /* The board resets every button (.bb-root button: no padding, border, background or colour, and it outranks a single
    class). The card's buttons, links and board chips keep the approved look on the board. */
 .bb-root .bcd-card button.bcd-btn { padding: 0 17px; }
+@media (max-width: 540px) { .bb-root .bcd-card .bcd-foot.is-answer button.bcd-btn { padding: 0 9px; } }
 .bb-root .bcd-card a.bcd-link,
 .bb-root .bcd-card button.bcd-link,
 .bb-root .bcd-card .bcd-links button.cct-conversation-link { color: var(--bcd-blue); }

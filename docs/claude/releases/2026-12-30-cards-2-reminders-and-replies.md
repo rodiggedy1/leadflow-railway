@@ -34,6 +34,8 @@ No extra turns: the reminder and the reply already used one.
 - **What an AI teammate wants to send or say from a card is shown on the card, word for word, with two buttons:** Send it /
   Don't send for a text, an email (with its subject and PDFs), a portal answer or a card link; Call / Don't call for a call.
   They are on the card, in its thread and in the task popup. Nothing goes out before a click.
+  It is the same card as always: the words are in a grey panel like the customer's own message, and the buttons are in the
+  card's bottom row, Send it on the right. While they wait, Claim and Mark done are one click away in Open task.
 - **Either button finishes the card.** Send it sends exactly what was shown and closes the card with "Jo sent it"; Don't send
   closes it with "Jo chose not to send it". No AI turn. A booking change already made stays.
 - **After Call** the card closes when the call is over. Nobody answered, or something new came up: the teammate says so on
