@@ -919,7 +919,10 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     });
     it("a change a teammate made from a card: never texted by itself afterwards; telling the customer is one step a click can settle", async () => {
       const c = await cutOff(20), f = fakes();
-      await pool.query("UPDATE ops_chat_messages SET metadata = JSON_SET(metadata, '$.task.sourceMessageId', 'board-ai:42:booking:1') WHERE id = ?", [c.id]);
+      const [[row]] = await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [c.id]) as any;
+      const stored = typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
+      stored.task.sourceMessageId = "board-ai:42:booking:1";
+      await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(stored), c.id]);
       expect(await finish(f)).toEqual([c.id]);
       expect(f.texts).toHaveLength(0);
       const task = (await taskOf(c.id))!;
