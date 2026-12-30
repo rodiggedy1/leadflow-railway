@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
-import { money, type ProposalPlan } from "./proposalPlan";
+import { BOOKING_EMAIL, money, type ProposalPlan } from "./proposalPlan";
 
 export const WEBSITE_URL = "https://maidsinblack.com";
 const W = 612, H = 792, M = 36, INNER = W - 2 * M;
@@ -52,7 +52,8 @@ export function homeTitle(name: string): string {
   return parts.length > 1 ? `The ${parts[parts.length - 1]} Home` : `${parts[0]}'s Home`;
 }
 
-export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<Uint8Array> {
+/** bookUrl null: no phone or date yet, so the box says to email us and we book everything (owner, 2026-12-30). */
+export async function proposalPdf(plan: ProposalPlan, bookUrl: string | null): Promise<Uint8Array> {
   const { printable } = await import("../payableInvoiceDelivery");
   const doc = await PDFDocument.create();
   doc.setTitle(`Maids in Black proposal for ${plan.customer.name}`.slice(0, 200));
@@ -132,6 +133,7 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
 
   const regular = plan.regular;
   const headlineCents = regular ? regular.eachCents : plan.firstCleaning.totalCents;
+  const scheduled = plan.firstCleaning.scheduled !== false;
   const firstDate = longDate(plan.firstCleaning.date);
 
   // ═════════════ Page 1 ═════════════
@@ -157,7 +159,7 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
   const strip: Array<[string, string]> = regular
     ? [["Regular cleaning", `${money(regular.eachCents)} each`], ["How often", plan.frequencyLabel], ["First cleaning", `${money(plan.firstCleaning.totalCents)} once`],
       ["Your home", `${plan.bedrooms === 0 ? "Studio" : `${plan.bedrooms} bed`} / ${plan.bathrooms} bath`]]
-    : [["Your cleaning", money(plan.firstCleaning.totalCents)], ["Service", kind(plan.serviceName)], ["Date", shortDate(plan.firstCleaning.date)],
+    : [["Your cleaning", money(plan.firstCleaning.totalCents)], ["Service", kind(plan.serviceName)], ["Date", scheduled ? shortDate(plan.firstCleaning.date) : "To be scheduled"],
       ["Your home", `${plan.bedrooms === 0 ? "Studio" : `${plan.bedrooms} bed`} / ${plan.bathrooms} bath`]];
   const cell = INNER / 4;
   strip.forEach(([label, value], index) => {
@@ -194,7 +196,9 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
   const addressLines = plan.customer.address ? wrapAddress(plan.customer.address) : ["Address to confirm when you book"];
   block("PREPARED FOR", [{ value: plan.customer.name, bold: true }, ...addressLines.map((value) => ({ value }))]);
   block("PREPARED BY", [{ value: plan.preparedBy, bold: true }, { value: "Maids in Black" }, { value: "maidsinblack.com", url: WEBSITE_URL }]);
-  block(regular ? "FIRST CLEANING" : "YOUR CLEANING", [{ value: firstDate, bold: true }, { value: `Arrival at ${clock(plan.firstCleaning.time)}` }]);
+  block(regular ? "FIRST CLEANING" : "YOUR CLEANING", scheduled
+    ? [{ value: firstDate, bold: true }, { value: `Arrival at ${clock(plan.firstCleaning.time)}` }]
+    : [{ value: "Date to be scheduled", bold: true }, { value: "We'll set it when you book" }]);
   block("VALID THROUGH", [{ value: plainDate(plan.validThrough), bold: true }], true);
 
   // What every cleaning includes: the client's own checklist.
@@ -285,7 +289,7 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
     item(`${kind(regular.serviceName)} cleaning, ${home}`, money(regular.listCents));
     if (regular.listCents > regular.eachCents) item(regular.custom ? "Your discount" : `${plan.frequencyLabel} discount`, `–${money(regular.listCents - regular.eachCents)}`, { green: true });
     total("Each cleaning", money(regular.eachCents));
-    item(`First cleaning, ${shortDate(plan.firstCleaning.date)} (${kind(plan.firstCleaning.serviceName).toLowerCase()})`, money(plan.firstCleaning.totalCents), { small: true });
+    item(`First cleaning${scheduled ? `, ${shortDate(plan.firstCleaning.date)}` : ""} (${kind(plan.firstCleaning.serviceName).toLowerCase()})`, money(plan.firstCleaning.totalCents), { small: true });
     if (!plan.firstCleaning.custom) for (const extra of plan.extras) item(`Includes ${extra.label.toLowerCase()}${extra.quantity > 1 ? ` ×${extra.quantity}` : ""}`, `+${money(extra.totalCents)}`, { small: true });
     hline(p2, leftX, leftX + half, top + 2, C.dash, 0.75, [3, 2]);
     text(p2, `${plan.year.visits} cleanings in your first year`, leftX, top + 9, 8.6, f.sans, C.text2);
@@ -311,7 +315,7 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
   }
 
   text(p2, "Acceptance", rightX, colTop, 16.5, f.serif, C.charcoal);
-  text(p2, fit(`Book to start cleaning on ${firstDate}.`, f.sans, 9, half), rightX, colTop + 22, 9, f.sans, C.muted);
+  text(p2, fit(scheduled ? `Book to start cleaning on ${firstDate}.` : "Book and we'll set your first cleaning date.", f.sans, 9, half), rightX, colTop + 22, 9, f.sans, C.muted);
   let signTop = colTop + 44;
   text(p2, fit(plan.preparedBy, f.serifItalic, 20, half), rightX, signTop + 16, 20, f.serifItalic, C.charcoal);
   hline(p2, rightX, rightX + half, signTop + 40, C.charcoal, 1.1);
@@ -322,6 +326,19 @@ export async function proposalPdf(plan: ProposalPlan, bookUrl: string): Promise<
   text(p2, fit(plan.customer.name, f.sans, 8.6, half / 2), rightX, signTop + 46, 8.6, f.sans, C.charcoal);
   if (plan.customer.address) text(p2, fit(wrapAddress(plan.customer.address)[0], f.sans, 8.6, half / 2), rightX + half, signTop + 46, 8.6, f.sans, C.grey, "right");
   const bookTop = signTop + 72;
+  if (!bookUrl) {
+    // No booking link yet (no phone or date): "send us an email and we'll book everything for you" (owner, 2026-12-30).
+    const emailLines = wrap("Send us an email and we'll book everything for you.", f.sans, 8.25, half - 27, 3);
+    const emailH = 44 + emailLines.length * 11.5;
+    rect(p2, rightX, bookTop, half, emailH, C.terracotta);
+    text(p2, "Accept and book", rightX + 13.5, bookTop + 12, 11.5, f.bold, C.white);
+    emailLines.forEach((line, index) => text(p2, line, rightX + 13.5, bookTop + 29 + index * 11.5, 8.25, f.sans, C.bookText));
+    const mailWidth = text(p2, fit(BOOKING_EMAIL, f.bold, 9, half - 27), rightX + 13.5, bookTop + 31 + emailLines.length * 11.5, 9, f.bold, C.white);
+    hline(p2, rightX + 13.5, rightX + 13.5 + mailWidth, bookTop + 41 + emailLines.length * 11.5, C.white, 0.6);
+    link(p2, `mailto:${BOOKING_EMAIL}`, rightX, bookTop, half, emailH);
+    footer(p2, 2);
+    return doc.save();
+  }
   const bookLines = wrap(`Confirm your details, then save your card to hold ${shortDate(plan.firstCleaning.date)}. You're charged ${money(regular ? regular.eachCents : plan.firstCleaning.totalCents)} after ${regular ? "each cleaning" : "your cleaning"}.`, f.sans, 8.25, half - 27, 3);
   const bookH = 44 + bookLines.length * 11.5;
   rect(p2, rightX, bookTop, half, bookH, C.terracotta);

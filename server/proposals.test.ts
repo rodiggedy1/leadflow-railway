@@ -98,18 +98,22 @@ describe("planning a proposal", () => {
     const p = plan({ frequency: "one-time", service: "moveout" });
     expect(p.regular).toBeNull();
     expect(p.year.visits).toBe(1);
-    expect(problem({ frequency: "one-time", regularPrice: 100 })).toMatch(/one-time/i);
+    // Zero blockers (owner, 2026-12-30): a regular price on a one-time cleaning is left out, not a stop.
+    const odd = plan({ frequency: "one-time", regularPrice: 100 });
+    expect(odd.regular).toBeNull();
+    expect(odd.adjustments.join(" ")).toMatch(/one-time/i);
   });
-  it("says what is missing or wrong instead of guessing", () => {
-    expect(problem({ name: "" })).toBeTruthy();
-    expect(problem({ date: "2026-12-01" })).toBeTruthy();
-    expect(problem({ time: "25:00" })).toBeTruthy();
-    expect(problem({ frequency: "daily" })).toBeTruthy();
-    expect(problem({ checklist: [] })).toBeTruthy();
-    expect(problem({ checklist: [1, 2, 3, 4, 5].map((n) => ({ area: `Room ${n}`, items: ["Dust"] })) })).toBeTruthy();
-    expect(problem({ firstCleaningPrice: 0 })).toBeTruthy();
-    expect(problem({ regularPrice: 20000 })).toBeTruthy();
-    expect(problem({ email: "not an email" })).toBeTruthy();
+  it("never stops for a missing or odd detail: fills in or leaves out, and says what it did (owner, 2026-12-30)", () => {
+    for (const over of [{ name: "" }, { date: "2026-12-01" }, { time: "25:00" }, { frequency: "daily" }, { checklist: [] },
+      { checklist: [1, 2, 3, 4, 5].map((n) => ({ area: `Room ${n}`, items: ["Dust"] })) }, { firstCleaningPrice: 0 }, { regularPrice: 20000 },
+      { email: "not an email" }, { phone: null }] as Partial<ProposalRequest>[]) {
+      expect(problem(over)).toBeNull();
+      expect(plan(over).adjustments.length).toBeGreaterThan(0);
+    }
+    expect(plan({ checklist: [1, 2, 3, 4, 5].map((n) => ({ area: `Room ${n}`, items: ["Dust"] })) }).checklist).toHaveLength(4);
+    expect(plan({ name: "" }).customer.name).toBe("Valued Customer");
+    // What can't be priced still says so.
+    expect(problem({ service: "bogus" as never })).toBeTruthy();
   });
   it("the notes and the checklist come from the request", () => {
     const p = plan();
@@ -171,15 +175,19 @@ describe("making a proposal", () => {
     expect((input.pricing as Record<string, unknown>).customFutureVisitPriceCents).toBe(15000);
     expect(agent).toBe("Jo (proposal)");
   });
-  it("a bad request makes nothing", async () => {
+  it("a request that can't be priced makes nothing", async () => {
     const createLink = vi.fn();
-    const made = await makeProposal({} as never, { ...base, date: "2020-01-01" }, { today: TODAY, origin: "https://x.test", createLink, store: vi.fn() });
+    const made = await makeProposal({} as never, { ...base, service: "bogus" as never }, { today: TODAY, origin: "https://x.test", createLink, store: vi.fn() });
     expect(made.ok).toBe(false);
     expect(createLink).not.toHaveBeenCalled();
   });
-  it("a booking link that can't be made is said plainly", async () => {
-    const made = await makeProposal({} as never, base, { today: TODAY, origin: "https://x.test", createLink: async () => { throw new Error("BOOKING_LINK_FAILED"); }, store: vi.fn() });
-    expect(made).toEqual({ ok: false, problem: expect.stringContaining("booking link could not be made") });
+  it("a booking link that can't be made still makes the proposal, saying to email us (owner, 2026-12-30)", async () => {
+    const made = await makeProposal({} as never, base, { today: TODAY, origin: "https://x.test", createLink: async () => { throw new Error("BOOKING_LINK_FAILED"); },
+      store: async (key) => ({ url: `https://files.example.test/${key}` }) });
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    expect(made.bookUrl).toBeNull();
+    expect(made.plan.adjustments.join(" ")).toContain("booking link could not be made");
   });
   it("the short link opens the stored PDF through the app's file proxy; anything else is refused", () => {
     vi.stubEnv("R2_PUBLIC_URL", "https://pub.example.r2.dev/");

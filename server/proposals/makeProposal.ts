@@ -31,7 +31,7 @@ export interface ProposalDeps {
   createLink?: (db: Db, input: ProposalPlan["bookingLink"], agentName: string) => Promise<{ token: string; urlPath: string }>;
 }
 export type ProposalOutcome =
-  | { ok: true; plan: ProposalPlan; code: string; proposalUrl: string; bookUrl: string; token: string; document: { url: string; name: string } }
+  | { ok: true; plan: ProposalPlan; code: string; proposalUrl: string; bookUrl: string | null; token: string | null; document: { url: string; name: string } }
   | { ok: false; problem: string };
 
 export async function makeProposal(db: Db, request: ProposalRequest, deps: ProposalDeps): Promise<ProposalOutcome> {
@@ -42,21 +42,25 @@ export async function makeProposal(db: Db, request: ProposalRequest, deps: Propo
   const createLink = deps.createLink ?? (async (database, input, agentName) =>
     (await import("../customerBookingLinkService")).createCustomerBookingLink(database, input, { agentId: null, agentName }));
   const store = deps.store ?? (async (key, bytes) => (await import("../storage")).storagePut(key, Buffer.from(bytes), "application/pdf"));
-  let link: { token: string; urlPath: string };
-  try {
-    link = await createLink(db, plan.bookingLink, `${plan.preparedBy} (proposal)`.slice(0, 255));
-  } catch (error) {
-    return { ok: false, problem: `The booking link could not be made (${error instanceof Error ? error.message.slice(0, 120) : "error"}).` };
+  // No phone or no date yet: no booking link, the proposal says to email us (owner, 2026-12-30: "you can skip the link").
+  // A link that can't be made doesn't stop the proposal either ("ZERO BLOCKERS").
+  let link: { token: string; urlPath: string } | null = null;
+  if (plan.bookable) {
+    try {
+      link = await createLink(db, plan.bookingLink, `${plan.preparedBy} (proposal)`.slice(0, 255));
+    } catch (error) {
+      plan.adjustments.push(`The booking link could not be made (${error instanceof Error ? error.message.slice(0, 120) : "error"}): the proposal says to email us to book.`);
+    }
   }
   const code = randomBytes(10).toString("hex");
-  const bookUrl = `${origin}${link.urlPath}`;
+  const bookUrl = link ? `${origin}${link.urlPath}` : null;
   const proposalUrl = `${origin}/proposal/${code}`;
   try {
     const { proposalPdf } = await import("./proposalPdf");
     const stored = await store(proposalKey(code), await proposalPdf(plan, bookUrl));
-    return { ok: true, plan, code, proposalUrl, bookUrl, token: link.token, document: { url: stored.url, name: PROPOSAL_FILE } };
+    return { ok: true, plan, code, proposalUrl, bookUrl, token: link?.token ?? null, document: { url: stored.url, name: PROPOSAL_FILE } };
   } catch (error) {
-    return { ok: false, problem: `The PDF could not be made or saved (${error instanceof Error ? error.message.slice(0, 120) : "error"}). The booking link was made: ${bookUrl}` };
+    return { ok: false, problem: `The PDF could not be made or saved (${error instanceof Error ? error.message.slice(0, 120) : "error"}).${bookUrl ? ` The booking link was made: ${bookUrl}` : ""}` };
   }
 }
 

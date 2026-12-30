@@ -10,8 +10,13 @@
  *    link as its custom price (the option staff already use), and the regular price as the agreed price of every regular
  *    cleaning for the agreed frequency (customFutureVisitPriceCents). When the regular visits are set up by staff (the
  *    first-only cases above), the agreed regular price is written in the office note instead.
- *  - The address and email may be missing: the customer's booking page asks for them. Everything else needed to book is
- *    required here (owner, 2026-12-25).
+ *  - The address and email may be missing: the customer's booking page asks for them.
+ *  - Zero blockers (owner, 2026-12-30: "the ai should 100% always make the proposal, ZERO BLOCKERS"): only what the price
+ *    needs (service, bedrooms, bathrooms) must be given. Without a phone, or without a future date and time, the proposal is
+ *    still made, with no booking link: it says to email us and we book everything ("you can skip the link"). The date then
+ *    reads "to be scheduled". A missing checklist gets the service's usual one; a long one is shortened; a missing "how
+ *    often" is one-time; a price that isn't a dollar amount, a bad email or a too-short address is left out. Each is told
+ *    to the agent (adjustments).
  *  - The room checklist is what the client asked for (the chat or the Thumbtack details), given by the agent.
  */
 import type { CreateCustomerBookingLinkInput } from "../../shared/bookingFunnel";
@@ -26,21 +31,21 @@ export const MAX_CHECKLIST_ITEMS = 6;
 
 export interface ProposalRequest {
   name: string;
-  phone: string;
+  phone?: string | null;
   email?: string | null;
   address?: string | null;
   service: string;
   bedrooms: unknown;
   bathrooms: unknown;
-  frequency: string;
+  frequency?: string | null;
   extras?: unknown;
   condition?: unknown;
   homeType?: unknown;
   /** YYYY-MM-DD and HH:MM (24-hour) of the first cleaning. */
-  date: string;
-  time: string;
+  date?: string | null;
+  time?: string | null;
   /** What the client asked for, grouped by area ("Kitchen": ["Inside the fridge", ...]). */
-  checklist: Array<{ area: string; items: string[] }>;
+  checklist?: Array<{ area: string; items: string[] }> | null;
   notes?: string | null;
   /** The final prices a person gave, in dollars; absent means the calculated price. */
   firstCleaningPrice?: number | null;
@@ -59,7 +64,8 @@ export interface ProposalPlan {
   frequency: ProposalFrequency;
   /** "Every 2 weeks", "One time". */
   frequencyLabel: string;
-  firstCleaning: { date: string; time: string; totalCents: number; calculatedCents: number; custom: boolean; serviceName: string };
+  /** scheduled false: no date and time yet (date is then only a stand-in for the year's calendar, never shown). */
+  firstCleaning: { date: string; time: string; scheduled: boolean; totalCents: number; calculatedCents: number; custom: boolean; serviceName: string };
   extras: ProposalExtraLine[];
   /** Regular cleanings after the first; null for a one-time cleaning. */
   regular: null | { listCents: number; eachCents: number; calculatedCents: number; custom: boolean; serviceName: string };
@@ -74,7 +80,35 @@ export interface ProposalPlan {
   validThrough: string;
   /** The booking link the "Accept and book" button opens (createCustomerBookingLink input). */
   bookingLink: CreateCustomerBookingLinkInput;
+  /** false: no phone or no date and time yet, so no booking link: the proposal says to email us to book. */
+  bookable: boolean;
+  /** What was filled in or left out instead of stopping (told to the agent). */
+  adjustments: string[];
 }
+
+/** The office email customers already see on invoices: "send us an email and we'll book everything for you". */
+export const BOOKING_EMAIL = "Support@maidsinblacksupport.com";
+/** The phone used only to work out the price when there is none (never shown, never booked). */
+const STAND_IN_PHONE = "+12025550100";
+
+/** What every cleaning includes when no checklist was given: the service's usual work (no priced extras). */
+const USUAL_CHECKLIST: Record<string, Array<{ area: string; items: string[] }>> = {
+  standard: [
+    { area: "Kitchen", items: ["Counters and sink", "Outside of appliances", "Stovetop", "Floors"] },
+    { area: "Bathrooms", items: ["Toilet, tub and shower", "Sinks and mirrors", "Floors"] },
+    { area: "Every room", items: ["Dust surfaces", "Vacuum and mop floors", "Make beds", "Empty trash"] },
+  ],
+  deep: [
+    { area: "Kitchen", items: ["Counters and sink", "Outside of appliances", "Stovetop", "Cabinet fronts", "Floors"] },
+    { area: "Bathrooms", items: ["Toilet, tub and shower", "Sinks and mirrors", "Tile and grout", "Floors"] },
+    { area: "Every room", items: ["Dust surfaces", "Baseboards", "Doors and frames", "Light switches", "Vacuum and mop floors"] },
+  ],
+  moveout: [
+    { area: "Kitchen", items: ["Counters and sink", "Outside of appliances", "Stovetop", "Cabinet fronts", "Floors"] },
+    { area: "Bathrooms", items: ["Toilet, tub and shower", "Sinks and mirrors", "Floors"] },
+    { area: "Every room", items: ["Dust surfaces", "Baseboards", "Doors and frames", "Vacuum and mop floors"] },
+  ],
+};
 
 const EVERY_LABEL: Record<ProposalFrequency, string> = {
   "one-time": "One time", weekly: "Every week", biweekly: "Every 2 weeks", monthly: "Every month",
@@ -130,41 +164,58 @@ export function yearOfCleanings(startIso: string, frequency: ProposalFrequency) 
 
 /** The checklist as given: at most 4 areas of at most 6 items, nothing empty. */
 function cleanChecklist(raw: unknown): Array<{ area: string; items: string[] }> | { error: string } {
-  if (!Array.isArray(raw) || !raw.length) return { error: "Give the checklist: what the client asked to have cleaned, grouped by area (from the chat or the Thumbtack details)." };
+  if (!Array.isArray(raw) || !raw.length) return { error: "No checklist was given." };
   const areas = raw.map((entry) => ({
     area: clean((entry as { area?: unknown })?.area, 28),
     items: (Array.isArray((entry as { items?: unknown })?.items) ? (entry as { items: unknown[] }).items : []).map((item) => clean(item, 40)).filter(Boolean),
   })).filter((entry) => entry.area && entry.items.length);
-  if (!areas.length) return { error: "The checklist has no areas with items." };
-  if (areas.length > MAX_CHECKLIST_AREAS) return { error: `The checklist fits ${MAX_CHECKLIST_AREAS} areas: combine some (for example "Every room").` };
-  if (areas.some((entry) => entry.items.length > MAX_CHECKLIST_ITEMS)) return { error: `Each checklist area fits ${MAX_CHECKLIST_ITEMS} items: shorten it.` };
+  if (!areas.length) return { error: "The checklist had no areas with items." };
   return areas;
 }
 
+/** A phone we can book with: at least 10 digits. */
+const bookablePhone = (value: unknown) => typeof value === "string" && value.replace(/\D/g, "").length >= 10 ? value.trim() : null;
+
 /** The proposal, or what is missing or wrong (for the agent to ask about; never guessed). */
 export function planProposal(request: ProposalRequest, today: string): { ok: true; plan: ProposalPlan } | { ok: false; problem: string } {
-  const name = clean(request.name, 80);
-  if (name.length < 2) return { ok: false, problem: "The customer's name is missing." };
-  if (!(FREQUENCIES as readonly string[]).includes(request.frequency)) return { ok: false, problem: `How often is missing (one of: ${FREQUENCIES.join(", ")}).` };
-  const frequency = request.frequency as ProposalFrequency;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(request.date) || request.date <= today) return { ok: false, problem: "The first cleaning's date is missing or not in the future (YYYY-MM-DD)." };
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(request.time)) return { ok: false, problem: "The arrival time is missing (HH:MM, 24-hour)." };
-  const checklist = cleanChecklist(request.checklist);
-  if ("error" in checklist) return { ok: false, problem: checklist.error };
-  const first = priceCents(request.firstCleaningPrice, "The first cleaning's price");
-  const regular = priceCents(request.regularPrice, "The regular cleaning price");
-  if (first && typeof first === "object") return { ok: false, problem: first.error };
-  if (regular && typeof regular === "object") return { ok: false, problem: regular.error };
-  if (regular !== null && frequency === "one-time") return { ok: false, problem: "A one-time cleaning has no regular price: give its price as the first cleaning's price." };
-  const email = clean(request.email, 320) || null;
-  if (email && !/^\S+@\S+\.\S+$/.test(email)) return { ok: false, problem: "That email doesn't look right; leave it out and the booking page will ask for it." };
-  const address = clean(request.address, 500);
-  if (address && address.length < 5) return { ok: false, problem: "That address is too short; leave it out and the booking page will ask for it." };
+  // Zero blockers (owner, 2026-12-30): fill in or leave out instead of stopping; the agent is told each time.
+  const adjustments: string[] = [];
+  const name = clean(request.name, 80) || "Valued Customer";
+  if (name === "Valued Customer") adjustments.push("No name was given: the proposal says \"Valued Customer\".");
+  const knownFrequency = (FREQUENCIES as readonly string[]).includes(String(request.frequency ?? ""));
+  const frequency = (knownFrequency ? request.frequency : "one-time") as ProposalFrequency;
+  if (!knownFrequency) adjustments.push("How often wasn't given: priced as a one-time cleaning.");
+  const dateGiven = typeof request.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(request.date) && request.date > today;
+  const timeGiven = typeof request.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(request.time);
+  const scheduled = dateGiven && timeGiven;
+  // Unscheduled: a stand-in a week out only for the price and the year's calendar (the PDF says "to be scheduled").
+  const date = scheduled ? request.date as string : iso(addDays(day(today), 7));
+  const time = scheduled ? request.time as string : "09:00";
+  if (!scheduled) adjustments.push("No future date and arrival time yet: the proposal says the date is to be scheduled.");
+  const given = cleanChecklist(request.checklist);
+  let checklist = "error" in given ? USUAL_CHECKLIST[String(request.service)] ?? USUAL_CHECKLIST.standard : given;
+  if ("error" in given) adjustments.push(`${given.error} The proposal lists the usual work for this cleaning.`);
+  if (checklist.length > MAX_CHECKLIST_AREAS || checklist.some((entry) => entry.items.length > MAX_CHECKLIST_ITEMS)) {
+    checklist = checklist.slice(0, MAX_CHECKLIST_AREAS).map((entry) => ({ area: entry.area, items: entry.items.slice(0, MAX_CHECKLIST_ITEMS) }));
+    adjustments.push(`The checklist was shortened to fit (${MAX_CHECKLIST_AREAS} areas of up to ${MAX_CHECKLIST_ITEMS} items).`);
+  }
+  let first = priceCents(request.firstCleaningPrice, "The first cleaning's price");
+  let regular = priceCents(request.regularPrice, "The regular cleaning price");
+  if (first && typeof first === "object") { adjustments.push(`${first.error} The calculated price is used.`); first = null; }
+  if (regular && typeof regular === "object") { adjustments.push(`${regular.error} The calculated price is used.`); regular = null; }
+  if (regular !== null && frequency === "one-time") { adjustments.push("A one-time cleaning has no regular price: it was left out."); regular = null; }
+  let email = clean(request.email, 320) || null;
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) { adjustments.push("That email didn't look right: it was left out."); email = null; }
+  let address = clean(request.address, 500);
+  if (address && address.length < 5) { adjustments.push("That address was too short: it was left out."); address = ""; }
+  const phone = bookablePhone(request.phone);
+  if (!phone) adjustments.push(`No phone number yet: no booking button. The proposal says to email ${BOOKING_EMAIL} and we'll book everything.`);
+  const bookable = Boolean(phone) && scheduled;
 
   // The AI booking's own input, with a stand-in address only while it is checked (the booking page asks for the real one).
   const raw = { name, service: request.service, bedrooms: request.bedrooms, bathrooms: request.bathrooms, frequency, extras: request.extras ?? [],
-    condition: request.condition, home_type: request.homeType, date: request.date, time: request.time, address: address || "(to be given)" };
-  const booking = salesBookingInput(raw, request.phone);
+    condition: request.condition, home_type: request.homeType, date, time, address: address || "(to be given)" };
+  const booking = salesBookingInput(raw, phone ?? STAND_IN_PHONE);
   if (!booking.ok) return { ok: false, problem: booking.problem.replace("The booking details", "The proposal details") };
   const input = booking.input;
   if (!address) delete input.address;
@@ -197,7 +248,7 @@ export function planProposal(request: ProposalRequest, today: string): { ok: tru
   input.notes = notes.slice(0, 20);
 
   const firstTotal = first ?? b.firstCleaningTotalCents;
-  const year = yearOfCleanings(request.date, frequency);
+  const year = yearOfCleanings(date, frequency);
   const yearTotal = firstTotal + Math.max(0, year.visits - 1) * (regularPlan?.eachCents ?? 0);
   const chosen = new Set(b.extras.map((extra) => extra.id));
   const addLater = ADD_LATER.filter((id) => !chosen.has(id)).slice(0, 3).map((id) => {
@@ -206,11 +257,11 @@ export function planProposal(request: ProposalRequest, today: string): { ok: tru
   });
   const bedrooms = input.pricing.bedrooms, bathrooms = input.pricing.bathrooms;
   return { ok: true, plan: {
-    customer: { name, phone: input.customerPhone, email, address: address || null },
+    customer: { name, phone: phone ? input.customerPhone : "", email, address: address || null },
     serviceName: snapshot.serviceName,
     homeLabel: `${bedrooms === 0 ? "Studio" : `${bedrooms} bedroom${bedrooms === 1 ? "" : "s"}`}, ${bathrooms} bathroom${bathrooms === 1 ? "" : "s"}`,
     bedrooms, bathrooms, frequency, frequencyLabel: EVERY_LABEL[frequency],
-    firstCleaning: { date: request.date, time: request.time, totalCents: firstTotal, calculatedCents: b.firstCleaningTotalCents, custom: first !== null, serviceName: snapshot.serviceName },
+    firstCleaning: { date, time, scheduled, totalCents: firstTotal, calculatedCents: b.firstCleaningTotalCents, custom: first !== null, serviceName: snapshot.serviceName },
     extras: b.extras.map((extra) => ({ label: extra.label, quantity: extra.quantity, totalCents: extra.totalCents })),
     regular: regularPlan,
     serviceSubtotalCents: b.serviceSubtotalCents,
@@ -222,5 +273,7 @@ export function planProposal(request: ProposalRequest, today: string): { ok: tru
     createdDate: today,
     validThrough: iso(addDays(day(today), PROPOSAL_VALID_DAYS)),
     bookingLink: input,
+    bookable,
+    adjustments,
   } };
 }

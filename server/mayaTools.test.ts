@@ -516,10 +516,39 @@ describe("make_proposal (owner-approved 2026-12-25)", () => {
     expect(createLink.mock.calls[0][2]).toBe("Jo (proposal)");
     expect(fakes.sendSms).not.toHaveBeenCalled();
   });
-  it("says what's missing and makes nothing", async () => {
+  it("no phone or date: still the real proposal, no booking link, says to email us (owner, 2026-12-30)", async () => {
+    const createLink = vi.fn();
+    const store = vi.fn(async (key: string) => ({ url: `https://files.example.test/${key}` }));
+    const { run, documents } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z"), proposal: { createLink, store, origin: "https://app.example.test" } });
+    const result = await run("make_proposal", { service: "moveout", bedrooms: 2, bathrooms: 1 });
+    const output = result.output as Record<string, unknown>;
+    expect(result.action).toMatchObject({ tool: "make_proposal", ok: true });
+    expect(createLink).not.toHaveBeenCalled();
+    expect(output.proposalLink).toMatch(/\/proposal\/[a-f0-9]{20}$/);
+    expect(String(output.bookingLink)).toMatch(/email us/);
+    expect(JSON.stringify(output.filledInOrLeftOut)).toContain("No phone number yet");
+    expect(String(output.next)).toMatch(/make it again/i);
+    expect(JSON.parse(documents()!)).toHaveLength(1);
+  });
+  it("only service, bedrooms and bathrooms are required; it says to always use it", async () => {
+    const { definitions } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+    const tool = definitions.find((d) => d.name === "make_proposal")!;
+    expect((tool.input_schema as { required: string[] }).required).toEqual(["service", "bedrooms", "bathrooms"]);
+    expect(tool.description).toMatch(/ALWAYS use this one, never attach_document/);
+    expect(definitions.find((d) => d.name === "attach_document")!.description).toMatch(/Never for a proposal, quote or estimate/);
+  });
+  it("attach_document refuses a proposal, quote or estimate and points to make_proposal; other PDFs still work", async () => {
+    const { run, documents } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+    for (const title of ["Move Out Cleaning Proposal", "Quote for Robin Vale", "Cleaning estimate", "PROPOSALS"]) {
+      const refused = await run("attach_document", { title, text: "Some text" });
+      expect(JSON.stringify(refused.output)).toContain("make_proposal");
+    }
+    expect(documents()).toBeNull();
+  });
+  it("makes nothing only when it can't be priced", async () => {
     const createLink = vi.fn();
     const { run, documents } = await createMayaTools(db, message, { nowMs: () => Date.parse("2026-12-19T15:00:00Z"), proposal: { createLink, store: vi.fn(), origin: "https://x.test" } });
-    const result = await run("make_proposal", { ...request, checklist: [] });
+    const result = await run("make_proposal", { ...request, service: "bogus" });
     expect(result.action).toMatchObject({ ok: false });
     expect(createLink).not.toHaveBeenCalled();
     expect(documents()).toBeNull();

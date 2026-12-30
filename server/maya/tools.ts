@@ -83,6 +83,8 @@ export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
 export const MAYA_SOURCE_PREFIX = "maya-chat:";
 
 const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
+/** A PDF titled as a proposal, quote or estimate: always make_proposal instead (owner, 2026-12-30). */
+export const PROPOSAL_WORDS = /\b(proposals?|quotes?|quotations?|estimates?)\b/i;
 /** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
 const TEXT_CUSTOMER_PROP = { type: "boolean", description: "true ONLY when the person in the chat told you to text, tell or let the customer know. Otherwise leave it out: the customer is not texted." };
 const withTextCustomer = (schema: Anthropic.Tool["input_schema"]): Anthropic.Tool["input_schema"] =>
@@ -220,7 +222,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       }, required: ["action"] } },
     // PDFs (owner-approved 2026-12-20), only when asked (owner, 2026-12-28: "it should default to doing tables etc. unless i
     // specifically ask for pdfs"): lists and numbers go in a report card (./reportCard).
-    { name: "attach_document", description: `Attach a PDF to your reply, only when the person asks for a PDF, a document or a write-up (or for one to email or print). Lists, tables and numbers go in a report card with show_report, not in a PDF. Keep your reply short: the gist and that the detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
+    { name: "attach_document", description: `Attach a PDF to your reply, only when the person asks for a PDF, a document or a write-up (or for one to email or print). Never for a proposal, quote or estimate: those are always make_proposal. Lists, tables and numbers go in a report card with show_report, not in a PDF. Keep your reply short: the gist and that the detail is in the PDF. At most ${MAX_DOCUMENTS_PER_MESSAGE} per reply.`,
       input_schema: { type: "object", properties: {
         title: string("The PDF's title, for example \"Lead calls due, Dec 20\"."),
         text: string("The full detail. Plain text with line breaks; short headings and dashes for list lines are fine."),
@@ -270,7 +272,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "invoice_pdf", description: "Attach an invoice's PDF (exactly what the customer gets) to your reply, and get its link to put in your reply, when someone wants to see an invoice.",
       input_schema: { type: "object", properties: { invoiceId: integer("The invoice's id (from invoice_status or invoices_list).") }, required: ["invoiceId"] } },
     // Cleaning proposals (owner-approved 2026-12-25).
-    { name: "make_proposal", description: "Make a cleaning proposal PDF for a lead or customer when someone asks: the price from our price engine (or the final price they tell you), what each cleaning includes, the year of cleanings, and an \"Accept and book\" button that opens the customer's booking page (they confirm, give their address and email if we don't have them, book, and save their card). The PDF is attached to your reply: put its proposal link in your reply. It texts no one: text the link only when someone asks, with text_customer. Use what the customer asked for in their texts, call or Thumbtack request (read_customer). Address and email can be missing; ask the person in the chat for anything else you need (service, bedrooms, bathrooms, how often, date and time, what to clean) rather than guess.",
+    { name: "make_proposal", description: "Make a cleaning proposal for a lead or customer whenever someone asks for a proposal, quote or estimate: ALWAYS use this one, never attach_document or a PDF of your own. It always makes the proposal (only service, bedrooms and bathrooms are needed for the price): the price from our price engine (or the final price they tell you), what each cleaning includes, the year of cleanings, and an \"Accept and book\" button that opens the customer's booking page (they confirm, give their address and email if we don't have them, book, and save their card). Without a phone number, or without a future date and arrival time, it is still made, with no button: it tells the customer to email us and we'll book everything (make it again once you have them, for the button). Leave out what you don't know rather than guess, and never stop to ask first: a missing checklist gets the usual one for the cleaning, a missing \"how often\" is one-time. The PDF is attached to your reply: put its proposal link in your reply. It texts no one: text the link only when someone asks, with text_customer. Use what the customer asked for in their texts, call or Thumbtack request (read_customer).",
       input_schema: { type: "object", properties: {
         name: string("The customer's full name."),
         phone: phoneProp,
@@ -291,7 +293,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         notes: string("Anything else from the customer the team should know (pets, access, rooms to skip). Optional."),
         firstCleaningPrice: { type: "number", description: "Only if the person in the chat gave a final price for the first cleaning, in dollars. Otherwise leave it out: the price engine's price is used." },
         regularPrice: { type: "number", description: "Only if the person in the chat gave a final price for each regular cleaning, in dollars. It becomes the price of every regular cleaning. Otherwise leave it out." },
-      }, required: ["name", "phone", "service", "bedrooms", "bathrooms", "frequency", "date", "time", "checklist"] } },
+      }, required: ["service", "bedrooms", "bathrooms"] } },
   ];
 }
 
@@ -1358,6 +1360,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const title = text(input.title);
         const body = text(input.text);
         if (!title || !body) return { output: { error: "Give the PDF a title and its text." } };
+        // Proposals are always the real one (owner, 2026-12-30: "do the actual proposal 100% of the time and not this generic pdf").
+        if (PROPOSAL_WORDS.test(title)) return { output: { error: "Proposals, quotes and estimates are always made with make_proposal (the real proposal, with our prices and design), never as a PDF of your own. Use make_proposal now: it works without a phone number or date." } };
         if (attached.length >= MAX_DOCUMENTS_PER_MESSAGE) return { output: { error: `You already attached ${MAX_DOCUMENTS_PER_MESSAGE} PDFs to this reply.` } };
         const document = await makeDocument(title, body);
         attached.push(document);
@@ -1613,10 +1617,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         attached.push(made.document);
         const plan = made.plan;
         const { money: dollars } = await import("../proposals/proposalPlan");
-        return done(name, { attached: made.document.name, proposalLink: made.proposalUrl, bookingLink: made.bookUrl,
+        return done(name, { attached: made.document.name, proposalLink: made.proposalUrl, bookingLink: made.bookUrl ?? "none yet: the proposal says to email us to book",
+          ...(plan.adjustments.length ? { filledInOrLeftOut: plan.adjustments } : {}),
           firstCleaning: dollars(plan.firstCleaning.totalCents), ...(plan.regular ? { eachRegularCleaning: dollars(plan.regular.eachCents), how: plan.frequencyLabel } : {}),
           addressGiven: Boolean(plan.customer.address), emailGiven: Boolean(plan.customer.email),
-          next: "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link), or email it (email_customer with attachPdfs true)." },
+          next: (made.bookUrl ? "" : "No booking button yet (no phone number, or no date and time): once you have them, make it again for the button. ")
+            + "The PDF is attached to your reply. Put the proposal link in your reply. Text it to the customer only if someone asks (text_customer with the proposal link), or email it (email_customer with attachPdfs true)." },
           `Made a proposal for ${plan.customer.name}`);
       }
       default:
