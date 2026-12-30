@@ -10,8 +10,8 @@
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { LEADFLOW_AI_ACTOR, bookingActionKey, bookingActionRecordSchema, dismissedBookingActionKey, type BookingActionRecord } from "../../shared/claudeBookingActions";
-import { ADDED_STEP_ID, CHANGE_PART_CHANNEL, CLAUDE_CUSTOMER_TASK_ACTION, addedStepId, changePartIdOf, changePartIds, changePartStepId,
-  type CustomerReplyPlan, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
+import { ADDED_STEP_ID, CHANGE_PART_CHANNEL, CLAUDE_CUSTOMER_TASK_ACTION, addedStepId, changeFlagStepId, changePartIdOf, changePartIds, changePartStepId, isDecisionStep,
+  type ChangeFlagKind, type CustomerReplyPlan, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
 import { attachProposedBookingAction } from "./claudeBookingActions";
 import { addToOpenTask, createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 
@@ -26,7 +26,7 @@ const hash10 = (value: string) => createHash("sha256").update(value).digest("hex
 const persistence = createClaudeCustomerTaskPersistence();
 
 /** The change records of these task rows, by task id (dismissed ones are not included). */
-async function recordsOf(q: Q, taskIds: number[]): Promise<Map<number, { rowId: number; record: BookingActionRecord }>> {
+export async function recordsOf(q: Q, taskIds: number[]): Promise<Map<number, { rowId: number; record: BookingActionRecord }>> {
   const found = new Map<number, { rowId: number; record: BookingActionRecord }>();
   if (!taskIds.length) return found;
   for (const row of rowsOf(await q.execute(sql`SELECT id, metadata FROM ops_chat_messages
@@ -36,7 +36,7 @@ async function recordsOf(q: Q, taskIds: number[]): Promise<Map<number, { rowId: 
   }
   return found;
 }
-const changeTaskIds = (card: Pick<CustomerTask, "id" | "items">) => [card.id, ...changePartIds(card)];
+export const changeTaskIds = (card: Pick<CustomerTask, "id" | "items">) => [card.id, ...changePartIds(card)];
 
 // ───────────────────────── the same change asked again ─────────────────────────
 const words = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/[\s.,!?;:'"“”‘’()-]+/g, " ").trim();
@@ -181,7 +181,49 @@ export async function addRequestToOpenCard(tx: Tx, card: CustomerTask, input: { 
 /** Lines that keep a finished change's card open for staff (possible fee, schedule conflict, money on a cancelled booking). */
 export const isStaffWarning = (line: string): boolean => /^(Fee check:|Possible schedule conflict:|Money on this booking)/.test(line);
 const made = (record: BookingActionRecord) => record.autopilot?.outcome === "resolved";
-const clear = (record: BookingActionRecord) => made(record) && !record.autopilot!.done.some(isStaffWarning);
+/** A finished change's lines for staff, by kind. Each kind is one step of the card. */
+export function flagLines(record: BookingActionRecord): Map<ChangeFlagKind, string[]> {
+  const lines = new Map<ChangeFlagKind, string[]>();
+  for (const line of made(record) ? record.autopilot!.done.filter(isStaffWarning) : []) {
+    const kind: ChangeFlagKind = line.startsWith("Fee check:") ? "fee" : line.startsWith("Money") ? "money" : "conflict";
+    lines.set(kind, [...(lines.get(kind) ?? []), line]);
+  }
+  return lines;
+}
+/** Made, and every flag on it answered: its step on the card is ticked. A flag without a step yet is not answered. */
+const clear = (record: BookingActionRecord, items: CustomerTask["items"]) => made(record) && Array.from(flagLines(record).keys())
+  .every(kind => items.some(item => item.id === changeFlagStepId(kind, record.taskId) && item.completedBy));
+export const conflictTitle = (found: string[]) => `Fix the schedule conflict: ${found.join(" ")}`;
+function flagTitle(kind: ChangeFlagKind, record: BookingActionRecord, lines: string[]): string {
+  if (kind === "conflict") return conflictTitle(lines.map(line => line.replace(/^Possible schedule conflict:\s*/, "")));
+  if (kind === "money") return `Check the money on this booking: ${lines.map(line => line.replace(/^Money on this booking:\s*/, "").split(/[.;] Nothing is refunded/)[0]).join("; ")}`;
+  return `Late fee? This was ${record.request.type === "reschedule_visit" ? "moved" : "cancelled"} less than 24 hours before the visit. Nothing was charged.`;
+}
+/** Puts each flag of the card's finished changes on the card as a step (once). A late fee is already answered when the change
+ * came from us (./changeFlags ourDoing). True when something was added. */
+export async function addFlagSteps(tx: Tx, card: CustomerTask, records: Iterable<{ record: BookingActionRecord }>, now: number): Promise<boolean> {
+  let added = false;
+  for (const { record } of Array.from(records)) for (const [kind, lines] of Array.from(flagLines(record))) {
+    const id = changeFlagStepId(kind, record.taskId);
+    if (card.items.some(item => item.id === id)) continue;
+    const ours = kind === "fee" ? await (await import("./changeFlags")).ourDoing(tx as never, record) : null;
+    card.items.push({ id, title: ours ? `No late fee: ${ours}` : flagTitle(kind, record, lines), evidenceQuote: lines.join(" "),
+      completedBy: ours ? { ...LEADFLOW_AI_ACTOR } : null, completedAt: ours ? now : null });
+    if (ours) card.activity.push({ action: "item_completed", actor: { ...LEADFLOW_AI_ACTOR }, at: now, note: id });
+    added = true;
+  }
+  return added;
+}
+/** Every step ticked, every change made, every flag answered. */
+export async function nothingLeftOnCard(tx: Tx, card: CustomerTask): Promise<boolean> {
+  return card.items.every(item => item.completedBy) && Array.from((await recordsOf(tx, changeTaskIds(card))).values()).every(entry => clear(entry.record, card.items));
+}
+export function markCardDone(card: CustomerTask, closer: TaskActor, now: number): void {
+  const actor = { id: closer.id, name: closer.name };
+  if (card.owner?.id !== actor.id) { card.owner = actor; card.claimedAt = now; card.activity.push({ action: "claimed", actor, at: now, note: null }); }
+  card.status = "done"; card.completedAt = now; card.completedBy = actor; card.completionNote = null;
+  card.activity.push({ action: "completed", actor, at: now, note: null });
+}
 
 /** Ticks the card's step of each finished change, and gives an unclaimed card to the person who approved one of them. With
  * `closer` (the automatic run): closes the card, in that name, once every step is ticked and no change needs staff; someone
@@ -209,16 +251,13 @@ export async function settleChangeCard(db: { transaction: any }, taskId: number,
           card.activity.push({ action: "claimed", actor: part.owner, at: now, note: "Claimed to execute the booking change." });
         }
       }
-      if (closer && card.items.every(item => item.completedBy) && (!card.owner || card.owner.id === closer.id)
-        && Array.from((await recordsOf(tx, changeTaskIds(card))).values()).every(entry => clear(entry.record))) {
-        const actor = { id: closer.id, name: closer.name };
-        if (!card.owner) { card.owner = actor; card.claimedAt = now; card.activity.push({ action: "claimed", actor, at: now, note: null }); }
-        card.status = "done"; card.completedAt = now; card.completedBy = actor; card.completionNote = null; changed = true;
-        card.activity.push({ action: "completed", actor, at: now, note: null });
+      if (closer) {
+        if (await addFlagSteps(tx, card, (await recordsOf(tx, changeTaskIds(card))).values(), now)) changed = true;
+        if ((!card.owner || card.owner.id === closer.id) && await nothingLeftOnCard(tx, card)) { markCardDone(card, closer, now); changed = true; }
       }
       if (!changed) return;
       await persistence.saveTask(tx, card);
-      if (card.status === "done") await finishParts(tx, card, card.completedBy!);
+      if ((card as CustomerTask).status === "done") await finishParts(tx, card, card.completedBy!);
     });
   } catch (error) {
     console.error(`[OneCard] card of change ${taskId} not brought up to date:`, error instanceof Error ? error.message.slice(0, 300) : "unknown");
@@ -242,11 +281,11 @@ export async function finishParts(tx: Tx, card: CustomerTask, actor: TaskActor):
 /** Some change on this card still needs a person: not made, not checked, or made with a warning. */
 export async function changesNeedStaff(db: Q, card: CustomerTask): Promise<boolean> {
   // A change a person approved themselves (made and checked, no automatic run that got stuck) is theirs: nothing more here.
-  return Array.from((await recordsOf(db, changeTaskIds(card))).values()).some(({ record }) => !clear(record)
+  return Array.from((await recordsOf(db, changeTaskIds(card))).values()).some(({ record }) => !clear(record, card.items)
     && (made(record) || !["verified", "closed"].includes(record.status) || record.autopilot?.outcome === "open"));
 }
 /** Which of these task cards an AI teammate may pick up: no booking change on it; or LeadFlow is finished with every change
- * (made it, or left it to staff) and another step is still open. A change that couldn't be used has no record: its step is
+ * (made it, or left it to staff) and another step is still open (a fee or money on the booking is a person's to answer). A change that couldn't be used has no record: its step is
  * work for the teammate too, as it was on a card of its own. */
 export async function leftoversReady(db: Q, cards: Array<{ id: number; metadata?: unknown }>): Promise<Set<number>> {
   const tasks = cards.map(card => {
@@ -263,7 +302,7 @@ export async function leftoversReady(db: Q, cards: Array<{ id: number; metadata?
     const own = changeTaskIds(task as never).filter(id => keys.has(bookingActionKey(id)));
     if (!own.length) return true;
     if (!own.every(id => records.get(id)?.record.autopilot)) return false; // still running, or waiting for staff's Approve
-    return task.items.some(item => !item.completedBy && !isChangeStep(item.id, task.id, records));
+    return task.items.some(item => !item.completedBy && !isDecisionStep(item.id) && !isChangeStep(item.id, task.id, records));
   }).map(task => task.id));
 }
 /** Cards with a booking change LeadFlow is making right now: a teammate coming back to the card waits for it
@@ -289,8 +328,12 @@ export async function changesForStaffNote(db: Q, card: { id: number; metadata?: 
   if (!Array.isArray(items)) return null;
   const records = await recordsOf(db, changeTaskIds({ id: card.id, items } as never));
   const waiting = items.filter(item => !item.completedBy && isChangeStep(item.id, card.id, records));
-  return waiting.length ? `BOOKING CHANGES THAT STAY WITH STAFF: LeadFlow couldn't finish ${waiting.map(item => `${item.id} ("${item.title.slice(0, 120)}")`).join(", ")}. A person finishes ${waiting.length > 1 ? "these" : "this one"} from this same card. `
+  const asked = items.filter(item => !item.completedBy && isDecisionStep(item.id));
+  const decide = asked.length ? `A PERSON ANSWERS ${asked.map(item => `${item.id} ("${item.title.slice(0, 120)}")`).join(", ")} with one tap on the card. Leave ${asked.length > 1 ? "them" : "it"} out of done_items, `
+    + "decide nothing about a fee or money yourself, and never bring it up with the customer. It doesn't stop you from finishing the rest as handled." : null;
+  const staff = waiting.length ? `BOOKING CHANGES THAT STAY WITH STAFF: LeadFlow couldn't finish ${waiting.map(item => `${item.id} ("${item.title.slice(0, 120)}")`).join(", ")}. A person finishes ${waiting.length > 1 ? "these" : "this one"} from this same card. `
     + "Don't make, tick or redo it, and never tell the customer it's done. Do the card's other steps now, then finish with needs_you." : null;
+  return [staff, decide].filter(Boolean).join("\n\n") || null;
 }
 
 /** Can work without a booking change of its own be added to this card and still get an AI teammate? A card with booking changes

@@ -90,6 +90,26 @@ export function changePartIdOf(stepId: string): number | null {
 }
 export const changePartIds = (task: { items: ReadonlyArray<{ id: string }> }): number[] =>
   task.items.map(item => changePartIdOf(item.id)).filter((id): id is number => id !== null);
+/** A finished booking change can leave something to look at (owner-approved 2026-12-30: "turn hidden warnings into visible
+ * steps"): a schedule conflict, a possible late fee, money on the booking. Each is a step of the card; its id names the change
+ * (its task row). Deliberately not an added step's id: it quotes LeadFlow, not the customer. */
+export type ChangeFlagKind = "conflict" | "fee" | "money";
+const CHANGE_FLAG_STEP_ID = /^flag-(conflict|fee|money)-(\d{1,15})$/;
+export const changeFlagStepId = (kind: ChangeFlagKind, changeTaskId: number) => `flag-${kind}-${changeTaskId}`;
+export function changeFlagOf(stepId: unknown): { kind: ChangeFlagKind; changeId: number } | null {
+  const match = CHANGE_FLAG_STEP_ID.exec(String(stepId));
+  return match ? { kind: match[1] as ChangeFlagKind, changeId: Number(match[2]) } : null;
+}
+/** A fee or money on the booking: a person decides, with one tap on the card. */
+export const isDecisionStep = (stepId: unknown): boolean => { const flag = changeFlagOf(stepId); return flag !== null && flag.kind !== "conflict"; };
+export const CHANGE_FLAG_DECISIONS = ["no_fee", "charged", "settled", "fine"] as const;
+export type ChangeFlagDecision = (typeof CHANGE_FLAG_DECISIONS)[number];
+/** The answers a person can tap for each, and how the step reads once answered. */
+export const CHANGE_FLAG_ANSWERS: Record<ChangeFlagKind, Array<{ decision: ChangeFlagDecision; label: string; title: string }>> = {
+  fee: [{ decision: "no_fee", label: "No fee", title: "Late fee: not charged" }, { decision: "charged", label: "Fee charged", title: "Late fee: charged by hand" }],
+  money: [{ decision: "settled", label: "Taken care of", title: "Money on this booking: taken care of" }],
+  conflict: [{ decision: "fine", label: "It's fine", title: "Schedule conflict: fine as it is" }],
+};
 /** The person's later texts on a task (from its added steps), oldest first; the text that started the task is not repeated. */
 export function taskLaterMessages(task: { sourceText: string; items: Array<{ id: string; evidenceQuote: string }> }): Array<{ text: string; at: number }> {
   const byText = new Map<string, number>();

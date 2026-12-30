@@ -61,6 +61,10 @@
 .cct-items button.cct-check { cursor: pointer; }
 .cct-items button.cct-check:hover:not(:disabled) { border-color: #8fd3a8; }
 .cct-check-done { border-color: #8fd3a8; background: #8fd3a8; }
+.cct-flag-answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.cct-flag-answers button { padding: 5px 12px; border: 1px solid #6c6779; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.cct-flag-answers button:hover:not(:disabled) { border-color: #8fd3a8; }
+.cct-flag-answers button:disabled { opacity: .5; cursor: default; }
 .cct-check-done svg { width: 12px; height: 12px; }
 .cct-details { min-width: 0; border-top: 1px solid #39354a; }
 .cct-details > summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 12px; color: #b0abbc; font-size: 13px; cursor: pointer; list-style: none; }

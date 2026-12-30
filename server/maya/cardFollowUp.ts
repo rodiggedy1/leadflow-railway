@@ -16,7 +16,7 @@
 import { and, asc, eq, gte, inArray, like, sql } from "drizzle-orm";
 import { bookings, opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
-import { ADDED_STEP_ID, CHANGE_PART_CHANNEL } from "../../shared/claudeCustomerTasks";
+import { ADDED_STEP_ID, CHANGE_PART_CHANNEL, changeFlagOf } from "../../shared/claudeCustomerTasks";
 import { threadMessages } from "../leads/conversationThread";
 import { leadPhoneKey, listLeadCalls } from "../leads/leadCallStore";
 import { PHONE10_INDEX_HINT, samePhone10 } from "../leads/phone10";
@@ -85,10 +85,10 @@ export function cardSteps(card: CardLike): CardStep[] {
 export type CardEvent = { at: number; text: string };
 type ThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null };
 export type OpenCard = { id: number; quickAction: string; metadata: string | null; cardStatus: string | null };
-export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; events: CardEvent[] };
+export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; by: string; events: CardEvent[] };
 
 /** What the card's teammate has already seen: their last look, or when they first picked it up. Null while they are on it. */
-export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; seen: number; claimedAt: number; tries: number; retry: boolean } | null {
+export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; by: string; seen: number; claimedAt: number; tries: number; retry: boolean } | null {
   let seen = 0, anchor: ThreadRow | null = null;
   for (const row of rows) {
     const meta = objectOf(row.metadata), work = meta.agentFollowThrough;
@@ -103,8 +103,8 @@ export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; 
   const tries = num(look.tries), claimedAt = num(look.at);
   if (tries > 0 && now - claimedAt < LOOK_CUT_OFF_MS) return null;
   // Tried twice without an answer: left as it is until something newer comes in.
-  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false };
-  return { anchorId: anchor.id, seen, claimedAt, tries, retry: tries > 0 };
+  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, by: anchor.authorName, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false };
+  return { anchorId: anchor.id, by: anchor.authorName, seen, claimedAt, tries, retry: tries > 0 };
 }
 
 /** Quiet long enough, or waited long enough. */
@@ -223,7 +223,9 @@ async function bookingChanges(db: Db, now: number): Promise<BookingChange[]> {
 export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number): CardEvent[] {
   const events: CardEvent[] = [];
   const items = objectOf(card.metadata).task?.items;
-  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown }>) {
+  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown; completedBy?: { name?: unknown } | null; completedAt?: unknown }>) {
+    // A conflict, fee or money question on the card was answered (../instinct/changeFlags): what is left may be nothing now.
+    if (changeFlagOf(item?.id) && item.completedBy && num(item.completedAt) > seen) events.push({ at: num(item.completedAt), text: `${String(item.completedBy.name ?? "Someone")} settled a step on the card: "${short(String(item.title ?? ""))}"` });
     const added = ADDED_STEP_ID.exec(String(item?.id));
     if (added && Number(added[3]) > seen) events.push({ at: Number(added[3]), text: `A step was added to the card: "${short(String(item.title ?? ""))}"` });
   }
@@ -255,7 +257,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   }
   const { wrote, sent, called, changed } = none;
   const due: LookDue[] = [];
-  for (const { card, seen, phone, anchorId, claimedAt, tries, retry } of watched) {
+  for (const { card, seen, phone, anchorId, by, claimedAt, tries, retry } of watched) {
     const events = eventsOnCard(card, threads.get(card.id) ?? [], seen);
     if (phone) {
       for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ at: text.at, text: `The customer texted: "${text.text}"` });
@@ -269,7 +271,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
       for (const change of changed) if (change.phone === phone && change.at > seen) events.push({ at: change.at, text: change.text });
     }
     events.sort((a, b) => a.at - b.at);
-    if (lookIsDue(events, now)) due.push({ card, anchorId, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events });
+    if (lookIsDue(events, now)) due.push({ card, anchorId, by, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events });
   }
   if (!due.length) return [];
   // A booking change LeadFlow is still making stays with that flow; the look comes right after.

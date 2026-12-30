@@ -9,6 +9,7 @@
  * what is left for a person and what it says; the tools for each step stay available to it.
  */
 import type { MayaActionRecord, MayaToolResult, MayaTools } from "./chat";
+import { isDecisionStep } from "../../shared/claudeCustomerTasks";
 import { leanAnswer } from "./leanAnswer";
 
 /** Longer records are not put in the card's message: the teammate reads them with the tool, within its own size limit. */
@@ -94,7 +95,7 @@ export function createTaskPaperwork(run: MayaTools["run"], taskId: number | null
         if (failed) problems.push(`${itemId}: ${failed}`);
         else items = (result.output as { task?: { items?: typeof items } } | null)?.task?.items ?? items;
       }
-      if (finish.outcome === "handled") for (const item of items) if (item.done === false) problems.push(`${String(item.id)}: not in done_items, so it isn't finished`);
+      if (finish.outcome === "handled") for (const item of items) if (item.done === false && !isDecisionStep(item.id)) problems.push(`${String(item.id)}: not in done_items, so it isn't finished`);
       return problems;
     },
   };

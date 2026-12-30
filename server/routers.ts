@@ -58,6 +58,7 @@ import { agentTimerRouter } from "./agentTimerRouter";
 import { groupTextRouter } from "./groupTextRouter";
 import { invoiceScheduleRouter } from "./invoiceScheduleRouter";
 import { claudeCustomerTasksRouter } from "./claudeCustomerTasksRouter";
+import { changeFlagsRouter } from "./changeFlagsRouter";
 import { instinctCustomerCardRouter } from "./instinctCustomerCardRouter";
 import { thumbtackLeadRouter } from "./thumbtackLeadRouter";
 import { madisonMovesRouter } from "./madisonsMovesRouter";
@@ -7662,6 +7663,8 @@ Return JSON with exactly these fields:
   // Invoice set-ups (weekly or one now), their Confirm card, reminders and one person's invoices (owner-approved 2026-12-25).
   invoiceSchedule: invoiceScheduleRouter,
   claudeCustomerTasks: claudeCustomerTasksRouter,
+  // One tap on a card's fee, money or schedule-conflict step (owner-approved 2026-12-30).
+  changeFlags: changeFlagsRouter,
   instinctCustomerCard: instinctCustomerCardRouter,
   madison: madisonRouter,
   aiActions: aiActionsRouter,

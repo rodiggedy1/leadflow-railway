@@ -115,7 +115,11 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   const remaining: string[] = [];
   // Flags for staff (nothing is charged): possible fees, and known conflicts from the existing scheduling information.
   // Notes for staff, never a stop and never "partly handled" (owner, 2026-12-01): late fee, short gap, money, no time given.
-  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) done.push(`Fee check: ${warning}`);
+  // No fee question when the change came from us (owner-approved 2026-12-30): it is noted instead.
+  for (const warning of assessment!.warnings) if (/^Within 24 hours/.test(warning)) {
+    const ours = await (await import("./changeFlags")).ourDoing(db, current);
+    done.push(ours ? `Note: No late fee: ${ours}` : `Fee check: ${warning}`);
+  }
   for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${warning}`);
   // Skipped, but no next visit was added (the customer may have two schedules; owner, 2026-12-29).
   for (const warning of assessment!.warnings) if (SCHEDULE_NOTICE.test(warning)) done.push(`Note: ${warning}`);
