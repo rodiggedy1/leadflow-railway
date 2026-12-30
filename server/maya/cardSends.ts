@@ -211,7 +211,7 @@ export type CardSendDeps = {
 };
 
 /** A person clicked. Returns how it ended; throws CardSendError with plain words when there is nothing to answer. */
-export async function answerCardSend(db: Db, input: { messageId: number; send: boolean; by: string }, deps: CardSendDeps): Promise<{ state: "sent" | "not_sent" | "failed"; closed: boolean; error?: string }> {
+export async function answerCardSend(db: Db, input: { messageId: number; send: boolean; by: string; person?: { id: string; name: string } }, deps: CardSendDeps): Promise<{ state: "sent" | "not_sent" | "failed"; closed: boolean; error?: string }> {
   const [{ cardIsOpen, cardSteps }, { afterCardSend, readCardRow }, { handoffTeammate }] = await Promise.all([import("./cardFollowUp"), import("./followThrough"), import("./handoffs")]);
   const { messageId, by } = input;
   const row = await readCardRow(db, messageId);
@@ -224,7 +224,7 @@ export async function answerCardSend(db: Db, input: { messageId: number; send: b
   if (send.state === "waiting" && blocked) throw new CardSendError(blocked);
   if (send.state === "waiting" && send.closes && card.quickAction === "claude_customer_task") {
     const task = await (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never).get(card.id);
-    if (task && await (await import("../instinct/changeParts")).changesNeedStaff(db, task)) throw new CardSendError("First finish the booking change on this card: it still needs a person.");
+    if (task && await (await import("../instinct/changeParts")).changesNeedStaff(db, task, true)) throw new CardSendError("First finish the booking change on this card: it still needs a person.");
   }
   const now = Date.now();
   if (!await changeSend(db, messageId, (current) => (current.state === "waiting" ? { state: input.send ? "sending" : "not_sent", by, answeredAt: now, error: undefined } : null))) {
@@ -248,6 +248,10 @@ export async function answerCardSend(db: Db, input: { messageId: number; send: b
     (metadata) => ({ ...metadata, ...(actions.length ? { mayaActions: [...(Array.isArray(metadata.mayaActions) ? metadata.mayaActions : []), ...actions] } : {}) }));
   if (!saved) console.error(`[Card send] message ${messageId}: how it went wasn't saved (${error ? "failed" : input.send ? "sent" : "not sent"})`);
   if (error) { refresh(); return { state: "failed", closed: false, error }; }
+  // What the message was about is settled with it: "customer not told", on this card and on the change's own card.
+  const told = items.filter((item) => !isCallItem(item));
+  if (told.length) await (await import("../instinct/changeFlags")).settleUntold(db, { cardId: card.id, phone: (await import("./cardAdmin")).cardCustomerPhone(card.metadata) ?? told.map((item) => item.contact).find((contact) => contact && !contact.includes("@")) ?? null,
+    words: told.map((item) => item.text).join("\n"), sent: input.send, person: input.person ?? { id: `clicked:${by}`.slice(0, 64), name: by } });
   const closed = await afterCardSend(db, card, teammate, { messageId, send, by, sent: input.send, items }) === "closed";
   refresh();
   console.info(`[Card send] ${by} ${input.send ? "sent" : "dropped"} ${row.authorName}'s message ${messageId} on card ${card.id}${closed ? ", card closed" : ""}`);

@@ -61,6 +61,7 @@ const text = (words: string, more: Record<string, unknown> = {}) => toolUse("tex
 const finish = (more: Record<string, unknown> = {}) => toolUse("finish_card", { outcome: "needs_you", summary: "Text Dana?", only_ok_left: true, message: "@Jo Park, Dana needs this answer.", ...more });
 
 async function work(id: number, steps: Record<string, unknown>[]) {
+  if (!steps.length) return;
   await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [ago(2), id]);
   script.push(...steps);
   await followThroughCard(db, (await cardsToFollowThrough(db, Date.now())).find((card) => card.id === id)!, deps);
@@ -163,6 +164,23 @@ run("one click on a card, on a real local TiDB", () => {
     await expect(answer(row.id)).rejects.toThrow("Something new came in: Send the receipt");
     expect(out).toEqual([]);
     expect((await store().get(id))!.status).not.toBe("done");
+  });
+
+  it("\"customer not told\" is what the click settles, either way: the card shows the buttons and one click closes it", async () => {
+    for (const send of [true, false]) {
+      const id = await task([]), [row]: any = (await pool.query("SELECT metadata FROM ops_chat_messages WHERE id = ?", [id])), meta = JSON.parse(row[0].metadata);
+      meta.task.items = [{ id: `flag-untold-${id}`, title: "Tell the customer about this change", evidenceQuote: "Can we move Friday?", completedBy: null, completedAt: null }];
+      await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(meta), id]);
+      await work(id, [text("Your cleaning is moved to Friday."), finish()]);
+      const waits = await waiting(id);
+      expect(waits.send).toMatchObject({ state: "waiting", only: true });
+      expect(await answer(waits.id, send)).toMatchObject({ closed: true });
+      const done = (await store().get(id))!;
+      expect(done).toMatchObject({ status: "done" });
+      expect(done.items[0]).toMatchObject({ title: send ? "The customer knows about this change" : "The customer wasn't told: no need", completedBy: { name: "Jo Park" } });
+      expect(out).toHaveLength(1);
+      await pool.query("DELETE FROM conversation_sessions");
+    }
   });
 
   it("\"handled\" with a message still to click, or no finish_card at all, waits for the click", async () => {

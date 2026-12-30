@@ -15,21 +15,38 @@ Goes on top of Cards 2.
   text went out, the card stays open with "Tell the customer about this change". LeadFlow ticks it, without AI, once the
   confirmation went out or we texted them about that date. Whoever made the change has an hour to do it before another
   teammate starts. Answers: Customer knows / No need to tell.
-- **"Short gap" is a step** (the new date is close to another cleaning). It goes once the schedule changed. Answers: Keep both /
+- **"Short gap" is a step when we picked the date** (the new date is close to another cleaning). It goes once the schedule changed. Answers: Keep both /
   Schedule adjusted.
 - Neither is asked of a coworker who requested the change in the chat: they saw it there.
 - **Fees and money:** a teammate may record a coworker's decision only when they said it in words ("no fee", "charge her").
   Before, any message in the thread was enough. An OK'd text no longer ticks a schedule conflict that is still there.
 
+## The confirmation goes out by itself when the customer asked (owner, 2026-12-30)
+
+- **When a teammate moves, skips or cancels a cleaning, or changes extras or instructions, from a card because the customer
+  asked for it, LeadFlow's standard confirmation goes to them by itself.** The same wording Instinct uses. They emailed: it is
+  a reply in that same email conversation. Otherwise it is a text.
+- **LeadFlow checks that they really asked.** The teammate quotes the customer; the code finds those words in what the customer
+  wrote in the last 14 days (their texts, the card's email, their portal request). A new date must be in their words, or in our
+  offer they said yes to. If not, nothing goes out and the message waits on the card with Send it / Don't send.
+- **Not while someone in the office is texting them** (the AI pause): then it waits on the card too. An email reply still goes.
+- **It couldn't be sent:** the change stays made, and "Tell the customer about this change" stays open.
+- **Short gap, date picked by the customer:** only a note; it doesn't hold the card open. Also for changes Instinct makes.
+- **The click settles "customer not told":** Send it means told, Don't send means no need. A separate card that only waited for
+  that closes too. A conflict, short gap, fee or money question is answered first, then the buttons show.
+
 ## Limits
 
 - "We texted them about that date" is read from the date or weekday in our text. A text without one leaves the step open for
   one tap or for the teammate.
-- A phone call where the customer was told isn't recognized by code; the teammate or one tap records it.
+- A phone call where the customer was told isn't recognized by code unless a teammate made it from the card; the teammate or
+  one tap records it.
+- What a customer asked for on a phone call isn't searched: that confirmation waits for a click.
+- "Two days later" names no date, so it waits for a click.
 
 ## Cost
 
-One Grant turn when a conflict or short gap is the only thing left, one Maya turn when a customer still isn't told after an hour.
+A confirmation that goes out by itself saves the turn that would write it. One Grant turn when a conflict or short gap is the only thing left, one Maya turn when a customer still isn't told after an hour.
 
 ## Rollback
 

@@ -14,7 +14,13 @@ import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } f
 import * as actions from "./claudeBookingActions";
 import { runBookingAutopilot, type AutopilotDeps } from "./bookingAutopilot";
 import { TEAM_TEXT_NOT_TODAY_NOTE, type BookingActionRecord } from "../../shared/claudeBookingActions";
-import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFlags } from "./changeFlags";
+import { answerFlag, flagsNotSettled, forgetFlagCheck, ourDoing, recheckChangeFlags, settleUntold } from "./changeFlags";
+import { createMayaTools } from "../maya/tools";
+
+// What a teammate's booking change sends from a card: nothing leaves this machine.
+const sender = vi.hoisted(() => { process.env.OPENPHONE_CS_PHONE_NUMBER_ID = "PN_CS_INVENTED"; return { sms: [] as Array<{ to: string; content: string }>, email: [] as Array<{ threadId: string; to: string; bodyHtml: string }>, fail: "" }; });
+vi.mock("../openphone", async (original) => ({ ...(await original<Record<string, unknown>>()), sendSms: async (sms: { to: string; content: string }) => { sender.sms.push(sms); return { success: true, messageId: `MSG-card-${sender.sms.length}` }; } }));
+vi.mock("../gmailService", () => ({ sendGmailReply: async (email: { threadId: string; to: string; bodyHtml: string }) => { if (sender.fail) throw new Error(sender.fail); sender.email.push(email); return { messageId: "GM-1", threadId: email.threadId }; } }));
 import { changesNeedStaff, leftoversReady } from "./changeParts";
 import { teammateForCard } from "../maya/followThrough";
 import { eventsOnCard } from "../maya/cardFollowUp";
@@ -708,6 +714,93 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await db.update(leadflowJobs).set({ bookingStatus: "cancelled" } as any).where(eq(leadflowJobs.id, near.id)); await recheck();
     expect(await taskOf(id)).toMatchObject({ status: "done" });
     expect((await taskOf(id))!.items.at(-1)!.title).toBe("Short gap: checked again, it's gone");
+  });
+
+  // ───────────── the confirmation goes out by itself when the customer asked (owner, 2026-12-30) ─────────────
+  const long = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00Z`));
+  /** A board card about this customer, and a teammate changing the booking from it. */
+  async function fromCard(options: { said?: (newDate: string) => string; wrote?: (newDate: string) => string; card?: (c: { phone: string }, newDate: string) => { kind: string; body: string; metadata: unknown }; role?: string } = {}) {
+    await pool.query("DELETE FROM team_day_unavailability"); await pool.query("DELETE FROM instinct_conversation_pauses");
+    sender.sms.length = 0; sender.email.length = 0; sender.fail = "";
+    const c = await customer({ recurrence: "one-time", nextInDays: (apart += 5) }), newDate = addDays(c.nextDate, 2);
+    const history = options.wrote ? [{ role: "user", content: options.wrote(newDate), ts: Date.now() - 60_000, opMsgId: `W-${c.b}` }] : [];
+    await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Nora Fictional', ?)", [c.phone, JSON.stringify(history)]);
+    const card = options.card?.(c, newDate) ?? { kind: "customer_portal_message", body: "A card", metadata: { customerPhone: c.phone } };
+    const [saved] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata) VALUES ('command', 'System', 'system', ?, ?, ?)", [card.body, card.kind, JSON.stringify(card.metadata)]) as any;
+    const cardId = Number(saved.insertId), message = { id: cardId + 1, channel: "command", threadParentId: cardId, replyToId: null, authorName: "System", authorRole: options.role ?? "system", body: card.body, quickAction: null, metadata: null, createdAt: new Date() };
+    const tools = await createMayaTools(db as never, message as never, { teammate: { name: "Grant", channel: "schedule", place: "Schedule", role: "" } as never });
+    const result = await tools.run("change_booking", { phone: c.phone, title: "Move the cleaning", bookingAction: { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00" }, ...(options.said ? { customerSaid: options.said(newDate) } : {}) });
+    if ((result.output as { error?: string }).error) throw new Error((result.output as { error: string }).error);
+    return { ...c, newDate, cardId, output: result.output as { taskId: number; outcome: string; customer?: string; done: string[] } };
+  }
+
+  it("ASKED BY TEXT: a teammate's change from a card is confirmed to them by text with the standard wording, and nothing stays open", async () => {
+    const c = await fromCard({ wrote: (date) => `Hi, can we move it to ${long(date)}? Thank you`, said: (date) => `can we move it to ${long(date)}` });
+    expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Told: LeadFlow's confirmation went out by text/) });
+    expect(sender.sms).toMatchObject([{ to: c.phone, content: expect.stringMatching(/^Hi Nora, you're all set! Your cleaning has been moved to .+ at 10:00 AM\. – Maids in Black$/) }]);
+    expect(sender.email).toEqual([]);
+    expect(await taskOf(c.output.taskId)).toMatchObject({ status: "done" });
+  });
+
+  it("ASKED BY EMAIL: the same confirmation as a reply in that email conversation, no text", async () => {
+    const mail = (c: { phone: string }, date: string) => ({ kind: "claude_customer_task", body: "Email", metadata: { taskId: 1, task: { status: "unclaimed", title: "Move", sourceText: `<p>Hello, could we move to <b>${long(date)}</b> instead?</p>`, receivedAt: Date.now() - 60_000,
+      items: [{ id: "item-1", title: "Move the cleaning", evidenceQuote: "x", completedBy: null, completedAt: null }], email: { threadId: "TH-1", recipientEmail: "nora@example.invalid", subject: "My cleaning", rfcMessageId: "<a@b>" } } } });
+    const c = await fromCard({ card: mail, said: (date) => `could we move to ${long(date)} instead?` });
+    expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringContaining("in their email conversation") });
+    expect(sender.sms).toEqual([]);
+    expect(sender.email).toMatchObject([{ threadId: "TH-1", to: "nora@example.invalid", bodyHtml: expect.stringContaining("Your cleaning has been moved to") }]);
+    expect((await view(c.output.taskId)).record.confirmation).toMatchObject({ status: "sent" });
+    expect((await view(c.output.taskId)).record.autopilot!.done.join(" ")).toContain("Confirmation emailed to the customer: “Hi Nora,");
+    // It couldn't be emailed: the change stays made, and telling the customer stays a step.
+    const failing = fromCard({ card: (who, date) => { sender.fail = "Gmail said no (invented)"; return mail(who, date); }, said: (date) => `could we move to ${long(date)} instead?` });
+    const failed = await failing;
+    expect(failed.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Not told/) });
+    expect((await taskOf(failed.output.taskId))!.items.at(-1)).toMatchObject({ id: `flag-untold-${failed.output.taskId}`, completedBy: null });
+    expect((await view(failed.output.taskId)).record.confirmation).toMatchObject({ status: "ready" });
+    // No clear answer from the email service: it may have gone out, so it is never sent again and a person checks.
+    const unclear = await fromCard({ card: (who, date) => { sender.fail = "socket hang up"; return mail(who, date); }, said: (date) => `could we move to ${long(date)} instead?` });
+    expect((await view(unclear.output.taskId)).record).toMatchObject({ confirmation: { status: "sending" }, autopilot: { outcome: "open", remaining: [expect.stringContaining("may have been sent")] } });
+  });
+
+  it("NOT ASKED (no words, words they never wrote, or a person is texting them): nothing is sent, and telling them stays a step", async () => {
+    for (const options of [{ wrote: () => "Hello" }, { wrote: () => "Can we move it?", said: (date: string) => `can we move it to ${long(date)}` }, { wrote: () => "Can we move it?", said: () => "Can we move it?" }]) {
+      const c = await fromCard(options);
+      expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Not told/) });
+      expect(await taskOf(c.output.taskId)).toMatchObject({ status: "unclaimed" });
+    }
+    expect(sender.sms).toEqual([]);
+    // Asked for by a coworker in the chat: as before, the customer's words play no part.
+    const asked = await fromCard({ role: "office", wrote: (date) => `move it to ${long(date)} please`, said: (date) => `move it to ${long(date)} please` });
+    expect(asked.output.customer).toBeUndefined(); expect(sender.sms).toEqual([]);
+  });
+
+  it("the click on the card settles \"customer not told\" on the change's own card too, either way; a message about something else doesn't", async () => {
+    const other = await fromCard({ wrote: () => "Hello" }), task = other.output.taskId;
+    await settleUntold(db as never, { cardId: other.cardId, phone: other.phone, words: "Is parking the same?", sent: true, person: PAT });
+    expect((await taskOf(task))!.status).toBe("unclaimed");
+    await settleUntold(db as never, { cardId: other.cardId, phone: other.phone, words: `We moved your cleaning to ${long(other.newDate)}.`, sent: true, person: PAT });
+    expect(await taskOf(task)).toMatchObject({ status: "done", completedBy: PAT });
+    expect((await taskOf(task))!.items.at(-1)!.title).toBe("The customer knows about this change");
+    const second = await fromCard({ wrote: () => "Hello" });
+    await settleUntold(db as never, { cardId: second.cardId, phone: second.phone, words: `We moved your cleaning to ${long(second.newDate)}.`, sent: false, person: PAT });
+    expect((await taskOf(second.output.taskId))!.items.at(-1)!.title).toBe("The customer wasn't told: no need");
+    // On its own card the click settles it whatever the words are; the card is closed by the click itself.
+    const third = await untold();
+    expect(await changesNeedStaff(db, (await taskOf(third.id))!)).toBe(true); expect(await changesNeedStaff(db, (await taskOf(third.id))!, true)).toBe(false);
+    await settleUntold(db as never, { cardId: third.id, phone: third.phone, words: "All done!", sent: true, person: PAT });
+    expect((await taskOf(third.id))!).toMatchObject({ status: "unclaimed" }); expect((await taskOf(third.id))!.items.at(-1)!.completedBy).toEqual(PAT);
+  });
+
+  it("SHORT GAP on a date the customer picked: a note only, and the card closes", async () => {
+    await pool.query("DELETE FROM team_day_unavailability");
+    const c = await customer({ nextInDays: 41 });
+    const near = (await db.select().from(leadflowJobs).where(eq(leadflowJobs.bookingId, c.b))).filter(job => job.id !== c.next && job.jobDate < c.nextDate).sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1))[0]!;
+    const other = addDays(c.nextDate, 6), newDate = addDays(other, -3), quote = `move it to ${long(newDate)}, same time`;
+    await db.update(leadflowJobs).set({ jobDate: other, bookingStatus: "assigned" } as any).where(eq(leadflowJobs.id, near.id));
+    const { id } = await request(c, quote, { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00", evidenceQuote: quote });
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect(await taskOf(id)).toMatchObject({ status: "done" });
+    expect((await view(id)).record.autopilot!.done.join(" ")).toMatch(/Note: Short gap, on the date the customer picked: the new date is 3 days from the cleaning on [^.]+\./);
   });
 
   it("NO FEE when it came from us: the team was off that day, the office had just moved the visit, or the team had an emergency; the customer's own change still asks", async () => {

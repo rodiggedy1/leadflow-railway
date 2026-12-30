@@ -185,6 +185,8 @@ const made = (record: BookingActionRecord) => record.autopilot?.outcome === "res
 /** The change was made without telling the customer, and nobody chose that (./bookingAutopilot says it differently then).
  * Instructions and team changes need no message to them. */
 export const UNTOLD_LINE = "The customer was not texted (not asked to).";
+/** The customer asked for it, and LeadFlow's confirmation to them couldn't be sent. */
+export const UNTOLD_FAILED_LINE = "The confirmation to the customer couldn't be sent.";
 const TELLS_CUSTOMER = new Set(["reschedule_visit", "skip_visit", "cancel_visit"]);
 const needsTelling = (record: BookingActionRecord) => TELLS_CUSTOMER.has(record.request.type) || Boolean(record.execution?.change?.extras);
 /** A finished change's lines for staff, by kind. Each kind is one step of the card. */
@@ -197,7 +199,7 @@ export function flagLines(record: BookingActionRecord): Map<ChangeFlagKind, stri
   // Hidden notes until 2026-12-30 (owner-approved: "show \"customer not told\" and \"short gap\" as steps").
   for (const line of made(record) ? record.autopilot!.done : []) {
     if (line.startsWith("Note: Short gap:")) lines.set("gap", [line.slice("Note: ".length)]);
-    else if (line.startsWith(UNTOLD_LINE) && needsTelling(record)) lines.set("untold", [record.autopilot!.done[0]!]);
+    else if ((line.startsWith(UNTOLD_LINE) || line.startsWith(UNTOLD_FAILED_LINE)) && needsTelling(record)) lines.set("untold", [record.autopilot!.done[0]!]);
   }
   return lines;
 }
@@ -291,8 +293,10 @@ export async function finishParts(tx: Tx, card: CustomerTask, actor: TaskActor):
   }
 }
 
-/** Some change on this card still needs a person: not made, not checked, or made with a warning. */
-export async function changesNeedStaff(db: Q, card: CustomerTask): Promise<boolean> {
+/** Some change on this card still needs a person: not made, not checked, or made with a warning. `telling`: a message to the
+ * customer waits on the card for a click (../maya/cardSends), so "customer not told" is settled by that click. */
+export async function changesNeedStaff(db: Q, current: CustomerTask, telling = false): Promise<boolean> {
+  const card = telling ? { ...current, items: current.items.map(item => (!item.completedBy && changeFlagOf(item.id)?.kind === "untold" ? { ...item, completedBy: { ...LEADFLOW_AI_ACTOR } } : item)) } : current;
   // A change a person approved themselves (made and checked, no automatic run that got stuck) is theirs: nothing more here.
   return Array.from((await recordsOf(db, changeTaskIds(card))).values()).some(({ record }) => !clear(record, card.items)
     && (made(record) || !["verified", "closed"].includes(record.status) || record.autopilot?.outcome === "open"));

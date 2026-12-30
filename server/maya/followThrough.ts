@@ -279,6 +279,10 @@ export function askFirstRefusal(kind: string | null | undefined, name: string, i
     : "Not on your own: texting or emailing a customer or calling anyone from a card needs a person's OK first (texting the team is fine). Write in your message exactly what you'd send or say and to whom, tag the people to ask, and finish the card as needs_you.";
 }
 
+const TOLD_WHEN_ASKED = "The customer is texted the confirmation only with textCustomer true.";
+const TOLD_BY_ITSELF = "When the customer asked for this change, give their words in customerSaid: LeadFlow then sends them its standard confirmation by itself, the way they asked.";
+const CUSTOMER_SAID = { type: "string", description: "The customer's own words asking for exactly this change, copied word for word from their text, email or portal request, with the new date in them (or their yes to the date we offered). LeadFlow looks them up. Leave it out when they didn't ask for it." };
+
 /** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. With
  * `onCard` (working an open card), what can wait there for one click stays (./cardSends). */
 export function askFirstDefinitions(definitions: Anthropic.Tool[], _kind?: string | null, onCard = false): Anthropic.Tool[] {
@@ -286,8 +290,10 @@ export function askFirstDefinitions(definitions: Anthropic.Tool[], _kind?: strin
     if (!TEXT_CUSTOMER_OPTION_TOOLS.has(tool.name)) return tool;
     const schema = tool.input_schema as { properties?: Record<string, unknown>; required?: string[] };
     if (!schema.properties || !("textCustomer" in schema.properties)) return tool;
-    const { textCustomer: _dropped, ...properties } = schema.properties;
-    return { ...tool, input_schema: { ...tool.input_schema, properties, ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== "textCustomer") } : {}) } as Anthropic.Tool["input_schema"] };
+    const { textCustomer: _dropped, ...rest } = schema.properties;
+    // On an open card, the customer's own words let LeadFlow's confirmation go to them by itself (../instinct/customerAsked).
+    const confirms = onCard && tool.name === "change_booking", properties = confirms ? { ...rest, customerSaid: CUSTOMER_SAID } : rest;
+    return { ...tool, ...(confirms ? { description: (tool.description ?? "").replace(TOLD_WHEN_ASKED, TOLD_BY_ITSELF) } : {}), input_schema: { ...tool.input_schema, properties, ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== "textCustomer") } : {}) } as Anthropic.Tool["input_schema"] };
   });
 }
 
@@ -306,7 +312,7 @@ export function askWho(people: readonly string[]): string {
 }
 
 /** How something to send or say goes on the card (owner, 2026-12-30: two buttons, one click, ./cardSends). */
-const ONE_CLICK = "Something to send or say to a customer, or a call to anyone: use the tool (text_customer, email_customer, reply_by_email, reply_in_portal, send_payment_link, call_person). On a card it sends nothing: it goes on the card, word for word, with Send it / Don't send (or Call / Don't call), and one click finishes the card. Then finish_card with \"needs_you\". Do everything else first, so that click is all that's left. Only when a message is really needed: not to repeat what the customer already knows.";
+const ONE_CLICK = "Something to send or say to a customer, or a call to anyone: use the tool (text_customer, email_customer, reply_by_email, reply_in_portal, send_payment_link, call_person). On a card it sends nothing: it goes on the card, word for word, with Send it / Don't send (or Call / Don't call), and one click finishes the card. Then finish_card with \"needs_you\". Do everything else first, so that click is all that's left. Only when a message is really needed: not to repeat what the customer already knows. A booking change the customer asked for is confirmed to them by LeadFlow (change_booking with customerSaid): don't write that one yourself unless its answer says they weren't told.";
 
 /** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request, except for texting a
  * customer, emailing them or calling anyone, which waits for a person's OK (owner, 2026-12-27 and 2026-12-30). */
@@ -635,10 +641,12 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         const { doneItems, message } = readFinish(input);
         // A fee or money is a person's answer, and the other warnings are done only once they're gone (../instinct/changeFlags).
         const notYet = await flagsOpen(doneItems);
+        // Telling the customer is what waits for the click.
+        const untold = new Set(toSend ? Array.from(notYet.keys()).filter((id) => changeFlagOf(id)?.kind === "untold") : []);
         const held = (look ? await heldMoneySteps(db, root.id, look, said === "handled" ? "all" : doneItems) : []).filter((step) => !changeFlagOf(step.id));
         const notDone = new Set([...held.map((step) => step.id), ...Array.from(notYet.keys())]);
         const notTicked = [...held.map((step) => `${step.id} "${step.title}": a money decision nobody settled yet; a general "I handled it" doesn't cover it. Ask in your message. ${MONEY_QUESTION}`),
-          ...doneItems.filter((id) => notYet.has(id)).map((id) => `${id}: ${notYet.get(id)}`),
+          ...doneItems.filter((id) => notYet.has(id) && !untold.has(id)).map((id) => `${id}: ${notYet.get(id)}`),
           ...await paperwork.finish({ outcome: said, doneItems: doneItems.filter((id) => !notDone.has(id)) })];
         // A list that doesn't add up keeps the card open until they correct it.
         const outcome = notTicked.length ? "needs_you" : said;

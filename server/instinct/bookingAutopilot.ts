@@ -18,7 +18,7 @@ import {
 import type { CustomerTask } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
 import { definitelyNotSent, sendTeamNotice, type TeamNoticeDeps } from "./bookingTeamNotice";
-import { isStaffWarning, settleChangeCard, UNTOLD_LINE } from "./changeParts";
+import { isStaffWarning, settleChangeCard, UNTOLD_FAILED_LINE, UNTOLD_LINE } from "./changeParts";
 import { SCHEDULE_NOTICE } from "../bookingVisitChangeService";
 
 type Send = (input: { to: string; content: string; fromNumberId?: string }) => Promise<{ success: boolean; messageId?: string; error?: string }>;
@@ -38,6 +38,11 @@ export interface AutopilotDeps extends Partial<TeamNoticeDeps> {
   /** A coworker asked for this change in the chat: they see the notes in the answer and chose whether the customer is texted,
    * so a short gap and "not texted" are no steps for them (./changeParts flagLines). */
   askedByPerson?: boolean;
+  /** An AI teammate made this change from a card and the customer's own words asking for it were found (./customerAsked;
+   * owner, 2026-12-30: "keep leadflow's standard confirmation for a change the customer asks for"). */
+  askedByCustomer?: { pickedDate: boolean };
+  /** They asked by email: the confirmation goes in that same conversation instead of a text. */
+  confirmByEmail?(text: string): Promise<{ ok: boolean; error?: string }>;
 }
 export type AutopilotResult = "off" | Autopilot["outcome"];
 export { isStaffWarning };
@@ -47,6 +52,8 @@ const rowsOf = (result: unknown): Array<Record<string, any>> => {
   const first = Array.isArray(result) ? result[0] : result;
   return Array.isArray(first) ? first as Array<Record<string, any>> : [];
 };
+/** An email that ended like this may still have gone out. */
+const UNCLEAR_EMAIL = /time[ds]?[ -]?out|abort|network|socket|ECONN|fetch failed|EAI_AGAIN|\b50[0-9]\b|backend error/i;
 /** Not a saved switch: the key a teammate's team switch is read under (its readSetting answers "true", like every change it
  * was asked for). */
 const TEAMMATE_TEAM_CHANGE = "teammateTeamChangeAskedByPerson";
@@ -123,7 +130,12 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
     const ours = await (await import("./changeFlags")).ourDoing(db, current);
     done.push(ours ? `Note: No late fee: ${ours}` : `Fee check: ${warning}`);
   }
-  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${deps.askedByPerson ? warning.replace(/^Short gap:/, "Short gap, told to the person who asked:") : warning}`);
+  // A short gap is only a note when the customer picked that date themselves (owner, 2026-12-30); otherwise the card asks.
+  const picked = assessment!.warnings.some(warning => warning.startsWith("Short gap:")) && !deps.askedByPerson
+    && (deps.askedByCustomer ? deps.askedByCustomer.pickedDate : deps.senderName ? false : await (await import("./customerAsked")).pickedTheDate(db, task as never, record.request).catch(() => false));
+  const shortGap = (warning: string) => deps.askedByPerson ? warning.replace(/^Short gap:/, "Short gap, told to the person who asked:")
+    : picked ? warning.replace(/^Short gap:/, "Short gap, on the date the customer picked:").replace(/ Ask the customer whether to keep it or adjust the schedule\.$/, "") : warning;
+  for (const warning of assessment!.warnings) if (/^(Short gap|The customer didn't state a time|The customer asked for)/.test(warning)) done.push(`Note: ${shortGap(warning)}`);
   // Skipped, but no next visit was added (the customer may have two schedules; owner, 2026-12-29).
   for (const warning of assessment!.warnings) if (SCHEDULE_NOTICE.test(warning)) done.push(`Note: ${warning}`);
   // Money on a cancelled or skipped booking is left as it is (owner, 2026-12-01): noted, and the task is still handled.
@@ -172,7 +184,8 @@ export async function runBookingAutopilot(db: BookingActionDb, taskId: number, d
   else if (deps.textCustomer === false) done.push(`${deps.askedByPerson ? "The customer was not texted: the person who asked for this change didn't ask for a text." : UNTOLD_LINE} The confirmation can still be sent from the card.`);
   else {
     const confirmation = await confirmCustomer(db, taskId, current, task as CustomerTask & { customerPhone: string }, deps);
-    if (confirmation.state === "sent") done.push(`Confirmation sent to the customer: “${confirmation.text}”`);
+    if (confirmation.state === "sent") done.push(`${deps.confirmByEmail ? "Confirmation emailed to the customer" : "Confirmation sent to the customer"}: “${confirmation.text}”`);
+    else if (confirmation.state === "failed" && deps.askedByCustomer) done.push(`${UNTOLD_FAILED_LINE} The change itself is made.`);
     else if (confirmation.state === "uncertain") remaining.push("The customer confirmation may have been sent: check the conversation, then record it on the card.");
     else remaining.push("The customer confirmation was not sent: send it from the card.");
   }
@@ -272,6 +285,14 @@ async function confirmCustomer(db: BookingActionDb, taskId: number, record: Book
   const fromNumberId = typeof task.receivingPhoneNumberId === "string" ? task.receivingPhoneNumberId : undefined;
   let begun: { text: string; sessionId: number | null };
   try { begun = await actions.beginBookingConfirmation(db, taskId, text, AI, { allowNoConversation: true }); } catch { return { state: "failed", text }; }
+  if (deps.confirmByEmail) {
+    const sent = await deps.confirmByEmail(begun.text).catch(error => ({ ok: false, error: messageOf(error) }));
+    if (!sent.ok) console.error(`[BookingAutopilot] confirmation email not sent for task ${taskId}:`, sent.error ?? "unknown");
+    // No clear answer: it may have gone out. It stays reserved and a person checks, as with a text.
+    if (!sent.ok && UNCLEAR_EMAIL.test(sent.error ?? "")) return { state: "uncertain", text: begun.text };
+    try { await actions.finishBookingConfirmation(db, taskId, sent.ok ? "sent" : "failed", AI); } catch { return { state: "uncertain", text: begun.text }; }
+    return { state: sent.ok ? "sent" : "failed", text: begun.text };
+  }
   let result: { success: boolean; messageId?: string; error?: string };
   try {
     const send = deps.sendSms ?? (await import("../openphone")).sendSms;

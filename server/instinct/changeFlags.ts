@@ -12,6 +12,7 @@ import { bookings, leadflowJobs, teamDayUnavailability } from "../../drizzle/sch
 import { SHORT_GAP_DAYS, formatBookingDate, type BookingActionRecord } from "../../shared/claudeBookingActions";
 import { CHANGE_FLAG_ANSWERS, CLAUDE_CUSTOMER_TASK_ACTION, changeFlagOf, changeFlagStepId, type ChangeFlagDecision, type ChangeFlagKind, type CustomerTask, type TaskActor } from "../../shared/claudeCustomerTasks";
 import type { BookingActionDb } from "./claudeBookingActions";
+import { explicitDate } from "./customerWords";
 import { addFlagSteps, changeTaskIds, conflictTitle, finishParts, flagLines, markCardDone, nothingLeftOnCard, recordsOf } from "./changeParts";
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 
@@ -86,12 +87,10 @@ export async function gapLeft(db: BookingActionDb, record: Pick<BookingActionRec
   return visits.some(visit => !together.has(visit.id) && Math.abs(Date.parse(visit.date) - Date.parse(moved.date)) / DAY_MS < limit);
 }
 
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 /** Does this text name the date ("January 5", "Jan 5th", "5 January", "1/5"), or its weekday in a sentence about the change? */
 export function namesDate(text: string, date: string): boolean {
-  const [, month, dayOfMonth] = date.split("-").map(Number), name = `${MONTHS[month - 1]}[a-z]*\\.?`, number = `0?${dayOfMonth}(?:st|nd|rd|th)?`;
-  if (new RegExp(`\\b(?:${name} ${number}|${number}(?: of)? ${name}|0?${month}/0?${dayOfMonth})(?![\\d])`, "i").test(text)) return true;
+  if (explicitDate(text, date)) return true;
   return new RegExp(`\\b${WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()]}\\b`, "i").test(text) && /\b(?:moved|reschedul\w+|changed|switched|skipp\w+|cancel\w+|updated|see you|all set|confirm\w+)\b/i.test(text);
 }
 type Texts = Array<{ from: string; text: string; atMs: number }>;
@@ -193,6 +192,32 @@ export async function answerFlag(db: { transaction: any }, cardId: number, stepI
   });
 }
 
+/** A person answered the message that waited on a card (../maya/cardSends): what it was about is settled with it. On that
+ * card, "customer not told" is answered either way; a card of the same customer that only has the change itself is settled
+ * when the message names its date. Never throws: the message is already answered. */
+export async function settleUntold(db: BookingActionDb & { transaction: any }, input: { cardId: number; phone: string | null; words: string; sent: boolean; person: TaskActor }): Promise<void> {
+  try {
+    const key = (input.phone ?? "").replace(/\D/g, "").slice(-10);
+    const rows = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} AND channel = 'command'
+      AND metadata LIKE ${'%"flag-untold-%'} AND metadata NOT LIKE ${'%"status":"done"%'}`));
+    const title = CHANGE_FLAG_ANSWERS.untold[input.sent ? 0 : 1]!.title;
+    for (const row of rows) {
+      const task = decode(row.metadata)?.task, own = Number(row.id) === input.cardId;
+      if (!own && (!key || String(task?.customerPhone ?? "").replace(/\D/g, "").slice(-10) !== key)) continue;
+      const open = ((task?.items ?? []) as CustomerTask["items"]).filter(item => !item.completedBy && changeFlagOf(item.id)?.kind === "untold");
+      const records = own || !open.length ? null : await recordsOf(db, open.map(item => changeFlagOf(item.id)!.changeId));
+      const mine = new Set(open.filter(item => own || customerTold({ execution: records!.get(changeFlagOf(item.id)!.changeId)?.record.execution ?? null, confirmation: null } as never,
+        [{ from: "us", text: input.words, atMs: Number.MAX_SAFE_INTEGER }])).map(item => item.id));
+      if (mine.size) await changeCard(db, Number(row.id), async (tx, card, now) => {
+        let changed = false;
+        for (const step of card.items) if (!step.completedBy && mine.has(step.id)) { tick(card, step, title, input.person, now); changed = true; }
+        if (changed && !own) await closeIfFinished(tx, card, input.person, now);
+        return changed;
+      });
+    }
+  } catch (error) { console.error("[ChangeFlags] \"customer not told\" not settled after the click:", error instanceof Error ? error.message.slice(0, 300) : "unknown"); }
+}
+
 /** A person said the clash or the gap can stay ("it's fine", "leave it", "keep both"). */
 const LEAVE_IT = /\b(?:fine|ok|okay|leave it|keep|no problem|not a problem|on purpose|works|approved|ignore|all good)\b/i;
 /** Of these steps, the ones an AI teammate can't call done, with why (`ids` null: every open one). Judged by what is true now
@@ -205,8 +230,10 @@ export async function flagsNotSettled(db: BookingActionDb, cardId: number, ids: 
   const open = (Array.isArray(items) ? items : []).filter(item => !item.completedBy && changeFlagOf(item.id) && (!ids || ids.includes(item.id)));
   if (!open.length) return no;
   const [{ handoffTeammate }, { saysMoneyDecision }] = await Promise.all([import("../maya/handoffs"), import("../maya/cardDuty")]);
-  const wrote = rowsOf(await db.execute(sql`SELECT authorName, authorRole, body FROM ops_chat_messages WHERE threadParentId = ${cardId}`))
-    .filter(message => message.authorRole !== "system" && !handoffTeammate(message.authorName)).map(message => String(message.body ?? ""));
+  const thread = rowsOf(await db.execute(sql`SELECT authorName, authorRole, body, metadata, createdAt FROM ops_chat_messages WHERE threadParentId = ${cardId}`));
+  /** Someone they called from this card picked up (./../maya/calls posts how it went). */
+  const spokenSince = (at: number) => thread.some(message => new Date(message.createdAt).getTime() >= at && decode(message.metadata)?.agentCall?.status === "completed");
+  const wrote = thread.filter(message => message.authorRole !== "system" && !handoffTeammate(message.authorName)).map(message => String(message.body ?? ""));
   const decided = wrote.some(saysMoneyDecision), accepted = wrote.some(text => !text.includes("?") && LEAVE_IT.test(text));
   const records = await recordsOf(db, open.map(item => changeFlagOf(item.id)!.changeId));
   for (const item of open) {
@@ -219,7 +246,7 @@ export async function flagsNotSettled(db: BookingActionDb, cardId: number, ids: 
       continue;
     }
     const texts = await textsOf(db, task?.customerPhone ?? null), since = texts.filter(message => message.atMs >= record.execution!.at);
-    if (flag.kind === "untold") { if (!wrote.length && !since.length) no.set(item.id, "nobody has told the customer yet. Draft the text for a person's OK"); }
+    if (flag.kind === "untold") { if (!wrote.length && !since.length && !spokenSince(record.execution!.at)) no.set(item.id, "nobody has told the customer yet. Write the message with the tool: it goes on the card for a person's click"); }
     else if (!accepted && !since.some(message => message.from === "customer") && await gapLeft(db, record)) no.set(item.id, "the two cleanings are still that close, and neither the customer nor a person said to keep both");
   }
   return no;

@@ -764,13 +764,30 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           `Task #${taskId} "${title}": already on the customer's card`);
         if (!attached || changeId === null) return done(name, { taskId, changed: false, why: "LeadFlow couldn't use this change; the task card says why and stays with staff." }, `Task #${taskId} "${title}": change not usable, left for staff`);
         // Staff asked for it: the automatic-change switches don't stop it (the checks, team notice and confirmation run as for Instinct).
+        // From a card, a change the customer asked for in their own words: LeadFlow's standard confirmation goes to them by
+        // itself, the way they asked (owner, 2026-12-30, ../instinct/customerAsked). Anything else to them waits for a click.
+        const fromCard = !saidByPerson(message) && input.textCustomer !== true && message.threadParentId ? message.threadParentId : null;
+        const asked = fromCard ? await (await import("../instinct/customerAsked")).askedFromCard(db, { cardId: fromCard, phone, said: text(input.customerSaid), change: input.bookingAction as { type?: unknown; newDate?: unknown } })
+          .catch((error) => { console.warn("[Teammate tools] the customer's words couldn't be checked:", error instanceof Error ? error.message : error); return null; }) : null;
+        const confirms = Boolean(asked && !asked.paused);
         const outcome = await runBookingAutopilot(db, changeId, { ...(team ? { teamChangeAskedByPerson: true } : {}), ...(saidByPerson(message) ? { askedByPerson: true } : {}),
-          readSetting: async () => "true", textCustomer: input.textCustomer === true, senderName: ACTOR.name, closer: { ...ACTOR } });
+          ...(asked ? { askedByCustomer: { pickedDate: asked.pickedDate } } : {}), ...(confirms && asked!.by === "email" ? { confirmByEmail: async (words: string) => {
+            // In the card's own email conversation, the way reply_by_email answers there.
+            const [{ readCardRow }, { createCardTools }] = await Promise.all([import("./followThrough"), import("./followThroughTools")]);
+            const card = await readCardRow(db, fromCard!);
+            const sent = card ? await (await createCardTools(db, card, { name: ACTOR.name, channel: message.channel ?? "command", place: "", role: "" })).run("reply_by_email", { text: words }) : null;
+            return { ok: sent?.action?.ok === true, error: sent?.action?.summary };
+          } } : {}),
+          readSetting: async () => "true", textCustomer: input.textCustomer === true || confirms, senderName: ACTOR.name, closer: { ...ACTOR } });
         // Booking CRM and the schedule show the change straight away (owner, 2026-12-25), the same signal Instinct's changes send.
         if (outcome !== "off") try { (await import("../sseBroadcast")).broadcastOpsUpdate("booking_funnel_update"); } catch { /* refresh only */ }
         const view = await getBookingActionView(db, changeId).catch(() => null);
         const autopilot = (view?.record as { autopilot?: { done?: string[]; remaining?: string[] } } | undefined)?.autopilot;
-        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}) };
+        const told = (autopilot?.done ?? []).some((line) => /^Confirmation (?:sent|emailed) to the customer/.test(line));
+        const result = { taskId, outcome, done: autopilot?.done ?? [], remaining: autopilot?.remaining ?? [], ...(headsUp ? { headsUp } : {}),
+          ...(fromCard && outcome === "resolved" ? { customer: told ? `Told: LeadFlow's confirmation went out ${asked?.by === "email" ? "in their email conversation" : "by text"}. Don't write them about this change again.`
+            : asked?.paused ? "Not told: someone in the office is texting with them. If they still need to know, write it with the tool (it waits on the card for a click)."
+            : "Not told: customerSaid was missing, isn't in what they wrote, or doesn't ask for exactly this (a new date has to be in their words, or in our offer they said yes to). If they need to know, write it with the tool (it waits on the card for a click)." } : {}) };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
         return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}${headsUp ? `. ${headsUp}` : ""}` } };
       }

@@ -11,9 +11,9 @@ export const cardSendRouter = router({
   answer: opsChatProcedure.input(z.object({ messageId: z.number().int().positive(), send: z.boolean() })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const by = (ctx as { opsCaller?: { name?: string } }).opsCaller?.name || "Someone";
+    const caller = (ctx as { opsCaller?: { id?: string; name?: string } }).opsCaller, by = caller?.name || "Someone";
     const [{ answerCardSendLive }, { CardSendError }] = await Promise.all([import("./maya/cardSendsLive"), import("./maya/cardSends")]);
-    try { return await answerCardSendLive(db, { ...input, by }); }
+    try { return await answerCardSendLive(db, { ...input, by, ...(caller?.id && caller.name ? { person: { id: caller.id, name: caller.name } } : {}) }); }
     catch (error) {
       if (error instanceof CardSendError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
       throw error;

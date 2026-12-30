@@ -8,7 +8,7 @@ import { answerCardSend, type CardSendDeps } from "./cardSends";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-export async function answerCardSendLive(db: Db, input: { messageId: number; send: boolean; by: string }) {
+export async function answerCardSendLive(db: Db, input: { messageId: number; send: boolean; by: string; person?: { id: string; name: string } }) {
   const [{ createMayaTools }, { broadcastOpsUpdate }, { sendPushToAll }] = await Promise.all([import("./tools"), import("../sseBroadcast"), import("../webPush")]);
   const broadcast: CardSendDeps["broadcast"] = (event, data) => broadcastOpsUpdate(event as never, data as never);
   return answerCardSend(db, input, {
