@@ -5,6 +5,7 @@
  * Shared by the server (server/maya/cardSends) and the board. Pure functions only.
  */
 import { isMoneyStep, saysMoneyDecision } from "./cardMoney";
+import { addedStepAt } from "./claudeCustomerTasks";
 
 export type CardSendFile = { url: string; name: string };
 export type CardSendItem = {
@@ -43,11 +44,14 @@ export function cardSendFrom(metadata: unknown): CardSend | null {
 }
 
 /** What has to be settled before one click can finish the card (null: the buttons show). */
-export function cardSendBlocked(send: Pick<CardSend, "only" | "closes" | "items">, steps: ReadonlyArray<{ title: string; done: boolean }>): string | null {
+export function cardSendBlocked(send: Pick<CardSend, "only" | "closes" | "items"> & { at?: number }, steps: ReadonlyArray<{ id?: string; title: string; done: boolean }>): string | null {
   if (!send.closes) return null;
   const open = steps.filter((step) => !step.done);
   const money = open.find((step) => isMoneyStep(step.title));
   if (money && !send.items.some((item) => saysMoneyDecision(item.text))) return `First decide: ${money.title}`;
+  // Asked for after this was written: its teammate looks at it first, so the click never buries it.
+  const later = open.find((step) => (addedStepAt(step.id) ?? 0) > (send.at ?? Infinity));
+  if (later) return `Something new came in: ${later.title}`;
   if (!send.only && open.length) return "Something else on this card is still open.";
   return null;
 }

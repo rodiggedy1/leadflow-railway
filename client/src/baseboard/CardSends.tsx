@@ -49,7 +49,7 @@ export function cardSendStatus(send: CardSend, open: boolean, nowMs: number = Da
 
 const kindOf = (item: CardSendItem) => isCallItem(item) ? { Icon: Phone, label: "Call" } : item.tool.includes("email") ? { Icon: Mail, label: "Email" } : { Icon: MessageSquare, label: "Text" };
 
-export function CardSendView({ send, open, steps, busy, error, onAnswer }: { send: CardSend; open: boolean; steps: ReadonlyArray<{ title: string; done: boolean }>; busy: boolean; error: string | null; onAnswer: (send: boolean) => void }) {
+export function CardSendView({ send, open, steps, busy, error, onAnswer }: { send: CardSend; open: boolean; steps: ReadonlyArray<{ id?: string; title: string; done: boolean }>; busy: boolean; error: string | null; onAnswer: (send: boolean) => void }) {
   const status = cardSendStatus(send, open), blocked = status ? null : cardSendBlocked(send, steps), labels = cardSendLabels(send.items);
   const problem = error ?? (status ? null : send.error ?? null);
   return <section className="bb-card-send" data-state={status ? status.tone : "wait"} aria-label={status ? "Message from the card" : "Waiting for your answer"}>
@@ -95,7 +95,7 @@ function LiveCardSend({ messageId, send, waitingOnly }: { messageId: number; sen
       onError: (problem) => setError(problem.message || "That didn't work. Please try again."),
     });
   };
-  return <CardSendView send={shown} open={open} steps={(task?.items ?? []).map((item) => ({ title: item.title, done: Boolean(item.completedBy) }))} busy={answer.isPending} error={error} onAnswer={onAnswer} />;
+  return <CardSendView send={shown} open={open} steps={(task?.items ?? []).map((item) => ({ id: item.id, title: item.title, done: Boolean(item.completedBy) }))} busy={answer.isPending} error={error} onAnswer={onAnswer} />;
 }
 
 /** What waits on this card, under the card itself. */

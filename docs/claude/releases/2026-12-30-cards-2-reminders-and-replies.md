@@ -41,6 +41,7 @@ No extra turns: the reminder and the reply already used one.
 - **It couldn't be sent:** the card stays open and says why. Trying again never repeats a part that already went out.
 - **Never twice.** Two people clicking, or a click and a "yes" in the thread, send it once.
 - **The buttons wait for everything else.** With an undecided refund or another open step, the card says what to settle first.
+  Something the customer asks for after the buttons appeared is looked at first too; the click never closes it unseen.
 - **Other words:** ask in the thread. The new words replace the old ones on the card.
 - **A message that asks the customer something** also closes the card. When they haven't answered by the follow-up time, the
   card opens again by itself and its teammate looks at it. When they answered, nothing happens and it costs nothing.

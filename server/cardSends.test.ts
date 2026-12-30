@@ -24,6 +24,11 @@ describe("the two buttons", () => {
     expect(cardSendBlocked(send({ items: [item("text_customer", { text: "We refunded you $40 today." })] }), [refund])).toBeNull();
     expect(cardSendBlocked(send(), [{ ...refund, done: true }])).toBeNull();
     expect(cardSendBlocked(send({ only: false }), [answer])).toMatch(/still open/);
+    // Asked for after the message was written: looked at first. Asked before: the message covers it.
+    const added = (at: number) => ({ id: `added-0123456789-${at}-1`, title: "Send the receipt", done: false });
+    expect(cardSendBlocked({ ...send(), at: 5000 }, [answer, added(6000)])).toBe("Something new came in: Send the receipt");
+    expect(cardSendBlocked({ ...send(), at: 5000 }, [answer, added(4000)])).toBeNull();
+    expect(cardSendBlocked({ ...send(), at: 5000 }, [{ ...added(6000), done: true }])).toBeNull();
     expect(cardSendBlocked(send({ only: false }), [{ ...answer, done: true }])).toBeNull();
     // A click that only sends, and closes nothing, buries nothing.
     expect(cardSendBlocked(send({ closes: false, only: false }), [refund, answer])).toBeNull();

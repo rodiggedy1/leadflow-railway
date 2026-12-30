@@ -20,7 +20,7 @@ import { cardsToLookAt, forgetLooks } from "./maya/cardFollowUp";
 import { cardsToFollowThrough, closeAfterApprovedText, followThroughCard, lookAgain, lookAtCard, readCardRow, reopenUnanswered, type FollowThroughDeps } from "./maya/followThrough";
 import type { AgentTimer } from "./maya/timers";
 import { createTools } from "./cardFollowUpTestTools";
-import { createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./instinct/claudeCustomerTasksStore";
+import { addToOpenTask, createClaudeCustomerTaskPersistence, createClaudeCustomerTasksStore } from "./instinct/claudeCustomerTasksStore";
 
 const url = process.env.AGENT_PLANS_TEST_DB;
 const run = url && /^mysql:\/\/[^@]*@127\.0\.0\.1:\d+\//.test(url) ? describe : describe.skip;
@@ -154,6 +154,15 @@ run("one click on a card, on a real local TiDB", () => {
     const id = await task([text("All set."), finish({ only_ok_left: false, waiting_for: "staff" })]);
     await expect(answer((await waiting(id)).id)).rejects.toThrow(/still open/);
     expect(out).toEqual([]);
+  });
+
+  it("something the customer asks for after the buttons appeared is never closed by the click", async () => {
+    const id = await task([text("Friday at 10 works."), finish()]), row = await waiting(id), persistence = createClaudeCustomerTaskPersistence();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await db.transaction(async (tx) => addToOpenTask(tx as never, persistence.parseTask(await persistence.taskRow(tx as never, id)), { key: "later", sourceMessageId: "L-1", text: "And please send a receipt", items: [{ title: "Send the receipt" }] }));
+    await expect(answer(row.id)).rejects.toThrow("Something new came in: Send the receipt");
+    expect(out).toEqual([]);
+    expect((await store().get(id))!.status).not.toBe("done");
   });
 
   it("\"handled\" with a message still to click, or no finish_card at all, waits for the click", async () => {

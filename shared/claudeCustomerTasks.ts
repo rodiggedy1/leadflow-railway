@@ -76,6 +76,8 @@ export type ProposedCustomerTask = z.infer<typeof proposedCustomerTaskSchema>;
  * text. The later texts live inside the ordinary checklist, so the stored task keeps exactly the shape above and older code
  * reads it unchanged (rolling back needs no database step). */
 export const ADDED_STEP_ID = /^([a-z]+)-([0-9a-f]{10})-(\d{1,16})-\d+$/;
+/** When this step was added to its card (null: it came with the card). */
+export const addedStepAt = (stepId: string | undefined): number | null => { const match = ADDED_STEP_ID.exec(stepId ?? ""); return match ? Number(match[3]) : null; };
 export const addedStepId = (kind: string, keyHash: string, at: number, n: number) => `${kind}-${keyHash.slice(0, 10)}-${Math.max(0, Math.round(at))}-${n}`;
 /** One request, one card (owner-approved 2026-12-29, "Build both fixes"): a card can hold several booking changes. The first
  * keeps its record on the card itself; each other one is made by its own hidden row (a "part": this channel, replyToId = the
