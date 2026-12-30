@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const fakes = vi.hoisted(() => ({
   sendSms: vi.fn(), append: vi.fn(), callerSession: vi.fn(), createTask: vi.fn(), parseTask: vi.fn(), taskRow: vi.fn(), saveTask: vi.fn(),
   openTask: vi.fn(), addPart: vi.fn(), attach: vi.fn(), view: vi.fn(), upcoming: vi.fn(), autopilot: vi.fn(), instinctTask: vi.fn(), eta: vi.fn(), booker: vi.fn(), bookerDeps: [] as unknown[],
-  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(),
+  createLink: vi.fn(), sendLink: vi.fn(), recentLink: vi.fn(), note: vi.fn(), cardAsk: vi.fn(), paused: vi.fn(),
   teams: vi.fn(), markedOff: vi.fn(), setPreferred: vi.fn(), prefBookings: vi.fn(), savePreference: vi.fn(), avoided: vi.fn(), setAvoid: vi.fn(), store: { list: vi.fn(), get: vi.fn(), claimTask: vi.fn(), completeItem: vi.fn(), completeTask: vi.fn() },
 }));
 vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
@@ -23,6 +23,8 @@ vi.mock("./instinct/claudeBookingActions", () => ({ attachProposedBookingAction:
 vi.mock("./instinct/bookingAutopilot", () => ({ runBookingAutopilot: fakes.autopilot }));
 vi.mock("./instinct/etaRequest", async (original) => ({ ...(await original<typeof import("./instinct/etaRequest")>()), createInstinctTask: fakes.instinctTask, startInstinctEtaRequest: fakes.eta }));
 vi.mock("./instinct/salesAgent/booking", async (original) => ({ salesBookingInput: (await original<typeof import("./instinct/salesAgent/booking")>()).salesBookingInput, createSalesAgentBooker: (_db: unknown, _phone: string, deps: unknown) => { fakes.bookerDeps.push(deps); return fakes.booker; } }));
+vi.mock("./instinct/customerAsked", async (original) => ({ ...(await original<typeof import("./instinct/customerAsked")>()), customerCardAsk: fakes.cardAsk }));
+vi.mock("./instinct/conversationPause", async (original) => ({ ...(await original<typeof import("./instinct/conversationPause")>()), isInstinctPausedSafely: fakes.paused }));
 vi.mock("./bookingPaymentLink", () => ({ createPaymentLink: fakes.createLink, sendPaymentLink: fakes.sendLink }));
 vi.mock("./bookingNotesService", () => ({ addOfficeNote: fakes.note }));
 vi.mock("./maya/paymentLinkRepeat", () => ({ recentCardLinkText: fakes.recentLink }));
@@ -47,6 +49,8 @@ beforeEach(() => {
   fakes.callerSession.mockResolvedValue({ id: 501, name: "Dana Reyes" });
   fakes.recentLink.mockResolvedValue(null);
   fakes.openTask.mockResolvedValue(null);
+  fakes.cardAsk.mockResolvedValue(null);
+  fakes.paused.mockResolvedValue(false);
 });
 
 describe("Maya's tools: what she can do", () => {
@@ -351,6 +355,32 @@ describe("Maya's tools: bookings, links, ETA, tasks and notes", () => {
     expect(result.action).toMatchObject({ ok: true });
     await run("get_eta", { phone: "2025550101", textCustomer: true });
     expect(fakes.eta.mock.calls[1][2].agentName).toBeUndefined(); // told to: the customer gets the answer, as with Instinct
+  });
+  // Owner, 2026-12-30: "finish the fucking task and send the confirmation text message", "this rule goes for everything".
+  it("on the customer's own card, a new booking's You're booked text and the team's ETA go to the customer by themselves; not while the office is texting them, and not from another card", async () => {
+    fakes.booker.mockResolvedValue({ booked: true, booking: { bookingId: 44, publicBookingNumber: "MB-1044", paymentUrl: "https://x/add-payment/bp1_x", confirmationText: "You're booked!" } });
+    fakes.eta.mockResolvedValue("asked");
+    const onCard: ChatRow = { ...message, id: 78, authorName: "Maya", authorRole: "agent", body: "working the card", threadParentId: 900 };
+    const cardTools = () => createMayaTools(db, onCard, { nowMs: () => Date.parse("2026-12-19T15:00:00Z") });
+    fakes.cardAsk.mockResolvedValue({ by: "text", pickedDate: false });
+    let { run } = await cardTools();
+    expect(await run("book_cleaning", { phone: "2025550101", date: "2026-12-30" })).toMatchObject({ output: { confirmationText: "sent" } });
+    expect(fakes.cardAsk).toHaveBeenCalledWith(db, 900);
+    expect(fakes.sendSms).toHaveBeenCalledWith(expect.objectContaining({ to: "+12025550101", content: "You're booked!" }));
+    await run("get_eta", { phone: "2025550101" });
+    expect(fakes.eta.mock.calls[0][2].agentName).toBeUndefined(); // the customer gets the team's answer
+    // A person in the office is texting them: nothing goes out by itself.
+    fakes.sendSms.mockClear(); fakes.paused.mockResolvedValue(true);
+    ({ run } = await cardTools());
+    expect(await run("book_cleaning", { phone: "2025550101", date: "2026-12-30" })).toMatchObject({ output: { confirmationText: expect.stringContaining("not sent") } });
+    await run("get_eta", { phone: "2025550101" });
+    expect(fakes.eta.mock.calls[1][2].agentName).toBe("Maya");
+    // Not the customer's own card (an alert): as before.
+    fakes.paused.mockResolvedValue(false); fakes.cardAsk.mockResolvedValue(null);
+    ({ run } = await cardTools());
+    expect(await run("book_cleaning", { phone: "2025550101", date: "2026-12-30" })).toMatchObject({ output: { confirmationText: expect.stringContaining("not sent") } });
+    expect(fakes.sendSms).not.toHaveBeenCalled();
+    // A person asking in the chat chooses, as before (the first tests above).
   });
   it("every tool that can text a customer says it's only when the team told her to", async () => {
     const { definitions } = await tools();

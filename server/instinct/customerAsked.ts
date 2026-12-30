@@ -2,13 +2,14 @@
 // change the customer asks for", "this should also work for email too".) An AI teammate working a card gives the customer's
 // words; here code finds them in what the customer really wrote (a text, the card's email, their portal request). Then:
 // - LeadFlow's standard confirmation goes to them by itself, the way they asked: in the same email conversation when they
-//   emailed, otherwise by text (./bookingAutopilot). Not found: nothing goes out, and the teammate's message waits on the card
-//   for a person's click (../maya/cardSends);
+//   emailed, otherwise by text (./bookingAutopilot). A change made from the customer's own card is confirmed the same way
+//   even when their words aren't found (owner, 2026-12-30: "this rule goes for everything"). Only another kind of card, or
+//   a person texting them right now (the AI pause), leaves the message waiting on the card for a click (../maya/cardSends);
 // - a short gap is only a note when they picked the date themselves.
 // Only words are checked, never guessed: a date that isn't in them (or in our offer they said yes to) doesn't count.
 import { eq } from "drizzle-orm";
 import { opsChatMessages } from "../../drizzle/schema";
-import { latestTaskText, taskLaterMessages } from "../../shared/claudeCustomerTasks";
+import { CLAUDE_CUSTOMER_TASK_ACTION, latestTaskText, taskLaterMessages } from "../../shared/claudeCustomerTasks";
 import { customerWords, explicitDate } from "./customerWords";
 import type { BookingActionDb } from "./claudeBookingActions";
 
@@ -86,8 +87,28 @@ export async function writtenByCustomer(db: BookingActionDb, input: { cardId: nu
 /** For a change an AI teammate makes from a card. While a person is handling this customer's texts (the AI pause), nothing
  * goes out by itself. */
 export async function askedFromCard(db: BookingActionDb, input: { cardId: number | null; phone: string; said: string; change: AskedChange }): Promise<(CustomerAsk & { paused: boolean }) | null> {
-  const ask = input.said ? findAsk(input.said, input.change, await writtenByCustomer(db, input), Date.now()) : null;
+  // Their words found: the date they picked counts for a short gap. Not found, on the customer's own card: the change is still
+  // what they asked for there, so they are told the same way (owner, 2026-12-30: "finish the fucking task and send the
+  // confirmation text message", "this rule goes for everything"). Before, a time-only move ("push it to 4:30") never named a
+  // date, so it was never confirmed and the card stayed open.
+  const ask = (input.said ? findAsk(input.said, input.change, await writtenByCustomer(db, input), Date.now()) : null)
+    ?? await customerCardAsk(db, input.cardId);
   return ask && { ...ask, paused: ask.by !== "email" && await (await import("./conversationPause")).isInstinctPausedSafely(db as never, input.phone) };
+}
+
+/** The customer's own card (their text, call, email or portal request): how they reached us. null for any other card (a staff
+ * task with no conversation, an alert, a card a teammate made for the office). */
+export async function customerCardAsk(db: BookingActionDb, cardId: number | null): Promise<CustomerAsk | null> {
+  if (!cardId) return null;
+  const [card] = await db.select({ quickAction: opsChatMessages.quickAction, metadata: opsChatMessages.metadata }).from(opsChatMessages).where(eq(opsChatMessages.id, cardId)).limit(1);
+  if (!card) return null;
+  if (card.quickAction?.startsWith("customer_portal_")) return { by: "portal", pickedDate: false };
+  if (card.quickAction !== CLAUDE_CUSTOMER_TASK_ACTION) return null;
+  let task: { email?: unknown; call?: unknown; sessionId?: unknown } | undefined;
+  try { task = JSON.parse(card.metadata ?? "{}").task; } catch { return null; }
+  if (!task) return null;
+  if (task.email) return { by: "email", pickedDate: false };
+  return task.call || typeof task.sessionId === "number" ? { by: "text", pickedDate: false } : null;
 }
 
 /** Instinct's own change from a customer's text or call: did their words pick the new date? (The quote was already checked

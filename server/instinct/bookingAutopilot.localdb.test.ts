@@ -806,7 +806,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   });
 
   it("KEEPS THE CARD: while an AI teammate changes a booking from another card and still has to tell the customer, nobody else starts on it", async () => {
-    const portal = async (phone: string) => Number(((await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata) VALUES ('command', 'System', 'system', 'A card', 'customer_portal_message', ?)", [JSON.stringify({ customerPhone: phone })])) as any)[0].insertId);
+    const portal = async (phone: string) => Number(((await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata) VALUES ('command', 'System', 'system', 'A card', 'possible_noshow', ?)", [JSON.stringify({ customerPhone: phone })])) as any)[0].insertId);
+    // (an alert, not the customer's own card: there the customer is told by itself, 2026-12-30)
     const c = await told({ teammate: "Felix", cardId: portal });
     // "Customer not told" is open too there. Felix is still on it: nobody else starts for the first hour.
     expect((await taskOf(c.id))!.items.map(item => item.id.replace(/-\d+$/, ""))).toEqual(["item", "flag-conflict", "flag-untold"]);
@@ -856,17 +857,19 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   // ───────────── the confirmation goes out by itself when the customer asked (owner, 2026-12-30) ─────────────
   const long = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(`${date}T12:00:00Z`));
   /** A board card about this customer, and a teammate changing the booking from it. */
-  async function fromCard(options: { said?: (newDate: string) => string; wrote?: (newDate: string) => string; card?: (c: { phone: string }, newDate: string) => { kind: string; body: string; metadata: unknown }; role?: string } = {}) {
+  async function fromCard(options: { said?: (newDate: string) => string; wrote?: (newDate: string) => string; card?: (c: { phone: string }, newDate: string) => { kind: string; body: string; metadata: unknown }; role?: string; before?: (c: { phone: string }) => Promise<void>;
+    today?: boolean; action?: (c: { nextDate: string }, newDate: string) => Record<string, unknown> } = {}) {
     await pool.query("DELETE FROM team_day_unavailability"); await pool.query("DELETE FROM instinct_conversation_pauses");
     sender.sms.length = 0; sender.email.length = 0; sender.fail = "";
-    const c = await customer({ recurrence: "one-time", nextInDays: (apart += 5) }), newDate = addDays(c.nextDate, 2);
+    const c = await customer({ recurrence: "one-time", nextInDays: options.today ? 0 : (apart += 5) }), newDate = addDays(c.nextDate, 2);
     const history = options.wrote ? [{ role: "user", content: options.wrote(newDate), ts: Date.now() - 60_000, opMsgId: `W-${c.b}` }] : [];
     await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Nora Fictional', ?)", [c.phone, JSON.stringify(history)]);
+    await options.before?.(c);
     const card = options.card?.(c, newDate) ?? { kind: "customer_portal_message", body: "A card", metadata: { customerPhone: c.phone } };
     const [saved] = await pool.query("INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, quickAction, metadata) VALUES ('command', 'System', 'system', ?, ?, ?)", [card.body, card.kind, JSON.stringify(card.metadata)]) as any;
     const cardId = Number(saved.insertId), message = { id: cardId + 1, channel: "command", threadParentId: cardId, replyToId: null, authorName: "System", authorRole: options.role ?? "system", body: card.body, quickAction: null, metadata: null, createdAt: new Date() };
     const tools = await createMayaTools(db as never, message as never, { teammate: { name: "Grant", channel: "schedule", place: "Schedule", role: "" } as never });
-    const result = await tools.run("change_booking", { phone: c.phone, title: "Move the cleaning", bookingAction: { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00" }, ...(options.said ? { customerSaid: options.said(newDate) } : {}) });
+    const result = await tools.run("change_booking", { phone: c.phone, title: "Move the cleaning", bookingAction: options.action?.(c, newDate) ?? { type: "reschedule_visit", visitDate: c.nextDate, newDate, newTime: "10:00" }, ...(options.said ? { customerSaid: options.said(newDate) } : {}) });
     if ((result.output as { error?: string }).error) throw new Error((result.output as { error: string }).error);
     return { ...c, newDate, cardId, output: result.output as { taskId: number; outcome: string; customer?: string; done: string[] } };
   }
@@ -901,12 +904,36 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM ops_chat_messages WHERE body = 'Email' AND quickAction = 'claude_customer_task'");
   });
 
-  it("NOT ASKED (no words, words they never wrote, or a person is texting them): nothing is sent, and telling them stays a step", async () => {
-    for (const options of [{ wrote: () => "Hello" }, { wrote: () => "Can we move it?", said: (date: string) => `can we move it to ${long(date)}` }, { wrote: () => "Can we move it?", said: () => "Can we move it?" }]) {
+  // Owner, 2026-12-30: "after it fixes the schedule it should just send the text ... and close", "this rule goes for everything".
+  it("ON THE CUSTOMER'S OWN CARD, their words found or not (a time-only \"push it to 10\" names no date): confirmed by text, and the card closes", async () => {
+    for (const options of [{ wrote: () => "Hello" }, { wrote: () => "Can we push it to 10?", said: () => "Can we push it to 10?" }, { wrote: () => "Can we move it?", said: (date: string) => `can we move it to ${long(date)}` }]) {
+      sender.sms.length = 0;
       const c = await fromCard(options);
-      expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Not told/) });
-      expect(await taskOf(c.output.taskId)).toMatchObject({ status: "unclaimed" });
+      expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Told: LeadFlow's confirmation went out by text/) });
+      expect(sender.sms).toMatchObject([{ to: c.phone, content: expect.stringMatching(/^Hi Nora, you're all set! Your cleaning has been moved to .+ at 10:00 AM\. – Maids in Black$/) }]);
+      expect(await taskOf(c.output.taskId)).toMatchObject({ status: "done" });
     }
+  });
+
+  // Owner, 2026-12-30: "A change to only the visit instructions (gate code, pets): team should be told and the customer gets a
+  // confirmation and the task closed".
+  it("INSTRUCTIONS ON THE CUSTOMER'S OWN CARD (a gate code, whatever their words): saved, the team texted, the customer confirmed, the card closed", async () => {
+    const c = await fromCard({ today: true, wrote: () => "gate code is 4321", action: (visit) => ({ type: "update_instructions", visitDate: visit.nextDate, scope: "visit", instructions: "Gate code 4321." }) });
+    expect(c.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Told: LeadFlow's confirmation went out by text/) });
+    expect(sender.sms.map((sms: { to: string }) => sms.to)).toEqual(["+13025550901", c.phone]); // the team first, then the customer
+    expect(sender.sms[1]).toMatchObject({ content: expect.stringMatching(/^Hi Nora, thank you! We've added your instructions for your cleaning on .+\. – Maids in Black$/) });
+    expect((await jobOf(c.next)).customerNotes).toContain("Gate code 4321.");
+    expect(await taskOf(c.output.taskId)).toMatchObject({ status: "done" });
+  });
+
+  it("NOT TOLD: a person in the office is texting them right now, or it isn't the customer's card; telling them stays a step", async () => {
+    const pause = async (c: { phone: string }) => { await pool.query("INSERT INTO instinct_conversation_pauses (phone, pausedAtMs, pausedUntilMs, source, byName, updatedAtMs) VALUES (?, ?, ?, 'quo', 'Robin Vale', ?)", [c.phone, Date.now() - 60_000, Date.now() + 15 * 60_000, Date.now()]); };
+    const paused = await fromCard({ wrote: () => "Hello", before: pause });
+    expect(paused.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Not told: someone in the office is texting with them/) });
+    expect(await taskOf(paused.output.taskId)).toMatchObject({ status: "unclaimed" });
+    const alert = await fromCard({ card: (c) => ({ kind: "possible_noshow", body: "An alert", metadata: { customerPhone: c.phone } }) });
+    expect(alert.output).toMatchObject({ outcome: "resolved", customer: expect.stringMatching(/^Not told: this isn't the customer's own card/) });
+    expect(await taskOf(alert.output.taskId)).toMatchObject({ status: "unclaimed" });
     expect(sender.sms).toEqual([]);
     // Asked for by a coworker in the chat: as before, the customer's words play no part.
     const asked = await fromCard({ role: "office", wrote: (date) => `move it to ${long(date)} please`, said: (date) => `move it to ${long(date)} please` });
@@ -914,13 +941,15 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
   });
 
   it("the click on the card settles \"customer not told\" on the change's own card too, either way; a message about something else doesn't", async () => {
-    const other = await fromCard({ wrote: () => "Hello" }), task = other.output.taskId;
+    // An alert card: on the customer's own card they are told by themselves (2026-12-30).
+    const alert = (c: { phone: string }) => ({ kind: "possible_noshow", body: "An alert", metadata: { customerPhone: c.phone } });
+    const other = await fromCard({ card: alert }), task = other.output.taskId;
     await settleUntold(db as never, { cardId: other.cardId, phone: other.phone, words: "Is parking the same?", sent: true, person: PAT });
     expect((await taskOf(task))!.status).toBe("unclaimed");
     await settleUntold(db as never, { cardId: other.cardId, phone: other.phone, words: `We moved your cleaning to ${long(other.newDate)}.`, sent: true, person: PAT });
     expect(await taskOf(task)).toMatchObject({ status: "done", completedBy: PAT });
     expect((await taskOf(task))!.items.at(-1)!.title).toBe("The customer knows about this change");
-    const second = await fromCard({ wrote: () => "Hello" });
+    const second = await fromCard({ card: alert });
     await settleUntold(db as never, { cardId: second.cardId, phone: second.phone, words: `We moved your cleaning to ${long(second.newDate)}.`, sent: false, person: PAT });
     expect((await taskOf(second.output.taskId))!.items.at(-1)!.title).toBe("The customer wasn't told: no need");
     // On its own card the click settles it whatever the words are; the card is closed by the click itself.

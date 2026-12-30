@@ -531,6 +531,17 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       createdAt: at, receivedAt: at, customerName: session.name, historyHash: "" };
   }
 
+  /** On the customer's own card (their text, call, email or portal request), what was done for them is told to them by
+   * itself, the standard way: a new booking's "You're booked" text, the team's ETA (owner, 2026-12-30: "finish the fucking
+   * task and send the confirmation text message", "this rule goes for everything"). Not while a person in the office is
+   * texting them (the AI pause), and never for a request a person made in the chat (they choose, as before). */
+  async function tellsCustomerOnCard(phone: string): Promise<boolean> {
+    const cardId = !saidByPerson(message) && message.threadParentId ? message.threadParentId : null;
+    if (!cardId) return false;
+    const { customerCardAsk } = await import("../instinct/customerAsked");
+    if (!await customerCardAsk(db, cardId).catch(() => null)) return false;
+    return !await (await import("../instinct/conversationPause")).isInstinctPausedSafely(db as never, phone);
+  }
   async function sendText(phone: string, body: string, name: string | null): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
     const [{ sendSms }, { ENV }, { appendCsOutboundMessage }] = await Promise.all([
       import("../openphone"), import("../_core/env"), import("../sms/appendCsOutboundMessage")]);
@@ -795,7 +806,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           ...(stillOpen.length ? { stillOpen, yours: `Task #${taskId} is yours now: no other teammate looks at this. Say in your message what is still open and what can be done about it, so a person can decide.` } : {}),
           ...(fromCard && outcome === "resolved" ? { customer: told ? `Told: LeadFlow's confirmation went out ${asked?.by === "email" ? "in their email conversation" : "by text"}. Don't write them about this change again.`
             : asked?.paused ? "Not told: someone in the office is texting with them. If they still need to know, write it with the tool (it waits on the card for a click)."
-            : "Not told: customerSaid was missing, isn't in what they wrote, or doesn't ask for exactly this (a new date has to be in their words, or in our offer they said yes to). If they need to know, write it with the tool (it waits on the card for a click)." } : {}) };
+            : asked ? "Not told: LeadFlow's confirmation couldn't be sent. The change itself is made. If they need to know, write it with the tool (it waits on the card for a click)."
+            : "Not told: this isn't the customer's own card. If they need to know, write it with the tool (it waits on the card for a click)." } : {}) };
         if (outcome === "off") return done(name, { ...result, note: "LeadFlow doesn't make this kind of change by itself; it's on the task card for staff to confirm." }, `Task #${taskId} "${title}": left for staff to confirm`);
         return { output: result, action: { tool: name, ok: outcome === "resolved", summary: `Task #${taskId} "${title}": ${outcome}${headsUp ? `. ${headsUp}` : ""}` } };
       }
@@ -852,7 +864,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const result = await book(raw as never, []);
         if (!result.booked) return fail(name, result.reason);
         const base = { booked: true, bookingId: result.booking.bookingId, bookingNumber: result.booking.publicBookingNumber, paymentUrl: result.booking.paymentUrl };
-        if (input.textCustomer !== true) return done(name, { ...base, confirmationText: "not sent (not asked to text the customer)" }, `Booked #${result.booking.publicBookingNumber}; customer not texted`);
+        if (input.textCustomer !== true && !await tellsCustomerOnCard(phone)) return done(name, { ...base, confirmationText: "not sent (not asked to text the customer)" }, `Booked #${result.booking.publicBookingNumber}; customer not texted`);
         const sent = await sendText(phone, result.booking.confirmationText, null);
         const output = { ...base, confirmationText: sent.ok ? "sent" : `not sent: ${sent.error}` };
         return { output, action: { tool: name, ok: sent.ok, summary: `Booked #${result.booking.publicBookingNumber}${sent.ok ? "; You're booked text sent" : "; confirmation text NOT sent"}` } };
@@ -885,7 +897,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!phone) return fail(name, "That isn't a US phone number.");
         const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
         // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
-        const textCustomer = input.textCustomer === true;
+        const textCustomer = input.textCustomer === true || await tellsCustomerOnCard(phone);
         const outcome = await startInstinctEtaRequest(db, await binding(phone, "eta"), { isPaused: async () => false, ...(textCustomer ? {} : { agentName: ACTOR.name }) });
         const ok = ["asked", "asked_again", "already_asked", "not_needed"].includes(outcome);
         const meaning: Record<string, string> = { asked: textCustomer ? "The team was texted for their ETA; the customer gets it when they answer." : "The team was texted for their ETA; their answer goes on the Get ETA card (the customer isn't texted).", asked_again: "The team was asked again.",

@@ -103,6 +103,8 @@ describe("how agents write: parts only in threads, emoji as before", () => {
         "Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.")
       // Owner, 2026-12-30: "if it's something they are doing the language should reflect it": the agent working a card says
       // what it is doing instead of asking someone to grab it. The only other change since.
+      // Owner, 2026-12-30 ("write a proper thing"): never talk about how LeadFlow works inside.
+      .replace(/  \/\/ Owner, 2026-12-30, on "the automatic change[^\n]*\n  "Talk about the customer and the work[^\n]*\n/, "")
       .replace(/  \/\/ Owner, 2026-12-30: "the language of the agents[\s\S]*?"Only if something is still open that you are not handling, say plainly what someone needs to do \(/,
         '  "If something is still open, say plainly what someone needs to do (')
       .replace("; handling?: string | null", "").replace(/      : input\.handling \?[^\n]*\n/, "")

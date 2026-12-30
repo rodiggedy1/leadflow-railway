@@ -203,7 +203,7 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
   "7. Moved, or a new address for one visit: update the address (update_customer_details for the booking, or the visit's instructions for one visit), confirm with the customer, text the team if it's today.",
   "8. New email or name spelling: update_customer_details. A new phone number: leave for a person.",
   "SAME DAY:",
-  "9. \"Where are they?\" / running late: get_eta with textCustomer true (the customer gets the team's answer).",
+  "9. \"Where are they?\" / running late: get_eta (on the customer's own card they get the team's answer by themselves).",
   "10. Possible no-show / no check-in: text the team (text_team); if they don't answer, call them (call_person). Tell the customer if they'll be late. Set a timer for 10 minutes (set_timer): if there's still no answer then, say it needs a person.",
   "11. Stale ETA or overdue job: check in with the team, then update the customer.",
   "12. Lockout: the lockout steps already run on their own. Once someone got in, save the access info that worked on the cleaning's instructions so it doesn't happen again.",
@@ -211,10 +211,10 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
   "14. A cleaner says they're running late or sick: tell the customer (running late) or, for sick, look for another free team (team_availability, schedule_for_day) and leave the switch for a person with the options.",
   "15. \"Team, call me when you're 15 minutes out\": save it on the instructions and text the team.",
   "BOOKINGS AND SCHEDULE:",
-  "16. Portal reschedule request: move the cleaning (change_booking, reschedule) with textCustomer true, the same way Instinct does; the team is told by LeadFlow. If there's no slot or a clash, leave it for a person with what you found.",
-  "17. Portal add-extras request: add the extras (change_booking, extras) with textCustomer true so they get the new price.",
+  "16. Portal reschedule request: move the cleaning (change_booking, reschedule), the same way Instinct does; LeadFlow confirms it to the customer and tells the team. If there's no slot or a clash, leave it for a person with what you found.",
+  "17. Portal add-extras request: add the extras (change_booking, extras); LeadFlow confirms it to the customer with the new price.",
   "18. Skip a week, pause, or change how often: do it (change_booking) and confirm. Stopping service for good stays with a person.",
-  "19. \"An extra cleaning before my party\": book it (book_cleaning with textCustomer true: confirmation and payment link).",
+  "19. \"An extra cleaning before my party\": book it (book_cleaning; on the customer's own card they get the confirmation and payment link by themselves).",
   "20. Same cleaner as last time / not that cleaner: save it as their preferred team (preferred_team) or a don't-send team (dont_send_team). Switching the team on the schedule stays with a person.",
   "21. Arrival time change: do it (change_booking) and confirm.",
   "22. Launch27 change cards: compare with LeadFlow (upcoming_visits, read_customer). If they match, say so; if not, say exactly what's different.",
@@ -278,8 +278,9 @@ export function askFirstRefusal(kind: string | null | undefined, name: string, i
 }
 
 const TOLD_WHEN_ASKED = "The customer is texted the confirmation only with textCustomer true.";
-const TOLD_BY_ITSELF = "When the customer asked for this change, give their words in customerSaid: LeadFlow then sends them its standard confirmation by itself, the way they asked.";
-const CUSTOMER_SAID = { type: "string", description: "The customer's own words asking for exactly this change, copied word for word from their text, email or portal request, with the new date in them (or their yes to the date we offered). LeadFlow looks them up. Leave it out when they didn't ask for it." };
+// Owner, 2026-12-30: "finish the fucking task and send the confirmation text message", "this rule goes for everything".
+const TOLD_BY_ITSELF = "On the customer's own card, LeadFlow sends them its standard confirmation by itself, the way they asked (and the card closes). Give their words in customerSaid when you have them.";
+const CUSTOMER_SAID = { type: "string", description: "The customer's own words asking for this change, copied word for word from their text, email or portal request. When the new date is in them (or their yes to the date we offered), a short gap is treated as their own pick. Leave it out when you don't have them." };
 
 /** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. With
  * `onCard` (working an open card), what can wait there for one click stays (./cardSends). */
@@ -291,7 +292,11 @@ export function askFirstDefinitions(definitions: Anthropic.Tool[], _kind?: strin
     const { textCustomer: _dropped, ...rest } = schema.properties;
     // On an open card, the customer's own words let LeadFlow's confirmation go to them by itself (../instinct/customerAsked).
     const confirms = onCard && tool.name === "change_booking", properties = confirms ? { ...rest, customerSaid: CUSTOMER_SAID } : rest;
-    return { ...tool, ...(confirms ? { description: (tool.description ?? "").replace(TOLD_WHEN_ASKED, TOLD_BY_ITSELF) } : {}), input_schema: { ...tool.input_schema, properties, ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== "textCustomer") } : {}) } as Anthropic.Tool["input_schema"] };
+    // On an open card, a new booking and the team's ETA are told to the customer the same way (../maya/tools tellsCustomerOnCard).
+    const description = !onCard ? tool.description : (tool.description ?? "").replace(TOLD_WHEN_ASKED, TOLD_BY_ITSELF)
+      .replace("the \"You're booked\" text goes to the customer only with textCustomer true", "on the customer's own card the \"You're booked\" text goes to them by itself")
+      .replace("With textCustomer true the customer is texted the team's answer; otherwise the answer goes on the Get ETA card for staff.", "On the customer's own card they are texted the team's answer by itself.");
+    return { ...tool, ...(description !== tool.description ? { description } : {}), input_schema: { ...tool.input_schema, properties, ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== "textCustomer") } : {}) } as Anthropic.Tool["input_schema"] };
   });
 }
 
@@ -361,7 +366,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     "",
     "A TASK CARD (Instinct's task with a checklist): LeadFlow claims it for you when you start, so go straight to the work and go through each item. In finish_card, done_items is the ids of the items you really finished: LeadFlow ticks exactly those, and closes the task when you end it as handled. Leave the others out (a person can take the task over from you).",
     "THE WHOLE CARD IS YOURS: do every part of it yourself, also what is usually another teammate's area (the schedule, the team in the field, a payment link, the customer). You have the same tools as they do, and nobody else is called in. Leave only what a person must decide or do.",
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
+    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). What the customer asked for is done and they were told: that's \"handled\". Things they didn't ask about (for example the cleaning still has no team on the schedule) never keep their card open (owner, 2026-12-30: \"it should send the text messge and close\"). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
     ...(records ? ["", records.note] : []),
   ].join("\n");
 }

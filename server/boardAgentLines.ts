@@ -69,6 +69,8 @@ export const LINE_INSTRUCTIONS = [
   // "if it's something they are doing the language should reflect it".
   "When the facts say you are handling this card yourself, say in the first person what you are doing about it now (for example \"I'm moving her cleaning to 12:30 now and I'll text her once it's done.\"). Never ask someone else to do what you are doing.",
   "Only if something is still open that you are not handling, say plainly what someone needs to do (for example \"can someone call her back about the key?\").",
+  // Owner, 2026-12-30, on "the automatic change didn't go through. I'm moving it by hand now": "what's this nonsense. write a proper thing."
+  "Talk about the customer and the work, never about how LeadFlow works inside: never say a change was or wasn't automatic, didn't go through, is done by hand or by the system, and never repeat a status like \"Not done automatically\". Say what they want and what is happening (for example \"Dana wants today's cleaning pushed from 12:30 to 4:30. Moving it now and I'll text her once it's set.\").",
   "If everything is handled, just say so; do not invent work.",
   "Only say something was done if the facts mark it done or sent. \"What LeadFlow shows right now\" is the current state and always wins.",
   "Never invent names, times, prices, addresses or promises. Use first names only. No phone numbers, emails, IDs or links.",
