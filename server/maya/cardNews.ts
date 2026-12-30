@@ -70,6 +70,8 @@ export function addedStepNews(item: { id?: unknown; title?: unknown }, own: read
   const added = ADDED_STEP_ID.exec(String(item?.id));
   if (!added) return null;
   const at = Number(added[3]), byAi = added[1] === "maya" || added[1] === "eta";
+  // From the customer's other card, closed into this one: the message about it is the news (../instinct/sameJob).
+  if (added[1] === "joined") return null;
   const who = byAi || added[1] === "change" ? whoDidIt(at, own, others, byAi) : "someone";
   return who ? { at, text: `A step was added to the card: "${shortText(String(item.title ?? ""))}"`, ...(who === "ai" ? { from: "ai" as const } : {}) } : null;
 }

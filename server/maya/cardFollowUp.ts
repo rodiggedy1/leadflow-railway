@@ -331,7 +331,9 @@ export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[]
   const lastAnswer = Math.max(0, ...rows.filter(isAiRow).map((row) => row.id));
   for (const row of rows) {
     if (row.at <= seen || row.authorRole === "system") continue;
-    if (isAiRow(row)) { if (objectOf(row.metadata).agentCall) events.push({ at: row.at, from: "ai", text: `${row.authorName}'s call ended: ${short(row.body)}` }); }
+    // The same request came in again on another card, which was closed into this one (../instinct/sameJob).
+    if (objectOf(row.metadata).sameJob) { if (objectOf(row.metadata).sameJob.news) events.push({ at: row.at, text: `Another card about this was closed into this one: "${short(row.body)}"` }); }
+    else if (isAiRow(row)) { if (objectOf(row.metadata).agentCall) events.push({ at: row.at, from: "ai", text: `${row.authorName}'s call ended: ${short(row.body)}` }); }
     else if (row.id > lastAnswer && row.body.trim()) events.push({ at: row.at, from: "person", text: `${row.authorName} wrote in the card's thread: "${short(row.body)}"` });
   }
   return events;
