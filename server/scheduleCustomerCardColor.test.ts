@@ -365,7 +365,15 @@ const approvedEmergencyChanges: Record<string, Array<[string, string]>> = {
   ["    {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}\n    {showEmergency && <EmergencyStartPopup onClose={() => setShowEmergency(false)} />}\n", "    {showCalls && <LeadflowScheduleCallLogPanel open={showCalls} onClose={() => setShowCalls(false)} jobDate={date} />}\n"],
  ],
 };
-const withoutApprovedChanges = (relativePath: string, source: string) => [approvedEmergencyChanges, approvedLiveRefreshChanges, approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
+/** Schedule = Booking CRM (owner-approved 2026-12-30): a separate read-only request for the day's bookings that have no
+ * appointment yet (getSchedule itself unchanged). Undone first. */
+const approvedBookingsWithoutVisitChanges: Record<string, Array<[string, string]>> = {
+ "server/leadflowScheduleRouter.ts": [[
+  "  /** Schedule = Booking CRM (owner, 2026-12-30): the day's bookings that have no appointment yet. Reads only. */\n  bookingsWithoutVisit: agentProcedure\n    .input(z.object({ date: dateInput }))\n    .query(async ({ input }) => (await import(\"./scheduleBookingsWithoutVisit\")).readBookingsWithoutVisit(await requireDb(), input.date)),\n\n  /** The customer drawer's history",
+  "  /** The customer drawer's history",
+ ]],
+};
+const withoutApprovedChanges = (relativePath: string, source: string) => [approvedBookingsWithoutVisitChanges, approvedEmergencyChanges, approvedLiveRefreshChanges, approvedAgentScheduleWeekChanges, approvedBaseboardScheduleChanges, approvedRiskCardChanges, approvedRiskCheckChanges, approvedSmartCardChanges, approvedClientProfileChanges].reduce((current, changes) => (changes[relativePath] ?? []).reduce((text, [now, before]) => {
   expect(text.split(now).length - 1, `${relativePath}: approved change present exactly once`).toBe(1);
   return text.replace(now, () => before);
 }, current), source);

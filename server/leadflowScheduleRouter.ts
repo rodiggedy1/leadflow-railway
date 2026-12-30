@@ -538,6 +538,11 @@ export const leadflowScheduleRouter = router({
       };
     }),
 
+  /** Schedule = Booking CRM (owner, 2026-12-30): the day's bookings that have no appointment yet. Reads only. */
+  bookingsWithoutVisit: agentProcedure
+    .input(z.object({ date: dateInput }))
+    .query(async ({ input }) => (await import("./scheduleBookingsWithoutVisit")).readBookingsWithoutVisit(await requireDb(), input.date)),
+
   /** The customer drawer's history, calls and messages for one job (owner, 2026-12-11). Reads only. */
   clientProfile: agentProcedure
     .input(z.object({ jobId: z.number().int().positive() }))

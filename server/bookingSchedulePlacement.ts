@@ -9,11 +9,24 @@
  */
 import { getDb } from "./db";
 
-export async function placeBookedBookingOnSchedule(bookingId: number): Promise<boolean> {
+/** Waits between tries when placing fails (owner, 2026-12-30: an AI booking must not be left off the schedule by one error). */
+export const PLACEMENT_RETRY_WAITS_MS: readonly number[] = [2_000, 10_000];
+
+export async function placeBookedBookingOnSchedule(bookingId: number,
+  options: { sleep?: (ms: number) => Promise<void> } = {}): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
   const { placeNativeBookingOnSchedule } = await import("./bookingLifecycleService");
-  const placed = await db.transaction(tx => placeNativeBookingOnSchedule(tx, bookingId));
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>(done => setTimeout(done, ms)));
+  // Up to 3 tries. Each try is its own transaction and re-checks, so a booking never gets a second appointment.
+  let placed = false;
+  for (let attempt = 0; ; attempt++) {
+    try { placed = await db.transaction(tx => placeNativeBookingOnSchedule(tx, bookingId)); break; } catch (error) {
+      if (attempt >= PLACEMENT_RETRY_WAITS_MS.length) throw error;
+      console.warn(`[BookingSchedule] Putting booking ${bookingId} on the schedule failed; trying again:`, error instanceof Error ? error.message.slice(0, 200) : "unknown");
+      await sleep(PLACEMENT_RETRY_WAITS_MS[attempt]);
+    }
+  }
   if (placed) {
     try { (await import("./cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
     await (await import("./nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [bookingId] }, "Booking placed on the schedule");

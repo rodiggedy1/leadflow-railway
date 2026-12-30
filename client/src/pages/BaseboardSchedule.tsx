@@ -30,6 +30,20 @@ import {
 import "@/baseboard/baseboard-schedule.css";
 
 type Filter = "all" | "new" | "recurring" | "move";
+type ScheduleBookingWithoutVisit = { bookingId: number; publicBookingNumber: string; customerName: string; address: string; serviceName: string; time: string; status: string; placeable: boolean };
+
+/** A Booking CRM booking for this day that has no Schedule appointment yet (owner, 2026-12-30): shown, never hidden. */
+function BookingWithoutVisitCard({ booking, placing, onPlace }: { booking: ScheduleBookingWithoutVisit; placing: boolean; onPlace: () => void }) {
+  const [hour, minute] = booking.time.split(":").map(Number);
+  const time = Number.isFinite(hour) && Number.isFinite(minute) ? `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}` : booking.time;
+  return <article className="bb-sched-job is-conflict" data-booking-without-visit={booking.bookingId}>
+    <div className="bb-sched-jobtop"><span className="bb-sched-avatar">{scheduleInitials(booking.customerName)}</span><span className="bb-sched-jobname">{booking.customerName}</span><strong>{time}</strong><span className="bb-sched-tag">{booking.publicBookingNumber}</span></div>
+    <p>{booking.serviceName}</p>
+    <small><MapPin size={11} />{booking.address || "Address unavailable"}</small>
+    <span className="bb-sched-conflict"><AlertTriangle size={12} />{booking.placeable ? "Not on the schedule yet" : booking.status === "pending_payment" ? "Not on the schedule yet — waiting for the customer's payment" : "Not on the schedule yet — open it in Bookings"}</span>
+    {booking.placeable && <div className="bb-sched-jobfoot"><span className="bb-sched-spacer" /><button type="button" disabled={placing} onClick={onPlace}>{placing ? "Putting on schedule…" : "Put on schedule ›"}</button></div>}
+  </article>;
+}
 
 function ScheduleJobCard({ job, selected, locked, conflict, onSelect, smart }: { job: Job; selected: boolean; locked: boolean; conflict: boolean; onSelect: () => void; smart?: SmartCardInfo }) {
   const name = customerName(job);
@@ -76,6 +90,10 @@ function ScheduleRoutesTab({ date, setDate, tabs }: { date: string; setDate: (up
 
   // Same requests as the live schedule page.
   const { data, isLoading } = trpc.leadflowSchedule.getSchedule.useQuery({ date }, { staleTime: 30_000, refetchOnWindowFocus: false });
+  // Schedule = Booking CRM (owner, 2026-12-30): Booking CRM's bookings for this day that have no appointment yet.
+  const { data: bookingsWithoutVisitData } = trpc.leadflowSchedule.bookingsWithoutVisit.useQuery({ date });
+  // Every 30 seconds the day is read again, so a booking the AI makes or moves shows even if a live update was missed.
+  useEffect(() => { const timer = window.setInterval(() => { void utils.leadflowSchedule.getSchedule.invalidate({ date }); void utils.leadflowSchedule.bookingsWithoutVisit.invalidate({ date }); }, 30_000); return () => window.clearInterval(timer); }, [date, utils]);
   const { data: jobLocks = [] } = trpc.leadflowSchedule.getJobLocks.useQuery({ date });
   const { data: analysisData, isFetching: analysisFetching } = trpc.leadflowSchedule.analyzeSchedule.useQuery({ date }, { enabled: showAnalysis, staleTime: 60_000 });
   const { data: dayIssues = [] } = trpc.leadflowScheduleCalls.getDayIssues.useQuery({ jobDate: date }, { refetchInterval: 30_000 });
@@ -87,18 +105,25 @@ function ScheduleRoutesTab({ date, setDate, tabs }: { date: string; setDate: (up
   const reset = trpc.leadflowSchedule.resetOptimization.useMutation({ onSuccess: () => { utils.leadflowSchedule.getSchedule.invalidate({ date }); utils.leadflowSchedule.getJobLocks.invalidate({ date }); toast.success("Owned assignments and locks cleared"); }, onError: error => toast.error(error.message) });
   const rerunDistances = trpc.leadflowSchedule.rerunDistances.useMutation({ onSuccess: result => { utils.leadflowSchedule.getSchedule.invalidate({ date }); toast.success(result.message); }, onError: error => toast.error(error.message) });
   const lockJob = trpc.leadflowSchedule.lockJob.useMutation({ onSuccess: () => utils.leadflowSchedule.getJobLocks.invalidate({ date }), onError: error => toast.error(error.message) });
+  // Booking CRM's bookings for this day that have no appointment yet: shown in Unassigned and counted (owner, 2026-12-30).
+  const bookingsWithoutVisit = (bookingsWithoutVisitData ?? []) as ScheduleBookingWithoutVisit[];
+  const placeBooking = trpc.settings.placeUnscheduledBookings.useMutation({
+    onSuccess: result => { utils.leadflowSchedule.getSchedule.invalidate({ date }); utils.leadflowSchedule.bookingsWithoutVisit.invalidate({ date }); if (result.placed.length) toast.success("Put on the schedule"); else toast.error("This booking can't be placed — open it in Bookings"); },
+    onError: error => toast.error(error.message),
+  });
 
   const jobs = (data?.jobs ?? []) as Job[];
   const teams = (data?.teams ?? []) as Team[];
   const lockedJobIds = useMemo(() => new Set(jobLocks.map(lock => lock.leadflowJobId)), [jobLocks]);
   const activeJobs = useMemo(() => jobs.filter(job => job.bookingStatus !== "cancelled"), [jobs]);
   const filteredJobs = useMemo(() => activeJobs.filter(job => (filter === "all" || (filter === "new" && job.isNewClient) || (filter === "recurring" && job.isRecurring) || (filter === "move" && job.isMoveInOut)) && scheduleTeamVisible(teamFilter, job.assignment?.teamId ?? null)), [activeJobs, filter, teamFilter]);
-  const counts = useMemo(() => ({ all: activeJobs.length, new: activeJobs.filter(job => job.isNewClient).length, recurring: activeJobs.filter(job => job.isRecurring).length, move: activeJobs.filter(job => job.isMoveInOut).length }), [activeJobs]);
+  const counts = useMemo(() => ({ all: activeJobs.length + bookingsWithoutVisit.length, new: activeJobs.filter(job => job.isNewClient).length, recurring: activeJobs.filter(job => job.isRecurring).length, move: activeJobs.filter(job => job.isMoveInOut).length }), [activeJobs, bookingsWithoutVisit.length]);
   const grouped = useMemo(() => {
     const result = new Map<number | null, Job[]>();
     teams.forEach(team => result.set(team.id, []));
     result.set(null, []);
-    filteredJobs.forEach(job => result.get(job.assignment?.teamId ?? null)?.push(job));
+    // A job whose team is not in the list (the team was deleted) goes to Unassigned instead of disappearing.
+    filteredJobs.forEach(job => (result.get(job.assignment?.teamId ?? null) ?? result.get(null))?.push(job));
     result.forEach(group => group.sort((a, b) => (a.serviceDateTime ? new Date(a.serviceDateTime).getTime() : Infinity) - (b.serviceDateTime ? new Date(b.serviceDateTime).getTime() : Infinity) || (a.assignment?.routeOrder ?? 999) - (b.assignment?.routeOrder ?? 999)));
     return result;
   }, [filteredJobs, teams]);
@@ -122,6 +147,8 @@ function ScheduleRoutesTab({ date, setDate, tabs }: { date: string; setDate: (up
   const assignedUnlocked = activeJobs.filter(job => job.assignment?.source !== "booking_default" && job.assignment?.teamId && !lockedJobIds.has(job.id));
   const currentTeamCount = teams.filter(team => team.isActive === 1 && !team.isArchived).length;
   const unassigned = grouped.get(null) || [];
+  // Shown with the "All" route filter and the All / Unassigned team choice (they have no team yet).
+  const shownWithoutVisit = filter === "all" && scheduleTeamVisible(teamFilter, null) ? bookingsWithoutVisit : [];
   const visibleTeams = teams.filter(team => (!team.isArchived || (grouped.get(team.id)?.length ?? 0) > 0) && scheduleTeamVisible(teamFilter, team.id));
 
   return <>
@@ -140,7 +167,7 @@ function ScheduleRoutesTab({ date, setDate, tabs }: { date: string; setDate: (up
       <input type="date" aria-label="Choose date" value={date} onChange={event => { if (event.target.value) { const next = event.target.value; setDate(() => next); } }} />
       <button type="button" aria-label="Next day" onClick={() => setDate(value => addDays(value, 1))}><ChevronRight size={14} /></button>
       <button type="button" onClick={() => setDate(() => todayStr())}>Today</button>
-      <span className="bb-sched-count">{dayLabel(date)} · {activeJobs.length} jobs · {currentTeamCount} teams</span>
+      <span className="bb-sched-count">{dayLabel(date)} · {activeJobs.length + bookingsWithoutVisit.length} jobs · {currentTeamCount} teams</span>
       <span className="bb-sched-spacer" />
       {hasAssignments && <button type="button" disabled={reset.isPending || optimize.isPending} onClick={() => { if (window.confirm("Clear owned assignments and locks for this day? Jobs will remain unassigned until you assign or optimize them.")) reset.mutate({ date }); }}><RotateCcw size={13} />Reset</button>}
       {hasAssignments && <button type="button" disabled={rerunDistances.isPending || optimize.isPending} onClick={() => rerunDistances.mutate({ date })}><MapPin size={13} />Rerun Distances</button>}
@@ -155,8 +182,8 @@ function ScheduleRoutesTab({ date, setDate, tabs }: { date: string; setDate: (up
     <div className="bb-sched-workspace">
       <div className="bb-sched-list">{isLoading ? <BbLoadingRows label="Loading live schedule…" /> : <>
         {visibleTeams.map(team => <ScheduleTeamGroup key={team.id} team={team} jobs={grouped.get(team.id) || []} selectedJobId={selectedJob?.id ?? null} lockedJobIds={lockedJobIds} conflictJobIds={conflictJobIds} onJobSelect={setSelectedJob} onTeamSelect={item => { setSelectedTeam(item); setShowTeams(true); }} smarts={smarts.byJob} />)}
-        {unassigned.length > 0 && <details className="bb-sched-group bb-sched-unassigned" open><summary><span className="bb-sched-teamdot"><AlertCircle size={13} /></span><div><b>Unassigned ({unassigned.length})</b><small>Choose a team in the customer drawer, or optimize routes</small></div><span className="bb-sched-spacer" /><ChevronDown size={14} /></summary><div className="bb-sched-jobs">{unassigned.map(job => <ScheduleJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} smart={smarts.byJob.get(job.id)} />)}</div></details>}
-        {!visibleTeams.length && !unassigned.length && <div className="bb-sched-empty">No matching appointments</div>}
+        {(unassigned.length > 0 || shownWithoutVisit.length > 0) && <details className="bb-sched-group bb-sched-unassigned" open><summary><span className="bb-sched-teamdot"><AlertCircle size={13} /></span><div><b>Unassigned ({unassigned.length + shownWithoutVisit.length})</b><small>Choose a team in the customer drawer, or optimize routes</small></div><span className="bb-sched-spacer" /><ChevronDown size={14} /></summary><div className="bb-sched-jobs">{shownWithoutVisit.map(booking => <BookingWithoutVisitCard key={`booking-${booking.bookingId}`} booking={booking} placing={placeBooking.isPending && placeBooking.variables?.bookingIds[0] === booking.bookingId} onPlace={() => placeBooking.mutate({ bookingIds: [booking.bookingId] })} />)}{unassigned.map(job => <ScheduleJobCard key={job.id} job={job} selected={selectedJob?.id === job.id} locked={lockedJobIds.has(job.id)} conflict={conflictJobIds.has(job.id)} onSelect={() => setSelectedJob(job)} smart={smarts.byJob.get(job.id)} />)}</div></details>}
+        {!visibleTeams.length && !unassigned.length && !shownWithoutVisit.length && <div className="bb-sched-empty">No matching appointments</div>}
         <details className="bb-sched-group bb-sched-weekly"><summary><div><b>Weekly Team Schedule</b><small>Who is available on {dayLabel(date)}</small></div><span className="bb-sched-spacer" /><ChevronDown size={14} /></summary><div className="bb-sched-weeklist">{teams.filter(team => team.isActive === 1 && !team.isArchived).map(team => <span key={team.id}>{team.name}<b className={team.workScheduleUnavailable ? "is-off" : ""}>{team.workScheduleUnavailable ? "Off today" : "Available"}</b></span>)}</div></details>
       </>}</div>
       <div className="bb-sched-map">

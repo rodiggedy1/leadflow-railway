@@ -22,9 +22,9 @@ const TIMELINE = "<LiveTimelineBoard jobs={shownJobs} date={date} selected={sele
 
 /** Each "Kept" or "Added" row of the Schedule section of PARITY.md and the code that proves it is there. */
 const CHECKLIST: Array<[string, Array<[string, string]>]> = [
-  ["Jobs for the day grouped by team, in time order, plus the Unassigned list", [[PAGE, "filteredJobs.forEach(job => result.get(job.assignment?.teamId ?? null)?.push(job));"], [PAGE, "Unassigned ({unassigned.length})"]]],
+  ["Jobs for the day grouped by team, in time order, plus the Unassigned list", [[PAGE, "filteredJobs.forEach(job => (result.get(job.assignment?.teamId ?? null) ?? result.get(null))?.push(job));"], [PAGE, "Unassigned ({unassigned.length + shownWithoutVisit.length})"]]],
   ["Previous day, next day and pick a date", [[PAGE, "aria-label=\"Previous day\" onClick={() => setDate(value => addDays(value, -1))}"], [PAGE, "aria-label=\"Next day\" onClick={() => setDate(value => addDays(value, 1))}"], [PAGE, "<input type=\"date\" aria-label=\"Choose date\""]]],
-  ["Job and team count for the day", [[PAGE, "{activeJobs.length} jobs · {currentTeamCount} teams"]]],
+  ["Job and team count for the day", [[PAGE, "{activeJobs.length + bookingsWithoutVisit.length} jobs · {currentTeamCount} teams"]]],
   ["Route filters All, New, Recurring and Move In/Out with counts", [[PAGE, "([\"all\", \"new\", \"recurring\", \"move\"] as Filter[])"], [PAGE, "<b>{counts[value]}</b>"]]],
   ["Smart cards: coloured edge, tags and quick look", [[PAGE, "<SmartCard smart={smart} customerNotes={job.customerNotes}>"], [PAGE, "<SmartTags smart={smart} />"], [SMART, "aria-label=\"Quick look\""]]],
   ["Spotlight filters and the regulars-overdue list", [[PAGE, "<SpotlightBar value={spotlight} counts={smarts.counts} onChange={setSpotlight} />"], [SMART, "<OverdueRegularsButton />"], [SMART, "trpc.leadflowSchedule.overdueRegulars.useQuery("]]],

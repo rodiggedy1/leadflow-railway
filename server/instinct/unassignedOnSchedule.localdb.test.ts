@@ -252,6 +252,21 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     expect((await placeUnscheduledBookings(db, [a.bookingId], "Owner Test")).placed).toEqual([]); // nothing twice
   });
 
+  it("Schedule = Booking CRM (2026-12-30): a booking with no appointment shows on the Schedule's day until it is put on", async () => {
+    const { readBookingsWithoutVisit } = await import("../scheduleBookingsWithoutVisit");
+    const b = await booked(), waiting = await booked({ status: "pending_payment", staff: false }), onIt = await booked();
+    await placeBookedBookingOnSchedule(onIt.bookingId);
+    const listed = await readBookingsWithoutVisit(db, b.date);
+    expect(listed.map(row => row.bookingId)).toEqual(expect.arrayContaining([b.bookingId, waiting.bookingId]));
+    expect(listed.map(row => row.bookingId)).not.toContain(onIt.bookingId); // already on the schedule: shown as its appointment
+    expect(listed.find(row => row.bookingId === b.bookingId)).toMatchObject({ placeable: true, time: "08:30" });
+    expect(listed.find(row => row.bookingId === waiting.bookingId)).toMatchObject({ placeable: false, status: "pending_payment" });
+    expect((await placeUnscheduledBookings(db, [b.bookingId], "Owner Test")).placed).toHaveLength(1); // Put on schedule
+    expect((await readBookingsWithoutVisit(db, b.date)).map(row => row.bookingId)).not.toContain(b.bookingId);
+    const [visit] = await visits(b.bookingId);
+    expect(visit.jobDate).toBe(b.date);
+  });
+
   it("inside a transaction: placement is re-checked and never adds a second appointment", async () => {
     const b = await booked();
     const both = await Promise.all([placeBookedBookingOnSchedule(b.bookingId), placeBookedBookingOnSchedule(b.bookingId)]);
