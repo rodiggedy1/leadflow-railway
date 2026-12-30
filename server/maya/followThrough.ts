@@ -485,6 +485,8 @@ type LookWork = {
   /** The person who has the card: only they close it. */
   owner: string | null;
   reminders: readonly WaitingReminder[];
+  /** Their reminder is up: it always ends with a message, also when it fails. `tell`: who to tag then. */
+  reminder?: { check: string; tell: string | null };
   /** Everything up to here has been read; the thread's newest message when they started. */
   seen: number; afterId: number;
 };
@@ -514,7 +516,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     if (look) {
       // The card already says what is left. Only something that did go out is worth a message; the look is tried once more.
       const kept = done.filter((action) => action.ok && !QUIET_ACTIONS.has(action.tool));
-      if (kept.length || timers.length) await postLook(db, root, teammate, look, { state: "failed", text: "I got partway through this one and stopped. What I did is below.", summary: reason.slice(0, 200), actions: kept, timers }).catch(() => 0);
+      const text = look.reminder ? `${look.reminder.tell ? `@${look.reminder.tell} ` : ""}I was due to check on this now ("${look.reminder.check}") and couldn't finish, so it needs a person.${kept.length ? " What I did is below." : ""}`
+        : "I got partway through this one and stopped. What I did is below.";
+      if (look.reminder || kept.length || timers.length) await postLook(db, root, teammate, look, { state: "failed", text, summary: reason.slice(0, 200), actions: kept, timers }).catch(() => 0);
       refresh();
       return { state: "failed" as const, asks };
     }
@@ -550,7 +554,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         // A list that doesn't add up keeps the card open until they correct it.
         const outcome = notTicked.length ? "needs_you" : said;
         lastMessage = notTicked.length ? null : message || null;
-        nothingNew = Boolean(look) && input.nothing_new === true && outcome === "needs_you";
+        nothingNew = Boolean(look && !look.reminder) && input.nothing_new === true && outcome === "needs_you";
         const drop = new Set(look && Array.isArray(input.drop_reminders) ? input.drop_reminders : []);
         for (const { messageId, timer } of look?.reminders ?? []) {
           if (drop.has(timer.id) && await cancelTimer(db, messageId, timer.id, teammate.name)) dropped.push({ tool: "my_timers", ok: true, summary: `Dropped a reminder that isn't needed anymore: "${timer.check.slice(0, 120)}"`, at: Date.now() });
@@ -663,7 +667,7 @@ function tickFor(db: Db, teammate: Teammate): MayaToolRunner {
 }
 
 /** The teammate comes back to a card they already worked, told what is new on it. Never throws. */
-export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardId: number; teammate: Teammate; anchorId: number; seen: number; events: LookDue["events"]; retry?: boolean }): Promise<FollowThroughState | "skipped"> {
+export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardId: number; teammate: Teammate; anchorId: number; seen: number; events: LookDue["events"]; retry?: boolean; reminder?: LookWork["reminder"] & { note: string } }): Promise<FollowThroughState | "skipped"> {
   const { cardIsOpen, cardSteps, lookOpening, lookRules, personWithCard, waitingReminders } = await import("./cardFollowUp");
   const root = await readCard(db, input.cardId);
   if (!root || !cardIsOpen(root)) return "skipped";
@@ -674,7 +678,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
   const reminders = await waitingReminders(db, root.id), owner = personWithCard(root);
   const at = new Date(root.createdAt).getTime();
   const people = await peopleToTag(deps);
-  const opening = { teammate: teammate.name, events: input.events, retry: input.retry, owner, reminders, steps: cardSteps(root) };
+  const opening = { teammate: teammate.name, events: input.events, retry: input.retry, owner, reminders, steps: cardSteps(root), reminder: input.reminder?.note };
   const note = (records: RecordsFirst | null) => [
     ...lookOpening(opening), "",
     `THE CARD (card id ${root.id}, kind ${root.quickAction}, from ${root.authorName}, ${Number.isFinite(at) ? easternTime(at) : "earlier"}):`,
@@ -693,10 +697,20 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, note, handoff: null, look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id }, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, note, handoff: null, look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id, ...(input.reminder ? { reminder: input.reminder } : {}) }, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   if (worked.asks.length) await runHandoffs(db, deps, root.id, worked.asks);
   return worked.state;
+}
+
+/** A reminder set on a card is up (./live timerWake): the teammate checks it with the whole card in front of them, and can
+ * finish the card. Waits while someone is on the card. "skipped": the card isn't open anymore. */
+export async function lookForReminder(db: Db, deps: FollowThroughDeps, input: { cardId: number; anchorId: number; teammate: Teammate; reminder: { check: string; tell: string | null; note: string } }, waitMs = 2_000): Promise<FollowThroughState | "skipped"> {
+  for (let tries = 0; inFlight.has(input.cardId) && tries < 150; tries += 1) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  const mine = !inFlight.has(input.cardId);
+  if (mine) inFlight.add(input.cardId);
+  try { return await lookAtCard(db, deps, { ...input, seen: Date.now(), events: [] }); }
+  finally { if (mine) inFlight.delete(input.cardId); }
 }
 
 /** Something new on a card (./cardFollowUp cardsToLookAt): claimed first, so one server looks at it once. Never throws. */

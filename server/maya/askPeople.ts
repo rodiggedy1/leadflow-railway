@@ -39,6 +39,14 @@ export function peopleToAsk(staff: readonly StaffPresence[], ownerName: string |
   return owner ? [owner] : [];
 }
 
+/** Who a teammate reports to on work a card started: the person who asked, or, when the card itself did (an "Instinct" or
+ * "System" card is not a person), someone from the staff online now, else the owner. Null when there is nobody. */
+export async function personToTell(db: Db, message: { authorName: string; authorRole?: string | null; quickAction?: string | null }, nowMs: number): Promise<string | null> {
+  const { handoffTeammate } = await import("./handoffs");
+  if (message.authorRole !== "system" && !message.quickAction && message.authorName.trim() && !handoffTeammate(message.authorName)) return message.authorName;
+  return (await staffToAsk(db, nowMs))[0] ?? null;
+}
+
 export async function staffToAsk(db: Db, nowMs: number): Promise<string[]> {
   try {
     const rows = await db.select({ name: agents.name, lastSeenAt: agents.lastSeenAt, awayStatus: agents.awayStatus, onCallSince: agents.onCallSince })

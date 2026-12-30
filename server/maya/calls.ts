@@ -35,15 +35,16 @@ function duration(seconds: number | null): string | null {
 /** What the teammate says when the call is over (or when its result never came back). */
 export function callFollowUpText(input: { requester: string; personName: string; result: AgentCallCheck | null }): string {
   // A real tag: @ and their full name, as the chat's @ suggestions write it (owner, 2026-12-19).
-  const at = `@${input.requester.trim()}`;
+  // Nobody to tag: the message starts with what happened.
+  const at = input.requester.trim() ? `@${input.requester.trim()} ` : "";
   const who = input.personName;
   const result = input.result;
-  if (!result) return `${at} I called ${who}, but the call's result never came back. If it shows up, it'll be on the AI Calls page.`;
-  if (result.status === "voicemail") return `${at} I called ${who} and got their voicemail, so I left a message.`;
-  if (result.status === "no_answer") return `${at} I called ${who} but nobody picked up.`;
-  if (result.status === "failed") return `${at} I tried to call ${who} but the call didn't go through${result.endedReason ? ` (${result.endedReason})` : ""}.`;
+  if (!result) return `${at}I called ${who}, but the call's result never came back. If it shows up, it'll be on the AI Calls page.`;
+  if (result.status === "voicemail") return `${at}I called ${who} and got their voicemail, so I left a message.`;
+  if (result.status === "no_answer") return `${at}I called ${who} but nobody picked up.`;
+  if (result.status === "failed") return `${at}I tried to call ${who} but the call didn't go through${result.endedReason ? ` (${result.endedReason})` : ""}.`;
   const length = duration(result.durationSeconds);
-  return `${at} I called ${who}${length ? ` (${length})` : ""}. ${result.summary?.trim() || "They picked up; the recording and transcript are below."}`;
+  return `${at}I called ${who}${length ? ` (${length})` : ""}. ${result.summary?.trim() || "They picked up; the recording and transcript are below."}`;
 }
 
 export function agentCallMeta(call: { vapiCallId: string; personName: string; phone: string; pretend?: boolean }, result: AgentCallCheck | null): AgentCallMeta {
@@ -122,7 +123,8 @@ export async function placeQueuedAgentCall(db: Db, message: ChatRow, teammate: T
     console.warn(`[Agent call] ${teammate.name} could not call ${input.personName}: ${why}`);
     const result: AgentCallCheck = { status: "failed", endedReason: why, summary: null, transcript: null, durationSeconds: null, recordingUrl: null };
     const chat = await import("./chat");
-    await chat.postMayaMessage(db, message, callFollowUpText({ requester: message.authorName, personName: input.personName, result }), deps.post,
+    const requester = await (await import("./askPeople")).personToTell(db, message, deps.nowMs()) ?? "";
+    await chat.postMayaMessage(db, message, callFollowUpText({ requester, personName: input.personName, result }), deps.post,
       { agentCall: agentCallMeta({ vapiCallId: "", personName: input.personName, phone: input.phone }, result) }, teammate, { quote: false })
       .catch((postError) => console.error("[Agent call] failure message not saved:", postError instanceof Error ? postError.message : postError));
     await runThen(deps.then, result);
@@ -160,7 +162,9 @@ export async function startAgentCall(db: Db, message: ChatRow, teammate: Teammat
   const check = deps.check ?? (pretend
     ? async () => pretendCheck(startedAt, input.personName, input.instructions, deps.nowMs())
     : async (callId: string) => await router.checkAiCall({ vapiCallId: callId }) as AgentCallCheck);
-  const run = () => watchAgentCall({ vapiCallId: id, personName: input.personName, phone: input.phone, requester: message.authorName, pretend }, {
+  // A call from a card reports to a person, never to "@Instinct" (owner-approved 2026-12-30).
+  const requester = await (await import("./askPeople")).personToTell(db, message, startedAt) ?? "";
+  const run = () => watchAgentCall({ vapiCallId: id, personName: input.personName, phone: input.phone, requester, pretend }, {
     check, now: deps.nowMs, forMs: (router.AGENT_CALL_LONGEST_SECONDS + 10 * 60) * 1000, then: deps.then,
     post: (body, metadata) => chat.postMayaMessage(db, message, body, deps.post, metadata, teammate, { quote: false }),
   });

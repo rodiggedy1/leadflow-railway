@@ -136,7 +136,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
     { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
     { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
-    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
+    { name: "complete_task", description: "Mark a task done (claims it first if nobody has). The id of another card on the board works too, with forPerson, when that person says it's handled. When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
       input_schema: { type: "object", properties: { taskId: integer("Task id."), note: string("What was done."),
         forPerson: string("Optional: who it is closed out for, by name (\"me\" means the person who asked you). Leave empty to close it as yourself.") }, required: ["taskId"] } },
     { name: "add_note", description: "Add an office note to a LeadFlow booking.", input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id."), text: string("The note.") }, required: ["bookingId", "text"] } },
@@ -563,6 +563,22 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
     return staff.length === 1 ? { id: String(staff[0].id), name: staff[0].name ?? found } : null;
   }
 
+  /** complete_task on a board card that isn't a task: Mark done in the person's name, with that button's own rules. */
+  async function closeCardFor(id: number, forPerson: string, note: string): Promise<MayaToolResult> {
+    const name = "complete_task";
+    const [{ applyBoardCardAction, isBoardCardMessage }, chat] = await Promise.all([import("../boardCardActions"), import("./chat")]);
+    const card = await chat.readChatRow(db, id).catch(() => null);
+    if (!card?.quickAction || !isBoardCardMessage(card)) return fail(name, `Task #${id} not found.`);
+    if (!forPerson) return fail(name, "Say who it's done for (forPerson): this card is closed when a person says it's handled.");
+    const person = await staffMember(/^(me|myself)$/i.test(forPerson) ? message.authorName : forPerson);
+    if (!person) return fail(name, `I couldn't tell who "${forPerson}" is on the team. Use their full name.`);
+    const result = await applyBoardCardAction(db, { messageId: id, action: "done", actor: person.name, note: [`Closed by ${ACTOR.name} for ${person.name}.`, note].filter(Boolean).join(" ") }, now());
+    if (result.ok) return done(name, { done: true, closedFor: person.name }, `Marked card #${id} done for ${person.name}`);
+    if (result.reason === "already_done") return done(name, { done: true }, `Card #${id} was already done`);
+    if (result.reason === "claimed_by_someone_else") return fail(name, `${result.state?.claimedBy ?? "Someone else"} has this card; it closes when they say so.`);
+    return fail(name, "The card couldn't be closed just now.");
+  }
+
   /** The active teams (Settings → Team phones) with each team's language from its cleaner profile. */
   async function teamsWithLanguage(): Promise<Array<{ teamName: string; phone: string | null; language: string }>> {
     const [{ listTeamPhones }, { cleanerProfiles }, { and, eq, inArray }] = await Promise.all([import("../teamPhones"), import("../../drizzle/schema"), import("drizzle-orm")]);
@@ -869,8 +885,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const id = positive(input.taskId);
         if (!id) return fail(name, "Give the task id.");
         const store = await tasksStore();
-        const current = await store.get(id);
-        if (!current) return fail(name, `Task #${id} not found.`);
+        const current = await store.get(id).catch(() => null);
+        if (!current) return closeCardFor(id, text(input.forPerson), text(input.note));
         if (current.status === "done") return done(name, { task: taskSummary(current as never) }, `Task #${id} was already done`);
         // Closing it out for someone (owner-approved 2026-12-20): in their name, taken over from whoever had it.
         const forPerson = text(input.forPerson);

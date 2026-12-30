@@ -77,7 +77,7 @@ describe("how agents write: parts only in threads, emoji as before", () => {
     expect(THREAD_POST_PARTS).toContain("[Open booking 1234]");
     for (const text of [MAYA_INSTRUCTIONS, grant]) expect(text).not.toContain("Facts:");
     const chat = read("server/maya/chat.ts");
-    expect(chat).toContain("if (message.threadParentId) system = withOwnInstructions(system, THREAD_POST_PARTS);");
+    expect(chat).toMatch(/if \(message\.threadParentId\) \{?\s*system = withOwnInstructions\(system, THREAD_POST_PARTS\);/);
     // The shared lines for board teammates are unchanged (taken by position).
     expect(grant).toContain("Only say something is done when a tool result says it was done.");
     expect(grant).toContain("don't paste or retell them");
