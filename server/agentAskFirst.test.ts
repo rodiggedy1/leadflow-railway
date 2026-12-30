@@ -37,10 +37,13 @@ describe("what a card's tools offer", () => {
     expect([...SAME_DAY_ASK_FIRST_KINDS].sort()).toEqual(["eta_call_result", "lockout_case", "noshow_alert", "possible_noshow", "post_start_overdue", "stale_eta"]);
   });
   it("cardToolDefinitions applies the same rule with the card's kind", () => {
-    expect(names(cardToolDefinitions(ALL, "stale_eta"))).not.toContain("call_person");
+    // What can wait on the card for one click is offered, and says that nothing goes out (owner, 2026-12-30, ./maya/cardSends).
+    expect(cardToolDefinitions(ALL, "stale_eta").find((entry) => entry.name === "call_person")!.description).toContain("ON A CARD THIS SENDS NOTHING BY ITSELF");
+    expect(names(cardToolDefinitions(ALL, "stale_eta"))).not.toContain("team_emergency");
     expect(names(cardToolDefinitions(ALL, "stale_eta"))).toContain("text_team");
     expect(names(cardToolDefinitions(ALL, null))).toContain("text_team");
-    expect(names(cardToolDefinitions(ALL, null))).not.toContain("text_customer");
+    expect(cardToolDefinitions(ALL, null).find((entry) => entry.name === "text_customer")!.description).toContain("ON A CARD THIS SENDS NOTHING BY ITSELF");
+    expect(names(askFirstDefinitions(ALL, null))).not.toContain("text_customer");
   });
 });
 
@@ -170,8 +173,9 @@ describe("wiring (pinned)", () => {
   it("card work checks every tool call; hand-offs and timers carry the rule; who to ask is wired", () => {
     const ft = read("./maya/followThrough.ts");
     expect(ft).toContain("const refusal = askFirstRefusal(root.quickAction, name, input);");
-    expect(ft).toContain("askFirstDefinitions(extra.definitions, root.quickAction)");
-    expect(ft).toContain("cardPermissionNote(root.quickAction, await peopleToTag(deps))");
+    expect(ft).toContain("cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true))");
+    expect(ft).toContain("cardPermissionNote(root.quickAction, await peopleToTag(deps), true)");
+    expect(ft.indexOf("return called ? { output: { error: called } } : sends.add(name, input);")).toBeLessThan(ft.indexOf("const refusal = askFirstRefusal(root.quickAction, name, input);"));
     const live = read("./maya/live.ts");
     expect(live).toContain("askPeople: () => staffToAsk(db, Date.now())");
     expect(live).toContain("askFirstTools(await deps.tools(message, mate), kind)");

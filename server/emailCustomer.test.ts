@@ -75,7 +75,8 @@ describe("email_customer", () => {
     expect(names.indexOf("email_customer")).toBe(names.indexOf("text_customer") + 1);
     expect(EMAIL_CUSTOMER_TOOL.description).toContain("only when the person in the chat told you to");
     // On a card it waits for a person's OK (owner, 2026-12-27: "Email the customer. - this should also require approval").
-    expect(cardToolDefinitions([EMAIL_CUSTOMER_TOOL])).toEqual([]);
+    // It waits there for one click (owner, 2026-12-30, ./maya/cardSends).
+    expect(cardToolDefinitions([EMAIL_CUSTOMER_TOOL])[0]!.description).toContain("ON A CARD THIS SENDS NOTHING BY ITSELF");
     expect(CARD_PERMISSION_NOTE).toContain("never text or email a customer on your own");
     expect(readFileSync(new URL("./maya/chat.ts", import.meta.url), "utf8")).toContain("Never text or email a customer unless");
     expect(doingLabel("email_customer", { customerName: "Jamie Testperson" })).toBe("emailing Jamie");

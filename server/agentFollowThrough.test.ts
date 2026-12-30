@@ -133,10 +133,12 @@ describe("the tools on a card", () => {
   ];
   it("the card counts as the request on the ones that act; texting the customer waits for an OK (owner 2026-12-27); the originals untouched", () => {
     const changed = cardToolDefinitions(definitions);
-    expect(changed.map((tool) => tool.name)).toEqual(["change_booking", "read_customer"]);
-    expect(changed[0]!.description).toContain("the card is the request");
-    expect((changed[0]!.input_schema as any).properties.textCustomer).toBeUndefined();
-    expect(changed[1]).toBe(definitions[2]);
+    expect(changed.map((tool) => tool.name)).toEqual(["text_customer", "change_booking", "read_customer"]);
+    // It waits on the card for a person's click (owner, 2026-12-30).
+    expect(changed[0]!.description).toContain("SENDS NOTHING BY ITSELF");
+    expect(changed[1]!.description).toContain("the card is the request");
+    expect((changed[1]!.input_schema as any).properties.textCustomer).toBeUndefined();
+    expect(changed[2]).toBe(definitions[2]);
     expect(definitions[0]!.description).not.toContain("card");
     expect((definitions[1]!.input_schema as any).properties.textCustomer).toBeDefined();
     expect(FINISH_CARD_TOOL.name).toBe("finish_card");
@@ -145,7 +147,7 @@ describe("the tools on a card", () => {
     const withPrice = [...definitions, { name: "get_price", description: "Price.", input_schema: { type: "object" as const, properties: {} } }];
     const names = cardToolDefinitions(withPrice).map((tool) => tool.name);
     expect(names).not.toContain("get_price");
-    expect(names).toEqual(["change_booking", "read_customer"]);
+    expect(names).toEqual(["text_customer", "change_booking", "read_customer"]);
     expect(CARD_NOT_ALLOWED.has("get_price")).toBe(true);
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toContain("get_price");
     expect(FOLLOW_THROUGH_PLAYBOOK).not.toMatch(/answer with a price|with the price/);

@@ -136,10 +136,10 @@ async function withCardTools(db: Parameters<typeof continueAfterCall>[0], deps: 
 /** When a timer is up: the teammate is woken in the conversation that asked for it, with what to check and do. */
 export function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: MayaDeps): TimerWake {
   return async (row, timer) => {
-    const [{ askFirstTools, cardPermissionNote, FOLLOW_THROUGH_AGENTS, lookForReminder }, { personToTell, staffToAsk }, { cardIsOpen, unansweredBy }, { handoffTeammate }, { customerCheckNote }, { cardCustomerPhone }] = await Promise.all([
+    const [{ askFirstTools, cardPermissionNote, FOLLOW_THROUGH_AGENTS, lookForReminder, reopenUnanswered }, { personToTell, staffToAsk }, { cardIsOpen, unansweredBy }, { handoffTeammate }, { customerCheckNote }, { cardCustomerPhone }] = await Promise.all([
       import("./followThrough"), import("./askPeople"), import("./cardFollowUp"), import("./handoffs"), import("./cardDuty"), import("./cardAdmin")]);
     const cardId = followThroughCardId(row.metadata);
-    const card = await readChatRow(db, cardId ?? row.threadParentId);
+    let card = await readChatRow(db, cardId ?? row.threadParentId);
     const onCard = Boolean(card?.quickAction && card.quickAction in FOLLOW_THROUGH_AGENTS);
     // On a card in Command Chat any teammate can have set it, not only Maya (owner-approved 2026-12-30: theirs never ran).
     const teammate = timerTeammate(row) ?? (onCard ? handoffTeammate(row.authorName) : null);
@@ -147,12 +147,16 @@ export function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: May
     const request = await readChatRow(db, timer.requestId) ?? await readChatRow(db, row.id);
     if (!request) return "failed";
     // LeadFlow's own check on the customer's answer: the card is closed by now, so there is nothing to check and no AI call.
-    if (timer.waitFor && (!card || !cardIsOpen(card))) return "answered";
+    // Unless a message that asked them something closed it and they never answered: then it opens again (owner, 2026-12-30).
+    if (timer.waitFor && (!card || !cardIsOpen(card))) {
+      if (!card || !timer.closedAt || !await deps.switchOn() || !await reopenUnanswered(db, card.id, timer)) return "answered";
+      card = await readChatRow(db, card.id);
+    }
     if (card && onCard && cardIsOpen(card)) {
       if (!await deps.switchOn()) return "skipped";
       const tell = await personToTell(db, request, Date.now());
       const ended = await lookForReminder(db, await withCardTools(db, deps), { cardId: card.id, anchorId: row.id, teammate, reminder: { check: timer.check, tell, person: Boolean(tell) && tell === request.authorName,
-        note: [timerWakeNote(timer, row.body, tell), ...(timer.waitFor ? [customerCheckNote(await unansweredBy(db, cardCustomerPhone(card.metadata)).catch(() => null))] : [])].join("\n\n") } });
+        note: [timerWakeNote(timer, row.body, tell), ...(timer.waitFor === "customer" ? [customerCheckNote(await unansweredBy(db, cardCustomerPhone(card.metadata)).catch(() => null))] : [])].join("\n\n") } });
       if (ended !== "skipped") return ended === "failed" ? "failed" : "answered";
     }
     // A timer set while working a card (owner, 2026-12-27): the same ask-first rule as on the card.

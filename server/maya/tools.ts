@@ -50,6 +50,7 @@
  */
 import { isMoneyStep, isMoneyText } from "./cardDuty";
 import { moneySettled, saidByPerson, stepsHandled, stillOpenNote, type Handled } from "./handledByPerson";
+import { CARD_SEND_TOOLS, WAIT_ONLY_ON_CARD, withWaitForOk } from "./cardSends";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import { sentText } from "./sentText";
@@ -406,6 +407,8 @@ const positive = (value: unknown) => { const n = Number(value); return Number.is
 export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "name" | "channel" | "place">;
   /** How a call's message back is posted (the live chat update and phone notification); without it there is no call tool. */
   post?: MayaPostDeps;
+  /** PDFs an email that waited on a card goes out with (./cardSends). */
+  attached?: StoredDocument[];
   /** Tests only: the call's own dependencies (no real call). */
   calls?: Partial<Parameters<typeof startAgentCall>[4]>;
   /** Wakes the teammate after a call in a running plan, with what happened (./chat continueAfterCall). */
@@ -433,7 +436,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; attached: () => StoredDocument[]; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -456,7 +459,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : []),
     // Report cards (owner-approved 2026-12-28, ./reportCard): only with look_up_data, whose rows are the card's numbers.
     ...(lookupOn ? [SHOW_REPORT_TOOL] : [])]
-    .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages);
+    .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages).map(withWaitForOk);
   /** Timers set this turn: saved on the teammate's reply. */
   const timersSet: AgentTimer[] = [];
   const AGENT_TIMER_MAX_MS = AGENT_TIMER_MAX_DAYS * 24 * 60 * 60 * 1000;
@@ -474,7 +477,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   const planPlace = { channel: deps.teammate?.channel ?? "command", threadParentId: message.threadParentId ?? null };
   const broadcast = (event: string, data: Record<string, unknown>) => { try { deps.post?.broadcast(event, data); } catch { /* refresh only */ } };
   /** PDFs attached to this reply (./documents). */
-  const attached: StoredDocument[] = [];
+  const attached: StoredDocument[] = [...(deps.attached ?? [])];
   /** A cleaning's photos shown under this reply (./cleaningPhotos): one cleaning per reply. */
   let photoCard: CleaningPhotosMetadata | null = null;
   /** The "Leads right now" card under this reply (show_lead_pipeline): the card reads today's leads itself. */
@@ -1595,6 +1598,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const active = await activePlanFor(db, planPlace, teammateName).catch(() => null);
         if (active && active.plan.state === "awaiting_ok") await savePlan(db, active.row, { ...active.plan, state: "running" }, broadcast);
       }
+      if (input.wait_for_ok === true && CARD_SEND_TOOLS.has(name)) return { output: { error: WAIT_ONLY_ON_CARD } };
       return await run(name, input);
     } catch (error) {
       const why = errorOf(error);
@@ -1629,7 +1633,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), attached: () => attached.slice(), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
     // A set-up card already shows the draft, so the same reply doesn't also get the person's list (it showed the draft twice).
     invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };

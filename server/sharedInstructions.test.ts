@@ -111,8 +111,14 @@ describe("the tool lists", () => {
   });
   it("a card is still not offered what needs a person's OK, and it is still refused if tried", async () => {
     for (const kind of ["claude_customer_task", "stale_eta"]) {
-      const names = (await cardTools(kind)).map((tool) => tool.name);
-      for (const blocked of ["text_customer", "email_customer", "send_payment_link", "team_emergency", "reply_in_portal", "reply_by_email", "call_person", "call_staff"]) {
+      const tools = await cardTools(kind), names = tools.map((tool) => tool.name);
+      for (const waits of ["text_customer", "email_customer", "send_payment_link", "call_person"]) {
+        const shown = tools.find((tool) => tool.name === waits)!;
+        expect(shown.description).toContain("ON A CARD THIS SENDS NOTHING BY ITSELF");
+        expect((shown.input_schema.properties as Record<string, unknown>).wait_for_ok).toBeUndefined();
+        expect(askFirstRefusal(kind, waits, {})).toContain("needs a person's OK first");
+      }
+      for (const blocked of ["team_emergency", "call_staff"]) {
         expect(names).not.toContain(blocked);
         expect(askFirstRefusal(kind, blocked, {})).toContain("needs a person's OK first");
       }

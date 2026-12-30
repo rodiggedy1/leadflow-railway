@@ -801,6 +801,8 @@ export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; af
   finishedPlan?: () => AgentPlan | null;
   /** The PDFs the teammate attached this turn (./documents): in the reply's file list. */
   documents?: () => string | null;
+  /** The same PDFs with their names (./cardSends: a card's waiting email keeps them). */
+  attached?: () => Array<{ url: string; name: string }>;
   /** A cleaning's before/after photos attached to the reply (./cleaningPhotos). */
   photos?: () => Record<string, unknown> | null;
   /** The "Leads right now" card under the reply (show_lead_pipeline, ../leads/leadPipelineToday). */
@@ -903,7 +905,7 @@ export function splitLeadPipelineReply(text: string): { intro: string; rest: str
  * plan still in progress here). With a plan finished this turn, the reply shows that plan's checklist, all ticked (owner,
  * 2026-12-19: "the after ui should just be the before ui with the boxes with green checks"). */
 async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: string, deps: MayaPostDeps, actions: MayaActionRecord[], proposal: string[] | null,
-  options: { quote?: boolean; mediaUrl?: string | null; photos?: Record<string, unknown> | null; leadPipeline?: { date: string } | null; followUps?: { atMs: number } | null; moneyDesk?: Record<string, unknown> | null; todaysJobs?: { date: string; askedBy: string } | null; report?: Report | null; cards?: CardPick[]; timers?: AgentTimer[]; groupText?: number | null; invoiceCards?: Record<string, unknown> | null } = {}, finished: AgentPlan | null = null): Promise<number> {
+  options: { quote?: boolean; cardSend?: Record<string, unknown> | null; mediaUrl?: string | null; photos?: Record<string, unknown> | null; leadPipeline?: { date: string } | null; followUps?: { atMs: number } | null; moneyDesk?: Record<string, unknown> | null; todaysJobs?: { date: string; askedBy: string } | null; report?: Report | null; cards?: CardPick[]; timers?: AgentTimer[]; groupText?: number | null; invoiceCards?: Record<string, unknown> | null } = {}, finished: AgentPlan | null = null): Promise<number> {
   // The "Done: …" title goes on the green done line, not in the message (owner, 2026-12-23: "a bit of context on the green bar").
   const done = splitDoneTitle(text);
   text = done.text;
@@ -926,6 +928,8 @@ async function postReply(db: Db, message: ChatRow, teammate: Teammate, text: str
   // A report card (owner-approved 2026-12-28, ./reportCard): the board draws it under the reply.
   if (options.report) metadata.report = options.report;
   if (options.timers?.length) metadata.agentTimers = options.timers;
+  // New words for a card's message, waiting for a click (owner, 2026-12-30, ./cardSends).
+  if (options.cardSend) metadata.cardSend = options.cardSend;
   if (options.groupText) metadata.groupText = { id: options.groupText };
   // Invoice cards (owner-approved 2026-12-25, ../invoiceSchedules): a set-up waiting for Confirm, one person's invoices.
   if (options.invoiceCards) Object.assign(metadata, options.invoiceCards);
@@ -1075,25 +1079,33 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   if (!client) return fail("no Claude key is set");
   let system: SystemPrompt;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
+  /** The open card this thread is on: what waits there for a click goes out once, by the button or by a yes here. */
+  let openCard: ChatRow | null = null;
   if (message.threadParentId) {
     system = withOwnInstructions(system, THREAD_POST_PARTS);
     // "I handled it" in an open card's thread closes the card in their name (./cardFollowUp).
     const [{ cardThreadNote }, { FOLLOW_THROUGH_AGENTS }, parent] = await Promise.all([import("./cardFollowUp"), import("./followThrough"), readRow(db, message.threadParentId).catch(() => null)]);
     const note = parent?.quickAction && parent.quickAction in FOLLOW_THROUGH_AGENTS && message.authorRole !== "system" ? cardThreadNote(parent, message.authorName) : null;
-    if (note) system = withOwnInstructions(system, note);
+    if (note && parent) {
+      openCard = parent;
+      const { waitingSends, waitingSendsNote } = await import("./cardSends");
+      const waits = waitingSendsNote(await waitingSends(db, parent.id).catch(() => []), true);
+      system = withOwnInstructions(system, waits ? `${note}\n\n${waits}` : note);
+    }
   }
   const rows = await conversationFor(db, message, teammate);
   const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: tools.run, onTool: showDoing(stopTyping),
+  const sends = openCard ? (await import("./cardSends")).threadSends(db, message, openCard, tools) : null;
+  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: sends?.run ?? tools.run, onTool: showDoing(stopTyping),
     usageTag: { source: "board_answer", agent: teammate.name, refId: message.id } });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await tools.placeGroupTexts?.(null); await after(); return failed; }
   const timers = tools.timers?.();
   stopTyping();
-  const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, todaysJobs: tools.todaysJobs?.() ?? null, report: tools.report?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
+  const replyId = await postReply(db, message, teammate, result.text, deps, result.actions, tools.planProposal?.() ?? null, { cardSend: await sends?.place(teammate.name) ?? null, mediaUrl: tools.documents?.() ?? null, photos: tools.photos?.() ?? null, leadPipeline: tools.leadPipeline?.() ?? null, followUps: tools.followUps?.() ?? null, moneyDesk: tools.moneyDesk?.() ?? null, todaysJobs: tools.todaysJobs?.() ?? null, report: tools.report?.() ?? null, cards: tools.cards?.(), timers, groupText: tools.groupText?.() ?? null, invoiceCards: tools.invoiceCards?.() ?? null }, tools.finishedPlan?.() ?? null);
   progress.posted = true;
   await tools.placeGroupTexts?.(replyId, { send: true });
   armReplyTimers(deps, replyId, timers);

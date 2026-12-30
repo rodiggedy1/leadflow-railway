@@ -15,6 +15,7 @@ import "./claude-customer-tasks.css";
 import "./task-popup-light.css";
 import { useTaskPopupLook } from "./taskPopupLook";
 import { BOARD_PERSONAS, BoardDelivered, feedTime } from "@/baseboard/BoardDelivered";
+import { CardSendsOnCard } from "@/baseboard/CardSends";
 import { FollowThroughCards, FollowThroughLine } from "@/baseboard/followThroughLine";
 import { ClosedBy, DoneCard } from "@/baseboard/DoneReceipt";
 import { taskReceipt } from "@/baseboard/doneReceiptModel";
@@ -606,6 +607,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
       {boardFoot}
     </BoardCard>
     <FollowThroughLine cardId={task.id} /></>}
+    <CardSendsOnCard cardId={task.id} />
     </CardFold>
   </BoardDelivered> : null;
   return <article className={`cct-card cct-card-${placement}${expanded ? " cct-card-open" : ""}${instinct && instinct.tone !== "failed" ? ` cct-card-instinct cct-card-instinct-${instinct.tone}` : handledAt !== null ? " cct-card-instinct cct-card-instinct-handled" : ""}${slim ? " cct-card-slim" : ""}${boardFeed ? " bb-task-delivered" : ""}`} {...look} data-task-id={task.id} data-task-status={task.status} aria-label={`Task: ${task.title}`}>
@@ -641,6 +643,7 @@ export function TaskCard({ task, callerId, pending = false, actions, onOpenConve
     {conversationLink}
     </>}
     {expanded && <PopupFooterSlot.Provider value={inline ? footerSlot : null}><div className="cct-card-body">
+      <CardSendsOnCard cardId={task.id} />
       {!bookingLed && <>
         <PopupRequest kicker={call ? call.provider === "openphone" ? "Phone call" : "AI call" : "email" in task ? "Email" : "Customer request"} title={task.title} />
         {task.sourceText?.trim() && <PopupMessage label={call ? call.provider === "openphone" ? "Call evidence" : "Caller evidence" : "email" in task ? "Customer email" : askerFirst ? `${askerFirst} asked` : "Customer message"}>{"email" in task && task.email.bodyFormat === "html"

@@ -51,6 +51,9 @@ async function liveFindThread(db: Db, email: string) {
   return row && typeof row.threadId === "string" && row.threadId ? { threadId: row.threadId, subject: typeof row.subject === "string" ? row.subject : null } : null;
 }
 
+/** The conversation an email to this address goes in (its subject is the one that goes out). */
+export const emailThreadWith = (db: Db, email: string) => liveFindThread(db, email);
+
 async function liveSend(email: EmailToSend) {
   const gmail = await import("../gmailService");
   if (email.threadId) {

@@ -293,7 +293,7 @@ export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quick
       await store.claimTask(card.id, owner);
     }
     // The person who gave the OK may have claimed the task themselves: their OK closes it in their name.
-    if (!owner || (!/^[a-z]+-ai$/.test(owner.id) && !(ok && owner.name === ok.by))) return "left";
+    if (!owner || (!/^[a-z]+-ai$/.test(owner.id) && !(ok && (ok.click || owner.name === ok.by)))) return "left";
     const closer = owner;
     const note = closingNote(names, closer.name, ok);
     await store.completeTask(card.id, note, { id: closer.id, name: closer.name });
@@ -305,11 +305,12 @@ export async function closeHandledTask(db: Db, card: Pick<ChatRow, "id" | "quick
 }
 
 /** A person's OK in the card's thread, after which the message went out (./followThrough closeAfterApprovedText). */
-export type ApprovedText = { by: string };
+/** `click`: they answered with the buttons on the card (./cardSends), which finishes it whoever has it. */
+export type ApprovedText = { by: string; note?: string; click?: true };
 export const approvedNote = (by: string) => `The message ${by} OK'd went out.`;
 
 function closingNote(names: string[], closer: string, ok?: ApprovedText): string | undefined {
-  if (ok) return approvedNote(ok.by);
+  if (ok) return ok.note ?? approvedNote(ok.by);
   const others = names.filter((name) => name !== closer);
   return others.length ? `Closed after ${listNames(others)} finished ${others.length > 1 ? "their parts" : "their part"}.` : undefined;
 }
@@ -328,7 +329,7 @@ async function closeHandledBoardCard(db: Db, card: Pick<ChatRow, "id" | "quickAc
   if (!closer || !card.quickAction || !(ok ? CLOSED_AFTER_OK : CLOSED_WHEN_HANDLED).has(card.quickAction)) return "left";
   try {
     const { closeBoardCardOnProof } = await import("../boardCardActions");
-    const closed = await closeBoardCardOnProof(db, { messageId: card.id, closer, note: closingNote(names, closer, ok) ?? "", onlyIfFreeOr: [...names, ...(ok ? [ok.by] : [])] });
+    const closed = await closeBoardCardOnProof(db, { messageId: card.id, closer, note: closingNote(names, closer, ok) ?? "", ...(ok?.click ? {} : { onlyIfFreeOr: [...names, ...(ok ? [ok.by] : [])] }) });
     return closed ? "closed" : "left";
   } catch (error) {
     console.error("[After the card] card left open:", error instanceof Error ? error.message : error);

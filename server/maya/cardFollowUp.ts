@@ -187,7 +187,7 @@ export const cardThread = async (db: Db, cardId: number): Promise<ThreadRow[]> =
 const phoneForms = (key: string) => [`+1${key}`, key, `1${key}`];
 
 /** The customers' own texts. A conversation is read again only when it changed since the last check. */
-async function customerTexts(db: Db, phones: string[]): Promise<Map<string, CardEvent[]>> {
+async function customerTexts(db: Db, phones: string[], forget = true): Promise<Map<string, CardEvent[]>> {
   const out = new Map<string, CardEvent[]>();
   for (const keys of chunks(phones, 100)) {
     const forms = keys.flatMap(phoneForms);
@@ -209,7 +209,7 @@ async function customerTexts(db: Db, phones: string[]): Promise<Map<string, Card
     }
     for (const key of keys) if (stampOf.has(key)) out.set(key, texts.get(key)?.from ?? []);
   }
-  texts = new Map(Array.from(texts).filter(([key]) => phones.includes(key)));
+  if (forget) texts = new Map(Array.from(texts).filter(([key]) => phones.includes(key)));
   return out;
 }
 
@@ -387,6 +387,18 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   // A booking change LeadFlow is still making stays with that flow; the look comes right after.
   const running = await (await import("../instinct/changeParts")).changesRunning(db, due.map(({ card }) => card).filter((card) => card.quickAction === "claude_customer_task"));
   return due.filter(({ card }) => !running.has(card.id)).sort((a, b) => a.events[0]!.at - b.events[0]!.at);
+}
+
+/** Did this card's customer write or call since then (texts, emails, the portal, a call that got through)? Whoever answered them. */
+export async function customerWroteSince(db: Db, card: { metadata: string | null }, since: number, now: number): Promise<boolean> {
+  const email = cardEmail(card.metadata), mail = await emailsFor(db, [{ seen: since, email }], now);
+  const known = Array.from(new Set((email?.from ?? []).flatMap((from) => mail.phones.get(from) ?? [])));
+  const phone = leadPhoneKey(cardCustomerPhone(card.metadata)) ?? (known.length === 1 ? known[0]! : null);
+  if (mail.list.some((row) => row.at > since && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone))))) return true;
+  if (email?.threadId && mail.threads.get(email.threadId)?.text.startsWith("The customer emailed")) return true;
+  if (!phone) return false;
+  const [wrote, called] = await Promise.all([customerTexts(db, [phone], false), listLeadCalls(db, { phones: [phone], sessionIds: [], sinceMs: since }, now)]);
+  return (wrote.get(phone) ?? []).some((text) => text.at > since) || called.some((call) => call.direction === "incoming" && call.startedAtMs > since && !callIsMinor(call));
 }
 
 /** How many looks in a row, this one included, were only about an AI's own work. */

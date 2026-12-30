@@ -1,0 +1,67 @@
+/**
+ * Send it / Don't send on a card (owner, 2026-12-30: "just two buttons, like send it, don't send. either one closes the task
+ * with one click", and "this should also work for email too"). A text, email or call an AI teammate wants to make from a card
+ * waits on the teammate's message, word for word, until a person clicks. Saved in that message's metadata (`cardSend`).
+ * Shared by the server (server/maya/cardSends) and the board. Pure functions only.
+ */
+import { isMoneyStep, saysMoneyDecision } from "./cardMoney";
+
+export type CardSendFile = { url: string; name: string };
+export type CardSendItem = {
+  /** The teammate's tool and exactly what it was given: a click runs that, nothing else. */
+  tool: string; input: Record<string, unknown>;
+  /** Shown on the card. */
+  to: string; text: string; subject?: string; files?: CardSendFile[];
+  /** The phone (10 digits) or email it goes to; null when only the card knows. */
+  contact: string | null;
+  sentAt?: number;
+};
+export type CardSendState = "waiting" | "sending" | "sent" | "not_sent" | "replaced";
+export type CardSend = { id: string; cardId: number; state: CardSendState; items: CardSendItem[]; at: number;
+  /** Nothing else on the card is left for a person, as the teammate says. */
+  only: boolean;
+  /** This kind of card is closed by the click (others close by their own proof, a check-in or a payment). */
+  closes: boolean;
+  /** Whose part of the card this finishes, when another teammate wrote it in the thread. */
+  part?: string;
+  by?: string; answeredAt?: number; error?: string };
+
+export const CARD_CALL_TOOL = "call_person";
+export const isCallItem = (item: Pick<CardSendItem, "tool">) => item.tool === CARD_CALL_TOOL;
+const STATES: readonly CardSendState[] = ["waiting", "sending", "sent", "not_sent", "replaced"];
+
+export function cardSendFrom(metadata: unknown): CardSend | null {
+  let parsed: unknown = metadata;
+  if (typeof metadata === "string") {
+    if (!metadata.includes("\"cardSend\"")) return null;
+    try { parsed = JSON.parse(metadata); } catch { return null; }
+  }
+  const send = (parsed as { cardSend?: Partial<CardSend> } | null)?.cardSend;
+  if (!send || typeof send !== "object" || !STATES.includes(send.state as CardSendState) || !Array.isArray(send.items)) return null;
+  const items = send.items.filter((item) => item && typeof item.tool === "string" && typeof item.text === "string" && typeof item.to === "string" && item.input && typeof item.input === "object");
+  return items.length ? { ...send, items } as CardSend : null;
+}
+
+/** What has to be settled before one click can finish the card (null: the buttons show). */
+export function cardSendBlocked(send: Pick<CardSend, "only" | "closes" | "items">, steps: ReadonlyArray<{ title: string; done: boolean }>): string | null {
+  if (!send.closes) return null;
+  const open = steps.filter((step) => !step.done);
+  const money = open.find((step) => isMoneyStep(step.title));
+  if (money && !send.items.some((item) => saysMoneyDecision(item.text))) return `First decide: ${money.title}`;
+  if (!send.only && open.length) return "Something else on this card is still open.";
+  return null;
+}
+
+/** The two buttons, by what waits. */
+export function cardSendLabels(items: readonly CardSendItem[]): { yes: string; no: string } {
+  const left = items.filter((item) => !item.sentAt), calls = left.filter(isCallItem).length;
+  if (calls && calls === left.length) return { yes: calls > 1 ? "Call them" : "Call", no: "Don't call" };
+  if (calls) return { yes: "Send and call", no: "Don't" };
+  return { yes: left.length > 1 ? "Send them" : "Send it", no: "Don't send" };
+}
+
+const COURTESY = /\b(?:any|other|more|further) (?:other )?questions\b|\banything else\b|\bneed anything\b|\bhow are you\b/i;
+/** Does this message ask the customer something they should answer? */
+export function asksCustomer(text: string): boolean {
+  return text.replace(/https?:\/\/\S+/g, " ").split(/(?<=[.!?])\s+|\n+/).some((part) => /\?["')\]]*$/.test(part.trim()) && !COURTESY.test(part));
+}

@@ -80,6 +80,7 @@ export interface ClaudeCustomerTasksStore {
   /** An AI teammate ticks a step it can see is done on a card someone else has (owner-approved 2026-12-30). Never claims, never closes. */
   tickItem(id: number, itemId: string, actor: TaskActor): Promise<CustomerTask>;
   completeTask(id: number, note: string | undefined, actor: TaskActor): Promise<CustomerTask>;
+  reopenTask(id: number, doneAt: number, note: string): Promise<boolean>;
 }
 
 type TaskCreator = ReturnType<typeof createClaudeCustomerTaskPersistence>["createTask"];
@@ -684,6 +685,19 @@ export function createClaudeCustomerTasksStore(db: Db, options: {
       const now = Date.now(); item.completedBy = staff; item.completedAt = now;
       task.activity.push({ action: "item_completed", actor: staff, at: now, note: item.id }); return true;
     }),
+    // A message that closed the card asked the customer something and they never answered (../maya/followThrough
+    // reopenUnanswered): the same owner has it again, with the steps that closing ticked. False when it changed since.
+    async reopenTask(id, doneAt, note) {
+      return db.transaction(async tx => {
+        const task = parseTask(await taskRow(tx, id));
+        if (task.status !== "done" || task.completedAt !== doneAt || !task.owner) return false;
+        for (const item of task.items) if (item.completedAt === doneAt) { item.completedBy = null; item.completedAt = null; }
+        task.status = "claimed"; task.completedAt = null; task.completedBy = null; task.completionNote = null;
+        task.activity.push({ action: "claimed", actor: task.owner, at: Date.now(), note });
+        await saveTask(tx, task);
+        return true;
+      });
+    },
     completeTask: (id, note, actor) => mutateTask(id, actor, (task, staff) => {
       requireOwner(task, staff);
       // The note is optional (owner, 2026-11-28); an empty one is saved as no note.

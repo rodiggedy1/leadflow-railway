@@ -57,6 +57,19 @@ export async function applyBoardCardAction(db: any, input: { messageId: number; 
   return { ok: false, reason: "busy", state: null };
 }
 
+/** Opens a card again that was marked done at `doneAt` (a message closed it and the customer never answered, ./maya/followThrough
+ * reopenUnanswered). Whoever claimed it keeps it. False when it was opened or closed by someone since. */
+export async function reopenBoardCard(db: any, messageId: number, doneAt: number): Promise<boolean> {
+  const [row] = rowsOf(await db.execute(sql`SELECT authorRole, quickAction, metadata FROM ops_chat_messages WHERE id = ${messageId} LIMIT 1`));
+  if (!row || !isBoardCardMessage(row) || !metadataIsJsonOrEmpty(row.metadata)) return false;
+  const current = readBoardCardState(row.metadata);
+  if (!current.doneBy || current.doneAt !== doneAt) return false;
+  const json = JSON.stringify({ ...current, doneBy: null, doneAt: null, note: null, v: current.v + 1 });
+  const updated = await db.execute(sql`UPDATE ops_chat_messages SET metadata = JSON_SET(metadata, '$.boardCard', CAST(${json} AS JSON))
+    WHERE id = ${messageId} AND JSON_EXTRACT(metadata, '$.boardCard.v') = ${current.v}`);
+  return Number((Array.isArray(updated) ? updated[0] : updated)?.affectedRows ?? (updated as any)?.rowsAffected ?? 0) > 0;
+}
+
 /**
  * Marks a card done because the records prove it is handled (owner-approved 2026-12-29, ./selfClosing). One write: whoever
  * claimed the card stays on it as claimed, and `closer` is who closed it. A card already done is left as it is, and of two

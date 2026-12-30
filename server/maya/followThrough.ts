@@ -34,6 +34,8 @@ import { AGENT_TIMER_MAX_DAYS, cancelTimer, changeMetadata, newTimer, type Agent
 import { checkGap, customerCheckAt, isMoneyStep, MONEY_QUESTION, quietChecks, readWaitingFor, saysMoneyDecision, WAITING_FOR, type WaitingFor } from "./cardDuty";
 import { isAiRow } from "./cardNews";
 import { reminderTime } from "./remindersAndTeams";
+import { asksCustomer, isCallItem, type CardSend, type CardSendItem } from "../../shared/cardSends";
+import { CARD_SEND_TOOLS, cardSendDefinitions, createCardSends, placeCardSend, waitingSends, waitingSendsNote } from "./cardSends";
 import { answerKey, askTeammateTool, chainOutcome, approvedNote, closeHandledTask, createAskTeammate, HANDOFF_MAX_PER_CARD, handoffFromMetadata, handoffNote,
   handoffsOnCard, handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
 
@@ -267,9 +269,10 @@ export function askFirstRefusal(kind: string | null | undefined, name: string, i
     : "Not on your own: texting or emailing a customer or calling anyone from a card needs a person's OK first (texting the team is fine). Write in your message exactly what you'd send or say and to whom, tag the people to ask, and finish the card as needs_you.";
 }
 
-/** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. */
-export function askFirstDefinitions(definitions: Anthropic.Tool[], _kind?: string | null): Anthropic.Tool[] {
-  return definitions.filter((tool) => !ASK_FIRST_TOOLS.has(tool.name)).map((tool) => {
+/** The tools as a card shows them: the ones that need an OK first taken off, and the textCustomer option taken off. With
+ * `onCard` (working an open card), what can wait there for one click stays (./cardSends). */
+export function askFirstDefinitions(definitions: Anthropic.Tool[], _kind?: string | null, onCard = false): Anthropic.Tool[] {
+  return definitions.filter((tool) => !ASK_FIRST_TOOLS.has(tool.name) || (onCard && CARD_SEND_TOOLS.has(tool.name))).map((tool) => {
     if (!TEXT_CUSTOMER_OPTION_TOOLS.has(tool.name)) return tool;
     const schema = tool.input_schema as { properties?: Record<string, unknown>; required?: string[] };
     if (!schema.properties || !("textCustomer" in schema.properties)) return tool;
@@ -292,17 +295,20 @@ export function askWho(people: readonly string[]): string {
   return names.length ? names.map((name) => `@${name}`).join(" ") : "the office (nobody is online right now, so tag no one)";
 }
 
+/** How something to send or say goes on the card (owner, 2026-12-30: two buttons, one click, ./cardSends). */
+const ONE_CLICK = "Something to send or say to a customer, or a call to anyone: use the tool (text_customer, email_customer, reply_by_email, reply_in_portal, send_payment_link, call_person). On a card it sends nothing: it goes on the card, word for word, with Send it / Don't send (or Call / Don't call), and one click finishes the card. Then finish_card with \"needs_you\". Do everything else first, so that click is all that's left. Only when a message is really needed: not to repeat what the customer already knows.";
+
 /** For a card a teammate picked up on their own (owner-approved 2026-12-22): the card is the request, except for texting a
  * customer, emailing them or calling anyone, which waits for a person's OK (owner, 2026-12-27 and 2026-12-30). */
-export function cardPermissionNote(kind: string | null | undefined, people: readonly string[] = []): string {
+export function cardPermissionNote(kind: string | null | undefined, people: readonly string[] = [], onCard = false): string {
   const who = askWho(people);
   if (sameDayAskFirst(kind)) return [
     "PERMISSION FOR THIS CARD: the card is the request for looking into it and for texting the team: read the job, the team's and the customer's texts and records, text the team or a cleaner (text_team), get an ETA from the team (get_eta), save notes and instructions, and set a timer, even though no person asked you.",
-    `ASK FIRST ON SAME-DAY CARDS (owner, 2026-12-27): from this card you never text or email the customer and never call anyone (customer, team or cleaner) on your own. This comes before the list below. Find out what you can, then in your message say what you found and exactly what you'd send or say (to whom, the words, in their language) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you do it then.`,
+    `ASK FIRST ON SAME-DAY CARDS (owner, 2026-12-27): from this card you never text or email the customer and never call anyone (customer, team or cleaner) on your own. This comes before the list below. ${onCard ? `Find out what you can. ${ONE_CLICK} Say in your message what you found, and tag ${who}.` : `Find out what you can, then in your message say what you found and exactly what you'd send or say (to whom, the words, in their language) and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you do it then.`}`,
   ].join("\n");
   return [
     "PERMISSION FOR THIS CARD: the owner approved that for cards like this one, the card itself is the request. So for this card's work you may text the team or a cleaner (text_team), get an ETA from the team (get_eta), make the booking change or book, even though no person asked you. Do only what this card needs.",
-    `ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER OR CALLING ANYONE (owner, 2026-12-27 and 2026-12-30): from a card you never text or email a customer on your own (no text, email, email reply, payment link, portal answer, confirmation text or emergency mode), and you never call anyone on your own (customer, team, cleaner or staff). This comes before the list below. Do the rest of the card's work, then in your message write the exact text you'd send (and whether by text or email), or who you'd call and what you'd say, and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you send it or call then.`,
+    `ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER OR CALLING ANYONE (owner, 2026-12-27 and 2026-12-30): from a card you never text or email a customer on your own (no text, email, email reply, payment link, portal answer, confirmation text or emergency mode), and you never call anyone on your own (customer, team, cleaner or staff). This comes before the list below. ${onCard ? `Do the rest of the card's work. ${ONE_CLICK} Tag ${who} in your message.` : `Do the rest of the card's work, then in your message write the exact text you'd send (and whether by text or email), or who you'd call and what you'd say, and ask ${who} for an OK. Then finish_card with "needs_you". When someone says yes in this thread, you send it or call then.`}`,
   ].join("\n");
 }
 export const CARD_PERMISSION_NOTE = cardPermissionNote(null);
@@ -332,7 +338,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     ...paymentCheckNote(card),
     ...(thread.length ? ["Already in the card's thread:", ...thread.slice(-8).map((row) => `${row.authorName}: ${row.body.slice(0, 600)}`)] : []),
     "",
-    cardPermissionNote(card.quickAction, people),
+    cardPermissionNote(card.quickAction, people, true),
     (records ? LOOK_FIRST_READ : LOOK_FIRST) + " Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
     "",
     FOLLOW_THROUGH_PLAYBOOK,
@@ -353,7 +359,7 @@ const CARD_PERMISSION = " For a card you picked up on your own (owner-approved):
 export const CARD_NOT_ALLOWED = new Set(["get_price"]);
 /** `kind`: the card's kind (what waits for a person's OK on it, owner 2026-12-27: askFirstDefinitions). */
 export function cardToolDefinitions(definitions: Anthropic.Tool[], kind: string | null = null): Anthropic.Tool[] {
-  return askFirstDefinitions(definitions.filter((tool) => !CARD_NOT_ALLOWED.has(tool.name)), kind).map((tool) => {
+  return cardSendDefinitions(askFirstDefinitions(definitions.filter((tool) => !CARD_NOT_ALLOWED.has(tool.name)), kind, true)).map((tool) => {
     if (!CARD_MAY_ACT.has(tool.name)) return tool;
     return { ...tool, description: `${tool.description ?? ""}${CARD_PERMISSION}` };
   });
@@ -366,7 +372,7 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
   input_schema: { type: "object", properties: {
     outcome: { type: "string", enum: ["handled", "needs_you"], description: "handled or needs_you." },
     summary: { type: "string", description: "One short line: what you did, or what a person still needs to do." },
-    only_ok_left: { type: "boolean", description: "With needs_you: true only when the one thing left is a person's OK on the message to the customer you wrote. Once it's sent, the card closes. Leave it out when anything else is left, or when you need the customer's answer." },
+    only_ok_left: { type: "boolean", description: "With needs_you: true only when the one thing left is a person's click on what you put on the card (a message or a call). One click then finishes the card. Leave it out when anything else is left, or when you need the customer's answer." },
     message: { type: "string", description: "Your message under the card, complete, as the team will read it. It ends your work on the card." },
     done_items: { type: "array", items: { type: "string" }, description: "On a task card: the ids of the checklist items you really finished (item-1, …). They are ticked for you." },
     // For a card they come back to (./cardFollowUp). One tool for both, so the saved instructions are reused (cheaper).
@@ -473,12 +479,13 @@ export async function claimCard(db: Db, card: CardRow, teammate: Teammate): Prom
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardRule?: CardRuleNote | null }): Promise<void> {
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardRule?: CardRuleNote | null; cardSend?: CardSend | null }): Promise<void> {
   const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
     ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}),
     ...(input.cardRule ? { cardRule: input.cardRule } : {}) } };
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
+  if (input.cardSend) metadata.cardSend = input.cardSend;
   await db.update(opsChatMessages).set({ body: input.text.slice(0, 8000), metadata: JSON.stringify(metadata) })
     .where(eq(opsChatMessages.id, replyId));
 }
@@ -528,10 +535,10 @@ type LookWork = {
 };
 
 /** Posts how a look ended as a new message in the card's thread; the card's line then shows it. */
-async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null }): Promise<number> {
+async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardSend?: CardSend | null }): Promise<number> {
   const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from, ...(look.reminder ? { reminder: true } : {}) },
     ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}) },
-    ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}) };
+    ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}), ...(input.cardSend ? { cardSend: input.cardSend } : {}) };
   return insertId(await db.insert(opsChatMessages).values({ channel: root.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: input.text.slice(0, 8000),
     threadParentId: root.id, metadata: JSON.stringify(metadata) }));
 }
@@ -606,9 +613,12 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const dropped: MayaActionRecord[] = [];
     let lastMessage: string | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
+    // What they want to send or say waits on the card for one click (./cardSends).
+    const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? []);
     const runTool: MayaToolRunner = async (name, input) => {
       if (name === "finish_card") {
-        const said = input.outcome === "handled" ? "handled" : "needs_you";
+        const toSend = sends.items().length > 0;
+        const said = input.outcome === "handled" && !toSend ? "handled" : "needs_you";
         const summary = typeof input.summary === "string" ? input.summary.trim().slice(0, 300) : "";
         const { doneItems, message } = readFinish(input);
         const held = look ? await heldMoneySteps(db, root.id, look, said === "handled" ? "all" : doneItems) : [];
@@ -617,12 +627,14 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
         // A list that doesn't add up keeps the card open until they correct it.
         const outcome = notTicked.length ? "needs_you" : said;
         lastMessage = notTicked.length ? null : message || null;
-        nothingNew = Boolean(look && !look.reminder) && input.nothing_new === true && outcome === "needs_you";
+        nothingNew = !toSend && Boolean(look && !look.reminder) && input.nothing_new === true && outcome === "needs_you";
         const drop = new Set(look && Array.isArray(input.drop_reminders) ? input.drop_reminders : []);
         for (const { messageId, timer } of look?.reminders ?? []) {
           if (drop.has(timer.id) && await cancelTimer(db, messageId, timer.id, teammate.name)) dropped.push({ tool: "my_timers", ok: true, summary: `Dropped a reminder that isn't needed anymore: "${timer.check.slice(0, 120)}"`, at: Date.now() });
         }
-        const onlyOkLeft = outcome === "needs_you" && !notTicked.length && input.only_ok_left === true;
+        // "Handled" with a message still on the card: that click is what is left.
+        const onlyOkLeft = outcome === "needs_you" && !notTicked.length && (input.only_ok_left === true
+          || (toSend && input.only_ok_left !== false && (input.outcome === "handled" || !["customer", "staff", "date"].includes(String(input.waiting_for)))));
         const back = input.check_back ? reminderTime({ at: input.check_back }, Date.now()) : null;
         finished = { outcome, summary, onlyOkLeft, waitingFor: outcome === "handled" ? null : notTicked.length ? "staff" : onlyOkLeft ? "approval" : readWaitingFor(input.waiting_for),
           checkBack: back?.ok ? Math.min(back.ms, Date.now() + AGENT_TIMER_MAX_DAYS * 86_400_000) : null };
@@ -632,12 +644,14 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       if (taken) return { output: { error: `${taken} Nothing was done. Someone else has this task now: read the card's thread, and only do what they aren't doing, or finish the card.` } };
       if (name === "ask_teammate") return canAsk ? ask(input) : { output: { error: "No more teammates can be asked on this card." }, action: { tool: name, ok: false, summary: "No more asks on this card" } };
       if (CARD_NOT_ALLOWED.has(name)) return { output: { error: "Prices come from the salesperson AI, not from a card." }, action: { tool: name, ok: false, summary: "No prices from a card" } };
+      if (CARD_SEND_TOOLS.has(name)) {
+        // Nobody is called twice by an AI on one card unless something happened since (./cardNews).
+        const called = name === "call_person" ? await alreadyCalled(db, root.id, String(input.phone ?? ""), look?.reminder?.person ? [{ at: Date.now(), text: "", from: "person" }] : look?.events ?? []) : null;
+        return called ? { output: { error: called } } : sends.add(name, input);
+      }
       // Ask first (owner, 2026-12-27 and 2026-12-30): what texts or emails a customer or calls anyone waits for a person's OK.
       const refusal = askFirstRefusal(root.quickAction, name, input);
       if (refusal) return { output: { error: refusal } };
-      // Nobody is called twice by an AI on one card unless something happened since (./cardNews).
-      const called = name === "call_person" ? await alreadyCalled(db, root.id, String(input.phone ?? ""), look?.reminder?.person ? [{ at: Date.now(), text: "", from: "person" }] : look?.events ?? []) : null;
-      if (called) return { output: { error: called }, action: { tool: name, ok: false, summary: "Not called again: nothing new since the last call" } };
       // Their own checks that keep finding nothing new come further apart, unless a person asked for this one (./cardDuty).
       if (name === "set_timer" && look?.reminder && !look.reminder.person) {
         const gap = checkGap(await checksInARow(db, root.id, look)), when = reminderTime({ at: input.at, inMinutes: input.inMinutes }, Date.now());
@@ -651,7 +665,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     const staffChanges = !handoff && root.quickAction === "claude_customer_task" ? await (await import("../instinct/changeParts")).changesForStaffNote(db, root).catch(() => null) : null;
     const note = [work.note(records), staffChanges].filter(Boolean).join("\n\n");
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
-    const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...askFirstDefinitions(extra.definitions, root.quickAction), ...(canAsk ? [askTeammateTool()] : []), FINISH_CARD_TOOL];
+    const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true)), ...(canAsk ? [askTeammateTool()] : []), FINISH_CARD_TOOL];
     const lookTag = { source: "card" as const, kind: `look:${root.quickAction}`, agent: teammate.name, refId: root.id };
     const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}),
       ...(records ? { alreadyRead: records.read } : {}),
@@ -665,7 +679,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
     result.actions.unshift(...paperwork.actions);
     result.actions.push(...dropped);
     if (!result.ok) { const failed = await fail(result.reason, result.actions, base.timers?.()); await after(); return failed; }
-    const outcome = finished as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null;
+    // Ended without finish_card, with something on the card to click: it waits for that.
+    const outcome = (finished ?? (sends.items().length ? { outcome: "needs_you", summary: "", onlyOkLeft: true, waitingFor: "approval", checkBack: null } : null)) as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null;
     // Asked a teammate for the rest: "asked" (their answer decides how the card ends), unless a person still has to do something.
     const ended: FollowThroughState = asks.length && outcome?.outcome !== "needs_you" ? "asked" : outcome?.outcome ?? "checked";
     // A card a person has is closed by them: "handled" is a question for them.
@@ -690,7 +705,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       waiting = { for: outcome.waitingFor, ...(due.length ? { until: Math.min(...due) } : {}) };
     }
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    const how = { state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, onlyOkLeft: outcome?.onlyOkLeft, waitingFor: waiting };
+    const cardSend = await placeCardSend(db, { card: root, author: teammate.name, items: sends.items(), only: Boolean(outcome?.onlyOkLeft), look: Boolean(look), keep: Boolean(outcome?.onlyOkLeft) });
+    const how = { cardSend, state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions: result.actions, timers, onlyOkLeft: outcome?.onlyOkLeft, waitingFor: waiting };
     let savedId = replyId;
     if (look) savedId = await postLook(db, root, teammate, look, how);
     else await finishCard(db, replyId, trigger, { ...how, handoff });
@@ -762,7 +778,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
   const newest = await db.select({ id: opsChatMessages.id, authorName: opsChatMessages.authorName, body: opsChatMessages.body, createdAt: opsChatMessages.createdAt })
     .from(opsChatMessages).where(eq(opsChatMessages.threadParentId, root.id)).orderBy(desc(opsChatMessages.id)).limit(30) as Array<{ id: number; authorName: string; body: string; createdAt: Date }>;
   const thread = newest.slice().reverse().filter((row) => row.body !== "On it…");
-  const reminders = await waitingReminders(db, root.id), owner = personWithCard(root);
+  const reminders = await waitingReminders(db, root.id), owner = personWithCard(root), toClick = waitingSendsNote(await waitingSends(db, root.id), false);
   const at = new Date(root.createdAt).getTime();
   const people = await peopleToTag(deps);
   const opening = { teammate: teammate.name, events: input.events, retry: input.retry, last: input.last, owner, reminders, steps: cardSteps(root), reminder: input.reminder?.note };
@@ -773,7 +789,8 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
     `Card details: ${cardDetails(root.metadata)}`,
     ...(thread.length ? ["The card's thread so far:", ...thread.map((row) => `${row.authorName} (${easternTime(new Date(row.createdAt).getTime())}): ${row.body.slice(0, 1000)}`)] : []), "",
     ...lookRules(opening), "",
-    cardPermissionNote(root.quickAction, people),
+    cardPermissionNote(root.quickAction, people, true),
+    ...(toClick ? [toClick] : []),
     records ? LOOK_FIRST_READ : LOOK_FIRST, "",
     FOLLOW_THROUGH_PLAYBOOK, "",
     FOLLOW_THROUGH_LEAVE_FOR_PERSON, "",
@@ -818,6 +835,7 @@ export async function lookAgain(db: Db, deps: FollowThroughDeps, due: LookDue): 
   }
 }
 
+export const readCardRow = (db: Db, id: number) => readCard(db, id);
 async function readCard(db: Db, id: number): Promise<CardRow | null> {
   const rows = await db.select(ROW).from(opsChatMessages).where(eq(opsChatMessages.id, id)).limit(1) as CardRow[];
   return Array.isArray(rows) && rows[0] ? rows[0] : null;
@@ -854,7 +872,7 @@ async function answerAsk(db: Db, deps: FollowThroughDeps, askId: number): Promis
     try {
       const thread = (await threadSoFar(db, root).catch(() => [])).filter((row) => row.body !== "On it…");
       const canAsk = (await handoffsOnCard(db, root.id)).count < HANDOFF_MAX_PER_CARD;
-      const permission = cardPermissionNote(root.quickAction, await peopleToTag(deps));
+      const permission = cardPermissionNote(root.quickAction, await peopleToTag(deps), true);
       const note = (records: RecordsFirst | null) => handoffNote(root, handoff, cardDetails(root.metadata), thread, teammate, permission, FOLLOW_THROUGH_LEAVE_FOR_PERSON, canAsk, records);
       const { asks } = await workCard(db, deps, { trigger: ask, root, teammate, replyId, note, handoff: { from: handoff.from, to: handoff.to, askId }, typing: stopTyping });
       return asks;
@@ -920,6 +938,12 @@ async function nothingElseLeft(db: Db, cardId: number): Promise<boolean> {
   return work.every((entry) => entry.state !== null && ENDED_WELL.has(entry.state)) && !leftForPerson(work.flatMap((entry) => entry.actions));
 }
 
+/** Whose part of the card still waits, and whether a click is all it waits for (a draft written in the card's thread). */
+export async function partWaiting(db: Db, cardId: number): Promise<{ name: string | null; only: boolean }> {
+  const left = (await workOnCard(db, cardId)).filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
+  return left.length === 1 ? { name: left[0]!.authorName, only: left[0]!.onlyOkLeft } : { name: null, only: false };
+}
+
 /** What a person's OK sends to a customer. */
 const APPROVED_SENDS = new Set(["text_customer", "email_customer", "send_payment_link", "reply_in_portal", "reply_by_email"]);
 
@@ -959,9 +983,11 @@ export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "thr
       }
       return "left";
     }
-    if (await chainOutcome(db, cardId) === "going") return "left";
+    // Something else on the card still waits for its click (./cardSends).
+    if ((await waitingSends(db, cardId)).length || await chainOutcome(db, cardId) === "going") return "left";
     const closed = await closeHandledTask(db, card, [teammate.name], { by: message.authorName });
     if (closed !== "closed") return "left";
+    if (texts.some(asksCustomer)) await checkAfterClose(db, card, waiting[0].id);
     // The line on the card then says "Handled by", not "needs you", with when and how it was finished: the board plays the
     // done moment and folds a card by that time (client CardFold), so the time the OK was asked for would skip both.
     await db.update(opsChatMessages).set({ metadata: sql`JSON_SET(${opsChatMessages.metadata}, '$.agentFollowThrough.state', 'handled',
@@ -972,6 +998,66 @@ export async function closeAfterApprovedText(db: Db, message: Pick<ChatRow, "thr
     console.error("[After the card] not closed after the OK:", error instanceof Error ? error.message : error);
     return "left";
   }
+}
+
+/** The message that went out asks the customer something: the card is closed, and when they haven't answered by the follow-up
+ * time it opens again by itself (reopenUnanswered; owner, 2026-12-30). No AI call when they did answer. */
+async function checkAfterClose(db: Db, card: CardRow, messageId: number): Promise<void> {
+  const doneAt = await cardDoneAt(db, card.id);
+  if (!doneAt) return;
+  const check = { ...await customerCheck(db, { root: card, phone: cardCustomerPhone(card.metadata), chosen: null, quiet: 0, requestId: messageId }), closedAt: doneAt };
+  await changeMetadata(db, messageId, (metadata) => ({ ...metadata, agentTimers: [...(Array.isArray(metadata.agentTimers) ? metadata.agentTimers : []), check] }));
+}
+
+/** When this card was marked done (null while it's open). */
+async function cardDoneAt(db: Db, cardId: number): Promise<number | null> {
+  const metadata = parse((await readCard(db, cardId))?.metadata ?? null) as { task?: { completedAt?: unknown }; boardCard?: { doneAt?: unknown } };
+  const at = metadata.boardCard?.doneAt ?? metadata.task?.completedAt;
+  return typeof at === "number" ? at : null;
+}
+
+/** A closed card's check on the customer's answer is due: opens the card again when they never answered. False when they did,
+ * or when the card was opened or closed by someone since. */
+export async function reopenUnanswered(db: Db, cardId: number, timer: AgentTimer): Promise<boolean> {
+  const card = await readCard(db, cardId);
+  if (!card || !timer.closedAt || await cardDoneAt(db, cardId) !== timer.closedAt) return false;
+  if (await (await import("./cardFollowUp")).customerWroteSince(db, card, timer.closedAt, Date.now())) return false;
+  if (card.quickAction !== "claude_customer_task") return (await import("../boardCardActions")).reopenBoardCard(db, card.id, timer.closedAt);
+  return (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never).reopenTask(card.id, timer.closedAt, "Opened again: the customer hasn't answered yet.");
+}
+
+/** How long a call a person started from a card may take before its teammate looks at the card anyway. */
+const AFTER_CALL_MS = 35 * 60_000;
+
+/** A person answered what waited on a card (./cardSends): the card is finished, unless a call is on its way, another teammate is
+ * still on it, or this kind of card closes by its own proof only. No AI call. */
+export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teammate, "name">, input: { messageId: number; send: CardSend; sent: boolean; by: string; items: CardSendItem[] }): Promise<"closed" | "left"> {
+  const { by, sent, send, items } = input, now = Date.now();
+  const mine = new Set([teammate.name, ...(send.part ? [send.part] : [])]);
+  const left = (await workOnCard(db, card.id)).filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
+  const own = left.filter((entry) => entry.state && mine.has(entry.authorName));
+  const said = (change: Record<string, unknown>, timer?: AgentTimer) => Promise.all((own.length ? own.map((entry) => entry.id) : timer ? [input.messageId] : []).map((id, index) => changeMetadata(db, id, (metadata) => ({ ...metadata,
+    ...(timer && index === 0 ? { agentTimers: [...(Array.isArray(metadata.agentTimers) ? metadata.agentTimers : []), timer] } : {}),
+    ...(metadata.agentFollowThrough ? { agentFollowThrough: { ...metadata.agentFollowThrough, onlyOkLeft: undefined, waitingFor: undefined, at: now, ...change } } : {}) }))));
+  const calls = items.filter(isCallItem), names = calls.map((item) => item.to.split(",")[0]).join(" and ");
+  const note = sent ? (calls.length ? `${by} said yes: calling ${names}.` : `${by} sent it.`) : `${by} chose not to ${calls.length === items.length ? "call" : "send it"}.`;
+  if (sent && calls.length) {
+    // The call's result comes in the thread and its teammate finishes the card from there (./cardFollowUp); this is the net.
+    const timer: AgentTimer = { ...newTimer({ dueAt: now + AFTER_CALL_MS, check: `See how the call to ${names} went`, requester: card.authorName, requestId: input.messageId, setAt: now, sequence: 8 }), waitFor: "call" };
+    await said({ state: "needs_you", summary: note, waitingFor: { for: "date", until: timer.dueAt } }, timer);
+    return "left";
+  }
+  const asks = sent && items.some((item) => asksCustomer(item.text));
+  if (!send.closes && !send.only) {
+    const check = asks ? await customerCheck(db, { root: card, phone: cardCustomerPhone(card.metadata), chosen: null, quiet: 0, requestId: input.messageId }) : undefined;
+    await said({ state: "needs_you", summary: note, waitingFor: check ? { for: "customer", until: check.dueAt } : { for: "staff" } }, check);
+    return "left";
+  }
+  const others = left.some((entry) => !mine.has(entry.authorName)) || (await waitingSends(db, card.id)).length > 0 || await chainOutcome(db, card.id) === "going";
+  const closed = send.closes && !others && await closeHandledTask(db, card, [teammate.name], { by, note, click: true }) === "closed";
+  await said({ state: "handled", summary: note });
+  if (closed && asks) await checkAfterClose(db, card, input.messageId);
+  return closed ? "closed" : "left";
 }
 
 /** Cards this server is working on now (a teammate can take a minute or two; the next check doesn't wait for them). */
