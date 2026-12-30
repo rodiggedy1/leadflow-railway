@@ -62,8 +62,14 @@ export function easternTime(ms: number): string {
   return new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-/** What the teammate is told when their timer is up. */
-export function timerWakeNote(timer: AgentTimer, reply: string | null): string {
+/** What the teammate is told when their timer is up. `tell` is given for one set on a card, where the asker may be the card
+ * itself: the person to report to, or null when there is nobody. */
+export function timerWakeNote(timer: AgentTimer, reply: string | null, tell?: string | null): string {
+  if (tell !== undefined && tell !== timer.requester) return [
+    `[⏱ Your reminder is up. At ${easternTime(timer.setAt)}, working on this card, you set yourself to check at ${easternTime(timer.dueAt)}: "${timer.check}"]`,
+    ...(reply?.trim() ? [`[What you wrote then]\n${reply.trim().slice(0, 1500)}`] : []),
+    `Check now for yourself with your lookups (for a customer, their texts and calls with read_customer; this thread) and decide. If it's no longer needed (they answered, it's already done), don't do it. Then say briefly what you found and what you did.${tell ? ` If a person has to do something, tag @${tell}.` : ""}`,
+  ].join("\n\n");
   return [
     `[⏱ Your timer is up. At ${easternTime(timer.setAt)} ${timer.requester} asked you to check at ${easternTime(timer.dueAt)}: "${timer.check}"]`,
     ...(reply?.trim() ? [`[What you told them then]\n${reply.trim().slice(0, 1500)}`] : []),
