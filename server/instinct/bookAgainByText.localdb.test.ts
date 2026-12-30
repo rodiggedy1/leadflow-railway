@@ -160,7 +160,17 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
     expect(run.done).toContain("Booked without a saved card (none on file).");
   });
 
-  it("stays with staff, nothing booked: no LeadFlow booking under the number; a cleaning already that day; today or a past date", async () => {
+  // Owner, 2026-12-30: "if a client asks to book it should just book". Today used to wait for a person's Approve.
+  it("a cleaning for today is booked by itself, like any other day", async () => {
+    const c = await customer(), quote = "can you book a job for me today, you have all the information already";
+    const { id } = await text(c.phone, c.name, quote, ask(today(), quote, "23:45"));
+    expect((await view(id)).assessment!).toMatchObject({ executable: true, manualReasons: [], bookAgain: { date: today(), time: "23:45" } });
+    expect(await runBookingAutopilot(db, id, fakes().deps)).toBe("resolved");
+    expect((await bookingsOf(c.phone)).find((row: any) => row.id !== c.bookingId)).toMatchObject({ requestedLocalDate: today(), requestedLocalTime: "23:45", recurrence: "one-time" });
+    expect((await view(id)).record).toMatchObject({ status: "closed", autopilot: { outcome: "resolved", remaining: [] } });
+  });
+
+  it("stays with staff, nothing booked: no LeadFlow booking under the number; a cleaning already that day; a time that is already over", async () => {
     const stranger = `+13025589${String(++seq).padStart(3, "0")}`, d = addDays(today(), 7), quote = "book again please";
     const none = await text(stranger, "Fictional Stranger", quote, ask(d, quote));
     const busy = await customer();
@@ -168,9 +178,9 @@ run("Book again by text on a real local TiDB (fake AI texts; nothing charged)", 
       customerName: busy.name, customerPhone: busy.phone, jobAddress: "x", serviceName: "Deep Cleaning", bookingStatus: "assigned", teamId: team, teamName: "Fictional Team BA", jobTotalCents: 18000 } as any);
     const twice = await text(busy.phone, busy.name, quote, ask(d, quote));
     const soon = await customer();
-    const sameDay = await text(soon.phone, soon.name, quote, ask(today(), quote));
+    const sameDay = await text(soon.phone, soon.name, quote, ask(today(), quote, "00:01"));
     const cases: Array<[{ id: number }, RegExp, string]> = [[none, /no earlier LeadFlow booking under this phone number/, stranger],
-      [twice, /already have a cleaning on .+ second one/, busy.phone], [sameDay, /asked for today/, soon.phone]];
+      [twice, /already have a cleaning on .+ second one/, busy.phone], [sameDay, /12:01 AM today has already passed\. Pick a new time\./, soon.phone]];
     for (const [task, reason, phone] of cases) {
       const before = (await bookingsOf(phone)).length;
       expect(await runBookingAutopilot(db, task.id, fakes().deps)).toBe("not_run");

@@ -12,7 +12,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { bookingAssignments, bookings, leadflowJobs, schedulingTeams } from "../../drizzle/schema";
 import { createBookingArrivalPreference } from "../../shared/bookingArrival";
-import { formatBookingDate, type BookingActionAssessment, type BookingActionRequest } from "../../shared/claudeBookingActions";
+import { formatBookingDate, formatBookingTime, type BookingActionAssessment, type BookingActionRequest } from "../../shared/claudeBookingActions";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "../../shared/publicBookingPricing";
 import { bookAgain, bookAgainDraft, bookAgainTotalCents, type BookAgainInput } from "../bookAgainService";
 import type { getDb } from "../db";
@@ -66,7 +66,8 @@ export async function assessBookAgain(db: Db, customerPhone: string | null | und
   if (!phone) return { manual: ["This task has no usable customer phone number."], warnings, plan: null };
   const { booking: source, visits } = await templateBooking(db, phone, today);
   if (!source) return { manual: ["There's no earlier LeadFlow booking under this phone number to copy. Book it from the Booking CRM, or send the quote link."], warnings, plan: null };
-  if (date <= today) manual.push(date === today ? "The customer asked for today: check availability and book it by hand." : "The date has already passed: ask the customer for a new date.");
+  // Today is booked like any other day (owner, 2026-12-30: "if a client asks to book it should just book").
+  if (date < today) manual.push("The date has already passed: ask the customer for a new date.");
   if (date > addDays(today, MAX_DAYS_AHEAD)) manual.push("The date is more than a year ahead: check it with the customer.");
   const sameDay = visits.filter(visit => visit.jobDate === date && visitActive(visit.bookingStatus) && visit.bookingStatus.trim().toLowerCase() !== "completed");
   if (sameDay.length) manual.push(`They already have a cleaning on ${formatBookingDate(date)}. Check whether they want a second one.`);
@@ -93,7 +94,10 @@ export async function assessBookAgain(db: Db, customerPhone: string | null | und
     const custom = draft.priceCents !== standard ? draft.priceCents : null;
     input = { ...base, priceCents: custom, expectedTotalCents: bookAgainTotalCents(source, { ...base, priceCents: custom, idempotencyKey: "" }) };
   } catch { return { manual: [...manual, "The earlier booking's details can't be priced. Use Book again in the Booking CRM."], warnings, plan: null }; }
-  if (date > today) try { businessLocalDateTimeToUtcMs(date, time, TIME_ZONE); } catch { manual.push("The time could not be read. Check it with the customer."); }
+  if (date >= today) try {
+    // Only a time that is already over can't be booked (the booking step refuses it): the card says so and asks for a new one.
+    if (businessLocalDateTimeToUtcMs(date, time, TIME_ZONE) <= now.getTime()) manual.push(`${formatBookingTime(time)} today has already passed. Pick a new time.`);
+  } catch { manual.push("The time could not be read. Check it with the customer."); }
 
   // The same team, when it is still active (the conflict check for that day runs when the booking is made).
   let team = draft.team && draft.team.id !== null && draft.team.name ? { id: draft.team.id, name: draft.team.name } : null;

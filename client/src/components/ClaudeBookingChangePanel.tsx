@@ -259,7 +259,7 @@ export function approvedTeamNotice(request: BookingActionRequest, assessment: Bo
 }
 /** The server's reasons, in plain words (no explanation of how recurring visits are stored). */
 export const plainReason = (reason: string) => /^Cancelling one visit of a recurring booking/.test(reason) ? "For a recurring cleaning, use Skip appointment for one visit."
-  : /^The customer asked for /.test(reason) ? "Choose the new team." : reason;
+  : /^The customer asked for "/.test(reason) ? "Choose the new team." : reason;
 /** Only the notes that matter for this action; the fields already show kept times and windows. */
 function plainNotes(warnings: string[], teamName: string | null): string[] {
   return warnings.flatMap(warning => /^Within 24 hours|^Short gap:|^This customer already has a cleaning on|^This booking has no next appointment/.test(warning) || warning === TEAM_TEXT_NOT_TODAY_NOTE ? [warning]
