@@ -383,11 +383,14 @@ export async function waitingReminders(db: Db, cardId: number): Promise<WaitingR
   return (Array.isArray(rows) ? rows : []).flatMap((row) => timersFromMetadata(row.metadata).filter((timer) => timer.status === "waiting").map((timer) => ({ messageId: row.id, timer })));
 }
 
-export type LookNoteInput = { teammate: string; events: readonly CardEvent[]; retry?: boolean; owner: string | null; reminders: readonly WaitingReminder[]; steps: readonly CardStep[]; last?: boolean };
+export type LookNoteInput = { teammate: string; events: readonly CardEvent[]; retry?: boolean; owner: string | null; reminders: readonly WaitingReminder[]; steps: readonly CardStep[]; last?: boolean;
+  /** Their own reminder on the card is up: what it says (./timers timerWakeNote). */
+  reminder?: string };
 /** What the teammate reads first when they come back to a card (./followThrough adds the card, its thread and the records). */
 export function lookOpening(input: LookNoteInput): string[] {
   return [
-    `[Something new came in on a card you already worked, so you're looking at it again, as ${input.teammate}. Nobody asked you.]`,
+    input.reminder ? `${input.reminder}\n\n[It's on a card that is still open, so look at the whole card too, as ${input.teammate}.]`
+      : `[Something new came in on a card you already worked, so you're looking at it again, as ${input.teammate}. Nobody asked you.]`,
     ...(input.events.length ? ["NEW SINCE YOU LAST LOOKED:", ...input.events.slice(-15).map((event) => `- ${easternTime(event.at)}: ${event.text}`)] : []),
     ...(input.steps.length ? [`THE CARD'S STEPS NOW: ${input.steps.map((step) => `${step.id} ${step.done ? "(done)" : "(open)"} "${step.title}"`).join("; ")}`] : []),
     ...(input.reminders.length ? [`REMINDERS STILL WAITING ON THIS CARD: ${input.reminders.map(({ timer }) => `${timer.id} (${easternTime(timer.dueAt)}): "${timer.check}"`).join("; ")}`] : []),
@@ -395,7 +398,7 @@ export function lookOpening(input: LookNoteInput): string[] {
 }
 
 /** How to come back to a card. */
-export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last">): string[] {
+export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last" | "reminder">): string[] {
   return [
     "COMING BACK TO A CARD:",
     "- Read what happened since: the thread, the customer's texts and calls, the bookings. Work out what this card is still about and what is already settled, by anyone: you, Instinct, a coworker by text or by phone, or the customer who changed their mind.",
@@ -405,9 +408,21 @@ export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last">
     "- Something still open: do your part now, then finish_card \"needs_you\" and say only what is still left, as it stands now. Your message replaces what you said before: rewrite a draft the news made out of date, or say it isn't needed anymore.",
     "- A promise a coworker made, a refund, a payment, a complaint or a question nobody answered is not settled because time passed or the customer went quiet.",
     "- A waiting reminder that no longer makes sense: put its id in drop_reminders. Keep one that is still needed; the card then stays open until it's checked.",
-    "- What came in has nothing to do with this card, or changes nothing on it: finish_card \"needs_you\" with nothing_new true. Then nothing is posted.",
+    ...(input.reminder ? [] : ["- What came in has nothing to do with this card, or changes nothing on it: finish_card \"needs_you\" with nothing_new true. Then nothing is posted."]),
     ...(input.owner ? [`- ${input.owner} HAS THIS CARD. It's theirs to close: don't take over what they are doing. Tick what is done, and if nothing is left say so and ask @${input.owner} whether to close it.`] : []),
     ...(input.last ? ["- THIS IS YOUR LAST LOOK FOR NOW: only your own work was new, twice in a row. You won't be woken again until the customer or a coworker does something, so say exactly what is left and tag the person who has to do it."] : []),
     ...(input.retry ? ["- Your last try at this look was cut off partway. Something may already have gone out: check the records and the thread before each step."] : []),
   ];
+}
+
+/** For a teammate answering in the thread of an open card (owner-approved 2026-12-30, fix 2): "I handled it" closes the card in
+ * the name of the person who said it. Null when the thread is not an open card's. */
+export function cardThreadNote(card: CardLike & { id: number }, author: string): string | null {
+  if (!card.quickAction || !cardIsOpen(card)) return null;
+  const owner = personWithCard(card), open = cardSteps(card).filter((step) => !step.done);
+  return [
+    `THIS THREAD IS ON A CARD THAT IS STILL OPEN (id ${card.id}).${owner ? ` ${owner} has it.` : ""}${open.length ? ` Its open steps: ${open.map((step) => `${step.id} "${step.title}"`).join("; ")}.` : ""}`,
+    `When ${author} says it is handled, done or not needed anymore, close it before you reply: complete_task with taskId ${card.id}, forPerson "${author}" and a short note of what they said.${owner && owner !== author ? ` ${owner} has this card, so close it only when ${owner} says so, or when ${author} says they are taking it over from ${owner}.` : ""}`,
+    "If they say only part of it is done, don't close it: say what is still open. A question, a plan (\"I'll call them\") or an OK for a text is not \"handled\". Never close it on your own.",
+  ].join(" ");
 }

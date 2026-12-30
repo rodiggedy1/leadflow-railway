@@ -1074,7 +1074,13 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   if (!client) return fail("no Claude key is set");
   let system: SystemPrompt;
   try { system = await deps.system(teammate); } catch (error) { return fail(`instructions unavailable: ${error instanceof Error ? error.message : String(error)}`); }
-  if (message.threadParentId) system = withOwnInstructions(system, THREAD_POST_PARTS);
+  if (message.threadParentId) {
+    system = withOwnInstructions(system, THREAD_POST_PARTS);
+    // "I handled it" in an open card's thread closes the card in their name (./cardFollowUp).
+    const [{ cardThreadNote }, { FOLLOW_THROUGH_AGENTS }, parent] = await Promise.all([import("./cardFollowUp"), import("./followThrough"), readRow(db, message.threadParentId).catch(() => null)]);
+    const note = parent?.quickAction && parent.quickAction in FOLLOW_THROUGH_AGENTS && message.authorRole !== "system" ? cardThreadNote(parent, message.authorName) : null;
+    if (note) system = withOwnInstructions(system, note);
+  }
   const rows = await conversationFor(db, message, teammate);
   const conversation = withRecentActivity(conversationTurns(rows, teammate), await recentActivityFor(deps, message, teammate, rows));
   let tools: MayaTools;
