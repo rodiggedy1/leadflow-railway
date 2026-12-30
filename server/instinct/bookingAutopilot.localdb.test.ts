@@ -626,8 +626,8 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("DELETE FROM team_day_unavailability");
     expect((await flagsNotSettled(db, id, [step.id])).size).toBe(0);
     expect(await recheck()).toBeGreaterThan(0);
-    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "grant-ai", name: "Grant" } });
-    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ title: "Schedule conflict: checked again, nothing to do", completedBy: { name: "Grant" } });
+    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { id: "maya-ai", name: "Maya" } }); // the card's own teammate, not a second one (owner, 2026-12-30)
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ title: "Schedule conflict: checked again, nothing to do", completedBy: { name: "Maya" } });
   });
 
   it("CONFLICT cards already open for a team nobody asked for close by themselves at the next check, with the conflict still there and no AI", async () => {
@@ -655,7 +655,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(card), id]);
     expect(await changesNeedStaff(db, (await taskOf(id))!)).toBe(false);
     await recheck();
-    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: NO_FEE_QUESTION, completedBy: { name: "Grant" } });
+    expect((await taskOf(id))!.items.at(-1)).toMatchObject({ id: step, title: NO_FEE_QUESTION, completedBy: { name: "Maya" } });
     expect(await taskOf(id)).toMatchObject({ status: "done" });
     expect(await woken(id)).toEqual([]);
     expect(((await pool.query("SELECT COUNT(*) AS n FROM payment_authorizations")) as any)[0][0].n).toBe(0);
@@ -718,7 +718,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await text(phone, "us", "Hi! Is parking the same as last time?"); await recheck();
     expect((await taskOf(id))!.status).toBe("unclaimed");
     await text(phone, "us", `You're all set, we moved your cleaning to ${dated(newDate)} at 10.`); await recheck();
-    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { name: "Grant" } });
+    expect(await taskOf(id)).toMatchObject({ status: "done", completedBy: { name: "Maya" } });
     expect((await taskOf(id))!.items.at(-1)!.title).toBe("The customer was told about this change");
   });
 
@@ -983,10 +983,10 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     await text(c.phone, "us", `No problem, I'm skipping ${dated(c.nextDate)}.`);
     const before = await jobOf(c.next);
     await later();
-    expect(await taskOf(c.id)).toMatchObject({ status: "done", completedBy: { name: "Grant" }, items: [{ title: expect.stringMatching(/^Booking change \(already done: the .+ cleaning is off the schedule\)$/) }] });
+    expect(await taskOf(c.id)).toMatchObject({ status: "done", completedBy: { name: "Maya" }, items: [{ title: expect.stringMatching(/^Booking change \(already done: the .+ cleaning is off the schedule\)$/) }] });
     expect(await jobOf(c.next)).toEqual(before);
     expect(await actions.getBookingActionView(db, c.id)).toBeNull();
-    expect((await actions.dismissedBookingActions(db as never, c.id))[0]!.history.at(-1)).toMatchObject({ action: "dismissed", actor: { name: "Grant" }, note: expect.stringMatching(/^Already made another way/) });
+    expect((await actions.dismissedBookingActions(db as never, c.id))[0]!.history.at(-1)).toMatchObject({ action: "dismissed", actor: { name: "Maya" }, note: expect.stringMatching(/^Already made another way/) });
   });
 
   it("already skipped, but the customer was never told: that is the step left, for a teammate; other requests stay open too", async () => {
@@ -1013,7 +1013,7 @@ run("Autonomous booking actions on a real local TiDB (fake settings and text ser
     expect((await taskOf(c.id))!.items[0]!.completedBy).toBeNull(); // the right day, another time
     await setJob(c.next, { serviceDateTime: iso(c.newDate, "14:00") });
     await later();
-    expect((await taskOf(c.id))!.items[0]!.completedBy).toMatchObject({ name: "Grant" });
+    expect((await taskOf(c.id))!.items[0]!.completedBy).toMatchObject({ name: "Maya" });
     expect((await taskOf(series.id))!.items[0]!.completedBy).toBeNull();
   });
 

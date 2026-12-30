@@ -2,7 +2,8 @@
 // a schedule conflict, a possible late fee, money on the booking. ./changeParts puts each on the card as a step. Here:
 // - ourDoing: no fee question when the change came from us;
 // - recheckChangeFlags: cards that had such a warning hidden get their step, and a conflict that is really gone (the team
-//   changed, the visit moved or was cancelled) is ticked by Grant, with no AI call. Never because time passed;
+//   changed, the visit moved or was cancelled) is ticked, with no AI call, in the name of the card's own teammate (Maya)
+//   (owner, 2026-12-30: "maya handled it and then grant completed. two ais for the same problem"). Never because time passed;
 // - answerFlag: a person's one tap ("No fee", "Fee charged", "Taken care of", "It's fine"). Nothing is ever charged here;
 // - flagsNotSettled: an AI teammate can't tick a fee, money, or a warning that is still true.
 // The same day the owner approved two more ("show \"customer not told\" and \"short gap\" as steps"): a short gap goes once the
@@ -18,7 +19,12 @@ import { addFlagSteps, changeTaskIds, conflictTitle, finishParts, flagLines, mar
 import { createClaudeCustomerTaskPersistence } from "./claudeCustomerTasksStore";
 
 const DAY_MS = 86_400_000;
-export const GRANT: TaskActor = { id: "grant-ai", name: "Grant" };
+/** Who ticks and closes a booking-change card here: the teammate who works that card (../maya/followThrough), so one card
+ * never shows two AI teammates (owner, 2026-12-30). Maya when no teammate can be found. */
+async function cardTeammate(): Promise<TaskActor> {
+  const [{ followThroughTeammate }, { teammateIdentity }] = await Promise.all([import("../maya/followThrough"), import("../maya/tools")]);
+  return teammateIdentity(followThroughTeammate(CLAUDE_CUSTOMER_TASK_ACTION)).actor;
+}
 const isAi = (actor: { id: string }) => /^[a-z]+-ai$/.test(actor.id);
 const persistence = createClaudeCustomerTaskPersistence();
 const rowsOf = (result: unknown): Record<string, any>[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : (result as Record<string, any>[]) ?? []);
@@ -143,6 +149,7 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
   checkedAt = nowMs;
   let changedCards = 0;
   try {
+    const TEAMMATE = await cardTeammate();
     const open = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} AND channel = 'command'
       AND metadata NOT LIKE ${'%"status":"done"%'} ORDER BY id`))
       .map(row => { const task = decode(row.metadata)?.task; return { id: Number(row.id), phone: (task?.customerPhone ?? null) as string | null, items: (task?.items ?? []) as CustomerTask["items"] }; }).filter(card => Array.isArray(card.items));
@@ -179,13 +186,13 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
           for (const { record } of mine) {
             const left = conflicts.get(record.taskId), step = stepFor(task.items, record, "conflict");
             if (!left || !step || step.completedBy) continue;
-            if (!left.length) { tick(task, step, "Schedule conflict: checked again, nothing to do", GRANT, now); changed = true; }
+            if (!left.length) { tick(task, step, "Schedule conflict: checked again, nothing to do", TEAMMATE, now); changed = true; }
             else if (step.title !== conflictTitle(left)) { step.title = conflictTitle(left); changed = true; }
           }
-          for (const step of task.items) if (!step.completedBy && settled.has(step.id)) { tick(task, step, settled.get(step.id)!, GRANT, now); changed = true; }
-          for (const { record, found, told } of already) if (await tickAlreadyMade(tx as never, task, record, found, told, GRANT, now)) changed = true;
-          if (changed) await closeIfFinished(tx, task, GRANT, now);
-          else if (allTicked && task.items.every(item => item.completedBy)) changed = await closeIfFinished(tx, task, GRANT, now);
+          for (const step of task.items) if (!step.completedBy && settled.has(step.id)) { tick(task, step, settled.get(step.id)!, TEAMMATE, now); changed = true; }
+          for (const { record, found, told } of already) if (await tickAlreadyMade(tx as never, task, record, found, told, TEAMMATE, now)) changed = true;
+          if (changed) await closeIfFinished(tx, task, TEAMMATE, now);
+          else if (allTicked && task.items.every(item => item.completedBy)) changed = await closeIfFinished(tx, task, TEAMMATE, now);
           return changed;
         });
         if (changed) changedCards += 1;

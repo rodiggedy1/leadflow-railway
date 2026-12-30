@@ -9,7 +9,7 @@ vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } 
 import { MESSAGES_API_EFFORT, MESSAGES_API_MAX_TOKENS, SESSION_MODEL_ID } from "./instinct/claudeAgentClient";
 import {
   LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, boardCardLine, boardNoteLine, cardLineKey, readLineAnswer,
-  resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
+  handledBy, resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
 } from "./boardAgentLines";
 
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
@@ -374,5 +374,28 @@ describe("migration 0091: the saved lines table (owner-approved 2026-12-19)", ()
   it("no new scheduled job: lines are written when a board shows the card", () => {
     expect(read("server/internalCron.ts")).not.toContain("boardAgentLines");
     expect(read("server/internalCron.ts")).not.toContain("board_agent_lines");
+  });
+});
+
+// Owner, 2026-12-30: "the language of the agents is always \"can someone handle this\" vs \"i'm working on this now\"" and
+// "if it's something they are doing the language should reflect it".
+describe("an agent working a card says what it is doing", () => {
+  it("the facts tell Maya the card is hers, and the instructions say to speak in the first person, not ask someone", async () => {
+    const facts = taskFacts(task(), { status: "Open", isCleaner: false, conversation: [], handling: "Maya" });
+    expect(facts).toContain("Task: you (Maya) are handling this yourself right now; nobody else needs to pick it up");
+    expect(facts).not.toContain("nobody has taken it yet");
+    expect(taskFacts(task(), { status: "Open", isCleaner: false, conversation: [] })).toContain("Task: nobody has taken it yet");
+    expect(LINE_INSTRUCTIONS).toContain("When the facts say you are handling this card yourself, say in the first person what you are doing about it now");
+    expect(LINE_INSTRUCTIONS).toContain("Never ask someone else to do what you are doing.");
+    expect(LINE_INSTRUCTIONS).toContain("Only if something is still open that you are not handling, say plainly what someone needs to do");
+  });
+  it("only while Maya works it: not once a person has it, not when finished, not for another agent's line", async () => {
+    expect(await handledBy(task(), "Maya")).toBe("Maya");
+    expect(await handledBy(task({ status: "claimed", owner: actor("maya-ai", "Maya") }), "Maya")).toBe("Maya");
+    expect(await handledBy(task({ status: "claimed", owner: actor("staff-1", "Pat Fictional") }), "Maya")).toBeNull();
+    expect(await handledBy(task({ status: "done", completedBy: actor("maya-ai", "Maya") }), "Maya")).toBeNull();
+    expect(await handledBy(task(), "Felix")).toBeNull();
+    // Instinct already handled every step (the "Handled" card): nothing for Maya to do.
+    expect(await handledBy(task({ items: [{ id: "i1", title: "Done", evidenceQuote: "x", completedBy: actor("leadflow-ai", "LeadFlow AI"), completedAt: NOW }] }), "Maya")).toBeNull();
   });
 });

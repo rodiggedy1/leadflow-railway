@@ -100,7 +100,13 @@ describe("how agents write: parts only in threads, emoji as before", () => {
       .replace("    sharedSystemChars,\n", "").replace(/  \/\/ The part every line shares comes first[\s\S]*?knowledge }\);\n/,
         "  const systemPrompt = agentSystemPrompt(agentInstructions(job.agent), await instinctReadingRules(context.records), knowledge);\n")
       .replace("Angela's card was declined 😕 Want me to text her a link to update her card?",
-        "Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.")).toBe(main);
+        "Angela's card was declined 😕 I can retry it or text her a link to update her card. Just tap below.")
+      // Owner, 2026-12-30: "if it's something they are doing the language should reflect it": the agent working a card says
+      // what it is doing instead of asking someone to grab it. The only other change since.
+      .replace(/  \/\/ Owner, 2026-12-30: "the language of the agents[\s\S]*?"Only if something is still open that you are not handling, say plainly what someone needs to do \(/,
+        '  "If something is still open, say plainly what someone needs to do (')
+      .replace("; handling?: string | null", "").replace(/      : input\.handling \?[^\n]*\n/, "")
+      .replace(", handling: await handledBy(task, job.agent)", "").replace(/\/\*\* The agent writing the line when[\s\S]*?\n}\n\n/, "")).toBe(main);
     const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });
     const start = (text: string) => text.slice(text.indexOf("export const MAYA_INSTRUCTIONS"), text.indexOf("].join(\"\\n\");", text.indexOf("export const MAYA_INSTRUCTIONS")));
     // The one line added since (owner, 2026-12-28: tables by default, PDFs only when asked) is the only difference.

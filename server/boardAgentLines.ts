@@ -65,7 +65,10 @@ export const LINE_INSTRUCTIONS = [
   "You are an AI teammate who posts cards on the office board at Maids in Black, a home cleaning company.",
   "Write the one short message you post above the card, in the first person, the way a sharp coworker would tell the team in a group chat.",
   "Say what came in and from whom, what has already been handled, and what is still needed from the team.",
-  "If something is still open, say plainly what someone needs to do (for example \"can someone call her back about the key?\").",
+  // Owner, 2026-12-30: "the language of the agents is always \"can someone handle this\" vs \"i'm working on this now\"" and
+  // "if it's something they are doing the language should reflect it".
+  "When the facts say you are handling this card yourself, say in the first person what you are doing about it now (for example \"I'm moving her cleaning to 12:30 now and I'll text her once it's done.\"). Never ask someone else to do what you are doing.",
+  "Only if something is still open that you are not handling, say plainly what someone needs to do (for example \"can someone call her back about the key?\").",
   "If everything is handled, just say so; do not invent work.",
   "Only say something was done if the facts mark it done or sent. \"What LeadFlow shows right now\" is the current state and always wins.",
   "Never invent names, times, prices, addresses or promises. Use first names only. No phone numbers, emails, IDs or links.",
@@ -127,7 +130,7 @@ export function readLineAnswer(value: unknown): string | null {
 const who = (actor: { name: string } | null | undefined) => (actor?.name ? actor.name.split(/\s+/)[0] : null);
 
 /** The facts the AI gets: the task as stored, the latest conversation and the card's current status line. */
-export function taskFacts(task: CustomerTask, input: { status: string; isCleaner: boolean; conversation: string[]; agentReply?: string | null }): string {
+export function taskFacts(task: CustomerTask, input: { status: string; isCleaner: boolean; conversation: string[]; agentReply?: string | null; handling?: string | null }): string {
   const channel = "email" in task ? "email" : "call" in task ? "phone call" : task.sessionId === null ? "no conversation (staff task)" : "text message";
   const name = plain(task.customerName) || "someone (name unknown)";
   // A card an AI teammate made itself while doing what someone asked on a board (owner-approved 2026-12-20): the facts say
@@ -143,6 +146,7 @@ export function taskFacts(task: CustomerTask, input: { status: string; isCleaner
     "Steps:",
     ...task.items.map((item) => `- ${plain(item.title)}: ${item.completedBy ? `done by ${who(item.completedBy)}` : "still open"}`),
     `Task: ${task.status === "done" ? `finished by ${who(task.completedBy) ?? "someone"}${task.completionNote ? ` (note: ${plain(task.completionNote)})` : ""}`
+      : input.handling ? `you (${input.handling}) are handling this yourself right now; nobody else needs to pick it up`
       : task.status === "claimed" ? `${who(task.owner) ?? "someone"} is on it` : "nobody has taken it yet"}`,
   ];
   if ("call" in task) facts.push("", `Call transcript:\n${plain(task.call.transcript)}`);
@@ -307,6 +311,16 @@ async function readTask(db: any, taskId: number): Promise<CustomerTask | null> {
   } catch { return null; }
 }
 
+/** The agent writing the line when that agent works this card itself (../maya/followThrough picks it up: nobody has claimed
+ * it, or an AI teammate has), else null (owner, 2026-12-30: "if it's something they are doing the language should reflect it"). */
+export async function handledBy(task: CustomerTask, agent: string): Promise<string | null> {
+  if (task.status === "done") return null;
+  const { followThroughTeammate, taskNeedsFollowThrough } = await import("./maya/followThrough");
+  if (followThroughTeammate(CLAUDE_CUSTOMER_TASK_ACTION)?.name !== agent) return null;
+  const aiOwner = task.status === "claimed" && /^[a-z]+-ai$/.test(task.owner?.id ?? "") && task.owner?.name === agent;
+  return aiOwner || taskNeedsFollowThrough({ task } as Record<string, unknown>) ? agent : null;
+}
+
 /** How long a card an agent made waits for the agent's answer before its line is written without it. */
 export const AGENT_REPLY_WAIT_MS = 5 * 60_000;
 
@@ -353,7 +367,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     const phone = "customerPhone" in task ? task.customerPhone : null;
     const isCleaner = await isCleanerPhone(db, phone);
     // The conversation comes with Instinct's context below (owner, 2026-12-19: "give her instinct's everything").
-    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [], agentReply: await agentReply(db, task).catch(() => null) });
+    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [], agentReply: await agentReply(db, task).catch(() => null), handling: await handledBy(task, job.agent) });
     where = { sessionId: task.sessionId, phone };
   } else if (job.kind === "note") {
     postedAt = job.since ?? null;
