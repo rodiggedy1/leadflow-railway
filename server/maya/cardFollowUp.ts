@@ -12,24 +12,28 @@
  *   ask-first rule as when the card came in (./followThrough). A card a person claimed is only closed when they say so.
  * - No new table: what was seen is saved on the teammate's own message in the card's thread (metadata.agentLook), changed
  *   only if nobody changed it in between, so two servers never look at the same card twice.
+ * - Corrected 2026-12-30 (owner-approved): what counts as news, and the brakes that keep an AI's own work from waking it, are
+ *   decided in code (./cardNews). A customer's email wakes a card as a text does, also between a card with a phone and one
+ *   with an email address when a booking has both.
  */
 import { and, asc, eq, gte, inArray, like, sql } from "drizzle-orm";
 import { bookings, opsChatMessages } from "../../drizzle/schema";
 import { readBoardCardState } from "../../shared/boardCardState";
-import { ADDED_STEP_ID, CHANGE_PART_CHANNEL } from "../../shared/claudeCustomerTasks";
+import { CHANGE_PART_CHANNEL } from "../../shared/claudeCustomerTasks";
+import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { threadMessages } from "../leads/conversationThread";
 import { leadPhoneKey, listLeadCalls } from "../leads/leadCallStore";
 import { PHONE10_INDEX_HINT, samePhone10 } from "../leads/phone10";
 import { cardCustomerPhone } from "./cardAdmin";
+import { addedStepNews, aiWindows, callIsMinor, customerNews, isAiRow, lookIsDue, onlyFromAi, shortText as short, whoDidIt, type CardEvent, type CardThreadRow as ThreadRow, type LookHistory, type Window } from "./cardNews";
+import { CUSTOMER_EMAIL_RECEIPT_CHANNEL } from "../instinct/claudeCustomerEmail";
 import { handoffTeammate } from "./handoffs";
 import { changeMetadata, easternTime, timersFromMetadata, type AgentTimer } from "./timers";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-/** Wait until it has been quiet this long, but no longer than the second after the first new thing. */
-export const LOOK_QUIET_MS = 3 * 60_000;
-export const LOOK_MAX_WAIT_MS = 15 * 60_000;
+export { lookIsDue, LOOK_MAX_WAIT_MS, LOOK_QUIET_MS, type CardEvent } from "./cardNews";
 /** How far back open cards are watched. */
 export const LOOK_DAYS = 30;
 /** A look still marked as running after this was cut off (a restart). It is tried once more, and then left. */
@@ -53,7 +57,6 @@ const objectOf = (value: unknown): Record<string, any> => {
 const msOf = (value: unknown) => new Date(value as string | Date).getTime();
 const chunks = <T,>(values: T[], size = 200): T[][] => Array.from({ length: Math.ceil(values.length / size) }, (_, index) => values.slice(index * size, (index + 1) * size));
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-const isAi = (row: { authorName: string; authorRole: string | null }) => row.authorRole === "agent" && Boolean(handoffTeammate(row.authorName));
 
 type CardLike = { quickAction: string | null; metadata?: string | null; cardStatus?: string | null };
 /** Is this card still open? The task's own status, or the board card's Mark done. */
@@ -82,45 +85,45 @@ export function cardSteps(card: CardLike): CardStep[] {
   return (Array.isArray(items) ? items : []).map((item: any) => ({ id: String(item?.id ?? ""), title: String(item?.title ?? "").slice(0, 200), done: Boolean(item?.completedBy) }));
 }
 
-export type CardEvent = { at: number; text: string };
-type ThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null };
 export type OpenCard = { id: number; quickAction: string; metadata: string | null; cardStatus: string | null };
-export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; events: CardEvent[] };
+export type LookDue = { card: OpenCard; anchorId: number; claimedAt: number; tries: number; seen: number; upTo: number; retry: boolean; events: CardEvent[]; history: LookHistory };
 
 /** What the card's teammate has already seen: their last look, or when they first picked it up. Null while they are on it. */
-export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; seen: number; claimedAt: number; tries: number; retry: boolean } | null {
-  let seen = 0, anchor: ThreadRow | null = null;
+export function seenOnCard(rows: ThreadRow[], now: number): { anchorId: number; seen: number; claimedAt: number; tries: number; retry: boolean; history: LookHistory } | null {
+  let seen = 0, anchor: ThreadRow | null = null, lookedAt = -1;
+  const history = { looks: [] as number[], chain: 0 };
   for (const row of rows) {
     const meta = objectOf(row.metadata), work = meta.agentFollowThrough;
     if (!work) continue;
     if (work.state === "working") return null;
     if (!work.handoff) anchor = row;
+    // Every look is noted on the message it started from: how many today, and how many in a row were only about the AI's own work.
+    if (Array.isArray(meta.agentLook?.looks)) history.looks.push(...meta.agentLook.looks.filter((at: unknown) => num(at) > now - DAY_MS));
+    if (num(meta.agentLook?.at) > lookedAt) { lookedAt = num(meta.agentLook?.at); history.chain = num(meta.agentLook?.chain); }
     // Counted from when they picked it up: what came in while they worked is still new.
     seen = Math.max(seen, work.look ? num(work.look.seen) : work.handoff ? 0 : row.at, num(meta.agentLook?.seen));
   }
   if (!anchor) return null;
+  history.looks = Array.from(new Set(history.looks)).sort((a, b) => a - b);
   const look = objectOf(anchor.metadata).agentLook ?? {};
   const tries = num(look.tries), claimedAt = num(look.at);
   if (tries > 0 && now - claimedAt < LOOK_CUT_OFF_MS) return null;
   // Tried twice without an answer: left as it is until something newer comes in.
-  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false };
-  return { anchorId: anchor.id, seen, claimedAt, tries, retry: tries > 0 };
-}
-
-/** Quiet long enough, or waited long enough. */
-export function lookIsDue(events: readonly CardEvent[], now: number): boolean {
-  if (!events.length) return false;
-  const at = events.map((event) => event.at);
-  return now - Math.max(...at) >= LOOK_QUIET_MS || now - Math.min(...at) >= LOOK_MAX_WAIT_MS;
+  if (tries >= LOOK_TRIES) return { anchorId: anchor.id, seen: Math.max(seen, num(look.upTo)), claimedAt, tries: 0, retry: false, history };
+  return { anchorId: anchor.id, seen, claimedAt, tries, retry: tries > 0, history };
 }
 
 // ── The open cards a teammate already worked ────────────────────────────────────────────────────────────────────────
 let memory: { fullAt: number; readAt: number; open: number[] } | null = null;
 let texts = new Map<string, { stamp: string; from: CardEvent[] }>();
-type BookingChange = { phone: string; at: number; text: string };
+type BookingChange = { phone: string; at: number; text: string; byAi: boolean };
 let changes: { readAt: number; list: BookingChange[] } | null = null;
+type CustomerEmail = { threadId: string; from: string; at: number; text: string };
+let emails: { readAt: number; list: CustomerEmail[] } | null = null;
+/** Email address → the phones on its bookings, asked once an hour at most (there is no quicker way to look it up). */
+let phonesByEmail = new Map<string, { at: number; phones: string[] }>();
 /** For tests: the next check reads everything again. */
-export const forgetLooks = () => { memory = null; texts = new Map(); changes = null; };
+export const forgetLooks = () => { memory = null; texts = new Map(); changes = null; emails = null; phonesByEmail = new Map(); };
 
 async function openWorkedCards(db: Db, now: number): Promise<OpenCard[]> {
   const before = memory, full = !before || now - before.fullAt >= HOUR_MS;
@@ -150,8 +153,9 @@ async function threadsOf(db: Db, cardIds: number[]): Promise<Map<number, ThreadR
   return out;
 }
 
+export const cardThread = async (db: Db, cardId: number): Promise<ThreadRow[]> => (await threadsOf(db, [cardId])).get(cardId) ?? [];
+
 // ── What happened since ─────────────────────────────────────────────────────────────────────────────────────────────
-const short = (text: string) => { const plain = text.replace(/\s+/g, " ").trim(); return plain.length > 300 ? `${plain.slice(0, 299)}…` : plain; };
 const phoneForms = (key: string) => [`+1${key}`, key, `1${key}`];
 
 /** The customers' own texts. A conversation is read again only when it changed since the last check. */
@@ -159,21 +163,21 @@ async function customerTexts(db: Db, phones: string[]): Promise<Map<string, Card
   const out = new Map<string, CardEvent[]>();
   for (const keys of chunks(phones, 100)) {
     const forms = keys.flatMap(phoneForms);
-    const found = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} id, leadPhone, CAST(updatedAt AS CHAR) AS stamp FROM conversation_sessions
+    const found = rowsOf(await db.execute(sql`SELECT ${PHONE10_INDEX_HINT} id, leadPhone, CAST(updatedAt AS CHAR) AS stamp, TIMESTAMPDIFF(SECOND, updatedAt, NOW()) < 3 AS fresh FROM conversation_sessions
       WHERE leadPhone IN (${sql.join(forms.map((form) => sql`${form}`), sql`, `)}) AND ${samePhone10(forms)} ORDER BY id`));
+    // Saved a moment ago: read again next time, because another text in that same second has the same time.
     const stampOf = new Map<string, string>(), idsOf = new Map<string, number[]>();
     for (const row of found) {
       const key = leadPhoneKey(row.leadPhone);
       if (!key) continue;
-      stampOf.set(key, `${stampOf.get(key) ?? ""}|${row.id}:${row.stamp}`);
+      stampOf.set(key, `${stampOf.get(key) ?? ""}|${row.id}:${row.stamp}${Number(row.fresh) ? `:${Date.now()}` : ""}`);
       idsOf.set(key, [...(idsOf.get(key) ?? []), Number(row.id)]);
     }
     const changed = Array.from(stampOf.keys()).filter((key) => texts.get(key)?.stamp !== stampOf.get(key));
     for (const some of chunks(changed, 25)) {
       const rows = rowsOf(await db.execute(sql`SELECT id, leadPhone, messageHistory FROM conversation_sessions
         WHERE id IN (${sql.join(some.flatMap((key) => idsOf.get(key)!).map((id) => sql`${id}`), sql`, `)})`));
-      for (const key of some) texts.set(key, { stamp: stampOf.get(key)!, from: threadMessages(rows.filter((row) => leadPhoneKey(row.leadPhone) === key).map((row) => row.messageHistory))
-        .filter((message) => message.from === "customer").slice(-20).map((message) => ({ at: message.atMs, text: short(message.text) })) });
+      for (const key of some) texts.set(key, { stamp: stampOf.get(key)!, from: customerNews(threadMessages(rows.filter((row) => leadPhoneKey(row.leadPhone) === key).map((row) => row.messageHistory))) });
     }
     for (const key of keys) if (stampOf.has(key)) out.set(key, texts.get(key)?.from ?? []);
   }
@@ -201,7 +205,7 @@ async function bookingChanges(db: Db, now: number): Promise<BookingChange[]> {
   const rows = await db.select({ createdAt: opsChatMessages.createdAt, authorName: opsChatMessages.authorName, body: opsChatMessages.body, metadata: opsChatMessages.metadata })
     .from(opsChatMessages).where(and(eq(opsChatMessages.channel, "booking_activity"), gte(opsChatMessages.createdAt, new Date(since)))) as any[];
   const found = rows.filter((row) => !handoffTeammate(row.authorName))
-    .map((row) => ({ bookingId: Number(objectOf(row.metadata).bookingId), at: msOf(row.createdAt), text: `${row.authorName} changed the booking: ${short(String(row.body ?? ""))}` }))
+    .map((row) => ({ bookingId: Number(objectOf(row.metadata).bookingId), at: msOf(row.createdAt), byAi: row.authorName === LEADFLOW_AI_ACTOR.name, text: `${row.authorName} changed the booking: ${short(String(row.body ?? ""))}` }))
     .filter((row) => Number.isSafeInteger(row.bookingId) && row.bookingId > 0);
   const phones = new Map<number, string>();
   for (const ids of chunks(Array.from(new Set(found.map((row) => row.bookingId))))) {
@@ -213,27 +217,95 @@ async function bookingChanges(db: Db, now: number): Promise<BookingChange[]> {
   const kept = new Map((changes?.list ?? []).filter((row) => row.at >= now - LOOK_DAYS * DAY_MS).map((row) => [`${row.phone}|${row.at}|${row.text}`, row]));
   for (const row of found) {
     const phone = phones.get(row.bookingId);
-    if (phone) kept.set(`${phone}|${row.at}|${row.text}`, { phone, at: row.at, text: row.text });
+    if (phone) kept.set(`${phone}|${row.at}|${row.text}`, { phone, at: row.at, text: row.text, byAi: row.byAi });
   }
   changes = { readAt: now, list: Array.from(kept.values()) };
   return changes.list;
 }
 
-/** New in the card itself: a step added to it, a call result, a staff message the teammates haven't answered. */
-export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number): CardEvent[] {
-  const events: CardEvent[] = [];
-  const items = objectOf(card.metadata).task?.items;
-  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown }>) {
-    const added = ADDED_STEP_ID.exec(String(item?.id));
-    if (added && Number(added[3]) > seen) events.push({ at: Number(added[3]), text: `A step was added to the card: "${short(String(item.title ?? ""))}"` });
+// ── Emails ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+const emailOf = (value: unknown) => { const text = String(value ?? "").trim().toLowerCase(); return text.includes("@") ? text : null; };
+type CardEmail = { threadId: string | null; from: string[]; mailbox: string | null };
+/** The email conversation an email card is about (null on other cards). */
+export function cardEmail(metadata: string | null): CardEmail | null {
+  const email = objectOf(metadata).task?.email;
+  if (!email) return null;
+  return { threadId: typeof email.threadId === "string" ? email.threadId : null, mailbox: emailOf(email.mailboxEmail),
+    from: Array.from(new Set([emailOf(email.fromEmail), emailOf(email.replyToEmail)].flatMap((from) => from ?? []))) };
+}
+
+/** Customers' emails as Instinct received them (read once each, then remembered). */
+async function customerEmails(db: Db, now: number): Promise<CustomerEmail[]> {
+  const since = emails ? emails.readAt - 5 * 60_000 : now - 3 * DAY_MS;
+  const field = (name: string) => sql`JSON_UNQUOTE(JSON_EXTRACT(metadata, ${`$.binding.${name}`}))`;
+  const rows = rowsOf(await db.execute(sql`SELECT ${field("threadId")} AS threadId, ${field("fromEmail")} AS fromEmail, ${field("createdAt")} AS at, LEFT(${field("inboundText")}, 600) AS body
+    FROM ops_chat_messages WHERE channel = ${CUSTOMER_EMAIL_RECEIPT_CHANNEL} AND createdAt >= ${new Date(since)} AND JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.type')) = 'receipt'`));
+  const kept = new Map((emails?.list ?? []).filter((row) => row.at >= now - LOOK_DAYS * DAY_MS).map((row) => [`${row.threadId}|${row.at}`, row]));
+  for (const row of rows) {
+    const from = emailOf(row.fromEmail), at = Number(row.at);
+    if (from && Number.isFinite(at)) kept.set(`${row.threadId}|${at}`, { threadId: String(row.threadId), from, at, text: `The customer emailed: "${short(String(row.body ?? ""))}"` });
   }
-  const lastAnswer = Math.max(0, ...rows.filter(isAi).map((row) => row.id));
+  emails = { readAt: now, list: Array.from(kept.values()) };
+  return emails.list;
+}
+
+async function phonesOf(db: Db, addresses: string[], now: number): Promise<Map<string, string[]>> {
+  const missing = addresses.filter((email) => now - (phonesByEmail.get(email)?.at ?? 0) >= HOUR_MS);
+  for (const some of chunks(missing, 100)) {
+    const rows = await db.select({ phone: bookings.customerPhone, email: bookings.customerEmail }).from(bookings).where(inArray(sql`LOWER(${bookings.customerEmail})`, some)) as Array<{ phone: unknown; email: unknown }>;
+    for (const email of some) phonesByEmail.set(email, { at: now, phones: Array.from(new Set(rows.filter((row) => emailOf(row.email) === email).flatMap((row) => leadPhoneKey(row.phone) ?? []))) });
+  }
+  return new Map(addresses.map((email) => [email, phonesByEmail.get(email)?.phones ?? []]));
+}
+
+/** The newest email in each card's own Gmail thread, when Instinct didn't take it: the customer's, or a coworker's reply.
+ * What Instinct or an AI teammate sent isn't news. */
+async function newestInThreads(db: Db, wanted: Array<{ threadId: string; mailbox: string | null; seen: number }>): Promise<Map<string, CardEvent>> {
+  const out = new Map<string, CardEvent>();
+  for (const some of chunks(wanted, 100)) {
+    const rows = rowsOf(await db.execute(sql`SELECT threadId, senderEmail, lastMessageAt, snippet FROM gmail_thread_meta WHERE threadId IN (${sql.join(some.map((entry) => sql`${entry.threadId}`), sql`, `)})`));
+    for (const row of rows) {
+      const entry = some.find((other) => other.threadId === row.threadId), at = Number(row.lastMessageAt), from = emailOf(row.senderEmail);
+      if (!entry || !(at > entry.seen) || !from) continue;
+      if (from !== entry.mailbox) { out.set(row.threadId, { at, text: `The customer emailed: "${short(String(row.snippet ?? ""))}"` }); continue; }
+      const [sent] = rowsOf(await db.execute(sql`SELECT agentName FROM gmail_sent_log WHERE threadId = ${row.threadId} AND sentAt BETWEEN ${new Date(at - 5 * 60_000)} AND ${new Date(at + 5 * 60_000)} ORDER BY id DESC LIMIT 1`));
+      const by = String(sent?.agentName ?? "").trim();
+      if (by === "Instinct" || (by && handoffTeammate(by))) continue;
+      out.set(row.threadId, { at, text: `${by || "Someone in the office"} emailed the customer: "${short(String(row.snippet ?? ""))}"` });
+    }
+  }
+  return out;
+}
+
+/** New in the card itself: a step added to it, a call result, a staff message the teammates haven't answered. `others`: when AI
+ * teammates worked the customer's other cards. */
+export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number, others: readonly Window[] = []): CardEvent[] {
+  const events: CardEvent[] = [];
+  const items = objectOf(card.metadata).task?.items, own = aiWindows(rows);
+  for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown }>) {
+    const added = addedStepNews(item, own, others);
+    if (added && added.at > seen) events.push(added);
+  }
+  const lastAnswer = Math.max(0, ...rows.filter(isAiRow).map((row) => row.id));
   for (const row of rows) {
     if (row.at <= seen || row.authorRole === "system") continue;
-    if (isAi(row)) { if (objectOf(row.metadata).agentCall) events.push({ at: row.at, text: `${row.authorName}'s call ended: ${short(row.body)}` }); }
-    else if (row.id > lastAnswer && row.body.trim()) events.push({ at: row.at, text: `${row.authorName} wrote in the card's thread: "${short(row.body)}"` });
+    if (isAiRow(row)) { if (objectOf(row.metadata).agentCall) events.push({ at: row.at, from: "ai", text: `${row.authorName}'s call ended: ${short(row.body)}` }); }
+    else if (row.id > lastAnswer && row.body.trim()) events.push({ at: row.at, from: "person", text: `${row.authorName} wrote in the card's thread: "${short(row.body)}"` });
   }
   return events;
+}
+
+/** The emails that may be about these cards, and which phones their senders booked with. An email problem never stops the looks. */
+async function emailsFor(db: Db, watched: Array<{ seen: number; email: CardEmail | null }>, now: number): Promise<{ list: CustomerEmail[]; threads: Map<string, CardEvent>; phones: Map<string, string[]> }> {
+  try {
+    const oldest = Math.min(...watched.map((entry) => entry.seen));
+    const list = (await customerEmails(db, now)).filter((row) => row.at > oldest);
+    const threads = await newestInThreads(db, watched.flatMap(({ seen, email }) => (email?.threadId ? [{ threadId: email.threadId, mailbox: email.mailbox, seen }] : [])));
+    return { list, threads, phones: await phonesOf(db, Array.from(new Set([...list.map((row) => row.from), ...watched.flatMap(({ email }) => email?.from ?? [])])), now) };
+  } catch (error) {
+    console.warn("[After the card] emails not read for the open cards:", error instanceof Error ? error.message : error);
+    return { list: [], threads: new Map(), phones: new Map() };
+  }
 }
 
 /** Open cards with something new since their teammate last looked, the longest waiting first. */
@@ -243,9 +315,12 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   const threads = await threadsOf(db, cards.map((card) => card.id));
   const watched = cards.flatMap((card) => {
     const seen = seenOnCard(threads.get(card.id) ?? [], now);
-    return seen ? [{ card, ...seen, phone: leadPhoneKey(cardCustomerPhone(card.metadata)) }] : [];
+    return seen ? [{ card, ...seen, phone: leadPhoneKey(cardCustomerPhone(card.metadata)), email: cardEmail(card.metadata) }] : [];
   });
   if (!watched.length) return [];
+  const mail = await emailsFor(db, watched, now);
+  // An email card's customer by phone, when their bookings name exactly one.
+  for (const entry of watched) if (!entry.phone && entry.email) { const known = Array.from(new Set(entry.email.from.flatMap((from) => mail.phones.get(from) ?? []))); if (known.length === 1) entry.phone = known[0]!; }
   const phones = Array.from(new Set(watched.flatMap((entry) => (entry.phone ? [entry.phone] : []))));
   const oldest = Math.min(...watched.map((entry) => entry.seen));
   const none = { wrote: new Map<string, CardEvent[]>(), sent: new Map<string, CardEvent>(), called: [] as Awaited<ReturnType<typeof listLeadCalls>>, changed: [] as BookingChange[] };
@@ -255,21 +330,30 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   }
   const { wrote, sent, called, changed } = none;
   const due: LookDue[] = [];
-  for (const { card, seen, phone, anchorId, claimedAt, tries, retry } of watched) {
-    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen);
+  const windows = new Map(cards.map((card) => [card.id, { phone: leadPhoneKey(cardCustomerPhone(card.metadata)), at: aiWindows(threads.get(card.id) ?? []) }]));
+  for (const { card, seen, phone, email, anchorId, claimedAt, tries, retry, history } of watched) {
+    const own = windows.get(card.id)?.at ?? [], others = phone ? Array.from(windows).flatMap(([id, entry]) => (id !== card.id && entry.phone === phone ? entry.at : [])) : [];
+    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others);
+    for (const row of mail.list) if (row.at > seen && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone)))) events.push({ at: row.at, text: row.text });
+    const newest = email?.threadId ? mail.threads.get(email.threadId) : undefined;
+    if (newest && newest.at > seen && !mail.list.some((row) => row.threadId === email!.threadId && Math.abs(row.at - newest.at) < 1000)) events.push(newest);
     if (phone) {
-      for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ at: text.at, text: `The customer texted: "${text.text}"` });
+      for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ ...text, text: `The customer texted: "${text.text}"` });
       const staff = sent.get(phone);
       if (staff && staff.at > seen) events.push(staff);
       for (const call of called) {
         if (leadPhoneKey(call.leadPhone) !== phone || call.startedAtMs <= seen) continue;
-        events.push({ at: call.startedAtMs + (call.durationSec ?? 0) * 1000,
+        events.push({ at: call.startedAtMs + (call.durationSec ?? 0) * 1000, ...(callIsMinor(call) ? { minor: true as const } : {}),
           text: call.direction === "incoming" ? `The customer called (${call.outcome})` : `${call.agentName ?? "Someone in the office"} called the customer (${call.outcome})` });
       }
-      for (const change of changed) if (change.phone === phone && change.at > seen) events.push({ at: change.at, text: change.text });
+      for (const change of changed) {
+        if (change.phone !== phone || change.at <= seen) continue;
+        const who = change.byAi ? whoDidIt(change.at, own, others, false) : "someone";
+        if (who) events.push({ at: change.at, text: change.text, ...(who === "ai" ? { from: "ai" as const } : {}) });
+      }
     }
     events.sort((a, b) => a.at - b.at);
-    if (lookIsDue(events, now)) due.push({ card, anchorId, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events });
+    if (lookIsDue(events, now, history)) due.push({ card, anchorId, claimedAt, tries, retry, seen, upTo: events[events.length - 1]!.at, events, history });
   }
   if (!due.length) return [];
   // A booking change LeadFlow is still making stays with that flow; the look comes right after.
@@ -277,15 +361,18 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   return due.filter(({ card }) => !running.has(card.id)).sort((a, b) => a.events[0]!.at - b.events[0]!.at);
 }
 
+/** How many looks in a row, this one included, were only about an AI's own work. */
+export const lookChain = (due: Pick<LookDue, "history" | "events">) => (onlyFromAi(due.events) ? due.history.chain + 1 : 0);
 /** Takes the look: only one server gets it. */
-export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimedAt" | "tries" | "seen" | "upTo">, now: number): Promise<boolean> {
+export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimedAt" | "tries" | "seen" | "upTo" | "history" | "events">, now: number): Promise<boolean> {
   return changeMetadata(db, due.anchorId, (metadata) => num(metadata.agentLook?.at) !== due.claimedAt ? null
-    : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1 } });
+    : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1,
+      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due) } });
 }
 
 /** The look is over: everything up to here was seen. */
 export async function finishLook(db: Db, anchorId: number, seen: number, now: number): Promise<void> {
-  await changeMetadata(db, anchorId, (metadata) => ({ ...metadata, agentLook: { at: now, seen, tries: 0 } }));
+  await changeMetadata(db, anchorId, (metadata) => ({ ...metadata, agentLook: { ...metadata.agentLook, at: now, seen, tries: 0 } }));
 }
 
 export type WaitingReminder = { messageId: number; timer: AgentTimer };
@@ -296,7 +383,7 @@ export async function waitingReminders(db: Db, cardId: number): Promise<WaitingR
   return (Array.isArray(rows) ? rows : []).flatMap((row) => timersFromMetadata(row.metadata).filter((timer) => timer.status === "waiting").map((timer) => ({ messageId: row.id, timer })));
 }
 
-export type LookNoteInput = { teammate: string; events: readonly CardEvent[]; retry?: boolean; owner: string | null; reminders: readonly WaitingReminder[]; steps: readonly CardStep[] };
+export type LookNoteInput = { teammate: string; events: readonly CardEvent[]; retry?: boolean; owner: string | null; reminders: readonly WaitingReminder[]; steps: readonly CardStep[]; last?: boolean };
 /** What the teammate reads first when they come back to a card (./followThrough adds the card, its thread and the records). */
 export function lookOpening(input: LookNoteInput): string[] {
   return [
@@ -308,7 +395,7 @@ export function lookOpening(input: LookNoteInput): string[] {
 }
 
 /** How to come back to a card. */
-export function lookRules(input: Pick<LookNoteInput, "owner" | "retry">): string[] {
+export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last">): string[] {
   return [
     "COMING BACK TO A CARD:",
     "- Read what happened since: the thread, the customer's texts and calls, the bookings. Work out what this card is still about and what is already settled, by anyone: you, Instinct, a coworker by text or by phone, or the customer who changed their mind.",
@@ -320,6 +407,7 @@ export function lookRules(input: Pick<LookNoteInput, "owner" | "retry">): string
     "- A waiting reminder that no longer makes sense: put its id in drop_reminders. Keep one that is still needed; the card then stays open until it's checked.",
     "- What came in has nothing to do with this card, or changes nothing on it: finish_card \"needs_you\" with nothing_new true. Then nothing is posted.",
     ...(input.owner ? [`- ${input.owner} HAS THIS CARD. It's theirs to close: don't take over what they are doing. Tick what is done, and if nothing is left say so and ask @${input.owner} whether to close it.`] : []),
+    ...(input.last ? ["- THIS IS YOUR LAST LOOK FOR NOW: only your own work was new, twice in a row. You won't be woken again until the customer or a coworker does something, so say exactly what is left and tag the person who has to do it."] : []),
     ...(input.retry ? ["- Your last try at this look was cut off partway. Something may already have gone out: check the records and the thread before each step."] : []),
   ];
 }

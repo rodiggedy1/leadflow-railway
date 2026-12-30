@@ -11,10 +11,10 @@ vi.mock("./openphone", () => ({ sendSms: fakes.sendSms }));
 vi.mock("./_core/env", () => ({ ENV: { openPhoneCsNumberId: "PN_CS_INVENTED", ownerOpenId: "owner-open-id-invented" } }));
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
-import { opsChatMessages } from "../drizzle/schema";
+import { bookings, opsChatMessages } from "../drizzle/schema";
 import type { MayaClient, MayaToolRunner } from "./maya/chat";
 import { cardsToLookAt, forgetLooks, lookIsDue, seenOnCard } from "./maya/cardFollowUp";
-import { cardsToFollowThrough, followThroughCard, followThroughNewCards, lookAgain, FINISH_CARD_TOOL, type FollowThroughDeps } from "./maya/followThrough";
+import { cardsNeverPickedUp, cardsToFollowThrough, followThroughCard, forgetNeverPickedUp, followThroughNewCards, lookAgain, FINISH_CARD_TOOL, type FollowThroughDeps } from "./maya/followThrough";
 import { messagesWithWaitingTimers, newTimer } from "./maya/timers";
 import { createTools } from "./cardFollowUpTestTools";
 import { readBoardCardState } from "../shared/boardCardState";
@@ -80,6 +80,12 @@ const say = (cardId: number, body: string, minutes: number, authorName = "Jo Par
   db.insert(opsChatMessages).values({ channel: "command", authorName, authorRole, body, threadParentId: cardId, createdAt: ago(minutes) } as any);
 const look = async (cardId: number) => { const due = (await cardsToLookAt(db, Date.now())).find((entry) => entry.card.id === cardId); return due ? lookAgain(db, deps, due) : "nothing"; };
 
+let seq = 0;
+const booking = async (phone: string, email: string) => { const now = new Date(), n = ++seq; await db.insert(bookings).values({ publicBookingNumber: `B-SJ${Date.now()}${n}`, idempotencyKey: `00000000-0000-4000-8000-${String(Date.now()).slice(-8)}${String(n).padStart(4, "0")}`,
+  commandHash: "a".repeat(64), source: "public", status: "confirmed", availabilityStatus: "requested", assignmentStatus: "assigned", paymentStatus: "not_started", customerName: "Dana Reyes", customerPhone: phone, customerEmail: email,
+  serviceId: "standard", serviceName: "Standard cleaning", bedrooms: 2, bathrooms: 1, extras: [], specialRequestNotes: [], address: "9 Test St", requestedLocalDate: "2027-01-08", requestedLocalTime: "10:00", requestedTimeZone: "America/New_York",
+  requestedStartAt: Date.now(), recurrence: "one-time", pricingVersion: "public-book-v2", firstCleaningTotalCents: 20000, futureVisitTotalCents: null, priceSnapshot: {}, createdAt: now, updatedAt: now } as any); };
+
 describe("when a look is due", () => {
   it("waits for a quiet moment, but never longer than fifteen minutes", () => {
     const now = 1_000 * MIN, at = (minutes: number) => ({ at: now - minutes * MIN, text: "" });
@@ -109,7 +115,7 @@ run("an AI teammate comes back to its card, on a real local TiDB", () => {
   beforeAll(async () => { pool = mysql.createPool({ uri: url!, connectionLimit: 8, timezone: "Z" }); db = drizzle(pool); });
   afterAll(async () => { await pool?.end(); });
   beforeEach(async () => {
-    for (const table of ["ops_chat_messages", "conversation_sessions", "instinct_conversation_pauses", "lead_call_attempts"]) await pool.query(`DELETE FROM ${table}`);
+    for (const table of ["gmail_thread_meta", "gmail_sent_log", "bookings", "ops_chat_messages", "conversation_sessions", "instinct_conversation_pauses", "lead_call_attempts"]) await pool.query(`DELETE FROM ${table}`);
     script.length = 0; aiCalls = 0; asked.length = 0; timers.length = 0; forgetLooks(); vi.mocked(deps.broadcast).mockClear();
   });
 
@@ -275,5 +281,112 @@ run("an AI teammate comes back to its card, on a real local TiDB", () => {
     script.push(toolUse("finish_card", { outcome: "handled", summary: "Keeping Friday.", done_items: ["item-1"], message: "Keeping Friday." }));
     expect(await followThroughNewCards(db, deps, Date.now())).toBe(1);
     await vi.waitFor(async () => { expect((await store().get(id))!.status).toBe("done"); }, { timeout: 8000 });
+  });
+
+  // ── Corrections, owner-approved 2026-12-30 ──
+  const callEnded = (cardId: number, minutes: number) => db.insert(opsChatMessages).values({ channel: "command", authorName: "Maya", authorRole: "agent", body: "I called Dana but nobody picked up.", threadParentId: cardId,
+    createdAt: ago(minutes), metadata: JSON.stringify({ agentCall: { phone: "+13025550220", outcome: "no_answer" } }) } as any);
+  const age = (cardId: number, minutes: number) => pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE threadParentId = ? AND createdAt > ?", [ago(minutes), cardId, ago(minutes)]);
+
+  it("an AI's own calls can never keep a card going: two looks, then nothing until a customer or coworker does something", async () => {
+    const { id, sessionId } = await workedTask("+13025550220");
+    for (const [left, minutes] of [[2, 8], [1, 7]]) {
+      await age(id, 30); await callEnded(id, minutes!); forgetLooks();
+      script.push(toolUse("finish_card", { outcome: "needs_you", summary: "No answer.", nothing_new: true }));
+      expect(await look(id), `look with ${left} left`).toBe("checked");
+    }
+    expect(asked[0]).not.toContain("LAST LOOK FOR NOW");
+    expect(asked[1]).toContain("LAST LOOK FOR NOW");
+    for (let i = 0; i < 3; i++) { await age(id, 30); await callEnded(id, 6 - i); forgetLooks(); expect(await look(id)).toBe("nothing"); }
+    expect(aiCalls).toBe(2);
+    await texted(sessionId, "Sorry I missed you, call me at 5", 3.5);
+    script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Call at 5.", message: "Dana wants a call at 5." }));
+    expect(await look(id)).toBe("needs_you");
+    // The calls it wasn't woken for are told now: nothing was thrown away.
+    expect(asked[2]).toContain("Maya's call ended");
+    expect(asked[2]).toContain("call me at 5");
+  });
+
+  it("a step the AI adds while it looks never wakes it again", async () => {
+    const { id, sessionId } = await workedTask("+13025550221");
+    await texted(sessionId, "Also the oven please", 5);
+    script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Oven noted.", message: "Oven noted." }));
+    const [due] = await cardsToLookAt(db, Date.now());
+    const adding = lookAgain(db, deps, due!);
+    await adding;
+    const task = JSON.parse((await row(id)).metadata);
+    task.task.items.push({ id: `maya-0123456789-${Date.now()}-1`, title: "Add the oven", evidenceQuote: task.task.sourceText, completedBy: null, completedAt: null });
+    await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(task), id]);
+    expect(await cardsToLookAt(db, Date.now() + 60 * MIN)).toEqual([]);
+  });
+
+  it("the same automatic reply wakes nobody; the customer's own words do", async () => {
+    const { id, sessionId } = await workedTask("+13025550222");
+    const auto = "Thanks for reaching out! We are closed and will reply soon.";
+    const history = (minutes: number, last: string) => JSON.stringify([{ role: "user", content: auto, ts: Date.now() - 300 * MIN }, { role: "assistant", content: "Hi Dana, is Friday ok?", ts: Date.now() - minutes * MIN - 5_000 }, { role: "user", content: last, ts: Date.now() - minutes * MIN }]);
+    await pool.query("UPDATE conversation_sessions SET messageHistory = ? WHERE id = ?", [history(6, auto), sessionId]);
+    expect(await cardsToLookAt(db, Date.now())).toEqual([]);
+    await pool.query("UPDATE conversation_sessions SET messageHistory = ? WHERE id = ?", [history(6, "Friday works"), sessionId]); forgetLooks();
+    expect((await cardsToLookAt(db, Date.now())).map((due) => due.card.id)).toEqual([id]);
+  });
+
+  describe("emails wake a card, as texts do", () => {
+    const receipt = (threadId: string, fromEmail: string, inboundText: string, minutes: number) => db.insert(opsChatMessages).values({ channel: "instinct_email_receipts", quickAction: "claude_customer_email_receipt", authorName: "Instinct", authorRole: "system",
+      body: "Private", activeDedupKey: `ce-receipt:${Math.random()}`, createdAt: ago(0), metadata: JSON.stringify({ version: 1, type: "receipt", binding: { threadId, fromEmail, createdAt: Date.now() - minutes * MIN, inboundText } }) } as any);
+    const meta = (threadId: string, senderEmail: string, snippet: string, minutes: number) => pool.query("REPLACE INTO gmail_thread_meta (threadId, senderEmail, snippet, lastMessageAt, messageCount) VALUES (?, ?, ?, ?, 2)", [threadId, senderEmail, snippet, Date.now() - minutes * MIN]);
+    const emailCard = async (phone: string) => {
+      const { id } = await workedTask(phone);
+      const saved = JSON.parse((await row(id)).metadata);
+      Object.assign(saved.task, { sessionId: null, customerPhone: null, email: { mailboxEmail: "office@example.test", threadId: "T-1", fromEmail: "dana@example.test", replyToEmail: "dana@example.test", recipientEmail: "office@example.test", subject: "Friday", rfcMessageId: "<x@example.test>" } });
+      await pool.query("UPDATE ops_chat_messages SET metadata = ? WHERE id = ?", [JSON.stringify(saved), id]); forgetLooks();
+      return id;
+    };
+    const events = async () => (await cardsToLookAt(db, Date.now())).map((due) => due.events.map((event) => event.text));
+    it("the customer's next email, also when Instinct already answered it", async () => {
+      await emailCard("+13025550230");
+      expect(await events()).toEqual([]);
+      await receipt("T-1", "Dana@example.test", "Friday is fine after all", 5);
+      await meta("T-1", "office@example.test", "Great, see you Friday", 4);
+      await pool.query("INSERT INTO gmail_sent_log (threadId, messageId, agentOpenId, agentName, sentAt) VALUES ('T-1', 'M-2', 'instinct', 'Instinct', ?)", [ago(4)]);
+      expect(await events()).toEqual([['The customer emailed: "Friday is fine after all"']]);
+    });
+    it("an email Instinct didn't take, and a coworker's reply from Gmail; never an AI's own", async () => {
+      await emailCard("+13025550231");
+      await meta("T-1", "dana@example.test", "Any news?", 5);
+      expect(await events()).toEqual([['The customer emailed: "Any news?"']]);
+      await meta("T-1", "office@example.test", "We refunded you", 5);
+      expect(await events()).toEqual([['Someone in the office emailed the customer: "We refunded you"']]);
+      await pool.query("INSERT INTO gmail_sent_log (threadId, messageId, agentOpenId, agentName, sentAt) VALUES ('T-1', 'M-3', 'maya', 'Maya', ?)", [ago(5)]);
+      expect(await events()).toEqual([]);
+    });
+    it("a text wakes the email card and an email wakes the text card, when a booking has both", async () => {
+      const { id: textCard } = await workedTask("+13025550232");
+      const id = await emailCard("+13025550233");
+      await booking("+13025550232", "dana@example.test");
+      await receipt("T-9", "dana@example.test", "One more thing", 5); forgetLooks();
+      expect((await cardsToLookAt(db, Date.now())).map((due) => due.card.id).sort()).toEqual([textCard, id].sort());
+    });
+  });
+
+  it("a card nobody ever picked up gets its teammate, once, told that it isn't new; a person's card and a finished one don't", async () => {
+    forgetNeverPickedUp();
+    const make = async (phone: string) => {
+      const [session]: any = await pool.query("INSERT INTO conversation_sessions (leadPhone, leadName, messageHistory) VALUES (?, 'Dana Reyes', '[]')", [phone]);
+      const id = await db.transaction(async (tx) => (await createClaudeCustomerTaskPersistence().createTask(tx, { sessionId: Number(session.insertId), customerName: "Dana Reyes", customerPhone: phone, sourceMessageId: `NP-${Math.random()}`,
+        sourceText: "You said someone would call me about the oven", receivedAt: Date.now() - 9_000 * MIN, receivingPhoneNumberId: "PN-line-2", receivingPhoneNumber: "+13025550100" },
+      { replyText: "Let me check!", task: { title: "Call about the oven", items: [{ title: "Call about the oven", evidenceQuote: "call me about the oven" }] } } as any, `np:${Math.random()}`))!);
+      await pool.query("UPDATE ops_chat_messages SET createdAt = ? WHERE id = ?", [ago(9_000), id]);
+      return id;
+    };
+    const lost = await make("+13025550240"), theirs = await make("+13025550241");
+    await store().claimTask(theirs, { id: "staff-7", name: "Jo Park" });
+    expect((await cardsNeverPickedUp(db, Date.now())).map((card) => card.id)).toEqual([lost]);
+    script.push(toolUse("finish_card", { outcome: "needs_you", summary: "Nobody called Dana.", message: "@Jo Park nobody called Dana about the oven yet." }));
+    expect(await followThroughNewCards(db, deps, Date.now())).toBe(1);
+    await vi.waitFor(async () => { expect((await thread(lost)).at(-1)?.body).toContain("nobody called Dana"); }, { timeout: 8000 });
+    expect(asked[0]).toContain("This card is not new");
+    expect(asked[0]).not.toContain("A new card came in");
+    expect(await cardsNeverPickedUp(db, Date.now())).toEqual([]);
+    expect((await store().get(lost))!.status).not.toBe("done");
   });
 });

@@ -321,7 +321,9 @@ export function paymentCheckNote(card: Pick<ChatRow, "quickAction" | "metadata">
 export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = [], records: RecordsFirst | null = null): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
   return [
-    `[A new card came in. Nobody asked you: you're picking it up on your own, as ${teammate.name}, the way a great office teammate would. The card and its blurb stay as they are; your job is what happens next.]`,
+    Number.isFinite(at) && Date.now() - at > FOLLOW_THROUGH_MAX_AGE_MS
+      ? `[This card is not new: it has been open since ${easternTime(at)} and no teammate picked it up. You're picking it up now on your own, as ${teammate.name}. Much may have happened since: check the records and the thread for what is already settled, by anyone, before you do or draft anything. What nobody did is still yours to follow through. A promise, a refund, a payment, a complaint or an unanswered question is not settled because time passed.]`
+      : `[A new card came in. Nobody asked you: you're picking it up on your own, as ${teammate.name}, the way a great office teammate would. The card and its blurb stay as they are; your job is what happens next.]`,
     `THE CARD (card id ${card.id}, kind ${card.quickAction}, from ${card.authorName}, ${Number.isFinite(at) ? easternTime(at) : "just now"}):`,
     card.body.slice(0, 3000),
     `Card details: ${cardDetails(card.metadata)}`,
@@ -417,6 +419,32 @@ export async function cardsToFollowThrough(db: Db, nowMs: number): Promise<CardR
   return left.filter((row) => row.quickAction !== "claude_customer_task" || ready.has(row.id));
 }
 
+/**
+ * Task cards nobody ever picked up (owner-approved 2026-12-30: every AI teammate keeps responsibility for their work): made
+ * before the teammates did this, or missed while the app was down, they were past the 30 minutes and belonged to no one.
+ * Open, unclaimed, not older than 30 days: each is picked up once, the oldest first, with the same key as a new card.
+ */
+export const NEVER_PICKED_UP_DAYS = 30;
+const NEVER_PICKED_UP_EVERY_MS = 10 * 60_000;
+let neverCheckedAt = 0;
+export const forgetNeverPickedUp = () => { neverCheckedAt = 0; };
+export async function cardsNeverPickedUp(db: Db, nowMs: number): Promise<CardRow[]> {
+  const rows = await db.select(ROW).from(opsChatMessages).where(and(
+    eq(opsChatMessages.quickAction, "claude_customer_task"), isNull(opsChatMessages.dmThread), isNull(opsChatMessages.threadParentId),
+    or(isNull(opsChatMessages.channel), ne(opsChatMessages.channel, CHANGE_PART_CHANNEL)),
+    gte(opsChatMessages.createdAt, new Date(nowMs - NEVER_PICKED_UP_DAYS * 24 * 60 * 60_000)),
+    lte(opsChatMessages.createdAt, new Date(nowMs - FOLLOW_THROUGH_MAX_AGE_MS)),
+    like(opsChatMessages.metadata, "%\"status\":\"unclaimed\"%"),
+  )).orderBy(asc(opsChatMessages.id)).limit(200) as CardRow[];
+  const open = (Array.isArray(rows) ? rows : []).filter(needsFollowThrough);
+  if (!open.length) return [];
+  const taken = await db.select({ key: opsChatMessages.activeDedupKey }).from(opsChatMessages).where(inArray(opsChatMessages.activeDedupKey, open.map((row) => followKey(row.id)))) as Array<{ key: string | null }>;
+  const done = new Set(taken.map((row) => readFollowKey(row.key)));
+  const left = open.filter((row) => !done.has(row.id));
+  const ready = await (await import("../instinct/changeParts")).leftoversReady(db, left);
+  return left.filter((row) => ready.has(row.id));
+}
+
 function insertId(result: unknown): number {
   const first = Array.isArray(result) ? result[0] : result;
   return Number((first as { insertId?: number })?.insertId ?? 0);
@@ -487,11 +515,13 @@ type LookWork = {
   reminders: readonly WaitingReminder[];
   /** Everything up to here has been read; the thread's newest message when they started. */
   seen: number; afterId: number;
+  /** When it started, and what is new (./cardNews). */
+  from: number; events: LookDue["events"];
 };
 
 /** Posts how a look ended as a new message in the card's thread; the card's line then shows it. */
 async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean }): Promise<number> {
-  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId },
+  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from },
     ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}) },
     ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}) };
   return insertId(await db.insert(opsChatMessages).values({ channel: root.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: input.text.slice(0, 8000),
@@ -565,6 +595,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<{ 
       // Ask first (owner, 2026-12-27): what texts a customer (or, on a same-day card, anyone) waits for a person's OK.
       const refusal = askFirstRefusal(root.quickAction, name, input);
       if (refusal) return { output: { error: refusal } };
+      // Nobody is called twice by an AI on one card unless something happened since (./cardNews).
+      const called = name === "call_person" ? await alreadyCalled(db, root.id, String(input.phone ?? ""), look?.events ?? []) : null;
+      if (called) return { output: { error: called }, action: { tool: name, ok: false, summary: "Not called again: nothing new since the last call" } };
       return extraNames.has(name) ? extra.run(name, input) : base.run(name, input);
     };
     const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
@@ -663,7 +696,7 @@ function tickFor(db: Db, teammate: Teammate): MayaToolRunner {
 }
 
 /** The teammate comes back to a card they already worked, told what is new on it. Never throws. */
-export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardId: number; teammate: Teammate; anchorId: number; seen: number; events: LookDue["events"]; retry?: boolean }): Promise<FollowThroughState | "skipped"> {
+export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardId: number; teammate: Teammate; anchorId: number; seen: number; events: LookDue["events"]; retry?: boolean; last?: boolean }): Promise<FollowThroughState | "skipped"> {
   const { cardIsOpen, cardSteps, lookOpening, lookRules, personWithCard, waitingReminders } = await import("./cardFollowUp");
   const root = await readCard(db, input.cardId);
   if (!root || !cardIsOpen(root)) return "skipped";
@@ -674,7 +707,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
   const reminders = await waitingReminders(db, root.id), owner = personWithCard(root);
   const at = new Date(root.createdAt).getTime();
   const people = await peopleToTag(deps);
-  const opening = { teammate: teammate.name, events: input.events, retry: input.retry, owner, reminders, steps: cardSteps(root) };
+  const opening = { teammate: teammate.name, events: input.events, retry: input.retry, last: input.last, owner, reminders, steps: cardSteps(root) };
   const note = (records: RecordsFirst | null) => [
     ...lookOpening(opening), "",
     `THE CARD (card id ${root.id}, kind ${root.quickAction}, from ${root.authorName}, ${Number.isFinite(at) ? easternTime(at) : "earlier"}):`,
@@ -693,7 +726,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
   let worked: { state: FollowThroughState; asks: number[] };
   try {
-    worked = await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, note, handoff: null, look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id }, ...(working ? { typing: working } : {}) });
+    worked = await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, note, handoff: null, look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id, from: Date.now(), events: input.events }, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
   if (worked.asks.length) await runHandoffs(db, deps, root.id, worked.asks);
   return worked.state;
@@ -705,9 +738,10 @@ export async function lookAgain(db: Db, deps: FollowThroughDeps, due: LookDue): 
     const teammate = followThroughTeammate(due.card.quickAction);
     // A teammate's ask on the card still waiting for its answer decides how it ends first.
     if (!teammate || await chainOutcome(db, due.card.id) === "going") return "skipped";
-    const { claimLook, finishLook } = await import("./cardFollowUp");
+    const { claimLook, finishLook, lookChain } = await import("./cardFollowUp");
+    const { AI_ONLY_LOOKS } = await import("./cardNews");
     if (!await claimLook(db, due, Date.now())) return "taken";
-    const state = await lookAtCard(db, deps, { cardId: due.card.id, teammate, anchorId: due.anchorId, seen: due.upTo, events: due.events, retry: due.retry });
+    const state = await lookAtCard(db, deps, { cardId: due.card.id, teammate, anchorId: due.anchorId, seen: due.upTo, events: due.events, retry: due.retry, last: lookChain(due) >= AI_ONLY_LOOKS });
     if (state !== "failed") await finishLook(db, due.anchorId, due.upTo, Date.now());
     return state;
   } catch (error) {
@@ -790,6 +824,13 @@ export async function settleCard(db: Db, deps: Pick<FollowThroughDeps, "broadcas
     console.error("[Hand-off] card not settled:", error instanceof Error ? error.message : error);
     return "none";
   }
+}
+
+/** Why this number isn't called again from the card now (null: it may be). */
+async function alreadyCalled(db: Db, cardId: number, phone: string, events: LookDue["events"]): Promise<string | null> {
+  const [{ calledWithoutNews }, { cardThread }] = await Promise.all([import("./cardNews"), import("./cardFollowUp")]);
+  const last = calledWithoutNews(phone, await cardThread(db, cardId), events);
+  return last ? `Not again on your own: this number was already called from this card at ${easternTime(last.at)} (${last.outcome}), and nothing new came in since. Ask a person whether to call again, and finish the card as needs_you.` : null;
 }
 
 type SavedWork = { id: number; authorName: string; state: string | null; onlyOkLeft: boolean; actions: unknown[]; look: boolean };
@@ -925,7 +966,14 @@ export async function followThroughNewCards(db: Db, deps: FollowThroughDeps, now
     if (cards.length || inFlight.size >= FOLLOW_THROUGH_BATCH) return started + cards.length;
     // Nothing new to pick up: a card already worked where something happened since (./cardFollowUp).
     const [due] = (await (await import("./cardFollowUp")).cardsToLookAt(db, nowMs)).filter((look) => !inFlight.has(look.card.id));
-    if (!due) return started;
+    if (!due) {
+      if (nowMs - neverCheckedAt < NEVER_PICKED_UP_EVERY_MS) return started;
+      const [late] = (await cardsNeverPickedUp(db, nowMs)).filter((card) => !inFlight.has(card.id));
+      if (!late) { neverCheckedAt = nowMs; return started; }
+      inFlight.add(late.id);
+      void followThroughCard(db, late, deps).catch(() => "failed" as const).finally(() => { inFlight.delete(late.id); });
+      return started + 1;
+    }
     inFlight.add(due.card.id);
     void lookAgain(db, deps, due).finally(() => { inFlight.delete(due.card.id); });
     return started + 1;
