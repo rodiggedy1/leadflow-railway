@@ -13,6 +13,10 @@ Decided in code, before any AI call (server/maya/cardNews.ts):
 - **No loops.** An AI's own steps, booking changes and messages never wake it on the same card. News that is only an AI's work
   (a call result, a step added to the customer's other card) wakes it at most twice in a row, until a customer or coworker does
   something. The second time it is told to name who has to act.
+- **Ask before calling** (owner, 2026-12-30: "it should not be able to call without permission either"). From a card an AI never calls anyone
+  (customer, team, cleaner or staff) on its own; it says who it would call and what it would say. Before, only same-day cards had
+  this rule. A person's yes, or telling it to call, is the OK. Unchanged: team texts, ETA requests, Instinct's own texts, and the
+  automatic same-day texts and calls.
 - **No repeat calls.** From a card, an AI can't call the same number again unless something came in since or a person wrote.
 - **At most five looks in a day at full speed**, then an hour apart. A coworker's message on the card is never held back.
 - **What isn't news by itself:** the same automatic reply again, a double send, "Liked …" on a statement, a plain thank-you to a

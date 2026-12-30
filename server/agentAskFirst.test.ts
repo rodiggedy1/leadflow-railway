@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
-  askFirstDefinitions, askFirstRefusal, askFirstTools, askWho, CARD_PERMISSION_NOTE, cardPermissionNote, cardToolDefinitions,
+  askFirstDefinitions, askFirstRefusal, askFirstTools, askWho, CARD_PERMISSION_NOTE, cardPermissionNote, cardToolDefinitions, FOLLOW_THROUGH_AGENTS,
   followThroughNote, SAME_DAY_ASK_FIRST_KINDS,
 } from "./maya/followThrough";
 import { isOnlineNow, peopleToAsk, staffToAsk } from "./maya/askPeople";
@@ -23,14 +23,14 @@ const ALL = [
 const names = (defs: Anthropic.Tool[]) => defs.map((d) => d.name);
 
 describe("what a card's tools offer", () => {
-  it("any card: nothing that texts a customer; the textCustomer option is taken off; team texts, calls, emails stay", () => {
+  it("any card: nothing that texts a customer; no calls (owner, 2026-12-30); the textCustomer option is taken off; team texts stay", () => {
     const defs = askFirstDefinitions(ALL, "customer_portal_reschedule_request");
-    expect(names(defs)).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "call_person", "read_customer", "group_text", "set_timer"]);
+    expect(names(defs)).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "read_customer", "group_text", "set_timer"]);
     for (const d of defs) expect(Object.keys((d.input_schema as any).properties ?? {})).not.toContain("textCustomer");
     expect((defs[0]!.input_schema as any).required).toEqual(["bookingId"]);
     expect((ALL[4]!.input_schema as any).properties.textCustomer).toBeDefined();
   });
-  it("Felix's same-day cards: also no calls; texting the team stays (owner: felix doesn't need to ask before texting the team)", () => {
+  it("Felix's same-day cards: the same; texting the team stays (owner: felix doesn't need to ask before texting the team)", () => {
     for (const kind of SAME_DAY_ASK_FIRST_KINDS) {
       expect(names(askFirstDefinitions(ALL, kind)), kind).toEqual(["get_eta", "change_booking", "book_cleaning", "text_team", "read_customer", "group_text", "set_timer"]);
     }
@@ -53,6 +53,11 @@ describe("a tool call that needs an OK is refused (even if the AI tries)", () =>
     expect(askFirstRefusal("payment_recovery", "text_team", {})).toBeNull();
     expect(askFirstRefusal("payment_recovery", "email_customer", {})).toMatch(/OK first/);
     expect(askFirstRefusal("payment_recovery", "reply_by_email", {})).toMatch(/OK first/);
+  });
+  it("calls: on every card, whoever is called; no kind of card is an exception", () => {
+    for (const kind of [...Object.keys(FOLLOW_THROUGH_AGENTS), null]) for (const name of ["call_person", "call_staff"]) {
+      expect(askFirstRefusal(kind, name, { who: "cleaner" }), `${kind} ${name}`).toMatch(/OK first/);
+    }
   });
   it("same-day cards: calls too; team texts and ETA requests go ahead", () => {
     expect(askFirstRefusal("stale_eta", "text_team", {})).toBeNull();
@@ -79,8 +84,8 @@ describe("what the teammate is told", () => {
     expect(cardPermissionNote("stale_eta", ["Pat Lee"])).toMatch(/ASK FIRST ON SAME-DAY CARDS.*@Pat Lee.*needs_you/s);
     expect(cardPermissionNote("stale_eta", [])).toMatch(/never text or email the customer and never call anyone/);
     expect(cardPermissionNote("stale_eta", [])).toContain("text the team or a cleaner (text_team)");
-    expect(cardPermissionNote("payment_recovery", ["Sam"])).toMatch(/ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER.*@Sam.*needs_you/s);
-    expect(cardPermissionNote("payment_recovery")).not.toMatch(/text the customer \(text_customer\)/);
+    expect(cardPermissionNote("payment_recovery", ["Sam"])).toMatch(/ASK FIRST BEFORE TEXTING OR EMAILING A CUSTOMER OR CALLING ANYONE.*you never call anyone on your own.*@Sam.*needs_you/s);
+    expect(cardPermissionNote("payment_recovery")).not.toMatch(/text the customer \(text_customer\)|call \(call_person\)/);
   });
   it("the default note keeps its heading; emailing a customer waits for an OK (owner 2026-12-27)", () => {
     expect(CARD_PERMISSION_NOTE).toContain("PERMISSION FOR THIS CARD");

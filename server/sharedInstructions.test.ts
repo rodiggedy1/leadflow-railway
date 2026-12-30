@@ -14,7 +14,7 @@ import { AGENT_PERSONAS } from "./boardAgentLines";
 import { mayaSystemPrompt } from "./maya/live";
 import { createMayaTools } from "./maya/tools";
 import { createCardTools } from "./maya/followThroughTools";
-import { askFirstDefinitions, askFirstRefusal, CARD_NOT_ALLOWED, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, followThroughTeammate, SAME_DAY_ASK_FIRST_KINDS } from "./maya/followThrough";
+import { askFirstDefinitions, askFirstRefusal, CARD_NOT_ALLOWED, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, followThroughTeammate } from "./maya/followThrough";
 import { askTeammateTool, createAskTeammate, HANDOFF_NAMES } from "./maya/handoffs";
 import { pagesLine } from "./maya/pageAccess";
 import { MORNING_LOOKUPS } from "./maya/morning";
@@ -104,22 +104,19 @@ describe("the tool lists", () => {
     lists.push(JSON.stringify(await toolsFor(MAYA_TEAMMATE, Date.parse("2027-07-04T21:15:00Z"))));
     expect(new Set(lists).size).toBe(1);
   });
-  it("cards have two: one for same-day cards and one for all others, whoever works them", async () => {
+  it("cards have one, whoever works them and whatever the card", async () => {
     const kinds = Object.keys(FOLLOW_THROUGH_AGENTS);
     const lists = await Promise.all(kinds.map(async (kind) => ({ kind, json: JSON.stringify(await cardTools(kind)) })));
-    const sizes = (sameDay: boolean) => new Set(lists.filter(({ kind }) => SAME_DAY_ASK_FIRST_KINDS.has(kind) === sameDay).map(({ json }) => json)).size;
-    expect(sizes(true)).toBe(1);
-    expect(sizes(false)).toBe(1);
+    expect(new Set(lists.map(({ json }) => json)).size).toBe(1);
   });
   it("a card is still not offered what needs a person's OK, and it is still refused if tried", async () => {
     for (const kind of ["claude_customer_task", "stale_eta"]) {
       const names = (await cardTools(kind)).map((tool) => tool.name);
-      for (const blocked of ["text_customer", "email_customer", "send_payment_link", "team_emergency", "reply_in_portal", "reply_by_email"]) {
+      for (const blocked of ["text_customer", "email_customer", "send_payment_link", "team_emergency", "reply_in_portal", "reply_by_email", "call_person", "call_staff"]) {
         expect(names).not.toContain(blocked);
         expect(askFirstRefusal(kind, blocked, {})).toContain("needs a person's OK first");
       }
       for (const blocked of CARD_NOT_ALLOWED) expect(names).not.toContain(blocked);
-      expect(names.includes("call_person")).toBe(kind !== "stale_eta");
     }
   });
   it("ask_teammate names everyone, and asking yourself is refused before anything is saved", async () => {
