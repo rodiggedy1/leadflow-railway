@@ -68,7 +68,8 @@ describe("on the board", () => {
   it("wired in the feed: a teammate's own finish stays theirs, a card left for a person is LeadFlow's once it closes it", () => {
     const page = readFileSync(new URL("../client/src/pages/CommandChatExactLive.tsx", import.meta.url), "utf8");
     expect(page).toContain('const byLeadFlow = followDone && followDone.state !== "needs_you" ? null : leadflowClosed(message.metadata, message.ts);');
-    expect(page).toContain("info={byLeadFlow ? leadflowFold(byLeadFlow) : followDone ?");
+    // `keepOpen ? null :` first: My Home change cards never fold (owner, 2026-12-30); every other card as before.
+    expect(page).toContain("info={keepOpen ? null : byLeadFlow ? leadflowFold(byLeadFlow) : followDone ?");
     expect(page).toContain("byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone");
   });
 });

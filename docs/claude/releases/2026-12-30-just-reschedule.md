@@ -23,9 +23,16 @@ texting AI) already moved these directly. No new tool, permission or switch.
 The card in the screenshot was handled before this release. Someone needs to move that arrival by hand, or tell the teammate in
 its thread to move it.
 
+## Also in this release: one line from the change card
+
+The change card release kept My Home cards open by passing the "fold" setting twice on one line of
+client/src/pages/CommandChatExactLive.tsx. It worked, but it added one type-check error (580 instead of 579). It is now written
+once (`keepOpen ? null : …`). Same behaviour: My Home change cards stay open, every other card folds as before.
+
 ## Tests
 
-server/agentFollowThrough.test.ts: a new check for the two lines.
+- server/agentFollowThrough.test.ts: a new check for the two lines.
+- server/changeCards.test.ts and server/leadflowClosedCards.test.ts: the expected wiring line updated to the single setting.
 
 ## Rollback
 

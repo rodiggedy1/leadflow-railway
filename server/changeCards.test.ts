@@ -143,7 +143,8 @@ describe("wiring on the boards (the old Command Chat page keeps its cards)", () 
     expect(page).toContain("<MyHomeChangeCard message={message} at={message.ts} agent={who} quiet={quiet} />");
     expect(page).toContain("<PortalRequestCard message={message} at={message.ts} agent={who} quiet={quiet} />");
     expect(page).toContain("return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={status} />, card, false, true);");
-    expect(page).toContain("startedAt: followDone.startedAt, doneAt: followDone.at } : null} {...(keepOpen ? { info: null } : {})}>");
+    expect(page).toContain("<CardFold cardKey={`card:${message.id}`} info={keepOpen ? null : byLeadFlow ? leadflowFold(byLeadFlow) : followDone ?");
+    expect(page).not.toContain("{...(keepOpen ? { info: null } : {})}");
     expect(page).not.toContain("changeCardFold");
   });
   it("the same change cards start their threads", () => {

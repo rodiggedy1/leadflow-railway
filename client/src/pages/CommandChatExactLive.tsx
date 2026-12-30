@@ -3051,8 +3051,8 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
     // `keepOpen`: My Home change cards never fold (owner, 2026-12-30: "keep them open and don't close these ones").
     const wrap = (who: { name: string; photo: string | null }, line: ReactNode, card: ReactNode, person = false, keepOpen = false) => <div id={`ccc-command-message-${message.id}`} className="bb-card-host">
       <BoardDelivered name={who.name} photo={who.photo} time={at} line={line} person={person}>
-      <CardFold cardKey={`card:${message.id}`} info={byLeadFlow ? leadflowFold(byLeadFlow) : followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
-        startedAt: followDone.startedAt, doneAt: followDone.at } : null} {...(keepOpen ? { info: null } : {})}><CardSendHost cardId={message.id}><ReceiptBelow.Provider value={Boolean(byLeadFlow)}>{card}</ReceiptBelow.Provider>{byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone
+      <CardFold cardKey={`card:${message.id}`} info={keepOpen ? null : byLeadFlow ? leadflowFold(byLeadFlow) : followDone ? { state: followDone.state, summary: followDone.summary, team: followDone.team?.length ? followDone.team : [followDone.name],
+        startedAt: followDone.startedAt, doneAt: followDone.at } : null}><CardSendHost cardId={message.id}><ReceiptBelow.Provider value={Boolean(byLeadFlow)}>{card}</ReceiptBelow.Provider>{byLeadFlow ? <LeadFlowDone closed={byLeadFlow} cardId={message.id} /> : followDone
         ? <FollowThroughDone info={followDone} cardId={message.id} onOpen={onThread} senderDone={!person && followDone.name === who.name} />
         : <FollowThroughLine cardId={message.id} onOpen={onThread} />}</CardSendHost></CardFold>{cardChat}</BoardDelivered></div>;
     // Customer tasks are delivered by Maya inside the task card itself (it knows the task).
