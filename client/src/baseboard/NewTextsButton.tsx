@@ -5,8 +5,9 @@
 //   the count turns red once someone has waited over 15 minutes.
 // - A new text slides in as a small card at the top right (under any new-lead card) with Reply and Later. Up to 3 stack;
 //   each one tucks itself back into the button after 8 seconds unless the mouse is on it.
-// - Clicking the button shows the 5 most recent texts (people waiting first); "Show all" opens the whole list right there,
-//   with a scroll, instead of going to the inbox. Picking a person opens the existing reply drawer and the list stays open.
+// - Clicking the button shows the 5 most recent texts (people waiting first, under "Waiting for a reply"); "Show more" opens
+//   the 10 most recent right there instead of going to the inbox. Thumbtack's automatic notice is not a wait.
+//   Picking a person opens the existing reply drawer and the list stays open.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
 import React, { useEffect, useRef, useState } from "react";
 import { MessageSquareText, X } from "lucide-react";
@@ -15,7 +16,7 @@ import type { CommandSearchTexts } from "./BoardTexts";
 import { InArrivalSlot } from "./arrivalStack";
 import "./new-texts.css";
 
-/** How many texts the list shows before "Show all". */
+/** How many texts the list shows before "Show more". */
 export const SHOWN_FIRST = 5;
 /** How long an arrival card stays before it tucks back into the button. */
 export const CARD_STAYS_MS = 8_000;
@@ -29,10 +30,24 @@ export type NewTextsInfo = {
   arrivals: number;
 };
 
-/** Waiting for a reply: not opened here yet, and the customer (or cleaner) still has the last word. */
+/** "Show more" opens the list to this many, right there (owner, 2026-12-31: "maybe show last 10"). */
+export const SHOWN_MORE = 10;
+
+/**
+ * Thumbtack's automatic notice ("We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.")
+ * comes from the customer's relay number but the customer did not write it, so nobody is waiting for a reply.
+ * Same exact-sentence test as server/leads/conversationThread.ts isThumbtackRelayNotice: spacing, apostrophe style and case ignored.
+ */
+export function isThumbtackNotice(text: unknown): boolean {
+  return typeof text === "string" && text.replace(/[\u2018\u2019\u02bc]/g, "'").replace(/\s+/g, " ").trim().toLowerCase()
+    === "we couldn't connect you yet. to contact this customer, accept the lead on thumbtack.";
+}
+
+/** Waiting for a reply: not opened here yet, and the customer (or cleaner) still has the last word (not Thumbtack's notice). */
 export function waitingTexts<T extends BoardTextConversation>(conversations: readonly T[], unreadIds: readonly number[]): T[] {
   const unread = new Set(unreadIds);
-  return conversations.filter((c) => unread.has(c.id) && c.hasUnanswered).sort((a, b) => textTime(b) - textTime(a));
+  return conversations.filter((c) => unread.has(c.id) && c.hasUnanswered && !isThumbtackNotice(c.lastMessageText))
+    .sort((a, b) => textTime(b) - textTime(a));
 }
 
 /** The list: people waiting first, then everyone else, each newest first. */
@@ -153,20 +168,25 @@ export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: 
   texts: CommandSearchTexts; unreadIds: readonly number[]; onClose: () => void; nowMs?: number;
 }) {
   const [all, setAll] = useState(false);
-  const { rows, waiting, unread } = newTextsList(texts.conversations, unreadIds);
-  const shown = all ? rows : rows.slice(0, SHOWN_FIRST);
-  const row = (conversation: BoardTextConversation) => {
+  const { rows, waiting } = newTextsList(texts.conversations, unreadIds);
+  const shown = rows.slice(0, all ? SHOWN_MORE : SHOWN_FIRST);
+  const firstRecent = shown.findIndex((c) => !waiting.has(c.id));
+  const moreWaiting = Math.max(0, waiting.size - shown.filter((c) => waiting.has(c.id)).length);
+  const row = (conversation: BoardTextConversation, index: number) => {
     const name = textName(conversation);
     const words = conversation.lastMessageText?.trim() || textPreview(conversation);
     const isWaiting = waiting.has(conversation.id);
-    const isNew = unread.has(conversation.id);
     return (
-      <button type="button" key={conversation.id} className={`bb-nt-row${isNew ? " is-new" : ""}`} onClick={() => texts.onOpen(conversation)}
-        aria-label={`${isWaiting ? "Waiting for a reply:" : isNew ? "New text from" : "Texts with"} ${name}: open texts`}>
-        <img src={texts.portraitFor(name)} alt="" />
-        <span className="bb-nt-words"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><small>{words}</small></span>
-        <span className="bb-nt-when"><time className={isWaiting && isLate(conversation, nowMs) ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time>{isNew ? <i className="bb-nt-dot" aria-hidden="true" /> : null}</span>
-      </button>
+      <React.Fragment key={conversation.id}>
+        {index === 0 && isWaiting ? <h4 className="bb-nt-label">Waiting for a reply</h4> : null}
+        {index === firstRecent ? <h4 className="bb-nt-label">Recent</h4> : null}
+        <button type="button" className={`bb-nt-row${isWaiting ? " is-waiting" : ""}`} onClick={() => texts.onOpen(conversation)}
+          aria-label={`${isWaiting ? "Waiting for a reply:" : "Texts with"} ${name}: open texts`}>
+          <img src={texts.portraitFor(name)} alt="" />
+          <span className="bb-nt-words"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><small>{words}</small></span>
+          <time className={isWaiting && isLate(conversation, nowMs) ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time>
+        </button>
+      </React.Fragment>
     );
   };
   return (
@@ -178,9 +198,12 @@ export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: 
         {!rows.length ? <p className="bb-nt-empty">No texts yet.</p> : null}
       </div>
       {rows.length > SHOWN_FIRST ? (
-        <button type="button" className="bb-nt-all" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show fewer" : `Show all ${rows.length} texts`}
-        </button>
+        <footer className="bb-nt-foot">
+          <span>{moreWaiting ? `+${moreWaiting} more waiting` : null}</span>
+          <button type="button" className="bb-nt-all" aria-expanded={all} onClick={() => setAll((value) => !value)}>
+            {all ? "Show fewer" : "Show more"}
+          </button>
+        </footer>
       ) : null}
     </section>
   );
