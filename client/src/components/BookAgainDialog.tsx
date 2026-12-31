@@ -39,9 +39,14 @@ function Stepper({ label, value, min, max, onChange }: { label: string; value: n
     <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(value + 1)}><Plus size={13} /></button></div></div>;
 }
 
+/** What to book again from: a LeadFlow booking, or (owner, 2026-12-31: "l27 imports should act the same as leadflow
+ * bookings") a Launch27 import's visit (its job id). Exactly one. */
+export type BookAgainSource = { bookingId: number; launch27JobId?: undefined } | { launch27JobId: number; bookingId?: undefined };
+
 /** Reclean (owner, 2026-12-16): the same popup, as a one-time cleaning with the last cleaning's team and $0 (editable). */
-export function BookAgainDialog({ bookingId, onClose, onOpenBooking, reclean = false }: { bookingId: number; onClose: () => void; onOpenBooking: (bookingId: number, date: string) => void; reclean?: boolean }) {
-  const draft = trpc.bookings.bookAgainDraft.useQuery({ bookingId }, { staleTime: 0, refetchOnWindowFocus: false, retry: false });
+export function BookAgainDialog({ bookingId, launch27JobId, onClose, onOpenBooking, reclean = false }: { bookingId?: number; launch27JobId?: number; onClose: () => void; onOpenBooking: (bookingId: number, date: string) => void; reclean?: boolean }) {
+  const source = bookingId !== undefined ? { bookingId } : { launch27JobId: launch27JobId! };
+  const draft = trpc.bookings.bookAgainDraft.useQuery(source, { staleTime: 0, refetchOnWindowFocus: false, retry: false });
   const book = trpc.bookings.bookAgain.useMutation({ retry: false });
   const assign = trpc.bookings.assignTeam.useMutation({ retry: false });
   // Owner (2026-12-07): the optional hold is the new appointment's own Pre-authorize, like every other appointment.
@@ -85,7 +90,7 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking, reclean = f
     if (!details || !canBook || totalCents === null) return;
     setError(null);
     try {
-      const result = await book.mutateAsync({ sourceBookingId: bookingId, idempotencyKey: key.current, requestedLocalDate: date, details: { ...details, extras: Object.fromEntries(chosenExtras) },
+      const result = await book.mutateAsync({ ...(bookingId !== undefined ? { sourceBookingId: bookingId } : { sourceLaunch27JobId: launch27JobId! }), idempotencyKey: key.current, requestedLocalDate: date, details: { ...details, extras: Object.fromEntries(chosenExtras) },
         priceCents: custom, expectedTotalCents: totalCents, ...(reclean ? { reclean: { priceCents } } : {}) });
       let teamError: string | null = null;
       if (result.created && useTeam && team?.id) {
@@ -127,7 +132,9 @@ export function BookAgainDialog({ bookingId, onClose, onOpenBooking, reclean = f
       </div>
       {held !== "no" && held !== "busy" && held !== "yes" && <p className="bka-error" role="alert">{held}</p>}
     </div> : details && draft.data && <div className="bka-body">
-      <p className="bka-from"><b>{draft.data.source.customerName}</b> · {draft.data.source.customerPhone} · copied from {draft.data.source.publicBookingNumber}</p>
+      <p className="bka-from"><b>{draft.data.source.customerName}</b> · {draft.data.source.customerPhone} · copied from {draft.data.source.kind === "launch27" ? `Launch27 visit ${draft.data.source.publicBookingNumber}` : draft.data.source.publicBookingNumber}</p>
+      {draft.data.source.kind === "launch27" && <p className="bka-note" role="note">This creates a LeadFlow booking that LeadFlow manages and bills. Don't also book it in Launch27.</p>}
+      {draft.data.notices.map(notice => <p key={notice} className="bka-note">{notice}</p>)}
       <section className="bka-section"><h4>Date</h4>
         <div className="bka-chips">{quickDates.map(([label, value]) => <button key={label} type="button" className={date === value ? "is-on" : ""} onClick={() => setDate(value)}>{label}<small>{dayLabel(value)}</small></button>)}</div>
         <label className="bka-field">Or pick a date<input type="date" min={today} value={date} onChange={event => setDate(event.target.value)} aria-label="Date" /></label>

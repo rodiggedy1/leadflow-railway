@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, CornerDownLeft, Loader2, MapPin, Phone, Search, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import type { BookAgainSource } from "./BookAgainDialog";
 import "./booking-crm-search.css";
 
 /** Booking CRM search (owner-approved 2026-12-01): every booking on every date (LeadFlow and Launch27), by name, phone in
@@ -42,7 +43,7 @@ const phoneMatches = (phone: string | null, query: string) => {
   return /^[\d\s()+.\-]+$/.test(query.trim()) && digits.length >= 4 && (phone ?? "").replace(/\D/g, "").includes(digits.length === 11 ? digits.slice(1) : digits);
 };
 
-export function BookingCrmSearch({ model, onBookAgain, onReclean }: { model: Model; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void }) {
+export function BookingCrmSearch({ model, onBookAgain, onReclean }: { model: Model; onBookAgain?: (source: BookAgainSource) => void; onReclean?: (source: BookAgainSource) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -126,8 +127,16 @@ export function BookingCrmSearch({ model, onBookAgain, onReclean }: { model: Mod
               {result.customerEmail && !result.customerPhone && <span><Highlight text={result.customerEmail} query={debounced} /></span>}</span>
             {result.address && <span className="bcs-line3"><MapPin size={10} /><Highlight text={result.address} query={debounced} /></span>}
             <span className="bcs-links">
-            {result.kind === "booking" && onBookAgain && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onBookAgain(Number(result.key.slice("booking:".length))); }}>Book again</button>}
-            {result.kind === "booking" && onReclean && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onReclean(Number(result.key.slice("booking:".length))); }}>Reclean</button>}
+            {(() => {
+              // Owner (2026-12-31): Launch27 imports act the same as LeadFlow bookings: Book again and Reclean on both.
+              const source: BookAgainSource | null = result.kind === "booking" ? { bookingId: Number(result.key.slice("booking:".length)) }
+                : result.key.startsWith("leadflow:job:") ? { launch27JobId: Number(result.key.slice("leadflow:job:".length)) } : null;
+              if (!source) return null;
+              return <>
+                {onBookAgain && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onBookAgain(source); }}>Book again</button>}
+                {onReclean && <button type="button" className="bcs-all bcs-again" onClick={event => { event.stopPropagation(); setOpen(false); onReclean(source); }}>Reclean</button>}
+              </>;
+            })()}
             {result.visitCount > 0 && <button type="button" className="bcs-all" aria-expanded={showVisits}
               onClick={event => { event.stopPropagation(); setExpanded(showVisits ? null : `${result.kind}:${result.key}`); }}>
               All visits ({result.visitCount})<ChevronDown size={11} /></button>}

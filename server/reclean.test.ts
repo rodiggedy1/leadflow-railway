@@ -20,7 +20,7 @@ describe("Reclean", () => {
     expect(dialog).toContain('setPrice(reclean ? "0.00" : (draft.data.priceCents / 100).toFixed(2));');
     expect(dialog).toContain('frequency: "one-time"');
     expect(dialog).toContain("reclean ? draft.data?.lastTeam ?? draft.data?.team : draft.data?.team");
-    expect(page).toContain("onClick={() => onReclean(active.id)}>Reclean</button>");
+    expect(page).toContain('onClick={() => onReclean(active.source === "booking" ? { bookingId: active.id } : { launch27JobId: active.id })}>Reclean</button>');
   });
   it("a reclean is marked when booked and reads Reclean in the list and as a badge in the booking", () => {
     expect(readFileSync("server/bookAgainService.ts", "utf8")).toContain('bookingSource: input.reclean ? "reclean" : "popup"');

@@ -149,7 +149,7 @@ describe("Booking CRM drawer V10 (owner-approved 2026-12-09): same actions, new 
       "onDone={() => { setMoveFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); model.setActiveKey(null); }}",
       "onClose={() => setEditPriceFor(null)}",
       "onSaved={() => { setEditPriceFor(null); model.setImportSummary?.(null); model.refreshBookingAndFunnelQueries?.(); }}",
-      "onClick={() => onBookAgain(active.id)}",
+      "onClick={() => onBookAgain({ bookingId: active.id })}",
       "onClick={() => setMoveFor(active.key)}",
       // Skip / Unassign now run from their confirm popup (owner, 2026-12-10); same model actions.
       "onClick={() => { setConfirmFor(null); model.skipActiveAppointment(); }}",

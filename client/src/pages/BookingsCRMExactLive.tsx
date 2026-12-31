@@ -13,7 +13,7 @@ import { PortalJobStatus, RemovePortalPhoto } from "@/components/PortalJobCorrec
 import { EditPriceDialog } from "@/components/EditPriceDialog";
 import { EditCustomerDetailsDialog } from "@/components/EditCustomerDetailsDialog";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
-import { BookAgainDialog } from "@/components/BookAgainDialog";
+import { BookAgainDialog, type BookAgainSource } from "@/components/BookAgainDialog";
 import { Launch27MoveDialog } from "@/components/Launch27MoveDialog";
 import { NativeBookingAmountEditor, type NativeBookingAmountSaveControl, type NativeBookingAmountSaveState } from "@/components/NativeBookingAmountEditor";
 import { PUBLIC_BOOKING_PRICED_EXTRAS } from "@shared/publicBookingPricing";
@@ -1205,7 +1205,7 @@ function OneTimeDialog({ model, onClose }: { model: any; onClose: () => void }) 
 
 type DrawerTab = "overview" | "appointments" | "payments" | "notes" | "field" | "activity";
 
-export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean, openOn }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (bookingId: number) => void; onReclean?: (bookingId: number) => void;
+export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain, onReclean, openOn }: { model: any; onCancel?: () => void; onReinstate?: (bookingId: number, jobId: number | null) => void; onBookAgain?: (source: BookAgainSource) => void; onReclean?: (source: BookAgainSource) => void;
   /** A link opened this booking on one of its tabs (Baseboard Bookings, from the morning meeting's cards, 2026-12-20). */
   openOn?: { key: string; tab: string } | null }) {
   const { active } = model;
@@ -1755,8 +1755,8 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
           {onBookAgain && (
             <div className="bcr-v10-section-head bcr-v10-panel-head">
               <small>APPOINTMENTS</small>
-              <button type="button" className="bcr-v10-link" onClick={() => onBookAgain(active.id)}>+ Book again</button>
-              {onReclean && <button type="button" className="bcr-v10-link" onClick={() => onReclean(active.id)}>+ Reclean</button>}
+              <button type="button" className="bcr-v10-link" onClick={() => onBookAgain({ bookingId: active.id })}>+ Book again</button>
+              {onReclean && <button type="button" className="bcr-v10-link" onClick={() => onReclean({ bookingId: active.id })}>+ Reclean</button>}
             </div>
           )}
           {active.source === "booking" && model.appointmentsQuery && <BookingAppointmentsSection model={model} onReinstate={onReinstate ? jobId => onReinstate(active.id, jobId) : undefined} />}
@@ -2278,9 +2278,12 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
           )}
           <small className="bcr-v10-menu-label">Booking</small>
           {/* Book again (owner, 2026-12-01): the same booking for a new date, in one popup; with the other booking buttons. */}
-          {active.source === "booking" && onBookAgain && <button type="button" className="bcr-book-again" onClick={() => onBookAgain(active.id)}>Book again</button>}
+          {/* Launch27 imports (owner, 2026-12-31: "l27 imports should act the same as leadflow bookings"): the same two buttons. */}
+          {(active.source === "booking" || active.source === "leadflow") && onBookAgain && <button type="button" className="bcr-book-again"
+            onClick={() => onBookAgain(active.source === "booking" ? { bookingId: active.id } : { launch27JobId: active.id })}>Book again</button>}
           {/* Reclean (owner, 2026-12-16): Book again as a one-time cleaning, last cleaning's team, $0 (editable). */}
-          {active.source === "booking" && onReclean && <button type="button" className="bcr-book-again" onClick={() => onReclean(active.id)}>Reclean</button>}
+          {(active.source === "booking" || active.source === "leadflow") && onReclean && <button type="button" className="bcr-book-again"
+            onClick={() => onReclean(active.source === "booking" ? { bookingId: active.id } : { launch27JobId: active.id })}>Reclean</button>}
           {onReinstate && active.source === "booking" && ["cancelled", "canceled"].includes(String(active.status).toLowerCase()) ? (
             <button type="button" className="bcr-save-changes bcr-reinstate" onClick={() => onReinstate(active.id, null)}>Reinstate booking</button>
           ) : (
@@ -2341,8 +2344,8 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
   // Cancelled tab and the cancel / reinstate popups (owner, 2026-11-30).
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
-  const [recleanFor, setRecleanFor] = useState<number | null>(null);
+  const [bookAgainFor, setBookAgainFor] = useState<BookAgainSource | null>(null);
+  const [recleanFor, setRecleanFor] = useState<BookAgainSource | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   const {
     view,
@@ -2761,7 +2764,7 @@ function ExactBookingsCRMShell({ model }: { model: any }) {
       )}
       <PhotoLightbox model={model} />
       {newBookingOpen && <InternalBooking onClose={() => setNewBookingOpen(false)} />}
-      {(bookAgainFor !== null || recleanFor !== null) && <BookAgainDialog bookingId={(recleanFor ?? bookAgainFor)!} reclean={recleanFor !== null} onClose={() => { setBookAgainFor(null); setRecleanFor(null); }}
+      {(bookAgainFor !== null || recleanFor !== null) && <BookAgainDialog {...(recleanFor ?? bookAgainFor)!} reclean={recleanFor !== null} onClose={() => { setBookAgainFor(null); setRecleanFor(null); }}
         onOpenBooking={(bookingId, date) => { model.setView("bookings"); model.setStatus("All"); model.setQuery(""); model.setDate(date); model.setActiveKey(`booking:${bookingId}`); }} />}
       {newQuoteOpen && (
         <div className="bcr-quote-modal-backdrop" role="dialog" aria-modal="true" aria-label="Create customer quote" onClick={() => setNewQuoteOpen(false)}>

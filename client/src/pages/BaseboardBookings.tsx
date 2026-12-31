@@ -14,7 +14,7 @@ import NativeBookingsWorkspace from "@/components/NativeBookingsWorkspace";
 import { BookingCrmSearch } from "@/components/BookingCrmSearch";
 import { BookingDatePicker, addDays } from "@/components/BookingDatePicker";
 import { todayInNewYork } from "@/components/RescheduleCalendar";
-import { BookAgainDialog } from "@/components/BookAgainDialog";
+import { BookAgainDialog, type BookAgainSource } from "@/components/BookAgainDialog";
 import { CancelBookingDialog, CancelledPanel, ReinstateDialog } from "@/components/BookingCancelReinstate";
 import { BookingDetailDrawer, BookingListFilters, BookingListRow, PhotoLightbox } from "@/pages/BookingsCRMExactLive";
 import { bookingLinkFrom } from "@/baseboard/meetingCardsView";
@@ -31,8 +31,8 @@ function BaseboardBookingsView({ model }: { model: any }) {
   // Cancelled tab and the cancel / reinstate / book again / reclean popups, exactly as on the old page.
   const [showCancelled, setShowCancelled] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [bookAgainFor, setBookAgainFor] = useState<number | null>(null);
-  const [recleanFor, setRecleanFor] = useState<number | null>(null);
+  const [bookAgainFor, setBookAgainFor] = useState<BookAgainSource | null>(null);
+  const [recleanFor, setRecleanFor] = useState<BookAgainSource | null>(null);
   const [reinstateFor, setReinstateFor] = useState<{ bookingId: number; jobId: number | null } | null>(null);
   // A link to one booking (the morning meeting's cards, 2026-12-20): opens it the way Book again's "Open booking" does.
   const [linked] = useState(() => bookingLinkFrom(typeof window === "undefined" ? "" : window.location.search));
@@ -206,7 +206,7 @@ function BaseboardBookingsView({ model }: { model: any }) {
           />
         )}
         <PhotoLightbox model={model} />
-        {(bookAgainFor !== null || recleanFor !== null) && <BookAgainDialog bookingId={(recleanFor ?? bookAgainFor)!} reclean={recleanFor !== null} onClose={() => { setBookAgainFor(null); setRecleanFor(null); }}
+        {(bookAgainFor !== null || recleanFor !== null) && <BookAgainDialog {...(recleanFor ?? bookAgainFor)!} reclean={recleanFor !== null} onClose={() => { setBookAgainFor(null); setRecleanFor(null); }}
           onOpenBooking={(bookingId, date) => { model.setView("bookings"); model.setStatus("All"); model.setQuery(""); model.setDate(date); model.setActiveKey(`booking:${bookingId}`); }} />}
       </div>
     </div>
