@@ -113,7 +113,7 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     expect(await visits(b.bookingId)).toEqual([expect.objectContaining({ bookingStatus: "assigned", teamId: team })]);
   });
 
-  it("which bookings go on: staff bookings (also while waiting for the card) yes; a website booking still at the payment step, a Launch27 migration, a past date, a cancelled booking no", async () => {
+  it("which bookings go on: every booking, paid or not (owner, 2026-12-31); a Launch27 migration, a past date, a cancelled booking no", async () => {
     const staffWaiting = await booked({ status: "pending_payment", staff: true });
     const publicUnpaid = await booked({ status: "pending_payment", staff: false });
     const migration = await booked({ source: "launch27_migration" });
@@ -121,10 +121,8 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     const cancelled = await booked();
     await db.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, cancelled.bookingId));
     expect(await placeBookedBookingOnSchedule(staffWaiting.bookingId)).toBe(true);
-    for (const b of [publicUnpaid, migration, past, cancelled]) { expect(await placeBookedBookingOnSchedule(b.bookingId)).toBe(false); expect(await visits(b.bookingId)).toHaveLength(0); }
-    // The website booking goes on as soon as the customer finishes the payment step (it is booked then).
-    await db.update(bookings).set({ status: "needs_attention" }).where(eq(bookings.id, publicUnpaid.bookingId));
     expect(await placeBookedBookingOnSchedule(publicUnpaid.bookingId)).toBe(true);
+    for (const b of [migration, past, cancelled]) { expect(await placeBookedBookingOnSchedule(b.bookingId)).toBe(false); expect(await visits(b.bookingId)).toHaveLength(0); }
   });
 
   it("staff editing an Unassigned booking keeps the existing rule (status only); assigning the team brings the booking's current details", async () => {
@@ -240,12 +238,13 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     const m = await booked({ source: "launch27_migration" }), scheduled = await booked();
     await placeBookedBookingOnSchedule(scheduled.bookingId);
     const list = await listUnscheduledBookings(db);
-    expect(list.map(row => row.bookingId).sort()).toEqual([a.bookingId, w.bookingId].sort());
+    expect(list.map(row => row.bookingId).sort()).toEqual([a.bookingId, w.bookingId, p.bookingId].sort());
     expect(list[0]).toMatchObject({ customerName: expect.stringContaining("Fictional Unassigned"), time: "08:30", teamName: null });
-    const result = await placeUnscheduledBookings(db, [a.bookingId, w.bookingId, p.bookingId], "Owner Test");
-    expect(result.placed.map(row => row.bookingId).sort()).toEqual([a.bookingId, w.bookingId].sort());
-    expect(result.skipped).toBe(1); // the website booking still at the payment step is never placed
-    for (const b of [p, old, m]) expect(await visits(b.bookingId)).toHaveLength(0);
+    const result = await placeUnscheduledBookings(db, [a.bookingId, w.bookingId, p.bookingId, old.bookingId], "Owner Test");
+    // The website booking still at the payment step is a real booking too (owner, 2026-12-31).
+    expect(result.placed.map(row => row.bookingId).sort()).toEqual([a.bookingId, w.bookingId, p.bookingId].sort());
+    expect(result.skipped).toBe(1); // the past one
+    for (const b of [old, m]) expect(await visits(b.bookingId)).toHaveLength(0);
     expect(await listUnscheduledBookings(db)).toEqual([]);
     const [saved] = await db.select().from(appSettings).where(eq(appSettings.key, UNSCHEDULED_PLACEMENT_SETTING));
     expect(JSON.parse(saved.value)).toMatchObject({ by: "Owner Test", placed: expect.arrayContaining([expect.objectContaining({ bookingId: a.bookingId, jobId: expect.any(Number) })]) });
@@ -260,7 +259,7 @@ run("Every booking on the schedule, team or not, and the AI changing it (local T
     expect(listed.map(row => row.bookingId)).toEqual(expect.arrayContaining([b.bookingId, waiting.bookingId]));
     expect(listed.map(row => row.bookingId)).not.toContain(onIt.bookingId); // already on the schedule: shown as its appointment
     expect(listed.find(row => row.bookingId === b.bookingId)).toMatchObject({ placeable: true, time: "08:30" });
-    expect(listed.find(row => row.bookingId === waiting.bookingId)).toMatchObject({ placeable: false, status: "pending_payment" });
+    expect(listed.find(row => row.bookingId === waiting.bookingId)).toMatchObject({ placeable: true, status: "pending_payment" }); // owner, 2026-12-31
     expect((await placeUnscheduledBookings(db, [b.bookingId], "Owner Test")).placed).toHaveLength(1); // Put on schedule
     expect((await readBookingsWithoutVisit(db, b.date)).map(row => row.bookingId)).not.toContain(b.bookingId);
     const [visit] = await visits(b.bookingId);

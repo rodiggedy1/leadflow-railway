@@ -100,13 +100,12 @@ export async function syncNativeBookingPaymentState(
     .where(eq(leadflowJobs.bookingId, input.bookingId));
 }
 
-/** A booking is "booked" (and belongs on the schedule without a team) once its booking step is done: payment step finished
- * or not needed, or made by staff (a staff booking waiting for the customer's card is a real booking). A public booking
- * still at the payment step, a Launch27 migration (which builds its own visits), a past date or a closed booking is not. */
-const BOOKED_STATUSES = new Set(["needs_attention", "confirmed"]);
+/** Every booking is a real booking and gets its visit, paid or not (owner, 2026-12-31: "ALL BOOKINGS ARE REAL AND DO NOT
+ * DEPEND ON A PAYMENT"). Not a Launch27 migration (which builds its own visits), a past date, or a closed booking. */
+const BOOKED_STATUSES = new Set(["needs_attention", "confirmed", "pending_payment"]);
 export function placeableWithoutTeam(booking: Pick<BookingRow, "status" | "source" | "bookedByAgentId" | "requestedLocalDate">, today: string): boolean {
   if (booking.source === "launch27_migration" || booking.requestedLocalDate < today) return false;
-  return BOOKED_STATUSES.has(booking.status) || (booking.status === "pending_payment" && booking.bookedByAgentId != null);
+  return BOOKED_STATUSES.has(booking.status);
 }
 function unassignedVisitDetails(booking: BookingRow) {
   return {
@@ -130,6 +129,25 @@ export async function placeNativeBookingOnSchedule(tx: TransactionClient, bookin
   const [placed] = await tx.select({ id: leadflowJobs.id }).from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).limit(1);
   return Boolean(placed);
 }
+/** A customer changed their booking on its booking link before paying (owner, 2026-12-31: an unpaid booking is a real
+ * booking with its visit). Its one visit follows the new details (date, time, address, service, price), keeping its team;
+ * with no visit yet it is placed. A started, finished or past visit, or a booking with several visits, is left as it is.
+ * Inside the caller's transaction. True when a visit was placed or changed. */
+export async function followCustomerLinkEdit(tx: TransactionClient, bookingId: number, now = new Date()): Promise<boolean> {
+  const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1).for("update");
+  if (!booking || !placeableWithoutTeam(booking, easternDate(now))) return false;
+  const visits = await tx.select({ id: leadflowJobs.id, jobDate: leadflowJobs.jobDate, bookingStatus: leadflowJobs.bookingStatus })
+    .from(leadflowJobs).where(eq(leadflowJobs.bookingId, bookingId)).for("update");
+  if (!visits.length) return placeNativeBookingOnSchedule(tx, bookingId, now);
+  if (visits.length !== 1 || !isOpenVisit(visits[0], easternDate(now))) return false;
+  const [started] = await tx.select({ id: cleanerPortalJobProgress.id }).from(cleanerPortalJobProgress)
+    .where(eq(cleanerPortalJobProgress.leadflowJobId, visits[0].id)).limit(1);
+  if (started) return false;
+  await tx.update(leadflowJobs).set({ jobDate: booking.requestedLocalDate, serviceDateTime: nativeBookingServiceDateTime(booking),
+    ...unassignedVisitDetails(booking), jobTotalCents: booking.firstCleaningTotalCents, updatedAt: now }).where(eq(leadflowJobs.id, visits[0].id));
+  return true;
+}
+
 /**
  * Owner, 2026-12-03: a booking whose visit can't be picked out by the booking's date (moved to another day, or two visits
  * on that day) is saved instead of refused. Its open visits (today or later, not completed, cancelled or skipped) get the
@@ -405,8 +423,7 @@ export async function syncNativeBookingOperationalProjection(
       .set({ ...operationalJob, bookingStatus: "assigned", updatedAt: now })
       .where(eq(leadflowJobs.id, current.id));
   } else {
-    // One rule for when a booking gets its visit, team or not (owner, 2026-12-10): only once it is really booked (see
-    // placeableWithoutTeam). A booking still at the payment step gets its visit, with this team, when that step finishes.
+    // One rule for when a booking gets its visit, team or not (see placeableWithoutTeam): paid or not, it gets it now.
     if (!placeableWithoutTeam(booking, today)) return;
     await tx.insert(leadflowJobs).values({
       origin: NATIVE_BOOKING_OPERATIONAL_ORIGIN,

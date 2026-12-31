@@ -34,6 +34,19 @@ export async function placeBookedBookingOnSchedule(bookingId: number,
   return placed;
 }
 
+/** After a customer saves their booking on its booking link before paying (owner, 2026-12-31): its visit is placed, or
+ * follows the new details. Fire and forget: never stops the customer's step; any failure is logged. */
+export function followCustomerLinkEditWhenSaved(bookingId: number): void {
+  void (async () => {
+    const db = await getDb();
+    if (!db) return;
+    const { followCustomerLinkEdit } = await import("./bookingLifecycleService");
+    if (!await db.transaction(tx => followCustomerLinkEdit(tx, bookingId))) return;
+    try { (await import("./cleanerPortalUpdates")).broadcastCleanerPortalJobsChanged(); } catch { /* refresh only */ }
+    await (await import("./nativeOperationsRefresh")).refreshNativeOperations({ bookingIds: [bookingId] }, "Booking link saved by the customer");
+  })().catch(error => console.error("[BookingSchedule] Could not update the booking's visit after a booking link save:", error instanceof Error ? error.message : "unknown"));
+}
+
 /** Fire and forget, for the places a booking becomes booked. */
 export function placeOnScheduleWhenBooked(bookingId: number): void {
   void placeBookedBookingOnSchedule(bookingId).catch(error =>

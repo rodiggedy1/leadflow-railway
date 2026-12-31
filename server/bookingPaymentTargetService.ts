@@ -221,6 +221,8 @@ export async function ensurePublicBookingPaymentTarget(
       record.source === "customer-booking-link" ? "full_page" : undefined,
     initialBookingStatus: "pending_payment",
   });
+  // Every booking is real, paid or not (owner, 2026-12-31): on the schedule from now.
+  (await import("./bookingSchedulePlacement")).placeOnScheduleWhenBooked(persisted.bookingId);
   const [profile] = await db
     .select()
     .from(bookingPaymentProfiles)

@@ -66,6 +66,9 @@ describe("one-extra-generation recovery exact local scope", () => {
   });
   // Owner-approved reviewed changes to protected files: exact new bytes pinned; any further edit still fails.
   const reviewedProtected: Record<string, string> = {
+    // Every booking is real, paid or not (owner, 2026-12-31): after a customer saves their booking link (and after a
+    // frequency change on it), the booking's visit is placed or follows the new details. Two lines; nothing else changed.
+    "server/bookingFunnelRouter.ts": "54427b7cc095592806811677a60b56a3fc7c6dd35e08d819ba5d5a5d637e115c",
     // History window (2026-11-25): reads saved bookings and unfinished tasks as optional SMS context.
     // Messages API (2026-11-26): automatic SMS replies ask for the 1-hour cache (cacheTtl: "1h"); nothing else changed.
     // Receiving-line reliability (2026-11-27): the same single line lookup, time-limited, with one bounded retry

@@ -259,6 +259,8 @@ export const bookingFunnelRouter = router({
         bookedByAgentName: funnel.bookedByAgentName ?? undefined,
         initialBookingStatus: "pending_payment",
       });
+      // Every booking is real, paid or not (owner, 2026-12-31): on the schedule now, and its visit follows the customer's edits.
+      if (funnel.stage !== "booked") (await import("./bookingSchedulePlacement")).followCustomerLinkEditWhenSaved(persisted.bookingId);
       broadcastOpsUpdate("booking_funnel_update");
       return { bookingId: persisted.bookingId, publicBookingNumber: funnel.stage === "booked" ? null : persisted.publicBookingNumber, created: persisted.created };
     }),
@@ -313,6 +315,8 @@ export const bookingFunnelRouter = router({
         bookedByAgentName: funnel.bookedByAgentName ?? undefined,
         initialBookingStatus: "pending_payment",
       });
+      // Its visit follows the new frequency and price (owner, 2026-12-31: an unpaid booking is a real booking).
+      (await import("./bookingSchedulePlacement")).followCustomerLinkEditWhenSaved(persisted.bookingId);
       broadcastOpsUpdate("booking_funnel_update");
       return { bookingId: persisted.bookingId, recurrence: input.recurrence };
     }),

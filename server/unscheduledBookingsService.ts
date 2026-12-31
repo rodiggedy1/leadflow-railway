@@ -26,7 +26,7 @@ export interface UnscheduledPlacementRun { at: number; by: string; placed: Array
 export async function listUnscheduledBookings(db: Db, today = getEasternBusinessDate()): Promise<UnscheduledBooking[]> {
   const rows = await db.select().from(bookings)
     .where(and(gte(bookings.requestedLocalDate, today), ne(bookings.source, "launch27_migration"),
-      or(inArray(bookings.status, ["needs_attention", "confirmed"]), and(eq(bookings.status, "pending_payment"), sql`${bookings.bookedByAgentId} IS NOT NULL`)),
+      inArray(bookings.status, ["needs_attention", "confirmed", "pending_payment"]),
       sql`NOT EXISTS (SELECT 1 FROM leadflow_jobs WHERE leadflow_jobs.bookingId = ${bookings.id})`))
     .orderBy(asc(bookings.requestedLocalDate), asc(bookings.requestedLocalTime), asc(bookings.id)).limit(UNSCHEDULED_LIST_LIMIT);
   const eligible = rows.filter(row => placeableWithoutTeam(row, today));

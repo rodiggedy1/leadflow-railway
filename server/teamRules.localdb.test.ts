@@ -70,15 +70,59 @@ run("Having a team changes nothing (real local TiDB)", { timeout: 300_000 }, () 
     }
   });
 
-  it("6. a booking still at the payment step gets no visit, team or not; once booked it gets one (with its team)", async () => {
+  it("6. a booking still at the payment step is a real booking (owner, 2026-12-31): it gets its visit now, with its team", async () => {
     for (const team of [true, false]) {
-      const b = await booking({ team, status: "pending_payment" });   // a public booking waiting at the payment step
-      await project(b, team);
-      expect(await visitsOf(b), `team ${team}`).toHaveLength(0);
-      await db.update(bookings).set({ status: "needs_attention" }).where(eq(bookings.id, b));   // the payment step finished
-      expect(await db.transaction(async (tx: any) => (await L()).placeNativeBookingOnSchedule(tx, b))).toBe(true);
+      const b = await booking({ team, status: "pending_payment" });   // a public booking waiting at the payment step, no staff "booked by"
+      await project(b, team);   // e.g. Assign team
       expect(await visitsOf(b), `team ${team}`).toEqual([expect.objectContaining({ bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null })]);
+      const unplaced = await booking({ team, status: "pending_payment" });
+      expect(await db.transaction(async (tx: any) => (await L()).placeNativeBookingOnSchedule(tx, unplaced))).toBe(true);
+      expect(await visitsOf(unplaced), `team ${team}`).toEqual([expect.objectContaining({ bookingStatus: team ? "assigned" : "unassigned", teamId: team ? TEAM.teamId : null })]);
+      // Finishing the payment step later changes nothing about the visit (no second one).
+      await db.update(bookings).set({ status: "needs_attention" }).where(eq(bookings.id, b));
+      expect(await db.transaction(async (tx: any) => (await L()).placeNativeBookingOnSchedule(tx, b))).toBe(false);
+      expect(await visitsOf(b)).toHaveLength(1);
     }
+  });
+
+  it("6. the Dec 31 case: a team assigned while the booking waits for payment puts it in that team's cleaner portal", async () => {
+    const { listOwnedLeadflowJobs } = await import("./cleanerPortalJobResolver");
+    const n = Date.now() % 100000;
+    const [teamRow] = await pool.query("INSERT INTO scheduling_teams (name, launch27TeamId) VALUES (?, ?)", [`Portal Team ${n} (fictional)`, 770000 + n]) as any;
+    const [cleaner] = await pool.query("INSERT INTO cleaner_profiles (name, phone, language, isActive, launch27TeamId) VALUES (?, ?, 'en', 1, ?)",
+      [`Portal Cleaner ${n} (fictional)`, `+1302554${String(n).padStart(5, "0").slice(-4)}`, 770000 + n]) as any;
+    const portalTeam = { teamId: Number(teamRow.insertId), teamName: `Portal Team ${n} (fictional)` };
+    const b = await booking({ team: false, status: "pending_payment" });
+    const now = new Date();
+    await db.insert(bookingAssignments).values({ bookingId: b, ...portalTeam, status: "assigned", assignedAt: now, createdAt: now, updatedAt: now });
+    await db.transaction(async (tx: any) => (await L()).syncNativeBookingOperationalProjection(tx, await bookingOf(b), portalTeam));
+    const date = (await bookingOf(b)).requestedLocalDate;
+    const jobs = await listOwnedLeadflowJobs(Number(cleaner.insertId), date, date, "unavailable");
+    expect(jobs.jobs.map((row: any) => row.job.bookingId)).toContain(b);
+  });
+
+  it("6. the customer changes the booking on its link before paying: the visit follows (date, time, address, price) and keeps its team", async () => {
+    const b = await booking({ team: true, status: "pending_payment", recurrence: "one-time" });
+    await project(b, true);
+    const [before] = await visitsOf(b);
+    const newDate = addDays(today(), 5);
+    await db.update(bookings).set({ requestedLocalDate: newDate, requestedLocalTime: "13:00", requestedStartAt: businessLocalDateTimeToUtcMs(newDate, "13:00", "America/New_York"),
+      address: "9 Changed Ln (fictional)", firstCleaningTotalCents: 23400 }).where(eq(bookings.id, b));
+    expect(await db.transaction(async (tx: any) => (await L()).followCustomerLinkEdit(tx, b))).toBe(true);
+    const after = await visitsOf(b);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: before.id, jobDate: newDate, jobAddress: "9 Changed Ln (fictional)", jobTotalCents: 23400, teamId: TEAM.teamId, bookingStatus: "assigned" });
+    expect(new Date(after[0].serviceDateTime).toISOString()).toBe(iso(newDate, "13:00"));
+    // No visit yet: it is placed. A started visit is left alone.
+    const fresh = await booking({ team: false, status: "pending_payment" });
+    expect(await db.transaction(async (tx: any) => (await L()).followCustomerLinkEdit(tx, fresh))).toBe(true);
+    expect(await visitsOf(fresh)).toHaveLength(1);
+    const started = await booking({ team: true, status: "pending_payment", recurrence: "one-time" });
+    const visitId = await visit(started, (await bookingOf(started)).requestedLocalDate, true);
+    await pool.query("INSERT INTO cleaner_portal_job_progress (leadflowJobId, cleanerProfileId, teamId) VALUES (?, 1, ?)", [visitId, TEAM.teamId]);
+    await db.update(bookings).set({ address: "Not copied (fictional)" }).where(eq(bookings.id, started));
+    expect(await db.transaction(async (tx: any) => (await L()).followCustomerLinkEdit(tx, started))).toBe(false);
+    expect((await visitsOf(started))[0].jobAddress).not.toBe("Not copied (fictional)");
   });
 
   it("6. a past-dated or Launch27-migrated booking gets no visit from a save, team or not; a staff booking waiting for the card does", async () => {

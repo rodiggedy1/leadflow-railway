@@ -10,7 +10,7 @@ vi.mock("./bookingLifecycleService", () => ({
   placeNativeBookingOnSchedule: (...args: unknown[]) => placeNative(...args),
   placeableWithoutTeam: (row: { status: string; source: string; requestedLocalDate: string; bookedByAgentId: number | null }, today: string) =>
     row.source !== "launch27_migration" && row.requestedLocalDate >= today
-    && (["needs_attention", "confirmed"].includes(row.status) || (row.status === "pending_payment" && row.bookedByAgentId != null)),
+    && ["needs_attention", "confirmed", "pending_payment"].includes(row.status),
 }));
 vi.mock("./cleanerPortalUpdates", () => ({ broadcastCleanerPortalJobsChanged: vi.fn() }));
 vi.mock("./nativeOperationsRefresh", () => ({ refreshNativeOperations: vi.fn(async () => undefined) }));
@@ -49,6 +49,21 @@ describe("putting a booked booking on the schedule tries again after a failure",
   });
 });
 
+describe("every booking is real, paid or not (owner, 2026-12-31)", () => {
+  it("the rule: an unpaid booking is placed like any other, with or without a staff booked-by", () => {
+    const lifecycle = read("./bookingLifecycleService.ts");
+    expect(lifecycle).toContain('const BOOKED_STATUSES = new Set(["needs_attention", "confirmed", "pending_payment"]);');
+    expect(lifecycle).toContain("return BOOKED_STATUSES.has(booking.status);");
+    expect(read("./unscheduledBookingsService.ts")).toContain('inArray(bookings.status, ["needs_attention", "confirmed", "pending_payment"]),');
+  });
+  it("website and booking-link bookings are put on the schedule when made, and their visit follows the customer's edits", () => {
+    expect(read("./bookingPaymentTargetService.ts")).toContain('(await import("./bookingSchedulePlacement")).placeOnScheduleWhenBooked(persisted.bookingId);');
+    const funnel = read("./bookingFunnelRouter.ts");
+    expect(funnel).toContain('if (funnel.stage !== "booked") (await import("./bookingSchedulePlacement")).followCustomerLinkEditWhenSaved(persisted.bookingId);');
+    expect(funnel.split("followCustomerLinkEditWhenSaved(persisted.bookingId)")).toHaveLength(3);
+  });
+});
+
 describe("the Schedule reads Booking CRM's bookings that have no appointment", () => {
   const row = (id: number, status: string, extra: Partial<Record<string, unknown>> = {}) => ({ id, publicBookingNumber: `MIB-${id}`, customerName: "Casey Lark",
     address: "1 Invented Way", serviceName: "Standard Cleaning", requestedLocalDate: "2026-12-31", requestedLocalTime: "09:00", status,
@@ -65,7 +80,7 @@ describe("the Schedule reads Booking CRM's bookings that have no appointment", (
     const { db, calls } = fakeDb([row(1, "needs_attention"), row(2, "confirmed"), row(3, "pending_payment"), row(4, "pending_payment", { bookedByAgentId: 7 }),
       row(5, "cancelled"), row(6, "canceled"), row(7, "skipped"), row(8, "rescheduled"), row(9, "missing_from_launch27"), row(10, "completed")]);
     const result = await readBookingsWithoutVisit(db, "2026-12-31");
-    expect(result.map(item => [item.bookingId, item.placeable])).toEqual([[1, true], [2, true], [3, false], [4, true], [10, false]]);
+    expect(result.map(item => [item.bookingId, item.placeable])).toEqual([[1, true], [2, true], [3, true], [4, true], [10, false]]);
     expect(result[0]).toMatchObject({ customerName: "Casey Lark", time: "09:00", publicBookingNumber: "MIB-1", serviceName: "Standard Cleaning" });
     expect(calls).toContain("limit:200");
   });

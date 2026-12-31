@@ -20,6 +20,15 @@ const current = (file: string) => {
     ? execFileSync("git", ["show", `e762068d01118d8b4a6ea54f64d04b9546abc012:${file}`], { cwd: root, encoding: "utf8" }) : source;
 };
 const before = (file: string) => execFileSync("git", ["show", `${baseline}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 5_000_000 });
+// Every booking is real, paid or not (owner, 2026-12-31): exactly these added lines in the booking-link router.
+const ALL_BOOKINGS_REAL_LINES = [
+  "      // Every booking is real, paid or not (owner, 2026-12-31): on the schedule now, and its visit follows the customer's edits.\n"
+    + "      if (funnel.stage !== \"booked\") (await import(\"./bookingSchedulePlacement\")).followCustomerLinkEditWhenSaved(persisted.bookingId);\n",
+  "      // Its visit follows the new frequency and price (owner, 2026-12-31: an unpaid booking is a real booking).\n"
+    + "      (await import(\"./bookingSchedulePlacement\")).followCustomerLinkEditWhenSaved(persisted.bookingId);\n",
+];
+const withoutAllBookingsReal = (file: string, source: string) => file !== "server/bookingFunnelRouter.ts" ? source
+  : ALL_BOOKINGS_REAL_LINES.reduce((text, lines) => text.replace(lines, ""), source);
 
 describe("SMS booking quote additive boundaries — offline source control", () => {
   it.each(["server/instinct/claudeCustomerTasksStore.ts", "server/claudeCustomerTasksRouter.ts", "client/src/components/ClaudeCustomerTasks.tsx"])("allows only the exact task takeover hunks against its release baseline: %s", file => {
@@ -54,7 +63,13 @@ describe("SMS booking quote additive boundaries — offline source control", () 
     // The shared-list UI correction was separately released before staff-call work.
     const original = file === "client/src/components/ClaudeCustomerTasks.tsx"
       ? execFileSync("git", ["show", `0f6f5369e4799e5c789fffae7fb221db6569c645:${file}`], { cwd: root, encoding: "utf8" }) : before(file);
-    expect(withoutApprovedStaffCallFeature(file, current(file))).toBe(original);
+    expect(withoutAllBookingsReal(file, withoutApprovedStaffCallFeature(file, current(file)))).toBe(original);
+  });
+
+  it("allows only the two exact 'every booking is real' lines in the booking-link router (owner, 2026-12-31)", () => {
+    const file = "server/bookingFunnelRouter.ts";
+    expect(withoutAllBookingsReal(file, current(file) + "\n// UNAUTHORIZED_CHANGE\n")).not.toBe(before(file));
+    expect(current(file).split("followCustomerLinkEditWhenSaved(persisted.bookingId)")).toHaveLength(3);
   });
 
   it("allows only moving the existing call formatter into the shared passive presentation module", () => {
