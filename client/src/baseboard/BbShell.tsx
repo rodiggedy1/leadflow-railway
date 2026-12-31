@@ -11,6 +11,7 @@ import { easternIsoDate } from "./metricsToday";
 import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
 import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
 import { NewTextsButton } from "./NewTextsButton";
+import { ArrivalStack } from "./arrivalStack";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
@@ -144,7 +145,7 @@ function OwnerMenu({ name, compact = false }: { name: string; compact?: boolean 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 /** Leads panel and new-lead alert (owner-approved 2026-12-21): loaded after the page has shown, for the person signed in. */
 const BoardLeadsRuntime = lazy(() => import("./BoardLeadsRuntime"));
-const NO_LEADS: LeadsSummary = { count: 0, ringing: false };
+const NO_LEADS: LeadsSummary = { count: 0, ringing: false, waitingSince: null };
 
 /** A task's "open conversation" from the tasks panel on a page other than Command Chat: go to that customer's messages
  *  (or the Emails page), the same place the Tasks page sends you. */
@@ -296,6 +297,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   return (
     <TaskPopupLookContext.Provider value="light">
     <div className={`bb-root bb-shell${narrow ? " bb-narrow" : ""}${shownAside ? " bb-has-aside" : ""}${!shownAside && leadsOpen ? " bb-has-aside" : ""}`} onClick={onShellClick}>
+      {/* Arrival cards (owner-approved 2026-12-31): new leads, mentions and new texts in one column at the top right. */}
+      <ArrivalStack>
       <aside className="bb-sidebar" aria-label="Main navigation" ref={sidebarRef} onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; }}>
         <div className="bb-brand">
           <a className="bb-brand-home" href={HOME_HREF} aria-label="Baseboard home"><span className="bb-brand-logo" aria-hidden="true">{/* Logo B, "Rooms" (owner picked it 2026-12-26): four boards, the one you're in lit up. Ink colours, no tile (owner picked option 1, 2026-12-26). */}<svg width="26" height="26" viewBox="0 0 24 24"><defs><linearGradient id="bb-logo-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#3a3633" /><stop offset="1" stopColor="#1c1a19" /></linearGradient></defs><rect x="2" y="2" width="9" height="9" rx="2.5" fill="url(#bb-logo-ink)" /><rect x="13" y="2" width="9" height="9" rx="2.5" fill="#dcd8d2" /><rect x="2" y="13" width="9" height="9" rx="2.5" fill="#dcd8d2" /><rect x="13" y="13" width="9" height="9" rx="2.5" fill="#dcd8d2" /></svg></span> Baseboard</a>
@@ -371,7 +374,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             <span className="bb-utility-group">
             {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
-            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}
+            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}
             <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
             </span>
             <span className="bb-utility-divider" aria-hidden="true" />
@@ -393,6 +396,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
       {signedIn && queryClient ? <StaffCallLayer /> : null}
       {/* Mention cards, the mention sound and the super-alert alarm (owner-approved 2026-12-26), on every Baseboard page. */}
       {signedIn && queryClient ? <MentionAlertLayer /> : null}
+      </ArrivalStack>
     </div>
     </TaskPopupLookContext.Provider>
   );

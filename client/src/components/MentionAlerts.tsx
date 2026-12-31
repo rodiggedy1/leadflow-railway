@@ -18,6 +18,7 @@ import { trpc } from "@/lib/trpc";
 import { MENTION_SOUND_ON, SUPER_ALERT_SOUND_ON } from "@/lib/alertSounds";
 import { BOARD_HREF, initialsOf, mentionSeenKey } from "@/baseboard/utilityModel";
 import { showBoard } from "@/baseboard/boardNav";
+import { InArrivalSlot } from "@/baseboard/arrivalStack";
 import {
   MENTION_CARDS_SHOWN, MENTION_SOUND_KEY, OPEN_MENTION_EVENT, SUPER_ALERT_SOUND_KEY, awayGroup, claimSound, findFollowAlerts, findMentionAlerts, followHandledKey, handledKey, type FollowedReply,
   mentionTabTitle, mentionWhen, nextSeenId, readHandled, writeHandled, type FeedMessage, type MentionAlert, type OpenMentionDetail,
@@ -227,6 +228,8 @@ export function MentionAlertLayer() {
 
   const oldestAway = away.length ? Math.min(...away.map((alert) => alert.ts)) : 0;
   return (
+    // In the boards' arrival column (owner-approved 2026-12-31), under new-lead cards and above new-text cards.
+    <InArrivalSlot slot="mentions">
     <section className={`ma-stack${expanded ? " is-open" : ""}`} aria-label="Mentions" aria-live="polite">
       {away.length ? (
         <div className="ma-card ma-away">
@@ -290,6 +293,7 @@ export function MentionAlertLayer() {
         </button>
       ) : null}
     </section>
+    </InArrivalSlot>
   );
 }
 

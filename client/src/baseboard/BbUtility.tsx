@@ -8,6 +8,7 @@ import { TeamAvailabilityButton } from "@/pages/CommandChatTeamAvailability";
 import { BbIcon } from "./BbIcon";
 import { taskUrgency } from "./boardTasksModel";
 import { counterLabel } from "./commandBarModel";
+import { clockText, clockTone } from "./leadsPanelModel";
 import "./baseboard-utility.css";
 import {
   AI_CALLS_HREF, buildNotices, dmBoardHref, filterNotices, initialsOf, mentionSeenKey, shortWhen,
@@ -37,15 +38,27 @@ export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => voi
 /** The "Leads" counter beside Tasks (owner-approved 2026-12-21, demo "Leads side panel"): opens the leads panel beside the
  *  page. The number is new leads nobody has claimed plus follow-ups that need someone now; while a new lead is waiting to
  *  be claimed the dot is red and pulses (grey otherwise). */
-export function UtilityLeadsButton({ onOpen, active = false, count, ringing }: { onOpen: () => void; active?: boolean; count: number; ringing: boolean }) {
+export function UtilityLeadsButton({ onOpen, active = false, count, ringing, waitingSince = null }: {
+  onOpen: () => void; active?: boolean; count: number; ringing: boolean; waitingSince?: number | null;
+}) {
   const label = `Leads${count ? `, ${count} need someone` : ""}${ringing ? ", a new lead is waiting to be claimed" : ""}`;
   return (
     <button type="button" className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`} title={counterLabel(count, "lead", "leads")} aria-label={label} aria-expanded={active} aria-controls="bb-leads-panel" onClick={onOpen}>
       <i className={`bb-counter-dot${ringing ? " is-urgent" : ""}`} aria-hidden="true" /><BbIcon name="leads" />
       <span>{counterLabel(count, "lead", "leads")}</span>{count ? <b>{count > 99 ? "99+" : count}</b> : null}
+      {waitingSince !== null ? <LeadWaitClock since={waitingSince} /> : null}
       {ringing ? <i className="bb-leadsbtn-ring" aria-hidden="true" /> : null}
     </button>
   );
+}
+
+/** How long the oldest unclaimed new lead has waited, ticking every second (owner-approved 2026-12-31): green under
+ *  5 minutes, amber under 15, red after (the same colours as the clock on the lead card). */
+function LeadWaitClock({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
+  const waited = Math.max(0, now - since);
+  return <em className={`bb-leadsbtn-clock is-${clockTone(waited)}`} aria-hidden="true">{clockText(waited)}</em>;
 }
 
 /** AI Calls and team availability, first in the top bar on every page (owner, 2026-12-19: "the header on command chat is

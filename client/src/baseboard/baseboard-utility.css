@@ -85,3 +85,9 @@
   /* The bell: a small red dot when there is something unread; the number stays in its hover text and list. */
   .bb-root .bb-utility-end .bb-bell-slot .bb-count-bubble { top: 7px; right: 8px; left: auto; min-width: 0; width: 7px; height: 7px; padding: 0; overflow: hidden; border-radius: 50%; background: #e5534b; color: transparent; font-size: 0; box-shadow: 0 0 0 2px #ffffff; }
 }
+
+/* Leads counter (owner-approved 2026-12-31): how long the oldest unclaimed new lead has waited, ticking. */
+.bb-root .bb-leadsbtn-clock { padding: 2px 7px; border-radius: 999px; font-size: 12px; font-style: normal; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.bb-root .bb-leadsbtn-clock.is-ok { background: #e3f3ea; color: #1f7a4a; }
+.bb-root .bb-leadsbtn-clock.is-warn { background: #fdf0d9; color: #95560c; }
+.bb-root .bb-leadsbtn-clock.is-late { background: #fde6e2; color: #b42318; }

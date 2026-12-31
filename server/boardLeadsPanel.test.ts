@@ -171,7 +171,7 @@ describe("new-lead alert: when it rings", () => {
 describe("wiring: same data, same actions, one right-hand panel at a time", () => {
   it("the shell loads the leads panel after the page shows, only for someone signed in, beside the Tasks button", () => {
     expect(SHELL).toContain('const BoardLeadsRuntime = lazy(() => import("./BoardLeadsRuntime"));');
-    expect(SHELL).toContain("{signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} /> : null}");
+    expect(SHELL).toContain("{signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}");
     expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
     expect(SHELL).toContain("const aside = leadsOpen ? null : pageAside;");
     expect(SHELL).toContain("if (onOpenTasks && tasksOpenRef.current) onOpenTasks();");

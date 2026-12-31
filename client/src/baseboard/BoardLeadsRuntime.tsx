@@ -10,6 +10,7 @@
 // claims the lead; it still rings when the AI has already texted the lead. It disappears for everyone once the lead is
 // claimed, booked or closed. "Hide for me" hides it in this browser only.
 import { LEAD_SOUND_ON } from "@/lib/alertSounds";
+import { InArrivalSlot } from "./arrivalStack";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Bell, Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
@@ -240,7 +241,8 @@ function NewLeadAlert({ leads, index, taken, photoFor, onNext, onClaimCall, onCl
   );
 }
 
-export type LeadsSummary = { count: number; ringing: boolean };
+/** waitingSince: when the oldest new lead nobody has claimed came in (the top bar shows how long it has waited). */
+export type LeadsSummary = { count: number; ringing: boolean; waitingSince: number | null };
 
 export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: {
   open: boolean; onOpen: () => void; onClose: () => void; onSummary: (summary: LeadsSummary) => void;
@@ -348,7 +350,8 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   };
   const claimFromAlert = (lead: CommandLead) => { acted(); claimedHere.current.add(String(lead.id)); data.claimLead(lead); };
 
-  useEffect(() => { onSummary({ count, ringing: ringingCount > 0 }); }, [count, onSummary, ringingCount]);
+  const waitingSince = ringingLeads.length ? Math.min(...ringingLeads.map(leadReceivedAt)) : null;
+  useEffect(() => { onSummary({ count, ringing: ringingCount > 0, waitingSince }); }, [count, onSummary, ringingCount, waitingSince]);
 
   // Escape closes the panel, except while a popup, the details or the text conversation is open.
   useEffect(() => {
@@ -415,12 +418,13 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
       </aside>
     ) : null}
 
-    {(ringingLeads.length || taken) ? <NewLeadAlert leads={ringingLeads} index={alertIndex} taken={taken} photoFor={photoFor} claimPending={data.claimPending}
+    {/* In the arrival column at the top right, above mentions and texts; it stays until the lead is claimed or hidden. */}
+    {(ringingLeads.length || taken) ? <InArrivalSlot slot="leads"><NewLeadAlert leads={ringingLeads} index={alertIndex} taken={taken} photoFor={photoFor} claimPending={data.claimPending}
       onNext={() => setAlertIndex((value) => (value + 1) % Math.max(1, ringingLeads.length))}
       onClaimCall={(lead) => { claimFromAlert(lead); focusLead(lead); if (lead.phone) void data.callLead(lead); }}
       onClaimText={(lead) => { claimFromAlert(lead); focusLead(lead); data.openText(lead); }}
       onView={(lead) => { hideForMe(lead); focusLead(lead); }}
-      onHide={(lead) => { acted(); hideForMe(lead); data.showNotice(`Hidden for you. ${lead.name} is still in Leads.`); }} /> : null}
+      onHide={(lead) => { acted(); hideForMe(lead); data.showNotice(`Hidden for you. ${lead.name} is still in Leads.`); }} /></InArrivalSlot> : null}
 
     {details ? <LeadPanel lead={details} entry={entryOf(details)} smsInbox={data.smsInbox} hasCalls={detailsHasCalls}
       claimPending={data.claimPending} bookingPending={data.bookingPending} bridgePending={data.callPending}
