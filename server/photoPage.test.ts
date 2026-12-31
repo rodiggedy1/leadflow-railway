@@ -200,6 +200,22 @@ describe("photo page screen helpers", () => {
     expect(css).toContain("grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)");
   });
 
+  it("uses the homepage look up top: cream with the Washington skyline, stored with the app", () => {
+    const css = readFileSync(new URL("../client/src/pages/photo-page.css", import.meta.url), "utf8");
+    expect(css).toContain("url(/photo-page-skyline.webp)");
+    expect(css).not.toContain("linear-gradient(165deg,#c56a48");
+    const image = readFileSync(new URL("../client/public/photo-page-skyline.webp", import.meta.url));
+    expect(image.subarray(0, 4).toString()).toBe("RIFF");
+    expect(image.subarray(8, 12).toString()).toBe("WEBP");
+  });
+
+  it("switches photos instantly: every photo is kept on the page and moves are not animated", () => {
+    const source = readFileSync(new URL("../client/src/pages/PhotoPage.tsx", import.meta.url), "utf8");
+    expect(source).toContain('className={photo === main ? "on" : undefined}');
+    expect(source).not.toContain('behavior: reducedMotion() ? "auto" : "smooth"');
+    expect(source).not.toContain('loading="lazy"');
+  });
+
   it("keeps board watchers off the public page so it never sends customers to sign in", () => {
     const app = readFileSync(new URL("../client/src/App.tsx", import.meta.url), "utf8");
     expect(app).toContain('path={"/photos/:token"}');

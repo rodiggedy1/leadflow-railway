@@ -19,18 +19,20 @@
 .mibp-eyebrow{font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--clay);margin-bottom:10px!important}
 .mibp-eyebrow.is-light{color:rgba(255,255,255,.82)}
 
-/* Hero: the logo's terracotta patch with one stitched line */
-.mibp-hero{position:relative;color:#fff;padding:18px 0 132px;overflow:hidden;
-  background:radial-gradient(120% 90% at 85% 0%,rgba(255,255,255,.16),transparent 55%),linear-gradient(165deg,#c56a48 0%,var(--clay) 45%,#a3502f 100%)}
-.mibp-hero::before{content:"";position:absolute;inset:9px;border:1.5px dashed rgba(255,255,255,.32);border-radius:24px;pointer-events:none}
-.mibp-hero.is-short{padding-bottom:48px}
-.mibp-brand{display:flex;align-items:center;gap:10px;margin-bottom:34px;position:relative}
-.mibp-brand img{width:48px;height:48px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 18px rgba(60,20,5,.25)}
+/* Hero: the homepage look. Cream paper, dark headline, and the Washington skyline from the website. */
+.mibp-hero{position:relative;color:#221c19;padding:18px 0 calc(var(--sky) - 40px);overflow:hidden;--sky:300px;
+  background:#fbfae8 url(/photo-page-skyline.webp) no-repeat right -40px bottom / auto var(--sky)}
+.mibp-hero::before{content:"";position:absolute;left:0;right:0;bottom:0;height:70px;background:linear-gradient(rgba(246,242,237,0),var(--bg));pointer-events:none}
+.mibp-hero.is-short{padding-bottom:48px;background-image:none}
+.mibp-brand{display:flex;align-items:center;gap:10px;margin-bottom:30px;position:relative}
+.mibp-brand img{width:48px;height:48px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(34,28,25,.08),0 4px 14px rgba(60,20,5,.12)}
 .mibp-brand b{font-family:Oswald,"Arial Narrow",sans-serif;font-weight:600;font-size:18px;letter-spacing:.06em;text-transform:uppercase}
-.mibp-hero h1{position:relative;text-wrap:balance;text-shadow:0 2px 0 rgba(120,50,25,.35)}
-.mibp-hero h1 span{color:#ffe7d9}
-.mibp-hero .mibp-sub{position:relative;margin-top:12px;font-size:16px;color:rgba(255,255,255,.92)}
-.mibp-hero a{color:#fff}
+.mibp-hero .mibp-eyebrow.is-light{color:var(--clay);position:relative}
+.mibp-hero .mibp-eyebrow.is-light::before{content:"";display:inline-block;width:26px;height:2px;background:currentColor;vertical-align:middle;margin:-2px 10px 0 0}
+.mibp-hero h1{position:relative;text-wrap:balance;color:#1b1614}
+.mibp-hero h1 span{color:var(--clay)}
+.mibp-hero .mibp-sub{position:relative;margin-top:12px;font-size:16px;color:#5f564e}
+.mibp-hero a{color:var(--clay)}
 
 /* Photos */
 .mibp-photos{position:relative;margin-top:-108px;background:var(--card);border-radius:var(--radius);box-shadow:0 2px 4px rgba(40,22,12,.06),0 24px 48px rgba(60,28,12,.18);padding:10px}
@@ -202,8 +204,8 @@
 /* Desktop: a full-width layout, the photos on the left and the visit on the right */
 @media (min-width:960px){
   .mibp-wrap{max-width:1180px;padding-inline:40px}
-  .mibp-hero{padding:26px 0 150px}
-  .mibp-hero::before{inset:14px;border-radius:30px}
+  .mibp-hero{--sky:min(470px,38vw);padding:26px 0 200px;background-position:right bottom}
+  .mibp-hero h1{max-width:min(950px,70vw)}
   .mibp-brand{margin-bottom:46px}
   .mibp h1{font-size:72px}
   .mibp-hero .mibp-sub{font-size:19px}

@@ -14,6 +14,10 @@ desktop version and the narrow one is mobile".
   swiped (swiping, pinch and double-tap zoom also work there). The side-by-side and slider views are gone.
 - **Speed:** every photo is loaded once when the page opens, so tapping a thumbnail, a tab or Previous/Next shows the
   photo at once (measured about 25 ms) instead of downloading it on each tap or playing a scroll animation.
+- **Top section:** the orange block is gone. It now matches the website homepage: cream background, dark headline with
+  the customer's name in terracotta, and the Washington skyline picture from the homepage (stored with the app as
+  client/public/photo-page-skyline.webp, so it does not depend on Manus). On phones the skyline sits under the
+  headline; on desktop it sits to the right.
 - **Signed off "great":** "How did we do?" is not shown. Instead: "Glad you loved it, {first name}." with the Google review
   button. The 24-hour re-clean promise stays, with "or tell us here", which opens the same "Something's not right" form.
   Everyone else (no sign-off, touch-up/concern sign-off, or not home) still gets "How did we do?" as before.
