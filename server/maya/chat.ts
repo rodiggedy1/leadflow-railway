@@ -449,7 +449,9 @@ export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStream
 /** `moneyAsked`: a money step was left open and the person is asked what was decided (./handledByPerson). `recovered`: it didn't work at first and was then
  * done after all (./resumeWork). */
 export type MayaActionRecord = { tool: string; ok: boolean; summary: string; at?: number; sent?: string; moneyAsked?: true; recovered?: true };
-export type MayaToolResult = { output: unknown; action?: MayaActionRecord };
+export type MayaToolResult = { output: unknown; action?: MayaActionRecord;
+  /** A tool that does several things at once (./resolveCard, AI cost Phase 2): each one, as its own tool would record it. */
+  actions?: MayaActionRecord[] };
 export type MayaToolRunner = (name: string, input: Record<string, unknown>) => Promise<MayaToolResult>;
 
 /** Token counts for a whole request (owner-approved 2026-12-28, AI cost recording): fresh input, reused (cache read),
@@ -503,7 +505,10 @@ type MayaTurnInput = { client: MayaClient; model: string; system: SystemPrompt; 
   /** Answers the conversation already holds, word for word (./cardAdmin): the same answer again is pointed to, not repeated. */
   alreadyRead?: ReadonlyArray<{ tool: string; content: string }>;
   /** After a step's tools have run: the finished message when the work ended there (./cardAdmin), so no further AI call is made. */
-  finishedMessage?: (toolsInStep: readonly string[]) => string | null };
+  finishedMessage?: (toolsInStep: readonly string[]) => string | null;
+  /** Lookups that may run at the same time (AI cost Phase 2, owner-approved 2026-12-31): when every tool the AI asks for in
+   * one step is one of these, they run together; anything else runs one after another, as before. */
+  together?: (name: string) => boolean };
 
 export async function runMayaTurn(input: MayaTurnInput): Promise<MayaTurnResult> {
   // Owner-approved 2026-12-29 (AI cost monitoring): each AI call and each tool of a recorded session, as numbers only.
@@ -591,15 +596,9 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** The tool rows of this step, by result (the size limit below may still leave an answer out). */
     const toolRows: Array<AiUsageStep | null> = [];
-    for (const call of calls) {
+    /** One tool: its answer, and the actions it did (kept in the order the AI asked for them). */
+    const runOne = async (call: Anthropic.ToolUseBlock) => {
       const toolStarted = Date.now();
-      if (step >= maxSteps) {
-        results.push({ type: "tool_result", tool_use_id: call.id, is_error: true,
-          content: `Step limit reached (${maxSteps} steps for one request). Tell the team what you did and what is still left.` });
-        toolRows.push(null);
-        noteStep(measured, () => ({ type: "tool", step, atMs: toolStarted, ok: false, durationMs: 0, toolName: call.name, resultChars: 0 }));
-        continue;
-      }
       const raw = (call.input && typeof call.input === "object" ? call.input : {}) as Record<string, unknown>;
       let result: MayaToolResult;
       try { input.onTool?.(call.name, raw); } catch { /* display only */ }
@@ -609,10 +608,27 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
         result = { output: { error: error instanceof Error ? error.message : String(error) } };
         console.warn(`[Maya] tool ${call.name} failed:`, error instanceof Error ? error.message : error);
       }
+      return { call, result, toolStarted, doneAt: Date.now() };
+    };
+    const ran = step >= maxSteps ? null
+      : calls.length > 1 && input.together && calls.every((call) => input.together!(call.name)) ? await Promise.all(calls.map(runOne))
+      : await calls.reduce(async (earlier, call) => [...await earlier, await runOne(call)], Promise.resolve([] as Array<Awaited<ReturnType<typeof runOne>>>));
+    for (let index = 0; index < calls.length; index += 1) {
+      const call = calls[index]!;
+      const one = ran?.[index];
+      if (!one) {
+        results.push({ type: "tool_result", tool_use_id: call.id, is_error: true,
+          content: `Step limit reached (${maxSteps} steps for one request). Tell the team what you did and what is still left.` });
+        toolRows.push(null);
+        noteStep(measured, () => ({ type: "tool", step, atMs: Date.now(), ok: false, durationMs: 0, toolName: call.name, resultChars: 0 }));
+        continue;
+      }
+      const { result, toolStarted, doneAt } = one;
+      for (const done of result.actions ?? []) actions.push({ ...done, at: done.at ?? Date.now() });
       if (result.action) actions.push({ ...result.action, at: Date.now() });
       const failed = Boolean(result.output && typeof result.output === "object" && "error" in (result.output as Record<string, unknown>));
       results.push({ type: "tool_result", tool_use_id: call.id, content: leanAnswer(result.output), ...(failed ? { is_error: true } : {}) });
-      const row: AiUsageStep | null = measured ? { type: "tool", step, atMs: toolStarted, ok: !failed, durationMs: Date.now() - toolStarted,
+      const row: AiUsageStep | null = measured ? { type: "tool", step, atMs: toolStarted, ok: !failed, durationMs: doneAt - toolStarted,
         toolName: call.name, resultChars: String(results[results.length - 1]!.content ?? "").length } : null;
       toolRows.push(row);
       if (row) noteStep(measured, () => row);
@@ -1159,8 +1175,9 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   let tools: MayaTools;
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const sends = openCard ? (await import("./cardSends")).threadSends(db, message, openCard, tools) : null;
+  const { RUN_TOGETHER } = await import("./tools");
   const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: sends?.run ?? tools.run, onTool: showDoing(stopTyping),
-    usageTag: { source: "board_answer", agent: teammate.name, refId: message.id } });
+    together: (name) => RUN_TOGETHER.has(name), usageTag: { source: "board_answer", agent: teammate.name, refId: message.id } });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
   if (!result.ok) { const failed = await fail(result.reason, result.actions); await tools.placeGroupTexts?.(null); await after(); return failed; }

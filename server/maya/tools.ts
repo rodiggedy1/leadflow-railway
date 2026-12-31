@@ -462,7 +462,10 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** Tools that only look something up. */
-export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
+export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "investigate_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
+/** Lookups asked for in the same step that run at the same time (AI cost Phase 2, owner-approved 2026-12-31): every lookup
+ * except those that put something on the reply (a document, photos, a card or a report), which keep running in order. */
+export const RUN_TOGETHER: ReadonlySet<string> = new Set(READ_ONLY.filter((name) => !name.startsWith("attach_") && !name.startsWith("show_") && name !== "invoice_pdf"));
 /** The tools for one Command Chat message: the definitions and the runner. */
 export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; attached: () => StoredDocument[]; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
@@ -484,7 +487,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   // look_up_data only when its own read-only database user is set (LOOKUP_DATABASE_URL; owner, 2026-12-27: "Disable the
   // tool if the credentials are missing").
   const lookupOn = Boolean(deps.lookup) || (await import("./lookupDatabase")).lookupConfigured();
-  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : []),
+  const { INVESTIGATE_CUSTOMER_TOOL, investigateCustomer } = await import("./investigateCustomer");
+  const definitions = toolsForBoard([...mayaToolDefinitions(booking as Anthropic.Tool["input_schema"], price), ...PAGE_READER_TOOLS, INVESTIGATE_CUSTOMER_TOOL, ...(canWake ? TIMER_TOOLS : []), ...(inMeeting ? [SHOW_RECORDS_TOOL] : []),
     // Report cards (owner-approved 2026-12-28, ./reportCard): only with look_up_data, whose rows are the card's numbers.
     ...(lookupOn ? [SHOW_REPORT_TOOL] : [])]
     .filter((tool) => lookupOn || tool.name !== "look_up_data"), pages).map(withWaitForOk);
@@ -664,6 +668,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
 
   const run: MayaToolRunner = async (name, input) => {
     switch (name) {
+      // One customer, every topic, in one lookup (AI cost Phase 2, ./investigateCustomer): each part is the board's own
+      // lookup, through the same runner (its access rules included).
+      case "investigate_customer": return investigateCustomer(input, wrapped);
       case "find_customer": {
         const query = text(input.query);
         if (!query) return { output: { error: "Say what to search for." } };

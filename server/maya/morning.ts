@@ -334,6 +334,9 @@ export function morningRequest(agent: DutyAgent, nowMs: number): string {
     ...agent.duties.map((duty, index) => `${index + 1}. ${duty.text}`),
     "",
     "Check each one now with your lookups. Only look things up: don't change, book or send anything in this check.",
+    // AI cost Phase 2 (owner-approved 2026-12-31): the lookups asked for together run together, so the check is usually
+    // one step of lookups and then the report.
+    "Ask for every lookup you need at once, in one step (they run at the same time); look up more after that only if what came back calls for it.",
     `Then call morning_report once with what you found, with your full write-up in details (every finding with its names, phones, times and teams, and what needs doing). It is posted in your chat for ${agent.forPerson} (the write-up as an attached PDF) and spoken on Home. If something needs fixing and you can fix it with your tools, put the steps in fixSteps: they are shown as your plan and you do them once ${agent.forPerson} OKs it.`,
     // Owner, 2026-12-20: teammates said in the meeting they "don't have the ability to call or text". They do, on their
     // board; only this unattended check is lookups-only. So they offer it, and do it once the person OKs the plan.
@@ -437,6 +440,7 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   let report: CleanReport | null = null;
   const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];
   const boardActions = tools.definitions.map((tool) => tool.name).filter((name) => !MORNING_LOOKUPS.includes(name));
+  const { RUN_TOGETHER } = await import("./tools");
   const result = await runMayaTurn({
     client, model: deps.model, system: withOwnInstructions(system, morningSystem(boardActions)), tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
@@ -451,6 +455,10 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
       if (!MORNING_LOOKUPS.includes(name)) return { output: { error: "Only lookups in the morning check." } };
       return await tools.run(name, input);
     },
+    // AI cost Phase 2: the lookups asked for together run together, and the check ends once the report is in (its reply
+    // text was never posted, so no AI call is made for it).
+    together: (name) => RUN_TOGETHER.has(name),
+    finishedMessage: (names) => (report && names.includes(MORNING_REPORT_TOOL.name) ? "OK" : null),
   });
   const sent = report as CleanReport | null;
   if (!sent) return { ok: false, reason: result.ok ? "it sent no morning report" : result.reason };
@@ -539,6 +547,8 @@ export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "mo
       spoken = text;
       return { output: { sent: true, next: "Done. Reply with just OK." } };
     },
+    // AI cost Phase 2: the opening is in once meeting_opening is saved (the reply text after it was never used).
+    finishedMessage: (names) => (spoken && names.includes(MEETING_OPENING_TOOL.name) ? "OK" : null),
     maxSteps: 2,
   });
   if (!spoken) {

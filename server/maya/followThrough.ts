@@ -36,7 +36,8 @@ import { isAiRow } from "./cardNews";
 import { reminderTime } from "./remindersAndTeams";
 import { asksCustomer, isCallItem, type CardSend, type CardSendItem } from "../../shared/cardSends";
 import { CARD_SEND_TOOLS, cardSendDefinitions, createCardSends, placeCardSend, waitingSends, waitingSendsNote } from "./cardSends";
-import { READ_ONLY } from "./tools";
+import { READ_ONLY, RUN_TOGETHER } from "./tools";
+import { RESOLVE_CARD, resolveCard, resolveCardTool } from "./resolveCard";
 import { actionsOf, claimResume, createWorkNotes, earlierWork, plainReason, readWork, resumeNote, resumeSoon, WORK_TRIES, workToResume, type EarlierWork, type ToResume, type WorkEntry } from "./resumeWork";
 import { answerKey, chainOutcome, approvedNote, closeHandledTask, handoffFromMetadata, handoffNote,
   handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
@@ -371,7 +372,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     "",
     "A TASK CARD (Instinct's task with a checklist): LeadFlow claims it for you when you start, so go straight to the work and go through each item. In finish_card, done_items is the ids of the items you really finished: LeadFlow ticks exactly those, and closes the task when you end it as handled. Leave the others out (a person can take the task over from you).",
     "THE WHOLE CARD IS YOURS: do every part of it yourself, also what is usually another teammate's area (the schedule, the team in the field, a payment link, the customer). You have the same tools as they do, and nobody else is called in. Leave only what a person must decide or do.",
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). What the customer asked for is done and they were told: that's \"handled\". Things they didn't ask about (for example the cleaning still has no team on the schedule) never keep their card open (owner, 2026-12-30: \"it should send the text messge and close\"). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.",
+    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). What the customer asked for is done and they were told: that's \"handled\". Things they didn't ask about (for example the cleaning still has no team on the schedule) never keep their card open (owner, 2026-12-30: \"it should send the text messge and close\"). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings. Once you know what needs doing, resolve_card does it all and finishes the card in one call: the steps, then the same finish (finish_card still works the same way).",
     ...(records ? ["", records.note] : []),
   ].join("\n");
 }
@@ -409,6 +410,9 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
     already_there: { type: "array", items: { type: "string" }, description: "With same_job_as: ids of open steps on the newer card that ask for exactly what a step of the older card already asks for. Every other open step moves over by itself; leave a step out when in doubt." },
   }, required: ["outcome", "summary"] },
 };
+
+/** resolve_card: the card's whole plan in one call (AI cost Phase 2, ./resolveCard). */
+export const RESOLVE_CARD_TOOL: Anthropic.Tool = resolveCardTool(FINISH_CARD_TOOL);
 
 export type FollowThroughDeps = MayaDeps & {
   /** The card-only tools (portal reply, email reply, customer details) for this card. */
@@ -727,7 +731,15 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     // What they want to send or say waits on the card for one click (./cardSends).
     const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? []);
+    /** The card's tools, for resolve_card's steps (set once the list is made, below). */
+    let cardTools: ReadonlySet<string> = new Set();
+    const doing = work.typing ? showDoing(work.typing) : undefined;
     const runTool: MayaToolRunner = async (name, input) => {
+      // The whole plan in one call (AI cost Phase 2, ./resolveCard): each step comes back through this same runner.
+      if (name === RESOLVE_CARD) {
+        lastMessage = null;
+        return resolveCard(input, { run: runTool, tools: cardTools, onStep: doing });
+      }
       if (name === "finish_card") {
         const toSend = sends.items().length > 0;
         const said = input.outcome === "handled" && !toSend ? "handled" : "needs_you";
@@ -816,12 +828,16 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
       ? await (async () => { const jobs = await import("../instinct/sameJob"); return jobs.otherCardsNote(await jobs.otherOpenCards(db, root.id)); })().catch(() => null) : null;
     const note = [resume?.note, work.note(records), staffChanges, others].filter(Boolean).join("\n\n");
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
-    const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true)), FINISH_CARD_TOOL];
+    const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true)), FINISH_CARD_TOOL, RESOLVE_CARD_TOOL];
+    cardTools = new Set(tools.map((tool) => tool.name).filter((tool) => tool !== "finish_card" && tool !== RESOLVE_CARD));
     const lookTag = { source: "card" as const, kind: `look:${root.quickAction}`, agent: teammate.name, refId: root.id };
-    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(work.typing ? { onTool: showDoing(work.typing) } : {}),
+    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(doing ? { onTool: doing } : {}),
       ...(records ? { alreadyRead: records.read } : {}),
-      // Their message came with finish_card, by itself: that was the last step.
-      finishedMessage: (names) => (names.length === 1 && names[0] === "finish_card" ? lastMessage ?? (nothingNew ? "Nothing new." : null) : null),
+      // Their message came with finish_card (or resolve_card, which finishes the card only when every step worked), by
+      // itself: that was the last step.
+      finishedMessage: (names) => (names.length === 1 && (names[0] === "finish_card" || names[0] === RESOLVE_CARD) ? lastMessage ?? (nothingNew ? "Nothing new." : null) : null),
+      // Lookups asked for together run together (AI cost Phase 2).
+      together: (name) => RUN_TOGETHER.has(name),
       usageTag: { source: "card", kind: handoff ? "handoff" : root.quickAction ?? "ask", agent: teammate.name, refId: root.id },
       // Counted apart, so what coming back to cards costs can be measured.
       ...(look ? { usageTag: lookTag } : {}) });
@@ -956,7 +972,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
     records ? LOOK_FIRST_READ : LOOK_FIRST, "",
     CARD_RULES_POINTER, "",
     "ON A TASK CARD, LeadFlow ticks exactly the done_items you give in finish_card, and closes the task when you end it as handled. A step about money (a refund, a charge, a fee, a credit) is done only when the records show it or a person said what was decided; \"I handled it\" alone doesn't settle it.",
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself, with your message in it (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings.",
+    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself, with your message in it (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings. Once you know what needs doing, resolve_card does it all and finishes the card in one call: the steps, then the same finish (finish_card still works the same way).",
     ...(records ? ["", records.note] : []),
   ].join("\n");
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
