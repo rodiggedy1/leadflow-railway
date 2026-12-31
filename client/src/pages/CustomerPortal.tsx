@@ -187,7 +187,8 @@ function PortalLoginGate({ onAuthenticated }: { onAuthenticated: () => void }) {
 
 export default function CustomerPortal() {
   const [selectedService, setSelectedService] = useState<CustomerPortalService | null>(null);
-  const [showCleaningRebook, setShowCleaningRebook] = useState(false);
+  // Photo page (owner-approved 2026-12-31): its Book again button opens the booking form here (?view=book).
+  const [showCleaningRebook, setShowCleaningRebook] = useState(() => new URLSearchParams(window.location.search).get("view") === "book");
   const [activePage, setActivePage] = useState<PortalPage>(() => {
     const search = new URLSearchParams(window.location.search);
     const view = search.get("view");
@@ -209,7 +210,7 @@ export default function CustomerPortal() {
   const [stopReminders, setStopReminders] = useState(() => new URLSearchParams(window.location.search).get("view") === "reminders");
   useEffect(() => {
     const search = new URLSearchParams(window.location.search);
-    if (!["reschedule", "cancel", "calendar", "reminders"].includes(search.get("view") ?? "")) return;
+    if (!["reschedule", "cancel", "calendar", "reminders", "book"].includes(search.get("view") ?? "")) return;
     search.delete("view"); search.delete("visit");
     const rest = search.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);

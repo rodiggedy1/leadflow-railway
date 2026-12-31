@@ -3202,6 +3202,8 @@ function BoardAlertCard({ messageId, metadata, alert, body, quickAction = null }
       {lines.map((line, index) => <p key={index} className="bcd-alert-line">{renderMessageBody(line)}</p>)}
       {alert?.quote && <p className="bcd-said" title={alert.quote}>{alert.quote}</p>}
     </CardPanel> : null}
+    {/* The customer's own photos from the photo page's "Something's not right" (owner-approved 2026-12-31). */}
+    {quickAction === "reclean_request" && <AgentCleaningPhotos metadata={metadata} />}
     <ClaimFoot claim={claim} />
   </BoardCard>;
 }

@@ -42,6 +42,27 @@ export const ATTACH_PHOTOS_TOOL = {
   }, required: ["jobId"] },
 } as const;
 
+/** The customer's photo page (owner-approved 2026-12-31): a link staff send the customer themselves. Signed, not stored. */
+export const PHOTO_PAGE_LINK_TOOL = {
+  name: "photo_page_link",
+  description: "A link to a page made for the customer: this cleaning's before and after photos, the team and sign-off, their next visit (or Book again) and a private way to tell us if something isn't right. Use it when someone asks for a photo link or a page to send a customer after a cleaning. Give the cleaning's jobId from cleaning_photos. Put the link in your reply for the person who asked; never text or email it to the customer yourself. It works for 60 days. Read-only.",
+  input_schema: { type: "object", properties: {
+    jobId: { type: "integer", description: "The cleaning's jobId from cleaning_photos." },
+  }, required: ["jobId"] },
+} as const;
+
+/** photo_page_link: the link, or an error for the AI. */
+export async function photoPageLinkForTool(db: Db, input: { jobId?: unknown }, nowMs: number): Promise<{ link: string; worksForDays: number; photos: number } | { error: string }> {
+  const jobId = Number(input.jobId);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) return { error: "Give the cleaning's jobId from cleaning_photos." };
+  const { leadflowJobs, jobFields } = await tables();
+  const [job]: JobRow[] = await db.select(jobFields).from(leadflowJobs).where(eq(leadflowJobs.id, jobId)).limit(1);
+  if (!job) return { error: "There's no cleaning with that jobId." };
+  const { photoPageLinkFor } = await import("../photoPage");
+  const link = photoPageLinkFor(jobId, nowMs);
+  return { link: link.url, worksForDays: link.expiresDays, photos: (await photosFor(db, [jobId])).length };
+}
+
 type JobRow = { id: number; customerName: string; jobDate: string; serviceDateTime: string | null; teamName: string | null; bookingStatus: string | null };
 type PhotoRow = { id: number; leadflowJobId: number; photoUrl: string; thumbnailUrl: string | null; photoType: string | null };
 

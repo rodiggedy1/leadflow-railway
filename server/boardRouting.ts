@@ -46,7 +46,7 @@ export const CARD_BOARD_HINTS: Readonly<Record<string, RouteBoard>> = {
   booking_change: "schedule", booking_note: "schedule", launch27_change: "schedule", native_recurrence_run: "schedule", checkin_availability: "schedule",
   customer_portal_add_extras_request: "schedule", customer_portal_visit_changed: "schedule",
   payment_recovery: "payments", madison_payment_result: "payments", madison_invoice_result: "payments",
-  low_rating: "renewals", review_confirmed: "renewals",
+  low_rating: "renewals", review_confirmed: "renewals", reclean_request: "renewals",
   kudos_card: "announcements",
   new_application: "outbound-sales", sync_ok: COMMAND_BOARD,
   issue: COMMAND_BOARD, general_issue: COMMAND_BOARD, issue_engine_created: COMMAND_BOARD, issue_resolved: COMMAND_BOARD,

@@ -183,6 +183,42 @@ const formatCents = (value: number | null | undefined) =>
     currency: "USD",
   });
 
+/**
+ * Booking CRM drawer (owner-approved 2026-12-31): "Copy customer photo link" for the cleaning whose photos the drawer shows.
+ * The link opens the customer's photo page (/photos/<token>) on this same site. Making it writes nothing and sends nothing; staff send it.
+ */
+function PhotoPageLinkButton({ bookingKey }: { bookingKey: string }) {
+  const mutation = trpc.leadflowJobs.staffPhotoPageLink.useMutation();
+  const [link, setLink] = useState<{ key: string; url: string; copied: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setLink(null); setError(null); }, [bookingKey]);
+  const shown = link?.key === bookingKey ? link : null;
+  const copy = () => {
+    setError(null);
+    mutation.mutate({ bookingKey }, {
+      onSuccess: async ({ token }: { token: string }) => {
+        const url = `${window.location.origin.replace(/\/+$/, "")}/photos/${token}`;
+        let copied = false;
+        try { await navigator.clipboard.writeText(url); copied = true; } catch { copied = false; }
+        setLink({ key: bookingKey, url, copied });
+      },
+      onError: (failure: { message?: string }) => setError(failure.message || "The photo link could not be made."),
+    });
+  };
+  return <div className="bcr-photo-page-link" style={{ display: "grid", gap: 6, margin: "0 0 12px" }}>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+      <button type="button" className="bcr-v10-link" onClick={copy} disabled={mutation.isPending}>
+        {mutation.isPending ? <Loader2 className="animate-spin" size={14} /> : shown?.copied ? <Check size={14} /> : <Copy size={14} />}
+        {" "}{shown?.copied ? "Copied customer photo link" : "Copy customer photo link"}
+      </button>
+      {shown && <a className="bcr-v10-link" href={shown.url} target="_blank" rel="noopener noreferrer"><Link2 size={14} /> Preview</a>}
+    </div>
+    {shown && !shown.copied && <input readOnly value={shown.url} aria-label="Customer photo link" onFocus={(event) => event.currentTarget.select()} style={{ width: "100%", fontSize: 13 }} />}
+    {shown && <small style={{ opacity: .75 }}>The customer sees these photos, the team's sign-off and their next visit. The link works for 60 days.</small>}
+    {error && <small role="alert" style={{ color: "#b3261e" }}>{error}</small>}
+  </div>;
+}
+
 function MibReviewLogo() {
   return (
     <div className="bcr-logo-mark" aria-hidden="true">
@@ -1908,6 +1944,8 @@ export function BookingDetailDrawer({ model, onCancel, onReinstate, onBookAgain,
               </div>
               <ImageIcon />
             </div>
+            {/* The customer's photo page (owner-approved 2026-12-31): a link staff send the customer after the cleaning. */}
+            {(model.staffPhotosQuery.data?.length ?? 0) > 0 && <PhotoPageLinkButton bookingKey={model.activePhotoBookingKey} />}
             {model.staffPhotosQuery.isLoading ? (
               <div className="bcr-photo-review-empty">
                 <Loader2 className="animate-spin" />

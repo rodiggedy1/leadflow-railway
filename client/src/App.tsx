@@ -129,6 +129,8 @@ const AiCallerLive = lazy(() => import("./pages/AiCallerLive"));
 const InvoicesExactLive = lazy(() => import("./pages/InvoicesExactLive"));
 const InvoiceCollection = lazy(() => import("./pages/InvoiceCollection").then(module => ({ default: module.InvoiceCollectionPage })));
 const CustomerInvoice = lazy(() => import("./pages/InvoiceCollection").then(module => ({ default: module.CustomerInvoicePage })));
+// The customer's photo page after a cleaning (owner-approved 2026-12-31): public, opened from a signed link.
+const PhotoPage = lazy(() => import("./pages/PhotoPage"));
 const PaymentsExactLive = lazy(() => import("./pages/PaymentsExactLive"));
 const OperationsDashboardExactLive = lazy(() => import("./pages/OperationsDashboardExactLive"));
 const AiTeamReview = lazy(() => import("./pages/AiTeamReview"));
@@ -402,6 +404,7 @@ function Router() {
         <Route path={"/admin/readiness"} component={ReadinessDashboard} />
         <Route path={"/admin/invoices/collect"} component={() => <AdminPageGuard pageId="invoices"><InvoiceCollection /></AdminPageGuard>} />
         <Route path={"/invoice/:token"} component={() => <CustomerInvoice />} />
+        <Route path={"/photos/:token"} component={() => <PhotoPage />} />
         <Route path={"/admin/invoices"} component={AdminInvoicesExactReviewRoute} />
         <Route path={"/admin/team"} component={AdminTeamExactLiveRoute} />
         <Route path={"/admin/ai-actions"} component={AiActionsControlCenterRoute} />
@@ -441,7 +444,7 @@ function PollingInstrumentation() {
 function DayBoardSafePollingInstrumentation() {
   const [location] = useLocation();
   if (location === "/team-leaderboard") return null;
-  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
+  if (location.startsWith("/invoice/") || location.startsWith("/photos/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
   if (location === "/admin/customer-intelligence") return null;
   if (isDayBoardExactLiveRoute(location)) return null;
   return <PollingInstrumentation />;
@@ -450,7 +453,7 @@ function DayBoardSafePollingInstrumentation() {
 function DayBoardSafeRuntimeWatchers() {
   const [location] = useLocation();
   if (location === "/team-leaderboard") return null;
-  if (location.startsWith("/invoice/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
+  if (location.startsWith("/invoice/") || location.startsWith("/photos/") || location === "/admin/invoices/collect" || location === "/admin/invoices-board") return null;
   if (location === "/admin/customer-intelligence") return null;
   if (isDayBoardExactLiveRoute(location)) return null;
   return <LeadAssignmentWatcher />;

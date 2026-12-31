@@ -70,7 +70,7 @@ import { allowedHrChecks, boardPages, notOnBoard, toolAllowed, toolsForBoard } f
 import { BOOKING_NOTES_TOOL, SCHEDULE_WEEK_TOOL } from "./pageReaders";
 import { CALLS_LIST_TOOL, EMAILS_LIST_TOOL, INBOX_LIST_TOOL, INVOICES_LIST_TOOL, PAYROLL_REPORT_TOOL } from "./pageReadersB";
 import { DAY_TEXTS_TOOL } from "./dayTexts";
-import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
+import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, PHOTO_PAGE_LINK_TOOL, type CleaningPhotosMetadata } from "./cleaningPhotos";
 import { SHOW_REPORT_TOOL, type Report, type ReportLookup } from "./reportCard";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 import { EMAIL_CUSTOMER_TOOL, emailCustomer } from "./emailCustomer";
@@ -345,6 +345,8 @@ export const PAGE_READER_TOOLS: Anthropic.Tool[] = [
   DAY_TEXTS_TOOL as unknown as Anthropic.Tool,
   // A cleaning's before/after photos from the team portal (owner-approved 2026-12-23, ./cleaningPhotos): read-only.
   CLEANING_PHOTOS_TOOL as unknown as Anthropic.Tool,
+  // The customer's photo page link (owner-approved 2026-12-31, ./cleaningPhotos): signed, not stored; sends nothing.
+  PHOTO_PAGE_LINK_TOOL as unknown as Anthropic.Tool,
   // "Leads right now" (owner-approved 2026-12-24, ../leads/leadPipelineToday): read-only, with a live card under the reply.
   { name: "show_lead_pipeline", description: "Today's leads (New York time) and where each one is: by source (Thumbtack, Website, Phone call, Google, Bark) and by stage (New, Talking, Quoted, Booked, Lost), and who is texting with us or on a call with Madison right now. Thumbtack counts only leads we bought; Bark shows 0 for now. Use it when someone asks where the leads are, how today's leads are doing, or for the lead pipeline. It also puts a live \"Leads right now\" card under your reply (faces by stage; tapping a face opens that lead's texts), so start your reply with one short intro line and no numbers (the card shows them), for example \"Here's today so far:\". Anything else (who is waiting on a reply, what you suggest) goes after a blank line and is posted as a second message under the card. Read-only.",
     input_schema: { type: "object", properties: {} } },
@@ -462,7 +464,7 @@ export function teammateIdentity(teammate?: Pick<Teammate, "name" | "channel"> |
 }
 
 /** Tools that only look something up. */
-export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "investigate_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "show_report"];
+export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "investigate_customer", "upcoming_visits", "schedule_for_day", "day_texts", "get_price", "open_tasks", "find_team_member", "find_team", "team_availability", "payments_check", "quality_check", "sales_check", "show_lead_pipeline", "show_follow_ups", "show_money_desk", "hr_check", "money_cohorts", "ratings", "attach_document", "show_records", "bookings_report", "metrics_report", "board_history", "booking_notes", "schedule_week", "inbox_list", "calls_list", "emails_list", "invoices_list", "payroll_report", "invoice_status", "invoice_pdf", "show_todays_jobs", "cleaning_photos", "attach_photos", "photo_page_link", "show_report"];
 /** Lookups asked for in the same step that run at the same time (AI cost Phase 2, owner-approved 2026-12-31): every lookup
  * except those that put something on the reply (a document, photos, a card or a report), which keep running in order. */
 export const RUN_TOGETHER: ReadonlySet<string> = new Set(READ_ONLY.filter((name) => !name.startsWith("attach_") && !name.startsWith("show_") && name !== "invoice_pdf"));
@@ -1408,6 +1410,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (input.phone && !phone && !(Number(input.jobId) > 0)) return { output: { error: "That isn't a US phone number." } };
         const [{ cleaningPhotosLookup }, { getEasternBusinessDate }] = await Promise.all([import("./cleaningPhotos"), import("../leadflowJobsService")]);
         return { output: await cleaningPhotosLookup(db, { phone, date: input.date, jobId: input.jobId }, getEasternBusinessDate(new Date(now()))) };
+      }
+      case "photo_page_link": {
+        const { photoPageLinkForTool } = await import("./cleaningPhotos");
+        return { output: await photoPageLinkForTool(db, input, now()) };
       }
       case "show_lead_pipeline": {
         const [{ readLeadPipelineToday, pipelineForMaya }, { liveCallPhones }] = await Promise.all([import("../leads/leadPipelineToday"), import("../leads/liveCalls")]);

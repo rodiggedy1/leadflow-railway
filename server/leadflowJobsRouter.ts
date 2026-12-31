@@ -1180,6 +1180,17 @@ export const leadflowJobsRouter = router({
       .orderBy(asc(cleanerPortalJobPhotos.createdAt), asc(cleanerPortalJobPhotos.id));
   }),
 
+  // The customer's photo page (owner-approved 2026-12-31): a link for the cleaning whose photos the drawer shows. Signed, not
+  // stored: making it writes nothing and sends nothing.
+  staffPhotoPageLink: bookingsAgentProcedure.input(bookingPhotoReferenceInput).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { source, sourceId } = parseBookingPhotoReference(input.bookingKey);
+    const operationalJobId = await resolveOperationalJobId(db, source, sourceId);
+    if (operationalJobId === null) throw new TRPCError({ code: "NOT_FOUND", message: "This booking has no cleaning for a photo link yet." });
+    const { photoPageLinkFor } = await import("./photoPage");
+    return photoPageLinkFor(operationalJobId);
+  }),
   staffSignoff: bookingsAgentProcedure.input(bookingPhotoReferenceInput).query(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");

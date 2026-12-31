@@ -61,6 +61,11 @@ export function systemIntro(message: AlertMessage): SystemIntro | null {
       const who = body.match(/Customer:\s*([^\n]+)/)?.[1]?.trim() ?? null;
       return { persona: "maya", line: `Oof, ${first(who) ?? "a customer"} gave their cleaning ${rating ? `${rating} ${rating === 1 ? "star" : "stars"}` : "a low rating"} 😕 Could someone reach out personally and make it right?`, keepBody: true };
     }
+    // The photo page's "Something's not right" (owner-approved 2026-12-31).
+    case "reclean_request": {
+      const who = body.match(/Customer:\s*([^\n]+)/)?.[1]?.trim() ?? null;
+      return { persona: "maya", line: `${first(who) ?? "A customer"} looked at their cleaning photos and says something isn't right 😕 Can someone call them today and set up the re-clean?`, keepBody: true };
+    }
     case "customer_portal_message":
       return { persona: "maya", line: `${first(text(m.customerName) ?? beforeDot(lineOf(body, 1))) ?? "A customer"} just sent us a message through the customer portal. Here it is 👇`, keepBody: true };
     case "customer_portal_reschedule_request":

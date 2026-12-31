@@ -44,6 +44,7 @@ import { cleanerPortalMessagesRouter } from "./cleanerPortalMessagesRouter";
 import { teamAvailabilityRouter } from "./teamAvailabilityRouter";
 import { trackerRouter } from "./trackerRouter";
 import { customerPortalReviewRouter } from "./customerPortalReviewRouter";
+import { photoPageRouter } from "./photoPage";
 import { settingsRouter } from "./settingsRouter";
 import { smsCampaignRouter } from "./sms/smsCampaignRouter";
 import { commandCenterRouter } from "./commandCenterRouter";
@@ -168,6 +169,8 @@ export const appRouter = router({
   customerPortal: customerPortalRouter,
   applicantPortal: applicantPortalRouter,
   customerPortalReview: customerPortalReviewRouter,
+  // The customer's photo page after a cleaning (owner-approved 2026-12-31).
+  photoPage: photoPageRouter,
   leadflowJobs: leadflowJobsRouter,
   thumbtackLead: thumbtackLeadRouter,
   leadflowConfirmationCalls: leadflowConfirmationCallsRouter,
