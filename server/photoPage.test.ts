@@ -110,7 +110,29 @@ describe("Something's not right", () => {
   });
 });
 
-vi.mock("@/lib/trpc", () => ({ trpc: {} }));
+const screen = vi.hoisted(() => ({ trpc: {} as Record<string, unknown> }));
+vi.mock("@/lib/trpc", () => screen);
+vi.mock("wouter", () => ({ useParams: () => ({ token: "t".repeat(32) }) }));
+function pageData(signoff: Record<string, unknown> | null) {
+  const svg = "data:image/svg+xml;utf8,x";
+  return {
+    firstName: "Casey", date: "2026-12-31", time: "08:30", team: "Rita & Jo", service: "Standard Cleaning, 2 bedrooms and 1 bathroom", extras: [],
+    photos: [{ url: svg, thumb: null, kind: "before" }, { url: svg, thumb: null, kind: "after" }],
+    arrivedAt: Date.parse("2026-12-31T13:30:00Z"), finishedAt: Date.parse("2026-12-31T16:00:00Z"), signoff,
+    recurring: true, frequency: "Bi-weekly", nextVisit: { date: "2027-01-14", time: "08:30" },
+    reviewUrl: "#review", officePhone: "202-000-0000", officeSms: "sms:+12020000000",
+  };
+}
+async function renderPage(signoff: Record<string, unknown> | null) {
+  const mutation = () => ({ mutate: () => undefined, isPending: false });
+  screen.trpc.photoPage = { get: { useQuery: () => ({ data: pageData(signoff), isSuccess: true, isError: false }) }, report: { useMutation: mutation }, openMyHome: { useMutation: mutation } };
+  const React = await import("react");
+  const { createElement } = React;
+  (globalThis as Record<string, unknown>).React = React; // the page uses the app build's automatic JSX runtime
+  const { renderToString } = await import("react-dom/server");
+  const { default: PhotoPage } = await import("../client/src/pages/PhotoPage");
+  return renderToString(createElement(PhotoPage)).replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+}
 describe("photo page screen helpers", () => {
   it("formats times, the visit rhythm and team faces", async () => {
     const { time12, everyLabel, initialsOf, shownPhoto, longDate } = await import("../client/src/pages/PhotoPage");
@@ -134,6 +156,48 @@ describe("photo page screen helpers", () => {
     expect(drawer).toContain('/photos/${token}`;');
     expect(drawer).toContain("window.location.origin");
     expect(drawer).toContain("(model.staffPhotosQuery.data?.length ?? 0) > 0 && <PhotoPageLinkButton bookingKey={model.activePhotoBookingKey} />");
+  });
+
+  it("does not ask How did we do? again when the customer signed off that it's great; still offers the review and a way to report", async () => {
+    const at = Date.parse("2026-12-31T16:05:00Z");
+    const great = await renderPage({ signatureUrl: null, response: "great", note: null, notHome: false, at });
+    expect(great).not.toContain("How did we do?");
+    expect(great).toContain("Glad you loved it, Casey.");
+    expect(great).toContain("Leave a Google review");
+    expect(great).toContain("tell us here");
+    expect(great).toContain("24-hour re-clean promise");
+    for (const signoff of [null, { signatureUrl: null, response: "touchup", note: null, notHome: false, at }, { signatureUrl: null, response: null, note: null, notHome: true, at }, { signatureUrl: null, response: "great", note: null, notHome: true, at }]) {
+      const html = await renderPage(signoff);
+      expect(html).toContain("How did we do?");
+      expect(html).toContain("It's great");
+      expect(html).not.toContain("Glad you loved it");
+    }
+  });
+
+  it("shows simple Before / After tabs, one large photo and tappable thumbnails; no slider or swipe strip", async () => {
+    const html = await renderPage(null);
+    expect(html).toContain('role="tablist"');
+    expect(html).toMatch(/role="tab"[^>]*>Before<small>1<\/small>/);
+    expect(html).toMatch(/aria-selected="true"[^>]*>After<small>1<\/small>/);
+    expect(html).toContain('class="mibp-main"');
+    expect(html).toContain("Tap a photo to see it full size.");
+    expect(html).not.toContain('role="slider"');
+    const source = readFileSync(new URL("../client/src/pages/PhotoPage.tsx", import.meta.url), "utf8");
+    expect(source).not.toContain("BeforeAfter");
+    expect(source).not.toContain("Carousel");
+    const { durationLabel } = await import("../client/src/pages/PhotoPage");
+    expect(durationLabel(0, 153 * 60_000)).toBe("2 h 33 min");
+    expect(durationLabel(0, 45 * 60_000)).toBe("45 min");
+    expect(durationLabel(0, 120 * 60_000)).toBe("2 h");
+    expect(durationLabel(5, 1)).toBeNull();
+    expect(durationLabel(null, 1)).toBeNull();
+  });
+
+  it("has a real desktop layout (wide, two columns) and keeps the phone layout single-column", () => {
+    const css = readFileSync(new URL("../client/src/pages/photo-page.css", import.meta.url), "utf8");
+    expect(css).toContain("@media (min-width:960px)");
+    expect(css).toContain(".mibp-wrap{max-width:1180px");
+    expect(css).toContain("grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)");
   });
 
   it("keeps board watchers off the public page so it never sends customers to sign in", () => {
