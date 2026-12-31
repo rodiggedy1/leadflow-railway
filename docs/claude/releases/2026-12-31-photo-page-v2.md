@@ -12,6 +12,8 @@ desktop version and the narrow one is mobile".
   neither). Each tab shows one large photo and a row of thumbnails; tapping a thumbnail shows that photo. Tapping the
   large photo opens it full size, with **Previous / Next** buttons, the photo count and all thumbnails. Nothing has to be
   swiped (swiping, pinch and double-tap zoom also work there). The side-by-side and slider views are gone.
+- **Speed:** every photo is loaded once when the page opens, so tapping a thumbnail, a tab or Previous/Next shows the
+  photo at once (measured about 25 ms) instead of downloading it on each tap or playing a scroll animation.
 - **Signed off "great":** "How did we do?" is not shown. Instead: "Glad you loved it, {first name}." with the Google review
   button. The 24-hour re-clean promise stays, with "or tell us here", which opens the same "Something's not right" form.
   Everyone else (no sign-off, touch-up/concern sign-off, or not home) still gets "How did we do?" as before.

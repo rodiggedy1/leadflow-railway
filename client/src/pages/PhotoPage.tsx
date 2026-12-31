@@ -59,7 +59,6 @@ export function durationLabel(from: number | null, to: number | null): string | 
   return hours ? `${hours} h${rest ? ` ${rest} min` : ""}` : `${rest} min`;
 }
 const tidyExtra = (value: string) => { const text = value.replace(/[_-]+/g, " ").trim(); return text.charAt(0).toUpperCase() + text.slice(1); };
-const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
 /** A phone photo, made smaller (longest side 1600) and sent as JPEG. */
 async function photoForUpload(file: File): Promise<{ type: "image/jpeg"; data: string } | null> {
@@ -246,7 +245,7 @@ function Viewer({ photos, start, heading, onClose }: { photos: Photo[]; start: n
     window.addEventListener("resize", keep);
     return () => window.removeEventListener("resize", keep);
   }, []);
-  const go = (next: number) => { const element = track.current; if (!element || next < 0 || next >= photos.length) return; element.scrollTo({ left: next * element.clientWidth, behavior: reducedMotion() ? "auto" : "smooth" }); };
+  const go = (next: number) => { const element = track.current; if (!element || next < 0 || next >= photos.length) return; element.scrollTo({ left: next * element.clientWidth, behavior: "auto" }); };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "ArrowLeft") go(indexRef.current - 1); if (event.key === "ArrowRight") go(indexRef.current + 1); };
     window.addEventListener("keydown", onKey);
@@ -254,7 +253,7 @@ function Viewer({ photos, start, heading, onClose }: { photos: Photo[]; start: n
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const row = strip.current, thumb = row?.children[index] as HTMLElement | undefined;
-    if (row && thumb) row.scrollTo({ left: thumb.offsetLeft - row.clientWidth / 2 + thumb.clientWidth / 2, behavior: reducedMotion() ? "auto" : "smooth" });
+    if (row && thumb) row.scrollTo({ left: thumb.offsetLeft - row.clientWidth / 2 + thumb.clientWidth / 2, behavior: "auto" });
   }, [index]);
 
   const photo = photos[index];
@@ -270,7 +269,7 @@ function Viewer({ photos, start, heading, onClose }: { photos: Photo[]; start: n
       style={{ transform: pull.distance ? `translate3d(0, ${pull.distance}px, 0) scale(${1 - Math.min(0.15, pull.distance / 1600)})` : undefined, transition: pull.settle ? "transform .25s ease" : undefined }}
       onScroll={() => { const element = track.current; if (element) { const next = Math.round(element.scrollLeft / Math.max(1, element.clientWidth)); if (next !== indexRef.current) setIndex(next); } }}>
       {photos.map((item, position) => <div className="mibp-v-slide" key={`${item.url}-${position}`} aria-hidden={position !== index}>
-        <ZoomPhoto photo={item} active={position === index} eager={Math.abs(position - start) <= 1 || Math.abs(position - index) <= 1}
+        <ZoomPhoto photo={item} active={position === index} eager
           onZoom={(value) => { if (position === indexRef.current) setZoomed(value); }}
           onPull={(distance, settle) => setPull({ distance, settle: Boolean(settle) })}
           onClose={dismiss} onTap={() => setChrome((value) => !value)} />
@@ -283,7 +282,7 @@ function Viewer({ photos, start, heading, onClose }: { photos: Photo[]; start: n
     <div className="mibp-v-foot">
       {photos.length > 1 && <div className="mibp-v-strip" ref={strip} role="group" aria-label="All photos">
         {photos.map((item, position) => <button type="button" key={`${item.url}-${position}`} aria-current={position === index} aria-label={`${LABEL[item.kind]} photo ${position + 1}`} onClick={() => go(position)}>
-          <img src={shownPhoto(item.thumb ?? item.url)} alt="" loading="lazy" decoding="async" draggable={false} /><i className={item.kind} />
+          <img src={shownPhoto(item.thumb ?? item.url)} alt="" decoding="async" draggable={false} /><i className={item.kind} />
         </button>)}
       </div>}
       {zoomed && <p className="mibp-v-hint">Double-tap to zoom out</p>}
@@ -422,13 +421,14 @@ export default function PhotoPage() {
               {tabLabel(value)}<small>{lists[value].length}</small></button>)}
           </div>}
           <button type="button" className="mibp-main" onClick={() => openPhoto(main)} aria-label={`Open ${LABEL[main.kind].toLowerCase()} photo full size`}>
-            <img src={shownPhoto(main.url)} alt="" decoding="async" draggable={false} />
+            {/* Every photo is loaded once and kept here, so tapping a thumbnail or a tab shows its photo at once. */}
+            {lists.all.map((photo, position) => <img key={`${photo.url}-${position}`} className={photo === main ? "on" : undefined} src={shownPhoto(photo.url)} alt="" decoding="async" draggable={false} />)}
             <span className={`mibp-tag ${main.kind}`}>{LABEL[main.kind]}</span>
             <span className="mibp-open" aria-hidden="true"><Icon name="expand" /></span>
           </button>
           {shownList.length > 1 && <div className="mibp-thumbs" role="group" aria-label={`${tabLabel(shownTab)} photos`}>
             {shownList.map((photo, position) => <button type="button" key={`${photo.url}-${position}`} aria-pressed={photo === main} aria-label={`${LABEL[photo.kind]} photo ${position + 1}`} onClick={() => setPicked(position)}>
-              <img src={shownPhoto(photo.thumb ?? photo.url)} alt="" loading="lazy" decoding="async" draggable={false} />
+              <img src={shownPhoto(photo.thumb ?? photo.url)} alt="" decoding="async" draggable={false} />
             </button>)}
           </div>}
           <p className="mibp-small mibp-photohint">Tap a photo to see it full size.</p>
