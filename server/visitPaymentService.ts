@@ -137,7 +137,10 @@ export async function visitPaymentState(db: Db, bookingId: number) {
   return {
     card, billedThroughLaunch27: launch27,
     visits: jobs.map(job => {
-      const latest = payments.find(payment => payment.jobId === job.id) ?? null;
+      // Charge above the hold (owner-approved 2026-12-31): an appointment can briefly have two records (the new full-price
+      // payment and the smaller hold it replaces), so an open one is shown first, then a charge, then the newest.
+      const mine = payments.filter(payment => payment.jobId === job.id);
+      const latest = mine.find(payment => payment.status === "authorized" || payment.status === "pending_card") ?? mine.find(payment => payment.status === "captured") ?? mine[0] ?? null;
       return { jobId: job.id, date: job.jobDate, amountCents: job.jobTotalCents,
         inactive: INACTIVE.has(job.bookingStatus.trim().toLowerCase()), paidFromBooking: createdWithBooking(job) ? legacy : null,
         payment: latest ? { id: latest.id, status: latest.status, amountCents: latest.amountCents, error: latest.errorMessage, authorizedAt: latest.authorizedAt,
@@ -301,7 +304,14 @@ export async function recheckVisitPayment(db: Db, stripe: VisitStripe, input: { 
   return { id: row.id, status: "failed", message: "No payment was found in Stripe; nothing was held." };
 }
 
-/** Charge: captures the appointment's hold, at the appointment's current price when that is not more than the hold. */
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+/**
+ * Charge: captures the appointment's hold at the appointment's current price.
+ * Price above the hold (owner-approved 2026-12-31): Stripe can't charge more than a hold, so the full price is taken as a
+ * new payment on the same card (held, then charged) FIRST; only after it went through is the smaller hold released. If the
+ * card declines, nothing changes: the smaller hold stays in place. One press, one confirm, as before.
+ */
 export async function chargeVisit(db: Db, stripe: VisitStripe, input: { bookingId: number; paymentId: number; expectedAmountCents: number }, actor: Actor) {
   const target = await db.transaction(async tx => {
     const { booking, job } = await lockVisit(tx, input.bookingId, (await paymentOf(tx, input.bookingId, input.paymentId)).jobId);
@@ -314,28 +324,84 @@ export async function chargeVisit(db: Db, stripe: VisitStripe, input: { bookingI
     if (legacy) refuse("CONFLICT", `${legacy} Release this appointment's pre-authorization instead.`);
     const amountCents = job.jobTotalCents;
     if (amountCents !== input.expectedAmountCents) refuse("CONFLICT", "The appointment's price changed. Refresh and confirm the current amount.");
-    if (amountCents > row.amountCents) refuse("CONFLICT", "The appointment's price is now higher than the pre-authorization. Release it and pre-authorize again.");
     if (amountCents < 50) refuse("BAD_REQUEST", "This appointment has no price to charge.");
-    return { row, amountCents };
+    const others = (await visitPaymentsOf(tx, booking.id, true)).filter(other => other.id !== row.id && other.jobId === row.jobId && ACTIVE_PAYMENT.includes(other.status));
+    if (others.some(other => other.status === "captured")) refuse("CONFLICT", "This appointment is already charged. Release this hold.");
+    if (amountCents <= row.amountCents) return { row, amountCents, larger: null };
+    // Price above the hold: a new payment for the full price, on the card this hold is on.
+    if (others.length) refuse("CONFLICT", "A charge for this appointment is already in progress. Refresh the page.");
+    const blocked = await holdBlocker(tx, booking, job, row.id);
+    if (blocked) refuse(blocked.code, blocked.message);
+    const [profile] = await tx.select().from(bookingPaymentProfiles).where(eq(bookingPaymentProfiles.bookingId, booking.id)).limit(1).for("update");
+    if (!profile || !CARD_STATUSES.has(profile.paymentStatus) || profile.stripeCustomerId !== row.stripeCustomerId || profile.stripePaymentMethodId !== row.stripePaymentMethodId)
+      refuse("CONFLICT", "The booking's card changed since this hold. Release the hold and pre-authorize again.");
+    const [mirror] = await tx.select({ id: cleanerJobs.id }).from(cleanerJobs).where(eq(cleanerJobs.bookingId, -job.id)).limit(1);
+    const label = `Visit ${booking.publicBookingNumber} · ${job.jobDate}`;
+    const [pending] = await tx.insert(paymentAuthorizations).values({
+      cleanerJobId: mirror?.id ?? null, bookingPaymentProfileId: null, customerPortalServiceRequestId: null,
+      jobLabel: label, customerPhone: booking.customerPhone, customerName: booking.customerName,
+      stripeCustomerId: row.stripeCustomerId, stripePaymentMethodId: row.stripePaymentMethodId, stripePaymentIntentId: null,
+      amountCents, currency: "usd", operation: "authorization", status: "pending_card", errorMessage: null, createdBy: actor.agentName, authorizedAt: null,
+      notes: visitNotes(booking.id, job.id, { visitDate: job.jobDate }),
+    }).$returningId();
+    const id = Number(pending.id);
+    const idempotencyKey = visitKey(job.id, id);
+    await tx.update(paymentAuthorizations).set({ notes: visitNotes(booking.id, job.id, { visitDate: job.jobDate, idempotencyKey, replacesHold: row.id }) }).where(eq(paymentAuthorizations.id, id));
+    return { row, amountCents, larger: { id, idempotencyKey, params: holdParams({ id, bookingId: booking.id, jobId: job.id, visitDate: job.jobDate, amountCents,
+      stripeCustomerId: row.stripeCustomerId, stripePaymentMethodId: row.stripePaymentMethodId, jobLabel: label, createdBy: actor.agentName }) } };
   });
+  let hold = target.row;
+  if (target.larger) {
+    const larger = target.larger;
+    const placed = await settleAuthorization(db, larger.id, () => stripe.paymentIntents.create(larger.params, { idempotencyKey: larger.idempotencyKey }));
+    if (placed.status === "failed") {
+      // A decline: the smaller hold stays exactly as it was; the card shows why.
+      await db.update(paymentAuthorizations).set({ errorMessage: `Charging ${dollars(target.amountCents)} didn't go through: ${placed.message}` }).where(eq(paymentAuthorizations.id, target.row.id));
+      return { id: larger.id, status: "failed", message: `The card didn't take ${dollars(target.amountCents)}: ${placed.message} The ${dollars(target.row.amountCents)} hold is still in place.` };
+    }
+    if (placed.status === "captured") {  // Stripe took it straight away: the smaller hold goes now
+      const leftover = await releaseOtherHolds(db, stripe, input.bookingId, target.row.jobId, larger.id, actor);
+      return { ...placed, message: leftover };
+    }
+    // Stripe's answer unknown (Check again on the card), or the bank wants the customer to confirm: nothing is released.
+    if (placed.status !== "authorized") return placed;
+    hold = await paymentOf(db, input.bookingId, larger.id);
+  }
   let captured: StripeIntent | null = null;
   try {
-    captured = await stripe.paymentIntents.capture(target.row.stripePaymentIntentId!, { amount_to_capture: target.amountCents }, { idempotencyKey: `leadflow:visit:${target.row.jobId}:capture:a${target.row.id}:${target.amountCents}` });
+    captured = await stripe.paymentIntents.capture(hold.stripePaymentIntentId!, { amount_to_capture: target.amountCents }, { idempotencyKey: `leadflow:visit:${hold.jobId}:capture:a${hold.id}:${target.amountCents}` });
   } catch (error) {
     // The hold stays until Stripe's answer is known.
-    const intent = await stripe.paymentIntents.retrieve(target.row.stripePaymentIntentId!).catch(() => null);
+    const intent = await stripe.paymentIntents.retrieve(hold.stripePaymentIntentId!).catch(() => null);
     captured = intent;
     if (intent?.status !== "succeeded") {
       const message = errorText(error, "Stripe charge failed");
-      await db.update(paymentAuthorizations).set({ errorMessage: message, actionBy: actor.agentName }).where(eq(paymentAuthorizations.id, target.row.id));
-      return { id: target.row.id, status: intent?.status === "canceled" ? "cancelled" : "authorized", message: `Stripe charge failed: ${message}` };
+      await db.update(paymentAuthorizations).set({ errorMessage: message, actionBy: actor.agentName }).where(eq(paymentAuthorizations.id, hold.id));
+      return { id: hold.id, status: intent?.status === "canceled" ? "cancelled" : "authorized", message: `Stripe charge failed: ${message}` };
     }
   }
   // Record what Stripe actually charged (an earlier, unconfirmed charge may have been for a different amount).
   const chargedCents = typeof captured?.amount_received === "number" && captured.amount_received > 0 ? captured.amount_received : target.amountCents;
   await db.update(paymentAuthorizations).set({ status: "captured", capturedAt: Date.now(), actionBy: actor.agentName, amountCents: chargedCents, errorMessage: null })
-    .where(and(eq(paymentAuthorizations.id, target.row.id), eq(paymentAuthorizations.status, "authorized")));
-  return { id: target.row.id, status: "captured", message: chargedCents === target.amountCents ? null : `Stripe charged ${(chargedCents / 100).toFixed(2)} (an earlier charge request went through).` };
+    .where(and(eq(paymentAuthorizations.id, hold.id), eq(paymentAuthorizations.status, "authorized")));
+  // Only now, after the charge went through: release any other hold on this appointment (the smaller one it replaced).
+  const leftover = await releaseOtherHolds(db, stripe, input.bookingId, hold.jobId, hold.id, actor);
+  return { id: hold.id, status: "captured", message: leftover ?? (chargedCents === target.amountCents ? null : `Stripe charged ${(chargedCents / 100).toFixed(2)} (an earlier charge request went through).`) };
+}
+
+/** After a charge: releases this appointment's other holds. A hold that can't be released stays on the card with a note. */
+async function releaseOtherHolds(db: Db, stripe: VisitStripe, bookingId: number, jobId: number, chargedId: number, actor: Actor): Promise<string | null> {
+  const others = (await visitPaymentsOf(db, bookingId)).filter(row => row.id !== chargedId && row.jobId === jobId && row.stripePaymentIntentId && (row.status === "authorized" || row.status === "pending_card"));
+  let stuck = false;
+  for (const other of others) {
+    try { await releaseVisit(db, stripe, { bookingId, paymentId: other.id }, actor); }
+    catch (error) {
+      stuck = true;
+      await db.update(paymentAuthorizations).set({ errorMessage: `The appointment was charged in full; releasing this hold didn't work (${errorText(error, "unknown error")}). Press Release.` })
+        .where(eq(paymentAuthorizations.id, other.id));
+    }
+  }
+  return stuck ? "Charged. The old hold couldn't be released: press Release on it." : null;
 }
 
 /** Release: cancels the appointment's hold in Stripe (the customer is not charged). Also clears a payment Stripe left

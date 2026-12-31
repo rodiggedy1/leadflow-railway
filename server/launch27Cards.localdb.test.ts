@@ -505,6 +505,84 @@ run("Launch27 cards → LeadFlow and per-appointment payments", { timeout: 300_0
     expect(network.calls).toEqual([]);
   });
 
+  it("Owner, 2026-12-31: price raised above the hold → Charge takes the full price on the same card first, then releases the hold; a decline keeps the hold; no double charge", async () => {
+    const c = await migratedCustomer("cus_above");
+    fake.state.customers.set("cus_above", { id: "cus_above", invoice_settings: { default_payment_method: "pm_above" } }); card("pm_above", "cus_above", "3131", FUTURE);
+    await (await migration()).bringOverCards({ bookingIds: [c.b], confirmed: true });
+    await (await migration()).setBilling({ inLeadflow: true, confirmed: true });
+    const pay = await payments();
+    const [, second, third] = await visitsOf(c.b);
+    const rowOf = async (id: number) => (await db.select().from(paymentAuthorizations).where(eq(paymentAuthorizations.id, id)))[0];
+    const shown = async (jobId: number) => (await pay.visits.forBooking({ bookingId: c.b })).visits.find((v: any) => v.jobId === jobId)?.payment;
+    const dayRow = async (jobId: number, date: string) => (await (await bookingsApi()).dayAppointments({ date })).appointments.find((a: any) => a.jobId === jobId);
+    const ops = (op: string) => fake.state.calls.filter(call => call.op === op);
+
+    const held = await pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 18000, confirmed: true });
+    expect(held.status).toBe("authorized");
+    const holdIntent = (await rowOf(held.id)).stripePaymentIntentId;
+    await db.update(leadflowJobs).set({ jobTotalCents: 21400 } as any).where(eq(leadflowJobs.id, second.id));
+    // The screen's amount must still match the current price.
+    await expect(pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 18000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 1. The card declines the full price: the $180 hold stays exactly as it was, and the card shows why.
+    fake.state.calls.length = 0;
+    fake.state.nextCreate = () => ({ status: "requires_payment_method", last_payment_error: { message: "Your card was declined." } });
+    const declined = await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 21400, confirmed: true });
+    expect(declined.status).toBe("failed");
+    expect(declined.message).toBe("The card didn't take $214.00: Your card was declined. The $180.00 hold is still in place.");
+    expect(ops("paymentIntents.capture")).toHaveLength(0);
+    expect(ops("paymentIntents.cancel")).toHaveLength(0);
+    expect(await rowOf(held.id)).toMatchObject({ status: "authorized", amountCents: 18000, stripePaymentIntentId: holdIntent });
+    expect(fake.state.intents.get(holdIntent!).status).toBe("requires_capture");
+    expect(await shown(second.id)).toMatchObject({ id: held.id, status: "authorized", amountCents: 18000 });
+    expect((await shown(second.id))?.error).toContain("Charging $214.00 didn't go through: Your card was declined.");
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "authorized", amountCents: 18000 });
+
+    // 2. Charge again: $214 on the same card first (one new payment), then the $180 hold is released.
+    fake.state.calls.length = 0;
+    const charged = await pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 21400, confirmed: true });
+    expect(charged).toMatchObject({ status: "captured", message: null });
+    expect(charged.id).not.toBe(held.id);
+    const [create] = ops("paymentIntents.create");
+    expect(ops("paymentIntents.create")).toHaveLength(1);
+    expect(create.args[0]).toMatchObject({ amount: 21400, customer: "cus_above", payment_method: "pm_above", off_session: true, confirm: true });
+    expect((create.args[1] as any).idempotencyKey).toBe(`leadflow:visit:${second.id}:authorization:a${charged.id}`);
+    const newIntent = (await rowOf(charged.id)).stripePaymentIntentId;
+    expect(ops("paymentIntents.capture").map(call => call.args)).toEqual([[newIntent, { amount_to_capture: 21400 }]]);
+    expect(ops("paymentIntents.cancel").map(call => call.args)).toEqual([[holdIntent]]);
+    // The order matters: the hold is released only after the charge went through.
+    const order = fake.state.calls.filter(call => /create|capture|cancel/.test(call.op)).map(call => call.op);
+    expect(order).toEqual(["paymentIntents.create", "paymentIntents.capture", "paymentIntents.cancel"]);
+    expect(await rowOf(held.id)).toMatchObject({ status: "cancelled" });
+    expect(await rowOf(charged.id)).toMatchObject({ status: "captured", amountCents: 21400 });
+    expect(await shown(second.id)).toMatchObject({ id: charged.id, status: "captured", amountCents: 21400 });
+    expect((await dayRow(second.id, second.jobDate))?.payment).toEqual({ status: "captured", amountCents: 21400 });
+
+    // 3. A second press (or a second tab) never charges twice; nor can a new hold be placed.
+    fake.state.calls.length = 0;
+    await expect(pay.visits.charge({ bookingId: c.b, paymentId: held.id, expectedAmountCents: 21400, confirmed: true })).rejects.toBeTruthy();
+    await expect(pay.visits.charge({ bookingId: c.b, paymentId: charged.id, expectedAmountCents: 21400, confirmed: true })).rejects.toBeTruthy();
+    await expect(pay.visits.preauthorize({ bookingId: c.b, jobId: second.id, expectedAmountCents: 21400, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(stripeWrites()).toEqual([]);
+
+    // 4. The old hold can't be released right after the charge: the charge stands, the hold says to press Release.
+    const held3 = await pay.visits.preauthorize({ bookingId: c.b, jobId: third.id, expectedAmountCents: 18000, confirmed: true });
+    await db.update(leadflowJobs).set({ jobTotalCents: 20000 } as any).where(eq(leadflowJobs.id, third.id));
+    const realCancel = fake.stripe.paymentIntents.cancel;
+    fake.stripe.paymentIntents.cancel = (async () => { throw Object.assign(new Error("socket hang up"), { type: "StripeConnectionError" }); }) as never;
+    let charged3: any;
+    try { charged3 = await pay.visits.charge({ bookingId: c.b, paymentId: held3.id, expectedAmountCents: 20000, confirmed: true }); }
+    finally { fake.stripe.paymentIntents.cancel = realCancel; }
+    expect(charged3).toMatchObject({ status: "captured", message: "Charged. The old hold couldn't be released: press Release on it." });
+    expect(await rowOf(charged3.id)).toMatchObject({ status: "captured", amountCents: 20000 });
+    expect((await rowOf(held3.id)).errorMessage).toContain("Press Release.");
+    // Charge on the leftover hold is refused (already charged); Release clears it.
+    await expect(pay.visits.charge({ bookingId: c.b, paymentId: held3.id, expectedAmountCents: 20000, confirmed: true })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await pay.visits.release({ bookingId: c.b, paymentId: held3.id, confirmed: true })).status).toBe("cancelled");
+    expect(await shown(third.id)).toMatchObject({ id: charged3.id, status: "captured", amountCents: 20000 });
+    expect(network.calls).toEqual([]);
+  });
+
   it("An appointment already on an invoice, or marked paid, is refused; an unclear Stripe answer stays pending and Check again never places a second hold", async () => {
     const c = await migratedCustomer("cus_safe");
     fake.state.customers.set("cus_safe", { id: "cus_safe", invoice_settings: { default_payment_method: "pm_safe" } }); card("pm_safe", "cus_safe", "7070", FUTURE);

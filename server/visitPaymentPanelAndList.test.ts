@@ -60,6 +60,15 @@ describe("appointment payment panel: the previous green look, one place", () => 
     expect(html).toContain("Pre-authorized $200.00.");
     expect(buttons(html)).toEqual(["Charge $200.00", "Release"]);
   });
+  it("owner, 2026-12-31: price above the hold → Charge stays available at the full price and the card says why", () => {
+    const html = panel({ amountCents: 21400, payment: { id: 5, status: "authorized", amountCents: 17900, error: null, captureBefore: null, releasable: true } }).render();
+    expect(html).toContain("Pre-authorized $179.00.");
+    expect(html).toContain("The price is now $214.00, more than this hold: Charge takes $214.00 on the same card, then releases this hold.");
+    expect(buttons(html)).toEqual(["Charge $214.00", "Release"]);
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Charge/);
+    const source = read("client/src/components/VisitPaymentActions.tsx");
+    expect(source).toContain("hold is released only after that goes through; if the card declines, the hold stays.");
+  });
   it("charged: the amount, no buttons", () => {
     const html = panel({ payment: { id: 5, status: "captured", amountCents: 20000, error: null, capturedAt: null, by: "Jane" } }).render();
     expect(html).toContain("Charged $200.00 · Jane.");

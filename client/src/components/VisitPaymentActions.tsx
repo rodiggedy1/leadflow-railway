@@ -100,11 +100,18 @@ export function VisitPaymentActions({ bookingId, jobId, priceCents, paymentMetho
     </>;
   } else if (payment?.status === "authorized") {
     const chargeAmount = visit.amountCents;
+    // Price above the hold (owner-approved 2026-12-31): Charge stays available; the server takes the full price as a new
+    // payment on the same card first and releases this hold only after that went through.
+    const aboveHold = chargeAmount > payment.amountCents;
     [tone, steps, shownAmount] = ["hold", ["done", "now", ""], payment.amountCents];
-    status = `Pre-authorized ${money(payment.amountCents)}${payment.captureBefore ? ` · charge before ${when(payment.captureBefore)}` : ""}.${payment.error ? ` Last try: ${payment.error}` : ""}`;
+    status = `Pre-authorized ${money(payment.amountCents)}${payment.captureBefore ? ` · charge before ${when(payment.captureBefore)}` : ""}.${payment.error ? ` Last try: ${payment.error}` : ""}`
+      + (aboveHold ? ` The price is now ${money(chargeAmount)}, more than this hold: Charge takes ${money(chargeAmount)} on the same card, then releases this hold.` : "");
+    const question = aboveHold
+      ? `Charge ${money(chargeAmount)} to the ${card} for this appointment?\n\nThe ${money(payment.amountCents)} hold is less than the price, so ${money(chargeAmount)} is charged as a new payment on the same card. The ${money(payment.amountCents)} hold is released only after that goes through; if the card declines, the hold stays.`
+      : `Charge ${money(chargeAmount)} to the ${card} for this appointment?`;
     buttons = <>
-      <button type="button" className={primaryButton} disabled={busy || data.billedThroughLaunch27 || visit.inactive || chargeAmount > payment.amountCents}
-        onClick={() => { if (window.confirm(`Charge ${money(chargeAmount)} to the ${card} for this appointment?`)) charge.mutate({ bookingId, paymentId: payment.id, expectedAmountCents: chargeAmount, confirmed: true }); }}>
+      <button type="button" className={primaryButton} disabled={busy || data.billedThroughLaunch27 || visit.inactive}
+        onClick={() => { if (window.confirm(question)) charge.mutate({ bookingId, paymentId: payment.id, expectedAmountCents: chargeAmount, confirmed: true }); }}>
         Charge {money(chargeAmount)}</button>
       <button type="button" className={plainButton} disabled={busy}
         onClick={() => { if (window.confirm(`Release the ${money(payment.amountCents)} pre-authorization? The customer is not charged.`)) release.mutate({ bookingId, paymentId: payment.id, confirmed: true }); }}>
