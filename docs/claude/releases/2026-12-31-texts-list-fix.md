@@ -5,7 +5,7 @@ Branch: `claude/texts-list-fix` (from main 363dbb70a, the header arrivals releas
 ## What changes
 1. **Thumbtack's automatic notice is not someone waiting.** "We couldn't connect you yet. To contact this customer,
    accept the lead on Thumbtack." no longer counts toward the waiting number, the faces on the texts button,
-   the arrival cards or the "Waiting for a reply" section. Same exact-sentence rule as the server's
+   or the arrival cards. Same exact-sentence rule as the server's
    `isThumbtackRelayNotice`. The conversation still shows as a normal row.
 2. **The texts list is just the most recent texts, newest first** (owner: "just put the most recent"): no
    waiting-first order, no section headings. Plain white rows with thin dividers, red time when someone has waited
