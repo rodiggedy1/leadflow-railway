@@ -12,7 +12,7 @@
 import { LEAD_SOUND_ON } from "@/lib/alertSounds";
 import { InArrivalSlot } from "./arrivalStack";
 import { BbCard, CardList, LATEST_CARDS, cardListLabel } from "./cardLook";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
 import { useBaseboardLeads, type CommandLead } from "./useBaseboardLeads";
@@ -125,16 +125,16 @@ function PersonFace({ name, mine = false, photoFor }: { name: string; mine?: boo
 
 type RowMode = "follow" | "coming" | "all";
 
-function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, data, onDetails, onLost }: {
-  lead: CommandLead; entry: LeadBoardEntry | null; mode: RowMode; expanded: boolean; onToggle: () => void; callerName: string; photoFor: (name: string) => string | null;
+function LeadRow({ lead, entry, mode, index, expanded, onToggle, callerName, photoFor, data, onDetails, onLost }: {
+  lead: CommandLead; entry: LeadBoardEntry | null; mode: RowMode; index: number; expanded: boolean; onToggle: () => void; callerName: string; photoFor: (name: string) => string | null;
   data: ReturnType<typeof useBaseboardLeads>; onDetails: (lead: CommandLead) => void; onLost: (undo: LeadLostUndo | null) => void;
 }) {
   const status = leadCardStatus(lead, data.smsInbox);
   const mine = Boolean(lead.claimedBy) && lead.claimedBy === callerName;
   const rowClaim = !lead.claimedBy && !lead.isBooked;
   const now = Date.now();
-  // "New look" rows (owner-approved 2026-12-21): status as a coloured dot and word (or "Maya texted" with her photo), the
-  // source and the town; the time turns red only while the lead waits on us and nobody has claimed it.
+  // Status as a coloured dot and word (or "Maya texted" with her photo), the source and the town; the time turns red only
+  // while the lead waits on us and nobody has claimed it (owner-approved 2026-12-21).
   const statusInput = { booked: lead.isBooked, claimed: Boolean(lead.claimedBy), textKind: status.kind, entry };
   const rowStatus = leadRowStatus({ ...statusInput, dueLabel: followUpWhen(leadDueAt(lead, entry), now) });
   const waiting = leadRowWaiting(statusInput);
@@ -143,60 +143,58 @@ function LeadRow({ lead, entry, mode, expanded, onToggle, callerName, photoFor, 
       ? `waiting ${waitingLabel(entry.waitingSinceMs ?? leadReceivedAt(lead), now)}` : `Due ${followUpWhen(leadDueAt(lead, entry), now)}`)
     : mode === "coming" ? followUpWhen(leadDueAt(lead, entry), now)
     : formatRelative(leadReceivedAt(lead));
-  const right = <small className={`bb-lp-time${waiting ? " is-hot" : ""}`}>{waiting ? <i aria-hidden="true" /> : null}{timeText}</small>;
   const mayaPhoto = teammatePhoto("Maya");
   const what = leadWhat(lead);
-  // Opened card (owner-approved 2026-12-21, demo "Lead card"): plain info line, one Claim (top right), one even button row.
-  // The home size is already on the line under the name; the dates stay here because that line can be cut off.
+  // The home size is already on the line under the name; the dates stay in the opened card because that line can be cut off.
   const facts = [lead.requestedDates, leadCameIn(leadReceivedAt(lead), now)].filter(Boolean) as string[];
   const quote = lead.summary || lead.description || "";
-  // Thumbtack cards (owner-approved 2026-12-24): "Bought" (green card) or "Not bought" (grey), same rule as "Leads right now".
+  // Thumbtack cards (owner-approved 2026-12-24): "Bought" (green) or "Not bought" (grey), same rule as "Leads right now".
   const bought = thumbtackMark(entry);
+  // Card look (owner-approved 2026-12-31, demo "full panels"): the same card as the new-lead alert. Green ring while nobody
+  // has the lead (or Thumbtack bought it); a plain card once it is claimed or booked; a grey card for "Not bought".
+  const tag = bought ? <span className={`bb-acard-tag${bought.tone === "bought" ? " is-lead" : ""}`}>{bought.label}</span>
+    : lead.isBooked ? <span className="bb-acard-tag">Booked</span>
+    : rowClaim ? <span className="bb-acard-tag is-lead">New lead</span> : null;
+  const ring = bought ? bought.tone === "bought" : rowClaim;
+  const textButton = lead.phone ? <button type="button" onClick={() => data.openText(lead)}><MessageSquare aria-hidden="true" />Text</button> : null;
+  // Closed: Call and Claim (Text once someone has it). Opened: every action the row had, in one row.
+  const second = rowClaim ? <button type="button" className={lead.phone ? undefined : "is-primary"} disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button>
+    : textButton ?? <button type="button" onClick={() => onDetails(lead)}><Eye aria-hidden="true" />Details</button>;
   return (
-    <li className={`bb-tp-item bb-lp-item${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}${bought ? ` is-tt-${bought.tone}` : ""}`}>
-      <button type="button" className="bb-tp-row" aria-expanded={expanded} onClick={onToggle}>
-        <SourceFace lead={lead} />
-        <span className="bb-tp-copy">
-          <span className="bb-tp-title">
-            <span className="bb-tp-titletext">{lead.name}</span>
-            {bought ? <span className={`bb-lp-tt is-${bought.tone}`}>{bought.label}</span> : null}
-          </span>
-          {what ? <span className="bb-tp-line">{what}</span> : null}
-          <span className="bb-lp-sub">
-            {rowStatus.kind === "ai"
-              ? <>{mayaPhoto ? <img className="bb-lp-aiface" src={mayaPhoto} alt="" aria-hidden="true" /> : null}<span className="bb-lp-ai">{rowStatus.label}</span></>
-              : <span className={`bb-lp-st is-${rowStatus.tone}`}>{rowStatus.label}</span>}
-            <span className="bb-lp-where" title={lead.unlisted ? FOUND_LEAD_HINT : undefined}>{`· ${[lead.sourceLabel, rowStatus.kind !== "ai" ? town : "", lead.unlisted ? FOUND_LEAD_LABEL : ""].filter(Boolean).join(" · ")}`}</span>
-          </span>
-        </span>
-        <span className="bb-tp-who">
-          {right}
-          {lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span></span>
-            : rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : null}
-        </span>
-      </button>
-      {rowClaim ? <button type="button" className="bb-tp-claim" disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button> : null}
-      {expanded ? (
-        <div className="bb-tp-detail">
-          <div className="bb-lp-info">
-            {lead.phone ? <span><Phone aria-hidden="true" />{formatPhoneDisplay(lead.phone)}</span> : null}
-            {facts.map((fact) => <span key={fact}>{fact}</span>)}
-            {/* Claim lives top right; this link unclaims (or claims a booked lead, which has no top-right Claim). */}
-            {lead.claimedBy || !rowClaim ? <button type="button" className="bb-lp-claimlink" disabled={data.claimPending}
-              title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"}
-              onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button> : null}
-          </div>
-          {quote ? <blockquote>{quote.length > 400 ? `${quote.slice(0, 400).trimEnd()}…` : quote}</blockquote> : null}
+    <li className={`bb-pcard bb-lp-pcard${ring ? "" : " is-quiet"}${bought ? ` is-tt-${bought.tone}` : ""}`}>
+      <BbCard tone="lead" index={index} open={expanded} onToggle={onToggle} label={`Lead: ${lead.name}`}
+        face={<SourceFace lead={lead} />} name={lead.name} tag={tag}
+        when={<span className={waiting ? "is-late" : undefined}>{timeText}</span>}
+        side={lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span></span> : null}
+        line={what || lead.sourceLabel}
+        sub={<>
+          {rowStatus.kind === "ai"
+            ? <>{mayaPhoto ? <img className="bb-lp-aiface" src={mayaPhoto} alt="" aria-hidden="true" /> : null}<span className="bb-lp-ai">{rowStatus.label}</span></>
+            : <span className={`bb-lp-st is-${rowStatus.tone}`}>{rowStatus.label}</span>}
+          <span className="bb-lp-where" title={lead.unlisted ? FOUND_LEAD_HINT : undefined}>{`· ${[lead.sourceLabel, rowStatus.kind !== "ai" ? town : "", lead.unlisted ? FOUND_LEAD_LABEL : ""].filter(Boolean).join(" · ")}`}</span>
+        </>}
+        more={<>
+          <dl className="bb-acard-facts">
+            {lead.phone ? <><dt>Phone</dt><dd>{formatPhoneDisplay(lead.phone)}</dd></> : null}
+            {facts.map((fact, at) => <React.Fragment key={fact}><dt>{at === facts.length - 1 ? "Came in" : "Dates"}</dt><dd>{fact}</dd></React.Fragment>)}
+          </dl>
+          {quote ? <p className="bb-acard-quote">{quote.length > 400 ? `${quote.slice(0, 400).trimEnd()}…` : quote}</p> : null}
           {entry ? <div className="bb-leads-strip"><LeadFollowUpStrip entry={entry} lead={lead} onSaved={data.refreshBoard} onNotice={data.showNotice} onLost={onLost} /></div> : null}
-          <div className="bb-tp-acts bb-lp-acts">
-            {lead.phone ? <button type="button" className={mine ? "is-primary" : undefined} disabled={data.callPending} aria-label={`Call ${lead.name} through office`} onClick={() => void data.callLead(lead)}><Phone aria-hidden="true" />{data.callPending ? "Starting…" : "Call"}</button> : null}
-            {lead.phone ? <button type="button" onClick={() => data.openText(lead)}><MessageSquare aria-hidden="true" />Text</button> : null}
+        </>}
+        buttons={<>
+          {lead.phone ? <button type="button" className="is-primary" disabled={data.callPending} aria-label={`Call ${lead.name} through office`} onClick={() => void data.callLead(lead)}><Phone aria-hidden="true" />{data.callPending ? "Starting…" : "Call"}</button> : null}
+          {second}
+          {expanded ? <>
+            {rowClaim ? textButton : null}
             <button type="button" disabled={data.bookingPending || !lead.sessionId} title={lead.isBooked ? "Unbook this lead" : lead.sessionId ? "Mark booked" : "This lead has no conversation yet, so it cannot be booked here"}
               onClick={() => lead.isBooked ? void data.unbookLead(lead) : data.requestLeadBooked(lead)}>{lead.isBooked ? `✓ Booked${lead.bookedByAgentName ? ` · ${firstName(lead.bookedByAgentName)}` : ""}` : "Book"}</button>
-            <button type="button" onClick={() => onDetails(lead)}><Eye aria-hidden="true" />Details</button>
-          </div>
-        </div>
-      ) : null}
+            {rowClaim || lead.phone ? <button type="button" onClick={() => onDetails(lead)}><Eye aria-hidden="true" />Details</button> : null}
+            {/* Unclaim (or claim a booked lead, which has no Claim button). */}
+            {lead.claimedBy || !rowClaim ? <button type="button" className="bb-acard-link" disabled={data.claimPending}
+              title={lead.claimedBy ? `Unclaim lead from ${lead.claimedBy}` : "Claim lead"}
+              onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button> : null}
+          </> : null}
+        </>} />
     </li>
   );
 }
@@ -409,8 +407,8 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary, li
   });
   const detailsHasCalls = (detailsNotes.isError ? undefined : (detailsNotes.data as { leads?: Array<{ key: string; hasCalls: boolean }> } | undefined)?.leads?.[0]?.hasCalls) ?? null;
 
-  const row = (mode: RowMode) => (lead: CommandLead) => (
-    <LeadRow key={lead.id} lead={lead} entry={entryOf(lead)} mode={mode} expanded={expandedId === lead.id} callerName={callerName} photoFor={photoFor} data={data}
+  const row = (mode: RowMode, from = 0) => (lead: CommandLead, at: number) => (
+    <LeadRow key={lead.id} lead={lead} entry={entryOf(lead)} mode={mode} index={from + at} expanded={expandedId === lead.id} callerName={callerName} photoFor={photoFor} data={data}
       onToggle={() => setExpandedId((current) => current === lead.id ? null : lead.id)} onDetails={(item) => setDetailsId(item.id)} onLost={setLostUndo} />
   );
   // Same tabs, numbers and wording as Command Chat's lead column (owner, 2026-12-21: "it should be exactly the same").
@@ -448,7 +446,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary, li
             : tab === "followups" ? <>
               <div className="bb-tp-grp">Needs you now <span>{lists.now.length}</span></div>
               {lists.now.length ? <ul>{lists.now.map(row("follow"))}</ul> : <p className="bb-tp-empty">No replies, missed calls, follow-ups or calls due right now.</p>}
-              {lists.upcoming.length ? <><div className="bb-tp-grp bb-lp-later">Coming up <span>{lists.upcoming.length}</span></div><ul>{lists.upcoming.map(row("coming"))}</ul></> : null}
+              {lists.upcoming.length ? <><div className="bb-tp-grp bb-lp-later">Coming up <span>{lists.upcoming.length}</span></div><ul>{lists.upcoming.map(row("coming", lists.now.length))}</ul></> : null}
             </>
             : lists.all.length ? <>
               <ul>{allShown.map(row("all"))}</ul>

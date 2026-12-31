@@ -58,8 +58,10 @@ describe("red waiting time", () => {
 
 describe("row markup", () => {
   it("name on line 1 (plus the Thumbtack Bought / Not bought mark, owner 2026-12-24), the job on line 2, status dot + source + town on line 3", () => {
-    expect(RUNTIME).toContain('<span className="bb-tp-title">\n            <span className="bb-tp-titletext">{lead.name}</span>\n            {bought ? <span className={`bb-lp-tt is-${bought.tone}`}>{bought.label}</span> : null}\n          </span>');
-    expect(RUNTIME).toContain('{what ? <span className="bb-tp-line">{what}</span> : null}');
+    // Card look (owner-approved 2026-12-31): the same card as the new-lead cards; name + mark on line 1, the job on line 2.
+    expect(RUNTIME).toContain("name={lead.name}");
+    expect(RUNTIME).toContain('<span className={`bb-acard-tag${bought.tone === "bought" ? " is-lead" : ""}`}>{bought.label}</span>');
+    expect(RUNTIME).toContain("line={what || lead.sourceLabel}");
     expect(RUNTIME).toContain('<span className={`bb-lp-st is-${rowStatus.tone}`}>{rowStatus.label}</span>');
     expect(RUNTIME).toContain('<img className="bb-lp-aiface" src={mayaPhoto} alt="" aria-hidden="true" />');
     expect(RUNTIME).toContain("const mayaPhoto = teammatePhoto(\"Maya\");");
@@ -68,9 +70,8 @@ describe("row markup", () => {
   });
 
   it("time on top (red dot when waiting), then Claim or the claimer's photo and first name", () => {
-    expect(RUNTIME).toContain('<small className={`bb-lp-time${waiting ? " is-hot" : ""}`}>{waiting ? <i aria-hidden="true" /> : null}{timeText}</small>');
-    expect(RUNTIME.indexOf("{right}\n          {lead.claimedBy ?")).toBeGreaterThan(0);
-    expect(RUNTIME).toContain('<span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span>');
+    expect(RUNTIME).toContain('when={<span className={waiting ? "is-late" : undefined}>{timeText}</span>}');
+    expect(RUNTIME).toContain("side={lead.claimedBy ?");
     expect(RUNTIME).toContain('title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button>');
   });
 

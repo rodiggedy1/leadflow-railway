@@ -201,15 +201,19 @@ describe("tasks panel wiring", () => {
 
   it("redesign (owner-approved 2026-12-20): type icon on the left, staff photo or AI face on the right, Claim on unclaimed rows", () => {
     expect(PANEL).not.toContain("customerPortraitFor");
-    expect(PANEL).toContain('<span className="bb-tp-kind" aria-hidden="true"><KindIcon /></span>');
+    // Card look (owner-approved 2026-12-31): the type icon is the card's face.
+    expect(PANEL).toContain('face={<span className={`bb-acard-icon${urgent ? " is-urgent" : ""}`} aria-hidden="true"><KindIcon /></span>}');
     expect(PANEL).toContain("const KindIcon = KIND_ICONS[taskKindIcon(task, team)];");
     // Contact as an icon plus the name; the number or address stays on hover.
     expect(PANEL).toContain('<span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span>');
     // Claim on the row: same claim action, only for unclaimed tasks that need a person; Claim stays in the opened row too.
     expect(PANEL).toContain('const rowClaim = task.status === "unclaimed" && !handled;');
-    expect(PANEL).toContain('{rowClaim ? <button type="button" className="bb-tp-claim" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>');
-    expect(PANEL).toContain('{task.status === "unclaimed" && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} onClick={() => claim()}>');
-    expect(PANEL).toContain('{task.status === "done" ? "Done · " : overdue ? "Overdue · " : ""}');
+    expect(PANEL).toContain('{rowClaim ? <button type="button" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>');
+    expect(PANEL).toContain('done={task.status === "done"}');
+    expect(PANEL).toContain('{overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}');
+    expect(PANEL).toContain('{takeOver ? <button type="button" disabled={pending || !context.callerId} title={`Take over from ${task.owner!.name}`} onClick={() => claim(task.owner!.id)}>');
+    expect(PANEL).toContain('{canClose || takeOver ? <button type="button" onClick={onPopup}>Open task</button> : null}');
+    expect(PANEL).toContain('{!canClose && !takeOver ? <button type="button" onClick={onPopup}>Open task</button> : null}');
     // Groups: Today first (owner: "i would rather the today at the top still"), then Overdue, then the AI team.
     const today = PANEL.indexOf("Today · needs a person");
     const overdue = PANEL.indexOf('<i className="bb-tp-dot" aria-hidden="true" />Overdue');
@@ -223,9 +227,7 @@ describe("tasks panel wiring", () => {
     expect(PANEL).toContain("<a href={TASKS_HREF}>See all on the Tasks page</a>");
     expect(PANEL).toContain("const photo = photoFor(who.name);");
     expect(PANEL).toContain("const persona = BOARD_PERSONAS[who.face];");
-    expect(PANEL).toContain('className="bb-tp-unclaimed"');
-    expect(PANEL).toContain('{team ? <span className="bb-tp-team">Team</span> : null}');
-    expect(PANEL).toContain('{urgent ? <span className="bb-tp-urgent">Urgent</span> : null}');
+    expect(PANEL).toContain('const tag = urgent ? <span className="bb-acard-tag is-urgent">Urgent</span> : team ? <span className="bb-acard-tag is-team">Team</span>');
   });
 
   it("Command Chat passes the team text numbers", () => {

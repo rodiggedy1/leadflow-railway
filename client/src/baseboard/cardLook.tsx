@@ -31,10 +31,14 @@ export function usePresence(open: boolean, ms: number) {
   return { shown: open || shown, leaving: !open && shown };
 }
 
-export function BbCard({ tone, index = 0, open, onToggle, done = false, leaving = false, face, name, tag, when, line, more, buttons, onClose, closeLabel = "Close",
+export function BbCard({ tone, index = 0, open, onToggle, done = false, leaving = false, face, name, tag, when, side, line, sub, more, buttons, onClose, closeLabel = "Close",
   label, onHold }: {
   tone: "text" | "lead" | "task"; index?: number; open: boolean; onToggle: () => void; done?: boolean; leaving?: boolean;
   face: ReactNode; name: ReactNode; tag?: ReactNode; when?: ReactNode; line?: ReactNode; more?: ReactNode; buttons?: ReactNode;
+  /** Right end of the name line (the full panels: who claimed it, or who closed it). Shown on done cards too. */
+  side?: ReactNode;
+  /** A small line under the message (the full Leads panel: status, source and town). */
+  sub?: ReactNode;
   onClose?: () => void; closeLabel?: string; label: string;
   /** The mouse or keyboard is on the card (an arrival card waits while it is). */
   onHold?: (held: boolean) => void;
@@ -53,8 +57,9 @@ export function BbCard({ tone, index = 0, open, onToggle, done = false, leaving 
       <span className="bb-acard-face">{face}</span>
       <div className="bb-acard-body">
         <button type="button" className="bb-acard-main" aria-expanded={expandable ? open : undefined} disabled={!expandable} onClick={onToggle}>
-          <span className="bb-acard-top"><b>{name}</b>{done ? null : tag}{when ? <span className="bb-acard-when">{when}</span> : null}{done ? <span className="bb-acard-done">· Done ✓</span> : null}</span>
+          <span className="bb-acard-top"><b>{name}</b>{done ? null : tag}{when ? <span className="bb-acard-when">{when}</span> : null}{done ? <span className="bb-acard-done">· Done ✓</span> : null}{side ? <span className="bb-acard-side">{side}</span> : null}</span>
           {line && !done ? <span className="bb-acard-line">{line}</span> : null}
+          {sub && !done ? <span className="bb-acard-sub">{sub}</span> : null}
         </button>
         {expandable ? <div className="bb-acard-more"><div inert={!open}>{more}</div></div> : null}
         {buttons && !done ? <div className="bb-acard-btns">{buttons}</div> : null}

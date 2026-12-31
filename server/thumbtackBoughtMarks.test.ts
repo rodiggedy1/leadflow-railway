@@ -37,7 +37,10 @@ describe("the mark", () => {
   it("the sidebar row shows the mark after the name and tints bought cards green", () => {
     const runtime = read("client/src/baseboard/BoardLeadsRuntime.tsx");
     expect(runtime).toContain("const bought = thumbtackMark(entry);");
-    expect(runtime).toContain("<span className={`bb-lp-tt is-${bought.tone}`}>{bought.label}</span>");
+    // Card look (owner-approved 2026-12-31): the mark is the card's tag; bought cards keep the green ring, not-bought cards go grey.
+    expect(runtime).toContain('<span className={`bb-acard-tag${bought.tone === "bought" ? " is-lead" : ""}`}>{bought.label}</span>');
+    expect(runtime).toContain('const ring = bought ? bought.tone === "bought" : rowClaim;');
+    expect(read("client/src/baseboard/cards.css")).toContain(".bb-root .bb-lp-pcard.is-tt-not-bought .bb-acard { background: #f7f7f5; }");
     expect(runtime).toContain("${bought ? ` is-tt-${bought.tone}` : \"\"}");
     const css = read("client/src/baseboard/baseboard-leads-panel.css");
     expect(css).toMatch(/\.bb-lp-tt\.is-bought \{[^}]*background: #dcebdf/);

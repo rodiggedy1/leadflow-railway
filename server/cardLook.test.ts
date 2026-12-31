@@ -169,3 +169,64 @@ describe("task cards", () => {
     expect(TASKS).toContain("if (!shown) return null;");
   });
 });
+
+// Full panels (owner-approved 2026-12-31, demo "full panels" + "let's do swoop"): every row in "All leads" and in the Tasks
+// panel is the same card; nothing the rows had is lost; the cards swoop in from the right only when a panel opens or a tab
+// changes, and stay still for anyone whose computer is set to reduce motion.
+describe("full Leads and Tasks panels as cards", () => {
+  const PANEL = read("client/src/baseboard/BoardTasksPanel.tsx");
+  const leadRow = RUNTIME.slice(RUNTIME.indexOf("function LeadRow("), RUNTIME.indexOf("function NewLeadAlert("));
+  const taskRow = PANEL.slice(PANEL.indexOf("function TaskRow("), PANEL.indexOf("export function BoardTasksPanel("));
+
+  it("every lead row is a card with its position for the stagger, and keeps every action", () => {
+    expect(leadRow).toContain('<BbCard tone="lead" index={index} open={expanded} onToggle={onToggle} label={`Lead: ${lead.name}`}');
+    for (const action of ["void data.callLead(lead)", "data.claimLead(lead)", "data.openText(lead)", "data.requestLeadBooked(lead)",
+      "void data.unbookLead(lead)", "void data.unclaimLead(lead)", "onDetails(lead)", "<LeadFollowUpStrip", "onLost={onLost}"]) {
+      expect(leadRow).toContain(action);
+    }
+    expect(RUNTIME).toContain("const row = (mode: RowMode, from = 0) => (lead: CommandLead, at: number) => (");
+    expect(RUNTIME).toContain('<ul>{lists.upcoming.map(row("coming", lists.now.length))}</ul>');
+  });
+
+  it("the Leads panel keeps its tabs, groups, hint, Lost undo, Show more, details and booking popups", () => {
+    for (const kept of ["Needs you now <span>{lists.now.length}</span>", "Coming up <span>{lists.upcoming.length}</span>", '"Newest first"',
+      "<LeadLostUndoBar key={lostUndo.sessionId}", ">Show more</button>", "<BookingAmountDialog", "<LeadCallNotesDialog",
+      'title="Refresh" aria-label="Refresh leads"', 'event.key === "Escape"']) {
+      expect(RUNTIME).toContain(kept);
+    }
+  });
+
+  it("every task row is a card; a finished task is the slim Done line with who closed it; every action stays", () => {
+    expect(taskRow).toContain('<BbCard tone="task" index={index} open={expanded} onToggle={onToggle} done={task.status === "done"} label={`Task: ${title}`}');
+    expect(taskRow).toContain("side={who.kind === \"none\" ? null : <span className=\"bb-tp-whoname\"><WhoFace who={who} photoFor={photoFor} />");
+    for (const action of ["onClick={looksGood}>", ">Mark done</button>", 'title="Claim this task" onClick={() => claim()}', "onClick={() => claim(task.owner!.id)}",
+      "context.onOpenConversation!(task)", ">Open task</button>", "<TaskCompletionConfirm task={task}", '<p className="bb-acard-error" role="alert">{error}</p>']) {
+      expect(taskRow).toContain(action);
+    }
+    // One Open task button at a time: in the row when nothing else can be done, else inside the opened card.
+    expect(taskRow.match(/>Open task<\/button>/g)).toHaveLength(2);
+    expect(PANEL).toContain("<ul>{byDay.overdue.map(row(byDay.today.length))}</ul>");
+    expect(PANEL).toContain('<div className="bb-tp-chips" role="group" aria-label="Closed by">');
+  });
+
+  it("a done card keeps its side (who closed it) and hides the rest", () => {
+    const h = React.createElement;
+    const html = renderToStaticMarkup(h(BbCard, { tone: "task", done: true, name: "Move the cleaning", side: h("span", null, "Jo"), sub: "Jordan Ellis",
+      line: "Friday", buttons: h("button", { type: "button" }, "Mark done") }));
+    expect(decode(html)).toBe("Move the cleaning · Done ✓ Jo");
+    const open = renderToStaticMarkup(h(BbCard, { tone: "lead", name: "Casey Lark", side: h("span", null, "Rita"), sub: "Thumbtack · Arlington", line: "2 bed" }));
+    expect(decode(open)).toContain("Casey Lark Rita 2 bed Thumbtack · Arlington");
+  });
+
+  it("Swoop: only the two panels' cards, delayed one after another (capped), on a grey panel, off for reduced motion", () => {
+    expect(CSS).toContain(".bb-root #bb-leads-panel, .bb-root #bb-tasks-panel { background: #f4f4f1; }");
+    expect(CSS).toContain("animation: bb-pcard-swoop .55s cubic-bezier(.34, 1.45, .64, 1) both; animation-delay: calc(min(var(--bb-i, 0), 8) * 70ms); }");
+    expect(CSS).toContain("@keyframes bb-pcard-swoop { from { opacity: 0; transform: translateX(160px) rotate(5deg) scale(.88); } 60% { opacity: 1; } }");
+    const reduced = CSS.slice(CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reduced.slice(0, reduced.indexOf("}"))).toContain(".bb-root .bb-pcard .bb-acard { animation: none;");
+    expect(CSS).not.toContain("!important");
+    // Stable keys: opening a card, a refresh or a button press never replays the swoop; a new lead mounts and swoops in.
+    expect(RUNTIME).toContain("<LeadRow key={lead.id}");
+    expect(PANEL).toContain("<TaskRow key={task.id}");
+  });
+});

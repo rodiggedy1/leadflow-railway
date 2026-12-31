@@ -256,16 +256,21 @@ describe("opened lead card: one card, one Claim, one even button row", () => {
   });
 
   it("the button row has Call, Text, Book, Details and no second Claim; Claim stays top right, Unclaim is a link", () => {
-    const acts = RUNTIME.slice(RUNTIME.indexOf('<div className="bb-tp-acts bb-lp-acts">'), RUNTIME.indexOf("Details</button>") + 16);
+    // Card look (owner-approved 2026-12-31): one button row on the card: Call, Claim (or Text), and when opened Text, Book,
+    // Details and the Unclaim link. One Claim only.
+    const row = RUNTIME.slice(RUNTIME.indexOf("function LeadRow("), RUNTIME.indexOf("function NewLeadAlert("));
+    const acts = row.slice(row.indexOf("buttons={<>"), row.indexOf("</> : null}\n        </>} />"));
     expect(acts).toContain("void data.callLead(lead)");
-    expect(acts).toContain("data.openText(lead)");
+    expect(acts).toContain("{rowClaim ? textButton : null}");
+    expect(row).toContain('const textButton = lead.phone ? <button type="button" onClick={() => data.openText(lead)}><MessageSquare aria-hidden="true" />Text</button> : null;');
     expect(acts).toContain("data.requestLeadBooked(lead)");
     expect(acts).toContain("onDetails(lead)");
-    expect(acts).not.toContain("claimLead");
-    expect(RUNTIME).toContain('{rowClaim ? <button type="button" className="bb-tp-claim" disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button> : null}');
-    expect(RUNTIME).toContain('{lead.claimedBy || !rowClaim ? <button type="button" className="bb-lp-claimlink" disabled={data.claimPending}');
+    expect(row.match(/>Claim<\/button>/g)).toHaveLength(1);
+    expect(row).toContain('const second = rowClaim ? <button type="button" className={lead.phone ? undefined : "is-primary"} disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button>');
+    expect(RUNTIME).toContain('{lead.claimedBy || !rowClaim ? <button type="button" className="bb-acard-link" disabled={data.claimPending}');
     expect(RUNTIME).toContain('onClick={() => lead.claimedBy ? void data.unclaimLead(lead) : data.claimLead(lead)}>{lead.claimedBy ? `✓ ${mine ? "You" : firstName(lead.claimedBy)} · Unclaim` : "Claim"}</button> : null}');
-    expect(RUNTIME).toContain('<div className="bb-lp-info">');
+    expect(row).toContain('<dl className="bb-acard-facts">');
+    expect(row).toContain("<LeadFollowUpStrip entry={entry} lead={lead} onSaved={data.refreshBoard} onNotice={data.showNotice} onLost={onLost} />");
     expect(RUNTIME).not.toContain("bb-lp-facts");
   });
 

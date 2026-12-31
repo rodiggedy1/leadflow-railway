@@ -76,6 +76,28 @@
 .bb-root .bb-clist.is-leaving .bb-clist-head { opacity: 0; transition: opacity .2s; }
 .bb-root .bb-clist-empty { margin: 0; padding: 14px 16px; border-radius: 16px; background: #ffffff; color: #6b6e76; font-size: 14px; box-shadow: 0 0 0 1px rgba(20, 28, 40, .07); }
 
+/* The full Leads and Tasks panels (owner-approved 2026-12-31, demo "full panels"): the same white cards on a light grey
+   panel. The cards swoop in from the right, one after another, only when the panel opens or the tab changes (a card that
+   is already there never moves again when it opens, refreshes or finishes). */
+.bb-root #bb-leads-panel, .bb-root #bb-tasks-panel { background: #f4f4f1; }
+.bb-root .bb-tp-list:has(> ul > .bb-pcard) { overflow-x: hidden; }
+.bb-root .bb-tp-list > ul:has(> .bb-pcard) { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px; }
+.bb-root #bb-leads-panel .bb-tp-list > ul:has(> .bb-pcard) { padding: 4px 14px; }
+.bb-root .bb-pcard { list-style: none; }
+.bb-root .bb-pcard .bb-acard { box-shadow: 0 4px 14px rgba(20, 28, 40, .06), 0 0 0 1px rgba(20, 28, 40, .07);
+  animation: bb-pcard-swoop .55s cubic-bezier(.34, 1.45, .64, 1) both; animation-delay: calc(min(var(--bb-i, 0), 8) * 70ms); }
+.bb-root .bb-pcard .bb-acard.is-lead { box-shadow: 0 4px 14px rgba(20, 28, 40, .06), 0 0 0 2px #3f8f4a; }
+.bb-root .bb-lp-pcard.is-quiet .bb-acard.is-lead { box-shadow: 0 4px 14px rgba(20, 28, 40, .06), 0 0 0 1px rgba(20, 28, 40, .07); }
+.bb-root .bb-lp-pcard.is-tt-not-bought .bb-acard { background: #f7f7f5; }
+.bb-root .bb-pcard .bb-acard.is-done { box-shadow: 0 0 0 1px #cfe6d3; }
+.bb-root .bb-acard-side { display: inline-flex; align-items: center; margin-left: auto; color: #5b5f68; font-size: 13px; font-weight: 600; }
+.bb-root .bb-acard-side .bb-tp-whoname > img, .bb-root .bb-acard-side .bb-tp-whoname > .bb-tp-ini { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; font-size: 10px; }
+.bb-root .bb-acard-sub { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; color: #6b6e76; font-size: 13.5px; }
+.bb-root .bb-acard-sub .bb-lp-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-root .bb-acard-sub .bb-tp-sub { margin-top: 0; font-size: 13.5px; }
+.bb-root .bb-pcard .bb-leads-strip { margin-top: 12px; }
+@keyframes bb-pcard-swoop { from { opacity: 0; transform: translateX(160px) rotate(5deg) scale(.88); } 60% { opacity: 1; } }
+
 @keyframes bb-acard-in { from { opacity: 0; transform: translate(28px, -8px) scale(.94); } to { opacity: 1; transform: none; } }
 @keyframes bb-acard-out { to { opacity: 0; transform: translate(-40px, -70px) scale(.35); } }
 @keyframes bb-acard-fade { from { opacity: 0; } }
@@ -84,6 +106,6 @@
   .bb-root .bb-acard { padding: 14px 14px 14px 12px; gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bb-root .bb-acard, .bb-root .bb-acard.is-leaving, .bb-root .bb-clist.is-leaving .bb-acard, .bb-root .bb-clist-head { animation: none; }
+  .bb-root .bb-acard, .bb-root .bb-acard.is-leaving, .bb-root .bb-clist.is-leaving .bb-acard, .bb-root .bb-clist-head, .bb-root .bb-pcard .bb-acard { animation: none; }
   .bb-root .bb-acard-more { transition: none; }
 }

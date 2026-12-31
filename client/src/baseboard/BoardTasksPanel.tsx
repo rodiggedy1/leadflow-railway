@@ -15,6 +15,7 @@ import { instinctHandledAt } from "@/components/InstinctCompletion";
 import { BOARD_PERSONAS } from "./BoardDelivered";
 import { BoardPeople } from "./BoardCard";
 import { TASKS_HREF } from "./utilityModel";
+import { BbCard } from "./cardLook";
 import { closedByAgent, filterClosed, splitNeedPersonByDay, splitOpenTasks, taskDetailLine, taskKindIcon, taskOverdue, taskTabFaces, taskTeamName, taskUrgency, taskWho, tasksDoneToday, type ClosedFilter, type TaskFace, type TaskKindIcon, type TaskWho } from "./boardTasksModel";
 import "./baseboard-tasks-panel.css";
 
@@ -70,8 +71,8 @@ function WhoFace({ who, photoFor }: { who: TaskFace; photoFor: (name: string) =>
     : <span className={`bb-tp-ini${who.mine ? " is-mine" : ""}`} title={label} aria-label={label}>{initialsOf(who.name)}</span>;
 }
 
-function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
-  task: CustomerTask; teams: ReadonlyMap<string, string>; now: number; expanded: boolean; onToggle: () => void; onPopup: () => void;
+function TaskRow({ task, index, teams, now, expanded, onToggle, onPopup }: {
+  task: CustomerTask; index: number; teams: ReadonlyMap<string, string>; now: number; expanded: boolean; onToggle: () => void; onPopup: () => void;
 }) {
   const context = useCustomerTasks();
   const { photoFor } = useContext(BoardPeople);
@@ -115,39 +116,40 @@ function TaskRow({ task, teams, now, expanded, onToggle, onPopup }: {
   // Claim right on the row for an unclaimed task (same claim action as the Claim button in the opened row).
   const rowClaim = task.status === "unclaimed" && !handled;
   const whoLabel = who.kind === "ai" ? BOARD_PERSONAS[who.face].name : mine ? "You" : who.kind === "person" ? who.name.split(/\s+/)[0] : "";
+  const takeOver = task.status === "claimed" && !mine && Boolean(task.owner) && !(handled && ownerId === LEADFLOW_AI_ACTOR.id);
+  const text = latestTaskText(task);
+  const tag = urgent ? <span className="bb-acard-tag is-urgent">Urgent</span> : team ? <span className="bb-acard-tag is-team">Team</span>
+    : handled ? <span className="bb-acard-tag is-team">AI handled</span> : <span className="bb-acard-tag">Task</span>;
+  const openText = canOpenText(task) && context.onOpenConversation
+    ? <button type="button" onClick={() => context.onOpenConversation!(task)}>{"email" in task ? "Open email" : "Open text"}</button> : null;
+  // Card look (owner-approved 2026-12-31, demo "full panels"): the same card as the Tasks button's latest 10. Same rules and
+  // actions as the row it replaces; a finished task shrinks to a slim green "Done" line with who closed it.
   return (
-    <li className={`bb-tp-item${handled ? " is-ai" : ""}${overdue ? " is-late" : ""}${rowClaim ? " has-claim" : ""}${expanded ? " is-open" : ""}`}>
-      <button type="button" className="bb-tp-row" aria-expanded={expanded} onClick={onToggle}>
-        <span className="bb-tp-kind" aria-hidden="true"><KindIcon /></span>
-        <span className="bb-tp-copy">
-          <span className="bb-tp-title">{urgent ? <span className="bb-tp-urgent">Urgent</span> : null}<span className="bb-tp-titletext">{title}</span>{team ? <span className="bb-tp-team">Team</span> : null}</span>
-          {detail ? <span className="bb-tp-line">{detail}</span> : null}
-          {did ? <span className="bb-tp-what">{did}</span> : null}
-          <span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span></span>
-        </span>
-        <span className="bb-tp-who">
-          {who.kind === "none" ? (rowClaim ? <span className="bb-tp-claimspace" aria-hidden="true" /> : <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" />)
-            : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span>{agentCloser ? <span className="bb-tp-aitag">AI</span> : null}</span>}
-          <small className={overdue ? "is-late" : undefined}>{task.status === "done" ? "Done · " : overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</small>
-        </span>
-      </button>
-      {rowClaim ? <button type="button" className="bb-tp-claim" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>{pending ? "Claiming…" : "Claim"}</button> : null}
-      {expanded ? (
-        <div className="bb-tp-detail">
+    <li className={`bb-pcard bb-tp-pcard${handled ? " is-ai" : ""}${overdue ? " is-late" : ""}`}>
+      <BbCard tone="task" index={index} open={expanded} onToggle={onToggle} done={task.status === "done"} label={`Task: ${title}`}
+        face={<span className={`bb-acard-icon${urgent ? " is-urgent" : ""}`} aria-hidden="true"><KindIcon /></span>}
+        name={title} tag={tag}
+        when={<span className={overdue ? "is-late" : undefined}>{overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</span>}
+        side={who.kind === "none" ? null : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span>{agentCloser ? <span className="bb-tp-aitag">AI</span> : null}</span>}
+        line={did || detail || null}
+        sub={<span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span></span>}
+        more={<>
           {/* One task per person (owner, 2026-12-19): the person's newest text. */}
-          <blockquote>{latestTaskText(task).length > 400 ? `${latestTaskText(task).slice(0, 400).trimEnd()}…` : latestTaskText(task)}</blockquote>
-          <div className="bb-tp-acts">
-            {task.status === "unclaimed" && !handled ? <button type="button" className="is-primary" disabled={pending || !context.callerId} onClick={() => claim()}>{pending ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button> : null}
-            {task.status === "claimed" && !mine && task.owner && !(handled && ownerId === LEADFLOW_AI_ACTOR.id) ? <button type="button" className="is-primary" disabled={pending || !context.callerId} title={`Take over from ${task.owner.name}`} onClick={() => claim(task.owner!.id)}>{pending ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button> : null}
-            {handled && canClose ? <button type="button" className="is-primary" disabled={pending} title="Close this task" onClick={looksGood}>{pending ? <><Loader2 aria-hidden="true" />Closing…</> : "Looks good"}</button> : null}
-            {!handled && canClose ? <button type="button" className={mine ? "is-primary" : undefined} disabled={pending} title="Confirm this task is complete and close it"
-              onClick={() => { setNote(""); setCloseError(""); setConfirming(true); }}>Mark done</button> : null}
-            {canOpenText(task) && context.onOpenConversation ? <button type="button" onClick={() => context.onOpenConversation!(task)}>{"email" in task ? "Open email" : "Open text"}</button> : null}
-            <button type="button" onClick={onPopup}>Open task</button>
+          {text ? <p className="bb-acard-quote">{text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text}</p> : null}
+          <div className="bb-acard-small">
+            {openText}
+            {canClose || takeOver ? <button type="button" onClick={onPopup}>Open task</button> : null}
           </div>
-          {error ? <p className="bb-tp-error" role="alert">{error}</p> : null}
-        </div>
-      ) : null}
+          {error ? <p className="bb-acard-error" role="alert">{error}</p> : null}
+        </>}
+        buttons={<>
+          {handled && canClose ? <button type="button" className="is-primary" disabled={pending} title="Close this task" onClick={looksGood}>{pending ? <><Loader2 aria-hidden="true" />Closing…</> : "Looks good"}</button> : null}
+          {!handled && canClose ? <button type="button" className="is-primary" disabled={pending} title="Confirm this task is complete and close it"
+            onClick={() => { setNote(""); setCloseError(""); setConfirming(true); }}>Mark done</button> : null}
+          {rowClaim ? <button type="button" disabled={pending || !context.callerId} title="Claim this task" onClick={() => claim()}>{pending ? <><Loader2 aria-hidden="true" />Claiming…</> : "Claim"}</button> : null}
+          {!canClose && !takeOver ? <button type="button" onClick={onPopup}>Open task</button> : null}
+          {takeOver ? <button type="button" disabled={pending || !context.callerId} title={`Take over from ${task.owner!.name}`} onClick={() => claim(task.owner!.id)}>{pending ? <><Loader2 aria-hidden="true" />Taking over…</> : "Take over"}</button> : null}
+        </>} />
       {/* Mark done: only the existing completion confirmation (tick box, optional note), not the whole task. */}
       <Dialog open={confirming} onOpenChange={(open) => { if (!pending) setConfirming(open); }}>
         <DialogContent className="cct-confirm-dialog" {...look}><DialogTitle><AlertTriangle aria-hidden="true" className="cct-confirm-icon" />Confirm task completion</DialogTitle>
@@ -183,8 +185,8 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [popupId, onClose]);
-  const row = (task: CustomerTask) => (
-    <TaskRow key={task.id} task={task} teams={teams} now={now} expanded={expandedId === task.id}
+  const row = (from = 0) => (task: CustomerTask, at: number) => (
+    <TaskRow key={task.id} task={task} index={from + at} teams={teams} now={now} expanded={expandedId === task.id}
       onToggle={() => setExpandedId((current) => current === task.id ? null : task.id)} onPopup={() => setPopupId(task.id)} />
   );
   const split = splitOpenTasks(queues.open, aiHandled);
@@ -217,18 +219,18 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
             <>
               {byDay.today.length ? <>
                 <div className="bb-tp-grp">Today · needs a person <span>{byDay.today.length}</span></div>
-                <ul>{byDay.today.map(row)}</ul>
+                <ul>{byDay.today.map(row())}</ul>
               </> : null}
               {byDay.overdue.length ? <>
                 <div className="bb-tp-grp is-late"><i className="bb-tp-dot" aria-hidden="true" />Overdue <span>{byDay.overdue.length}</span></div>
-                <ul>{byDay.overdue.map(row)}</ul>
+                <ul>{byDay.overdue.map(row(byDay.today.length))}</ul>
               </> : null}
               {split.handledByAi.length ? <>
                 <div className="bb-tp-grp is-ai">
                   <span className="bb-tp-grpfaces" aria-hidden="true">{aiFaces.map((who) => who.kind === "ai" ? <img key={who.face} src={BOARD_PERSONAS[who.face].photo} alt="" /> : null)}</span>
                   Handled by the AI team <span>{split.handledByAi.length}</span>
                 </div>
-                <ul>{split.handledByAi.map(row)}</ul>
+                <ul>{split.handledByAi.map(row(byDay.today.length + byDay.overdue.length))}</ul>
               </> : null}
             </>
           ) : (
@@ -238,7 +240,7 @@ export function BoardTasksPanel({ onClose, teams }: { onClose: () => void; teams
                   <button type="button" key={key} aria-pressed={closedFilter === key} onClick={() => { setClosedFilter(key); setExpandedId(null); }}>{label}</button>)}
               </div> : null}
               {view === "done" && !closedShown.length ? <p className="bb-tp-empty">{closedFilter === "ai" ? "The AI team hasn't closed anything today." : "Nobody has closed anything today."}</p> : null}
-              <ul>{(view === "done" ? closedShown.slice(0, DONE_SHOWN) : list).map(row)}</ul>
+              <ul>{(view === "done" ? closedShown.slice(0, DONE_SHOWN) : list).map(row())}</ul>
               {view === "done" ? <p className="bb-tp-more">{closedShown.length > DONE_SHOWN ? `Showing the newest ${DONE_SHOWN} from today. ` : "Showing today’s. "}<a href={TASKS_HREF}>See all on the Tasks page</a></p> : null}
             </>
           )}
