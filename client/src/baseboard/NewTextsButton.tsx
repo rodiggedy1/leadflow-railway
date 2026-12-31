@@ -1,23 +1,22 @@
 // Texts in the boards' top bar. Owner-approved 2026-12-31 ("let's do arrival cards"), replacing the list that opened by
-// itself (option C, 2026-12-24):
+// itself (option C, 2026-12-24), and restyled the same day ("Build the card look", see cardLook.tsx):
 // - The count is people waiting for a reply: a customer or cleaner texted, nobody has opened it on this computer, and the
 //   last message is still theirs (an Instinct or staff reply takes it off). Faces of the newest ones sit in the button;
 //   the count turns red once someone has waited over 15 minutes.
-// - A new text slides in as a small card at the top right (under any new-lead card) with Reply and Later. Up to 3 stack;
-//   each one tucks itself back into the button after 8 seconds unless the mouse is on it.
-// - Clicking the button shows the 5 most recent texts, newest first (owner: "just put the most recent"); "Show more" opens
-//   the 10 most recent right there instead of going to the inbox. Thumbtack's automatic notice is not a wait.
-//   Picking a person opens the existing reply drawer and the list stays open.
+// - A new text slides in as a card at the top right (under any new-lead card) with Reply and Open. Up to 3 stack;
+//   each one tucks itself back into the button after 8 seconds unless the mouse is on it or it is open.
+// - Clicking the button slides in the 10 most recent texts as the same cards, newest first (owner: "just put the most
+//   recent"), in the same spot. Reply opens the existing reply drawer and the list stays; clicking a card opens it right
+//   there. Thumbtack's automatic notice is not a wait.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
 import React, { useEffect, useRef, useState } from "react";
-import { MessageSquareText, X } from "lucide-react";
+import { MessageSquareText } from "lucide-react";
 import { LATE_AFTER_MS, textName, textPreview, textTime, timeLabel, type BoardTextConversation } from "./boardTextsModel";
 import type { CommandSearchTexts } from "./BoardTexts";
 import { InArrivalSlot } from "./arrivalStack";
+import { BbCard, CardList, LATEST_CARDS, cardListLabel } from "./cardLook";
 import "./new-texts.css";
 
-/** How many texts the list shows before "Show more". */
-export const SHOWN_FIRST = 5;
 /** How long an arrival card stays before it tucks back into the button. */
 export const CARD_STAYS_MS = 8_000;
 /** At most this many arrival cards at once; the oldest makes room. */
@@ -29,9 +28,6 @@ export type NewTextsInfo = {
   /** Goes up by one each time a new text comes in: an arrival card slides in. */
   arrivals: number;
 };
-
-/** "Show more" opens the list to this many, right there (owner, 2026-12-31: "maybe show last 10"). */
-export const SHOWN_MORE = 10;
 
 /**
  * Thumbtack's automatic notice ("We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.")
@@ -68,14 +64,16 @@ export const newTextsLabel = (count: number) => count === 0 ? "Texts" : count ==
 
 const timesOf = (conversations: readonly BoardTextConversation[]) => new Map(conversations.map((c) => [c.id, textTime(c)] as const));
 
-export function NewTextsButton({ texts }: { texts: CommandSearchTexts }) {
-  return texts.newTexts ? <NewTexts texts={texts} info={texts.newTexts} /> : null;
+/** `listOpen` / `onToggleList` / `onCloseList`: the shell keeps one latest-10 list open at a time (texts, leads or tasks). */
+export function NewTextsButton({ texts, listOpen, onToggleList, onCloseList }: {
+  texts: CommandSearchTexts; listOpen: boolean; onToggleList: () => void; onCloseList: () => void;
+}) {
+  return texts.newTexts ? <NewTexts texts={texts} info={texts.newTexts} open={listOpen} onToggle={onToggleList} onClose={onCloseList} /> : null;
 }
 
 type Card = { key: string; conversation: BoardTextConversation };
 
-function NewTexts({ texts, info }: { texts: CommandSearchTexts; info: NewTextsInfo }) {
-  const [open, setOpen] = useState(false);
+function NewTexts({ texts, info, open, onToggle, onClose }: { texts: CommandSearchTexts; info: NewTextsInfo; open: boolean; onToggle: () => void; onClose: () => void }) {
   const [cards, setCards] = useState<Card[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(timer); }, []);
@@ -106,14 +104,14 @@ function NewTexts({ texts, info }: { texts: CommandSearchTexts; info: NewTextsIn
   const bumped = info.arrivals > firstArrivals.current;
   return (
     <div className={`bb-nt${open ? " is-open" : ""}`}>
-      <button type="button" className={`bb-nt-button${count ? " has-new" : ""}${late ? " is-late" : ""}${open ? " is-open" : ""}`} aria-expanded={open} aria-controls="bb-nt-list"
-        aria-label={count ? `${newTextsLabel(count)}${late ? ", someone has waited over 15 minutes" : ""}. Show texts` : "Show texts"} title={newTextsLabel(count)} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className={`bb-nt-button${count ? " has-new" : ""}${late ? " is-late" : ""}${open ? " is-open" : ""}`} aria-expanded={open}
+        aria-label={count ? `${newTextsLabel(count)}${late ? ", someone has waited over 15 minutes" : ""}. Show texts` : "Show texts"} title={newTextsLabel(count)} onClick={onToggle}>
         <MessageSquareText aria-hidden="true" />{count ? <i className="bb-nt-dot" aria-hidden="true" /> : null}
         {count ? <i className="bb-nt-faces" aria-hidden="true">{waiting.slice(0, 3).map((c) => <img key={c.id} src={texts.portraitFor(textName(c))} alt="" />)}</i> : null}
         <span>{newTextsLabel(count)}</span>
         {count ? <b key={info.arrivals} className={bumped ? "is-bump" : undefined}>{count > 99 ? "99+" : count}</b> : null}
       </button>
-      {open ? <NewTextsList texts={texts} unreadIds={info.unreadIds} onClose={() => setOpen(false)} nowMs={nowMs} /> : null}
+      <TextCardList texts={texts} unreadIds={info.unreadIds} open={open} onClose={onClose} nowMs={nowMs} />
       {cards.length ? (
         <InArrivalSlot slot="texts">
           <div className="bb-ntc-stack" aria-live="polite">
@@ -125,77 +123,72 @@ function NewTexts({ texts, info }: { texts: CommandSearchTexts; info: NewTextsIn
   );
 }
 
-/** One new text: who, what they said, Reply (opens the reply drawer) and Later. Tucks itself away after 8 seconds. */
+/** One text as a card: who, when, what they said; Reply opens the existing reply drawer, Open (or a click on the card) shows
+ *  the whole message right there. */
+export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, onReplied, onClose, onHold, open, onToggle }: {
+  texts: CommandSearchTexts; conversation: BoardTextConversation; nowMs: number; late?: boolean; index?: number; leaving?: boolean;
+  onReplied?: () => void; onClose?: () => void; onHold?: (held: boolean) => void; open: boolean; onToggle: () => void;
+}) {
+  const name = textName(conversation);
+  const words = conversation.lastMessageText?.trim() || textPreview(conversation);
+  const theirs = conversation.hasUnanswered;
+  const when = timeLabel(nowMs - textTime(conversation));
+  return (
+    <BbCard tone="text" index={index} open={open} onToggle={onToggle} leaving={leaving} onHold={onHold} label={`Text from ${name}`}
+      face={<img src={texts.portraitFor(name)} alt="" />} name={name}
+      tag={conversation.personType === "team" ? <span className="bb-acard-tag is-team">Team</span> : null}
+      when={<time className={late ? "is-late" : undefined}>{when}</time>} line={words}
+      more={<div className="bb-acard-thread">
+        <div className={`bb-acard-b ${theirs ? "is-them" : "is-us"}`}>{words}<small>{theirs ? name.split(/\s+/)[0] : "Us"} · {when}</small></div>
+        {conversation.aiSummary?.trim() ? <p className="bb-acard-note">{conversation.aiSummary.trim()}</p> : null}
+      </div>}
+      buttons={<>
+        <button type="button" className="is-primary" onClick={() => { texts.onOpen(conversation); onReplied?.(); }}>Reply</button>
+        <button type="button" aria-expanded={open} onClick={onToggle}>{open ? "Less" : "Open"}</button>
+      </>}
+      onClose={onClose} closeLabel={`Close the card for ${name}`} />
+  );
+}
+
+/** One new text arriving: the text card, which tucks itself away after 8 seconds (not while the mouse is on it or it is open). */
 export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now() }: {
   texts: CommandSearchTexts; conversation: BoardTextConversation; onGone: () => void; nowMs?: number;
 }) {
   const [leaving, setLeaving] = useState(false);
   const [held, setHeld] = useState(false);
+  const [open, setOpen] = useState(false);
   const leave = () => setLeaving(true);
   const gone = useRef(onGone);
   gone.current = onGone;
   useEffect(() => {
-    if (held || leaving) return;
+    if (held || open || leaving) return;
     const timer = setTimeout(leave, CARD_STAYS_MS);
     return () => clearTimeout(timer);
-  }, [held, leaving]);
+  }, [held, open, leaving]);
   useEffect(() => {
     if (!leaving) return;
     const timer = setTimeout(() => gone.current(), 360);
     return () => clearTimeout(timer);
   }, [leaving]);
-  const name = textName(conversation);
-  const words = conversation.lastMessageText?.trim() || textPreview(conversation);
-  return (
-    <article className={`bb-ntc${leaving ? " is-leaving" : ""}`} aria-label={`New text from ${name}`}
-      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
-      <img src={texts.portraitFor(name)} alt="" />
-      <div className="bb-ntc-words">
-        <div className="bb-ntc-top"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><time>{timeLabel(nowMs - textTime(conversation))}</time></div>
-        <p>{words}</p>
-        <div className="bb-ntc-acts">
-          <button type="button" className="is-primary" onClick={() => { texts.onOpen(conversation); onGone(); }}>Reply</button>
-          <button type="button" onClick={leave}>Later</button>
-        </div>
-      </div>
-      <button type="button" className="bb-ntc-x" aria-label={`Close the card for ${name}`} title="Close" onClick={leave}><X aria-hidden="true" /></button>
-    </article>
-  );
+  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} onHold={setHeld} open={open} onToggle={() => setOpen((value) => !value)}
+    onReplied={onGone} onClose={leave} />;
 }
 
-export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: {
-  texts: CommandSearchTexts; unreadIds: readonly number[]; onClose: () => void; nowMs?: number;
+/** The Texts button's list: the 10 most recent texts as cards, newest first. */
+export function TextCardList({ texts, unreadIds, open, onClose, nowMs = Date.now() }: {
+  texts: CommandSearchTexts; unreadIds: readonly number[]; open: boolean; onClose: () => void; nowMs?: number;
 }) {
-  const [all, setAll] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
   const { rows, waiting } = newTextsList(texts.conversations, unreadIds);
-  const shown = rows.slice(0, all ? SHOWN_MORE : SHOWN_FIRST);
-  const row = (conversation: BoardTextConversation) => {
-    const name = textName(conversation);
-    const words = conversation.lastMessageText?.trim() || textPreview(conversation);
-    return (
-      <button key={conversation.id} type="button" className="bb-nt-row" onClick={() => texts.onOpen(conversation)}
-        aria-label={`Texts with ${name}: open texts`}>
-        <img src={texts.portraitFor(name)} alt="" />
-        <span className="bb-nt-words"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><small>{words}</small></span>
-        <time className={waiting.has(conversation.id) && isLate(conversation, nowMs) ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time>
-      </button>
-    );
-  };
+  const shown = rows.slice(0, LATEST_CARDS);
   return (
-    <section id="bb-nt-list" className={`bb-nt-list${all ? " is-all" : ""}`} aria-label="Texts">
-      <header><strong>Texts</strong>{waiting.size ? <span>{waiting.size} waiting</span> : null}
-        <button type="button" className="bb-nt-close" aria-label="Close texts list" title="Close" onClick={onClose}><X aria-hidden="true" /></button></header>
-      <div className="bb-nt-rows">
-        {shown.map(row)}
-        {!rows.length ? <p className="bb-nt-empty">No texts yet.</p> : null}
-      </div>
-      {rows.length > SHOWN_FIRST ? (
-        <footer className="bb-nt-foot is-end">
-          <button type="button" className="bb-nt-all" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-            {all ? "Show fewer" : "Show more"}
-          </button>
-        </footer>
-      ) : null}
-    </section>
+    <CardList open={open} label={cardListLabel("texts", shown.length)} onClose={onClose}>
+      {shown.map((conversation, index) => (
+        <TextCard key={conversation.id} texts={texts} conversation={conversation} nowMs={nowMs} index={index}
+          late={waiting.has(conversation.id) && isLate(conversation, nowMs)} open={openId === conversation.id}
+          onToggle={() => setOpenId((current) => current === conversation.id ? null : conversation.id)} />
+      ))}
+      {!rows.length ? <p className="bb-clist-empty">No texts yet.</p> : null}
+    </CardList>
   );
 }

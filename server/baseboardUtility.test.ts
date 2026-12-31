@@ -127,7 +127,8 @@ describe("Routes, links and styles", () => {
     expect(nav).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');
     expect(nav).toContain('{ key: "customers", label: "Customers", href: "/admin/customers", icon: "customers" }');
     // Every page (owner, 2026-12-19): the Tasks button opens the tasks panel; the Tasks page is in the left menu.
-    expect(shell).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(shell).toContain("<UtilityTasksLink onOpen={() => toggleCardList(\"tasks\")} active={cardList === \"tasks\" || tasksActive} />");
+    expect(shell).toContain("onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }}");
     expect(utility).toContain('<button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
     expect(shell).toContain("<CommandSearch texts={searchTexts}");
     expect(shell).toContain("<UtilityNotifications myName={myName} />");

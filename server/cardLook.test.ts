@@ -1,0 +1,171 @@
+// One card look (owner-approved 2026-12-31, "Build the card look"): the Texts, Leads and Tasks buttons slide their latest
+// 10 in as the same cards as the arrival cards; a card opens in place; a finished task shrinks to a slim Done line and never
+// disappears; the full Leads and Tasks panels stay one click away. Offline, invented data only.
+import { readFileSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { CustomerTask } from "@shared/claudeCustomerTasks";
+import { BbCard, CardList, LATEST_CARDS, LIST_LEAVE_MS, cardListLabel } from "../client/src/baseboard/cardLook";
+import { taskCardsShown } from "../client/src/baseboard/boardTasksModel";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const decode = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const SHELL = read("client/src/baseboard/BbShell.tsx");
+const RUNTIME = read("client/src/baseboard/BoardLeadsRuntime.tsx");
+const TASKS = read("client/src/baseboard/TaskCards.tsx");
+const CARD = read("client/src/baseboard/cardLook.tsx");
+const CSS = read("client/src/baseboard/cards.css");
+
+let next = 1;
+function task(over: Partial<Record<string, unknown>> = {}): CustomerTask {
+  const id = next++;
+  return {
+    id, version: 1, kind: "claude_customer_task", sessionId: 100 + id, customerName: "Jordan Ellis", customerPhone: "+12025550117",
+    sourceMessageId: `m-${id}`, sourceText: "Can you come Friday?", receivedAt: 1_000 + id,
+    receivingPhoneNumberId: "PN1", receivingPhoneNumber: "+12025550100", title: "Move the cleaning",
+    items: [{ id: "i1", title: "Move it", evidenceQuote: "Friday", completedBy: null, completedAt: null }],
+    status: "unclaimed", owner: null, claimedAt: null, completedAt: null, completedBy: null, completionNote: null,
+    reply: { text: "Sure!", status: "prepared", providerMessageId: null }, activity: [],
+    ...over,
+  } as CustomerTask;
+}
+
+describe("the card", () => {
+  const card = (props: Partial<React.ComponentProps<typeof BbCard>> = {}) => renderToStaticMarkup(React.createElement(BbCard, {
+    tone: "task", open: false, onToggle: () => undefined, label: "Task: Move the cleaning", face: React.createElement("span", null, "M"),
+    name: "Move the cleaning", tag: React.createElement("span", { className: "bb-acard-tag" }, "Task"), when: "5m", line: "Casey Lark · Friday",
+    more: React.createElement("p", null, "More here"), buttons: React.createElement("button", { type: "button", className: "is-primary" }, "Mark done"),
+    onClose: () => undefined, ...props,
+  }));
+
+  it("face, name, tag, time, message and buttons; the more part is there but shut until the card is opened", () => {
+    const html = card();
+    expect(decode(html)).toBe("M Move the cleaning Task 5m Casey Lark · Friday More here Mark done");
+    expect(html).toContain('class="bb-acard is-task"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toMatch(/<div inert="">\s*<p>More here<\/p>/);
+    expect(html).toContain('aria-label="Close"');
+    const opened = card({ open: true });
+    expect(opened).toContain('class="bb-acard is-task is-open"');
+    expect(opened).toContain('aria-expanded="true"');
+    expect(opened).not.toContain("inert");
+  });
+
+  it("done: a slim green line with the name, time and Done ✓ — no buttons, no tag, no close, it does not disappear", () => {
+    const html = card({ done: true, open: true });
+    expect(html).toContain('class="bb-acard is-task is-done"');
+    expect(decode(html)).toBe("M Move the cleaning 5m · Done ✓");
+    expect(html).not.toMatch(/Mark done|bb-acard-x|More here/);
+    expect(CSS).toContain(".bb-root .bb-acard.is-done { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 14px; background: #f3f9f4;");
+  });
+
+  it("the list: a small label with Close, the cards slide in one after another; nothing while closed", () => {
+    const html = renderToStaticMarkup(React.createElement(CardList, { open: true, label: "Latest 10 leads", onClose: () => undefined,
+      extra: React.createElement("button", { type: "button" }, "All leads") }, React.createElement("p", null, "cards")));
+    expect(decode(html)).toBe("Latest 10 leads All leads Close cards");
+    expect(renderToStaticMarkup(React.createElement(CardList, { open: false, label: "x", onClose: () => undefined }, "cards"))).toBe("");
+    expect(LATEST_CARDS).toBe(10);
+    expect(LIST_LEAVE_MS).toBeGreaterThanOrEqual(280 + 9 * 20);
+    expect(cardListLabel("tasks", 10)).toBe("Latest 10 tasks");
+    expect(cardListLabel("tasks", 4)).toBe("Latest tasks");
+    // Esc closes it, except while a popup is open (Esc closes the popup first).
+    expect(CARD).toContain(`if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[role='dialog'][data-state='open']")) onClose();`);
+  });
+
+  it("demo look: 44px face, 20px corners, blue main button, grey second button, green ring on leads; scoped to the Baseboard shell", () => {
+    expect(CSS).toContain(".bb-root .bb-acard-btns button.is-primary { background: #2d5be3; color: #ffffff; }");
+    expect(CSS).toContain("background: #f1f2f4; color: #1f2024;");
+    expect(CSS).toContain("0 0 0 2px #3f8f4a");
+    expect(CSS).toContain("@keyframes bb-acard-in { from { opacity: 0; transform: translate(28px, -8px) scale(.94); }");
+    expect(CSS).toContain("@keyframes bb-acard-out { to { opacity: 0; transform: translate(-40px, -70px) scale(.35); } }");
+    const selectors = CSS.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "")
+      .split("}").map((block) => block.split("{")[0]!.trim()).filter((head) => head && !head.startsWith("@"))
+      .flatMap((head) => head.split(",").map((part) => part.trim()));
+    expect(selectors.length).toBeGreaterThan(40);
+    for (const selector of selectors) expect(selector).toMatch(/^\.bb-root[ .]/);
+    expect(CSS).toContain("@media (prefers-reduced-motion: reduce)");
+  });
+});
+
+describe("the top bar buttons", () => {
+  it("Texts, Leads and Tasks each slide in their latest 10 (one list at a time; the same button again closes it)", () => {
+    expect(SHELL).toContain("const toggleCardList = (kind: CardListKind) => setCardList((current) => current === kind ? null : kind);");
+    expect(SHELL).toContain('onToggleList={() => toggleCardList("texts")}');
+    expect(SHELL).toContain('<UtilityLeadsButton onOpen={() => toggleCardList("leads")}');
+    expect(SHELL).toContain('<UtilityTasksLink onOpen={() => toggleCardList("tasks")}');
+    expect(SHELL).toContain('listOpen={cardList === "leads"} onCloseList={closeCardList} />');
+    expect(SHELL).toContain('<TaskCardList open={cardList === "tasks"} onClose={closeCardList} onOpenConversation={openTaskConversation}');
+    // Opening the full Leads or Tasks panel puts the list away.
+    expect(SHELL).toContain("    setCardList(null);\n    setLeadsOpen(true);");
+    expect(SHELL).toContain("if (tasksActive && !tasksWereOpen.current) { setLeadsOpen(false); setCardList(null); }");
+    const stack = read("client/src/baseboard/arrivalStack.tsx");
+    expect(stack).toContain('<div className="bb-arrivals-list" ref={setList} />');
+  });
+
+  it("nothing is lost: the full panels open from All leads / All tasks, and every other way in still opens them", () => {
+    expect(RUNTIME).toContain('extra={<button type="button" onClick={() => { onCloseList(); onOpen(); }}>All leads</button>}');
+    expect(TASKS).toContain('extra={<button type="button" onClick={onOpenAll}>All tasks</button>}');
+    expect(SHELL).toContain("onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }}");
+    expect(SHELL).toContain("<LeadsColumnOpener.Provider value={openLeads}>");
+    expect(RUNTIME).toContain('<aside id="bb-leads-panel" className="bb-tasks-side bb-leads-side" aria-label="Leads">');
+  });
+});
+
+describe("lead cards", () => {
+  it("the latest 10 leads, newest first (the All leads order), with Call and Claim; a click opens the facts with Text and Details", () => {
+    expect(RUNTIME).toContain("{lists.all.slice(0, LATEST_CARDS).map((lead, index) => (");
+    const card = RUNTIME.slice(RUNTIME.indexOf("function LeadCard("), RUNTIME.indexOf("/** waitingSince"));
+    expect(card).toContain("onClick={() => void data.callLead(lead)}");
+    expect(card).toContain("onClick={() => data.claimLead(lead)}>Claim</button>");
+    expect(card).toContain("onClick={() => data.openText(lead)}>Text</button>");
+    expect(card).toContain("onClick={() => onDetails(lead)}>Details</button>");
+    expect(card).not.toMatch(/useMutation|trpc\./);
+  });
+
+  it("the new-lead arrival card keeps all four actions and stays until claimed or hidden", () => {
+    const alert = RUNTIME.slice(RUNTIME.indexOf("function NewLeadAlert("), RUNTIME.indexOf("function LeadCard("));
+    for (const snippet of ["Claim &amp; call", "Claim &amp; text", ">View</button>", ">Hide for me</button>", 'closeLabel="Hide for me"', "+{leads.length - 1} more",
+      '<span className="bb-acard-tag is-lead">New lead</span>', "<WaitClock since={leadReceivedAt(lead)} />"]) expect(alert, snippet).toContain(snippet);
+    expect(alert).not.toMatch(/setTimeout|setInterval/);
+  });
+});
+
+describe("task cards", () => {
+  it("the latest 10 open tasks, newest first; one already shown stays (as Done) after it is finished", () => {
+    const tasks = Array.from({ length: 14 }, (_, i) => task({ receivedAt: 10_000 + i }));
+    tasks[13] = { ...tasks[13]!, status: "done" } as CustomerTask;
+    const first = taskCardsShown(tasks, new Set());
+    expect(first.map((t) => t.receivedAt)).toEqual(Array.from({ length: 10 }, (_, i) => 10_012 - i));
+    const seen = new Set(first.map((t) => t.id));
+    // The newest one is finished: it stays (slim Done line); nothing new is pushed out of view.
+    const done = tasks.map((t) => t.id === first[0]!.id ? { ...t, status: "done" } as CustomerTask : t);
+    const after = taskCardsShown(done, seen);
+    expect(after[0]!.id).toBe(first[0]!.id);
+    expect(after[0]!.status).toBe("done");
+    expect(after.filter((t) => t.status !== "done")).toHaveLength(10);
+    expect(taskCardsShown([], new Set())).toEqual([]);
+  });
+
+  it("every button is the tasks panel's own action: Claim, Mark done (same confirmation box), Looks good, Open text, Open task", () => {
+    expect(TASKS).toContain("void context.actions.claim(task.id, expectedOwnerId).catch(() => setError(FAILED));");
+    expect(TASKS).toContain("await context.actions.complete(task.id, closeNote);");
+    expect(TASKS).toContain("<TaskCompletionConfirm task={task} note={note} pending={pending} error={closeError} allowed={canClose}");
+    expect(TASKS).toContain("if (!canClose || pending) return; // the box calls this only once its confirmation is ticked");
+    expect(TASKS).toContain('>Mark done</button>');
+    expect(TASKS).toContain('"Looks good"');
+    expect(TASKS).toContain('{"email" in task ? "Open email" : "Open text"}');
+    expect(TASKS).toContain("<CustomerTaskPopup task={popupTask} open");
+    // Same close rules as the panel.
+    const panel = read("client/src/baseboard/BoardTasksPanel.tsx");
+    const rule = `&& (task.status === "unclaimed" || mine || (handled && task.status === "claimed" && ownerId === LEADFLOW_AI_ACTOR.id));`;
+    expect(panel).toContain(rule);
+    expect(TASKS).toContain(rule);
+    expect(TASKS).toContain('done={task.status === "done"}');
+  });
+
+  it("uses the board's task list where there is one, else loads the same list only while open", () => {
+    expect(TASKS).toContain("return pageTasks ? inner : <ClaudeCustomerTasksProvider callerId=\"\" onOpenConversation={onOpenConversation}>{inner}</ClaudeCustomerTasksProvider>;");
+    expect(TASKS).toContain("if (!shown) return null;");
+  });
+});

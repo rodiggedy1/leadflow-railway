@@ -22,14 +22,14 @@ import "./baseboard-tasks-panel.css";
 const DONE_SHOWN = 50;
 
 /** Redesign (owner-approved 2026-12-20, demo "Tasks panel redesign"): a type icon on the left instead of a customer face. */
-const KIND_ICONS: Record<TaskKindIcon, LucideIcon> = {
+export const KIND_ICONS: Record<TaskKindIcon, LucideIcon> = {
   call: Phone, refund: Receipt, damage: AlertTriangle, reclean: RotateCcw, bill: CreditCard, team: Users, calendar: CalendarDays, note: FileText,
 };
 
-const aiHandled = (task: CustomerTask) => instinctHandledAt(task) !== null;
+export const aiHandled = (task: CustomerTask) => instinctHandledAt(task) !== null;
 const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("") || "?";
 
-function taskAge(at: number, now: number): string {
+export function taskAge(at: number, now: number): string {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
   if (minutes < 1) return "now";
   if (minutes < 60) return `${minutes}m`;
@@ -37,7 +37,7 @@ function taskAge(at: number, now: number): string {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-function displayContact(task: CustomerTask): string {
+export function displayContact(task: CustomerTask): string {
   if ("email" in task) return task.email.fromEmail;
   const us = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(task.customerPhone ?? "");
   return us ? `(${us[1]}) ${us[2]}-${us[3]}` : task.customerPhone ?? "";
@@ -53,7 +53,7 @@ function ChannelIcon({ task }: { task: CustomerTask }) {
   return <Icon role="img" aria-label={taskChannel(task)} />;
 }
 
-function canOpenText(task: CustomerTask): boolean {
+export function canOpenText(task: CustomerTask): boolean {
   if ("call" in task) return false;
   return "email" in task ? Boolean(task.email.threadId) : typeof task.sessionId === "number" && Number.isSafeInteger(task.sessionId) && task.sessionId > 0;
 }

@@ -1,0 +1,89 @@
+/* One card look (owner-approved 2026-12-31, demo "card look"): arrival cards and the top bar's latest-10 lists share this
+   card. White, 20px corners, 44px face, bold name, a time on the right of the name, the message, then a blue main button and
+   a grey second one. Lead cards have a green ring. Every selector starts with .bb-root so nothing leaks to other pages. */
+.bb-root .bb-acard { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; padding: 16px 18px 16px 16px; border-radius: 20px; background: #ffffff; color: #1f2024; font-family: var(--bb-font, inherit); text-align: left; box-shadow: 0 8px 24px rgba(20, 28, 40, .10), 0 0 0 1px rgba(20, 28, 40, .07); cursor: pointer; transform-origin: top right; animation: bb-acard-in .34s cubic-bezier(.2, .9, .3, 1.15) both; animation-delay: calc(var(--bb-i, 0) * 45ms); }
+.bb-root .bb-acard.is-lead { box-shadow: 0 8px 24px rgba(20, 28, 40, .10), 0 0 0 2px #3f8f4a; }
+.bb-root .bb-acard.is-leaving, .bb-root .bb-clist.is-leaving .bb-acard { pointer-events: none; animation: bb-acard-out .28s ease-in both; animation-delay: calc(var(--bb-i, 0) * 20ms); }
+.bb-root .bb-acard-face { display: block; width: 44px; height: 44px; }
+.bb-root .bb-acard-face > img, .bb-root .bb-acard-face > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.bb-root .bb-acard-face > img { background: #eeeeec; }
+.bb-root .bb-acard-face > span svg { width: 20px; height: 20px; }
+.bb-root .bb-acard-face .bb-lp-av { font-size: 15px; }
+.bb-root .bb-acard-face > .bb-acard-ini { background: #5b6b8c; color: #ffffff; font-size: 15px; font-weight: 700; }
+.bb-root .bb-acard-face > .bb-acard-icon { background: #eef0f3; color: #3a3d44; }
+.bb-root .bb-acard-face > .bb-acard-icon.is-urgent { background: #fbecea; color: #c2321f; }
+.bb-root .bb-acard-body { min-width: 0; }
+.bb-root .bb-acard-main { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bb-root .bb-acard-main:disabled { cursor: default; }
+.bb-root .bb-acard-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-right: 24px; }
+.bb-root .bb-acard-top > b { min-width: 0; overflow: hidden; font-size: 17px; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-acard-when { color: #8a8d94; font-size: 14px; font-weight: 500; }
+.bb-root .bb-acard-when.is-late, .bb-root .bb-acard-when .is-late { color: #c2321f; font-weight: 700; }
+.bb-root .bb-acard-when .bb-lp-clock { padding: 0; background: transparent; font-size: 14px; }
+.bb-root .bb-acard-tag { padding: 3px 9px; border-radius: 7px; background: #eef0f3; color: #5b5f68; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.bb-root .bb-acard-tag.is-lead { background: #eaf5ec; color: #2f7a3a; }
+.bb-root .bb-acard-tag.is-urgent { background: #fbecea; color: #c2321f; }
+.bb-root .bb-acard-tag.is-team { background: #e8f3f8; color: #2c6e8f; }
+.bb-root .bb-acard-line { display: -webkit-box; margin: 4px 0 0; overflow: hidden; color: #3a3d44; font-size: 15.5px; line-height: 1.4; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bb-root .bb-acard.is-open .bb-acard-line { -webkit-line-clamp: unset; }
+.bb-root .bb-acard.is-text.is-open .bb-acard-line { display: none; } /* the whole message shows in the bubble below */
+.bb-root .bb-acard-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.bb-root .bb-acard-btns button, .bb-root .bb-acard-more .bb-acard-small button { height: 40px; padding: 0 18px; border: 0; border-radius: 11px; background: #f1f2f4; color: #1f2024; font: 700 14.5px/1 var(--bb-font, inherit); white-space: nowrap; cursor: pointer; }
+.bb-root .bb-acard-btns button:hover, .bb-root .bb-acard-more .bb-acard-small button:hover { background: #e6e8eb; }
+.bb-root .bb-acard-btns button.is-primary { background: #2d5be3; color: #ffffff; }
+.bb-root .bb-acard-btns button.is-primary:hover { background: #2449b8; }
+.bb-root .bb-acard-btns button:disabled, .bb-root .bb-acard-more .bb-acard-small button:disabled { opacity: .55; cursor: default; }
+.bb-root .bb-acard-btns button svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+.bb-root .bb-acard-btns .bb-acard-link { height: auto; margin-left: auto; padding: 4px 2px; background: transparent; color: #2d5be3; font-size: 13.5px; font-weight: 600; }
+.bb-root .bb-acard-btns .bb-acard-link:hover { background: transparent; text-decoration: underline; }
+.bb-root .bb-acard-x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: #f1f2f4; color: #6b6e76; opacity: 0; cursor: pointer; transition: opacity .15s; }
+.bb-root .bb-acard:hover .bb-acard-x, .bb-root .bb-acard-x:focus-visible { opacity: 1; }
+.bb-root .bb-acard-x svg { width: 14px; height: 14px; }
+.bb-root .bb-acard button:focus-visible { outline: 2px solid #2d5be3; outline-offset: 2px; }
+
+/* Click a card: it opens up right there. */
+.bb-root .bb-acard-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .25s ease; }
+.bb-root .bb-acard-more > div { min-height: 0; overflow: hidden; }
+.bb-root .bb-acard.is-open .bb-acard-more { grid-template-rows: 1fr; }
+.bb-root .bb-acard-thread { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; }
+.bb-root .bb-acard-b { max-width: 88%; padding: 8px 12px; border-radius: 14px; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bb-root .bb-acard-b.is-them { align-self: flex-start; border-bottom-left-radius: 4px; background: #f1f2f4; }
+.bb-root .bb-acard-b.is-us { align-self: flex-end; border-bottom-right-radius: 4px; background: #e9effd; }
+.bb-root .bb-acard-b small { display: block; margin-top: 2px; color: #8a8d94; font-size: 12px; }
+.bb-root .bb-acard-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; padding-top: 12px; font-size: 14.5px; }
+.bb-root .bb-acard-facts dt { color: #6b6e76; }
+.bb-root .bb-acard-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.bb-root .bb-acard-quote { margin: 12px 0 0; padding: 8px 12px; border-radius: 12px; background: #f1f2f4; color: #3a3d44; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bb-root .bb-acard-small { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
+.bb-root .bb-acard-more .bb-acard-small button { height: 34px; padding: 0 14px; font-size: 13.5px; }
+.bb-root .bb-acard-note { margin: 10px 0 0; color: #8a8d94; font-size: 12.5px; }
+.bb-root .bb-acard-error { margin: 8px 0 0; color: #c2321f; font-size: 13px; }
+
+/* Done: the card shrinks to a slim green line; it never disappears. */
+.bb-root .bb-acard.is-done { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 14px; background: #f3f9f4; box-shadow: 0 0 0 1px #cfe6d3; cursor: default; }
+.bb-root .bb-acard.is-done .bb-acard-face, .bb-root .bb-acard.is-done .bb-acard-face > * { width: 28px; height: 28px; }
+.bb-root .bb-acard.is-done .bb-acard-face svg { width: 14px; height: 14px; }
+.bb-root .bb-acard.is-done .bb-acard-top { padding-right: 0; }
+.bb-root .bb-acard.is-done .bb-acard-top > b { font-size: 14.5px; }
+.bb-root .bb-acard-done { color: #3f8f4a; font-size: 14px; font-weight: 700; }
+
+/* The latest-10 list: a small label with Close on top, then the cards. */
+.bb-root .bb-clist { display: flex; flex-direction: column; gap: 10px; }
+.bb-root .bb-clist-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 0 10px; color: #6b6e76; font-size: 13px; font-weight: 600; letter-spacing: .02em; animation: bb-acard-fade .2s ease both; }
+.bb-root .bb-clist-head > span { margin-right: auto; }
+.bb-root .bb-clist-head button { padding: 5px 10px; border: 0; border-radius: 9px; background: #ffffff; color: #1f2024; font: 600 13px/1.2 var(--bb-font, inherit); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); cursor: pointer; }
+.bb-root .bb-clist-head button:hover { background: #f6f6f3; }
+.bb-root .bb-clist.is-leaving .bb-clist-head { opacity: 0; transition: opacity .2s; }
+.bb-root .bb-clist-empty { margin: 0; padding: 14px 16px; border-radius: 16px; background: #ffffff; color: #6b6e76; font-size: 14px; box-shadow: 0 0 0 1px rgba(20, 28, 40, .07); }
+
+@keyframes bb-acard-in { from { opacity: 0; transform: translate(28px, -8px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes bb-acard-out { to { opacity: 0; transform: translate(-40px, -70px) scale(.35); } }
+@keyframes bb-acard-fade { from { opacity: 0; } }
+
+@media (max-width: 720px) {
+  .bb-root .bb-acard { padding: 14px 14px 14px 12px; gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bb-root .bb-acard, .bb-root .bb-acard.is-leaving, .bb-root .bb-clist.is-leaving .bb-acard, .bb-root .bb-clist-head { animation: none; }
+  .bb-root .bb-acard-more { transition: none; }
+}

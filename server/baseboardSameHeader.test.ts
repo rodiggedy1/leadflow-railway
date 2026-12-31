@@ -33,7 +33,8 @@ describe("same top bar on every Baseboard page", () => {
   });
 
   it("the Tasks button opens the tasks panel on every page; the boards keep their own panel", () => {
-    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(SHELL).toContain("<UtilityTasksLink onOpen={() => toggleCardList(\"tasks\")} active={cardList === \"tasks\" || tasksActive} />");
+    expect(SHELL).toContain("onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }}");
     // Pages other than the boards: the shell opens the same panel, with the same task list and actions.
     expect(SHELL).toContain('<ClaudeCustomerTasksProvider callerId="" onOpenConversation={openTaskConversation}>');
     expect(SHELL).toContain("<BoardTasksPanel onClose={closeOwnTasks} teams={NO_TEAMS} />");

@@ -15,6 +15,8 @@ import { ArrivalStack } from "./arrivalStack";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
 import { BoardTasksPanel } from "./BoardTasksPanel";
+import { TaskCardList } from "./TaskCards";
+import type { CardListKind } from "./cardLook";
 import { LeadsColumnOpener } from "./leadsColumn";
 import { dmBoardHref, taskConversationHref } from "./utilityModel";
 import { ClaudeCustomerTasksProvider } from "@/components/ClaudeCustomerTasks";
@@ -213,19 +215,25 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   // when Leads closes, and opening a new one closes Leads.
   const [leadsOpen, setLeadsOpen] = useState(false);
   const [leadsSummary, setLeadsSummary] = useState<LeadsSummary>(NO_LEADS);
+  // Card look (owner-approved 2026-12-31, "Build the card look"): the Texts, Leads and Tasks buttons slide their latest 10
+  // in as cards at the top right, one list at a time; the same button, Close or Esc slides them back out. The list's
+  // "All leads" / "All tasks" opens the panel as before.
+  const [cardList, setCardList] = useState<CardListKind | null>(null);
+  const toggleCardList = (kind: CardListKind) => setCardList((current) => current === kind ? null : kind);
+  const closeCardList = useCallback(() => setCardList(null), []);
   const tasksOpenRef = useRef(tasksActive);
   tasksOpenRef.current = tasksActive;
   const openLeads = useCallback(() => {
     setOwnTasksOpen(false);
     if (onOpenTasks && tasksOpenRef.current) onOpenTasks();
+    setCardList(null);
     setLeadsOpen(true);
   }, [onOpenTasks]);
   const closeLeads = useCallback(() => setLeadsOpen(false), []);
-  const toggleLeads = () => { if (leadsOpen) closeLeads(); else openLeads(); };
   // Opening Tasks (the board's or the page's own) closes Leads.
   const tasksWereOpen = useRef(tasksActive);
   useEffect(() => {
-    if (tasksActive && !tasksWereOpen.current) setLeadsOpen(false);
+    if (tasksActive && !tasksWereOpen.current) { setLeadsOpen(false); setCardList(null); }
     tasksWereOpen.current = tasksActive;
   }, [tasksActive]);
   const hasPageAside = Boolean(pageAside);
@@ -372,10 +380,10 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             {/* Owner-approved 2026-12-24: "N new texts", whose list opens by itself when a text comes in (boards only). */}
             {/* Owner, 2026-12-26 (idea D): Texts, Leads and Tasks sit together in one soft grouped control. */}
             <span className="bb-utility-group">
-            {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} /> : null}
-            {/* Owner, 2026-12-21: a Leads button beside Tasks opens the leads panel. */}
-            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}
-            <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
+            {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} listOpen={cardList === "texts"} onToggleList={() => toggleCardList("texts")} onCloseList={closeCardList} /> : null}
+            {/* Owner, 2026-12-21: a Leads button beside Tasks (since 2026-12-31 it slides in the latest 10 leads as cards). */}
+            {signedIn ? <UtilityLeadsButton onOpen={() => toggleCardList("leads")} active={cardList === "leads" || leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}
+            <UtilityTasksLink onOpen={() => toggleCardList("tasks")} active={cardList === "tasks" || tasksActive} />
             </span>
             <span className="bb-utility-divider" aria-hidden="true" />
             <UtilityCallsAndAvailability />
@@ -388,9 +396,11 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
       {shownAside}
       {signedIn ? (
         <Suspense fallback={leadsOpen ? <aside className="bb-tasks-side" aria-label="Leads"><p className="bb-tp-empty">Loading leads…</p></aside> : null}>
-          <BoardLeadsRuntime open={leadsOpen} onOpen={openLeads} onClose={closeLeads} onSummary={setLeadsSummary} />
+          <BoardLeadsRuntime open={leadsOpen} onOpen={openLeads} onClose={closeLeads} onSummary={setLeadsSummary} listOpen={cardList === "leads"} onCloseList={closeCardList} />
         </Suspense>
       ) : null}
+      <TaskCardList open={cardList === "tasks"} onClose={closeCardList} onOpenConversation={openTaskConversation}
+        onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }} />
       <BoardReminderPopup />
       {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
       {signedIn && queryClient ? <StaffCallLayer /> : null}

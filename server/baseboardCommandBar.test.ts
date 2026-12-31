@@ -87,7 +87,8 @@ describe("command bar wiring", () => {
     expect(UTILITY).toContain('<button type="button" className={`bb-tasksbtn${active ? " is-active" : ""}`}');
     expect(UTILITY).toContain("const urgent = openTasks.some((task) => taskUrgency(task.title ?? \"\").urgent);");
     expect(UTILITY).toContain('<i className={`bb-counter-dot${ringing ? " is-urgent" : ""}`} aria-hidden="true" />');
-    expect(SHELL).toContain("<UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen}");
+    expect(SHELL).toContain("<UtilityLeadsButton onOpen={() => toggleCardList(\"leads\")} active={cardList === \"leads\" || leadsOpen}");
+    expect(read("client/src/baseboard/BoardLeadsRuntime.tsx")).toContain("extra={<button type=\"button\" onClick={() => { onCloseList(); onOpen(); }}>All leads</button>}");
   });
 
   it("styles stay inside Baseboard; the top bar keeps its 48px height (panels open below it)", () => {

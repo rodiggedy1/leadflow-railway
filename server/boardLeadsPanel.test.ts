@@ -171,11 +171,12 @@ describe("new-lead alert: when it rings", () => {
 describe("wiring: same data, same actions, one right-hand panel at a time", () => {
   it("the shell loads the leads panel after the page shows, only for someone signed in, beside the Tasks button", () => {
     expect(SHELL).toContain('const BoardLeadsRuntime = lazy(() => import("./BoardLeadsRuntime"));');
-    expect(SHELL).toContain("{signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}");
-    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(SHELL).toContain("{signedIn ? <UtilityLeadsButton onOpen={() => toggleCardList(\"leads\")} active={cardList === \"leads\" || leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}");
+    expect(RUNTIME).toContain("extra={<button type=\"button\" onClick={() => { onCloseList(); onOpen(); }}>All leads</button>}");
+    expect(SHELL).toContain("<UtilityTasksLink onOpen={() => toggleCardList(\"tasks\")} active={cardList === \"tasks\" || tasksActive} />");
     expect(SHELL).toContain("const aside = leadsOpen ? null : pageAside;");
     expect(SHELL).toContain("if (onOpenTasks && tasksOpenRef.current) onOpenTasks();");
-    expect(SHELL).toContain("if (tasksActive && !tasksWereOpen.current) setLeadsOpen(false);");
+    expect(SHELL).toContain("if (tasksActive && !tasksWereOpen.current) { setLeadsOpen(false); setCardList(null); }");
     expect(UTILITY).toContain('className={`bb-tasksbtn bb-leadsbtn${active ? " is-active" : ""}`}');
   });
 

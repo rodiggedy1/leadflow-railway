@@ -10,27 +10,10 @@
 @keyframes bb-arrive-ring { 0% { box-shadow: 0 0 0 0 rgba(49, 90, 73, .35); } 80%, 100% { box-shadow: 0 0 0 8px rgba(49, 90, 73, 0); } }
 
 /* One look for every card in the column: white, 14px corners, a soft shadow that fits inside the column, small buttons. */
-.bb-root .bb-arrivals .bb-lp-acard, .bb-root .bb-arrivals .ma-card, .bb-root .bb-arrivals .ma-row, .bb-root .bb-arrivals .bb-ntc { border: 0; border-radius: 14px; background: #ffffff; box-shadow: 0 6px 18px rgba(20, 28, 24, .09), 0 0 0 1px rgba(20, 28, 24, .07); }
+.bb-root .bb-arrivals .bb-lp-acard, .bb-root .bb-arrivals .ma-card, .bb-root .bb-arrivals .ma-row { border: 0; border-radius: 14px; background: #ffffff; box-shadow: 0 6px 18px rgba(20, 28, 24, .09), 0 0 0 1px rgba(20, 28, 24, .07); }
 
-/* The new-lead card: same card and buttons, a light header instead of the big green band. */
-.bb-root .bb-arrivals .bb-lp-alert { position: static; width: auto; transform: none; animation: bb-arrive-in .3s cubic-bezier(.2, .8, .2, 1); }
-.bb-root .bb-arrivals .bb-lp-atop { gap: 8px; padding: 10px 12px 0 14px; background: transparent; color: #315a49; }
-.bb-root .bb-arrivals .bb-lp-atop strong { font-size: 12px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
-.bb-root .bb-arrivals .bb-lp-bell { width: 22px; height: 22px; background: #315a49; color: #ffffff; }
-.bb-root .bb-arrivals .bb-lp-bell svg { width: 12px; height: 12px; }
-.bb-root .bb-arrivals .bb-lp-bell::after { animation: bb-arrive-ring 1.4s infinite; }
-.bb-root .bb-arrivals .bb-lp-more { padding: 2px 9px; background: #eef3f0; color: #315a49; font-size: 12px; }
-.bb-root .bb-arrivals .bb-lp-abody { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 11px; align-items: start; padding: 10px 14px 0; }
-.bb-root .bb-arrivals .bb-lp-abody .bb-lp-av.is-big { width: 36px; height: 36px; font-size: 13px; }
-.bb-root .bb-arrivals .bb-lp-aname { font-size: 15px; }
-.bb-root .bb-arrivals .bb-lp-awhat { margin-top: 1px; font-size: 13px; }
-.bb-root .bb-arrivals .bb-lp-ameta { margin-top: 2px; font-size: 12px; }
-.bb-root .bb-arrivals .bb-lp-await small { margin-bottom: 3px; font-size: 11px; }
-.bb-root .bb-arrivals .bb-lp-await .bb-lp-clock { padding: 2px 8px; font-size: 13px; }
-.bb-root .bb-arrivals .bb-lp-abtns { flex-wrap: nowrap; gap: 6px; padding: 10px 14px 12px; }
-.bb-root .bb-arrivals .bb-lp-abtns button { min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; }
-.bb-root .bb-arrivals .bb-lp-abtns button.is-ghost { margin-left: auto; padding: 0 4px; }
-.bb-root .bb-arrivals .bb-lp-afoot { display: none; }
+/* The new-lead card: the one card look (cards.css), in place in the column. */
+.bb-root .bb-arrivals .bb-lp-alert { position: static; width: auto; transform: none; animation: none; }
 
 /* Mention cards: the same stack, placed here, matched to the other cards. */
 .bb-root .bb-arrivals .ma-stack { position: static; width: auto; padding: 0; }
@@ -44,7 +27,6 @@
 
 @media (max-width: 720px) {
   .bb-root .bb-arrivals { top: 52px; right: 10px; left: 10px; width: auto; }
-  .bb-root .bb-arrivals .bb-lp-abtns { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bb-root .bb-arrivals .bb-lp-alert { animation: none; }

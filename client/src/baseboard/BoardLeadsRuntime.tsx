@@ -11,9 +11,10 @@
 // claimed, booked or closed. "Hide for me" hides it in this browser only.
 import { LEAD_SOUND_ON } from "@/lib/alertSounds";
 import { InArrivalSlot } from "./arrivalStack";
+import { BbCard, CardList, LATEST_CARDS, cardListLabel } from "./cardLook";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Bell, Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
+import { Eye, MessageSquare, Phone, RefreshCw, X } from "lucide-react";
 import { useBaseboardLeads, type CommandLead } from "./useBaseboardLeads";
 import {
   FOUND_LEAD_HINT, FOUND_LEAD_LABEL, LeadFollowUpStrip, LeadLostUndoBar, waitingLabel,
@@ -205,47 +206,85 @@ function NewLeadAlert({ leads, index, taken, photoFor, onNext, onClaimCall, onCl
   onClaimCall: (lead: CommandLead) => void; onClaimText: (lead: CommandLead) => void; onView: (lead: CommandLead) => void; onHide: (lead: CommandLead) => void;
   claimPending: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   if (taken) {
     return <div className="bb-lp-alert" role="status"><div className="bb-lp-acard"><div className="bb-lp-taken"><PersonFace name={taken.who} photoFor={photoFor} />Taken by {taken.by} · {taken.name}</div></div></div>;
   }
   const lead = leads[index] ?? leads[0];
   if (!lead) return null;
-  const where = [lead.location, lead.phone ? formatPhoneDisplay(lead.phone) : null].filter(Boolean).join(" · ");
+  // Card look (owner-approved 2026-12-31): the same card as texts and tasks, with a green ring and a New lead tag. Same
+  // four actions as before: Claim & call, Claim & text (or Claim without a phone), View and Hide for me (the ×).
   return (
     <div className="bb-lp-alert" role="alertdialog" aria-label={`New lead: ${lead.name}`}>
-      <div className="bb-lp-acard">
-        <div className="bb-lp-atop">
-          <span className="bb-lp-bell" aria-hidden="true"><Bell /></span>
-          <strong>New lead · {lead.sourceLabel}</strong>
-          {leads.length > 1 ? <button type="button" className="bb-lp-more" onClick={onNext} aria-label={`${leads.length - 1} more new leads, show the next one`}>+{leads.length - 1} more</button> : null}
-        </div>
-        <div className="bb-lp-abody">
-          <SourceFace lead={lead} big />
-          <div className="bb-lp-acopy">
-            <div className="bb-lp-aname">{lead.name}</div>
-            {leadWhat(lead) ? <div className="bb-lp-awhat">{leadWhat(lead)}</div> : null}
-            {where ? <div className="bb-lp-ameta">{where}</div> : null}
+      <BbCard tone="lead" open={open} onToggle={() => setOpen((value) => !value)} label={`New lead from ${lead.sourceLabel}: ${lead.name}`}
+        face={<SourceFace lead={lead} />} name={lead.name} tag={<span className="bb-acard-tag is-lead">New lead</span>}
+        when={<WaitClock since={leadReceivedAt(lead)} />} line={leadWhat(lead) || lead.sourceLabel}
+        more={<>
+          <dl className="bb-acard-facts">
+            <dt>Source</dt><dd>{lead.sourceLabel}</dd>
+            {lead.location ? <><dt>Where</dt><dd>{lead.location}</dd></> : null}
+            {lead.phone ? <><dt>Phone</dt><dd>{formatPhoneDisplay(lead.phone)}</dd></> : null}
+          </dl>
+          <div className="bb-acard-small">
+            <button type="button" onClick={() => onView(lead)}>View</button>
+            <button type="button" onClick={() => onHide(lead)}>Hide for me</button>
           </div>
-          <div className="bb-lp-await"><small>Waiting</small><WaitClock since={leadReceivedAt(lead)} /></div>
-        </div>
-        <div className="bb-lp-abtns">
+          <p className="bb-acard-note bb-lp-afoot">Rings again every minute until someone claims it · everyone signed in sees this</p>
+        </>}
+        buttons={<>
           {lead.phone ? <button type="button" className="is-primary" disabled={claimPending} onClick={() => onClaimCall(lead)}><Phone aria-hidden="true" />Claim &amp; call</button> : null}
           {lead.phone ? <button type="button" disabled={claimPending} onClick={() => onClaimText(lead)}><MessageSquare aria-hidden="true" />Claim &amp; text</button>
             : <button type="button" className="is-primary" disabled={claimPending} onClick={() => onClaimCall(lead)}>Claim</button>}
-          <button type="button" onClick={() => onView(lead)}>View</button>
-          <button type="button" className="is-ghost" onClick={() => onHide(lead)}>Hide for me</button>
-        </div>
-        <div className="bb-lp-afoot">Rings again every minute until someone claims it · everyone signed in sees this</div>
-      </div>
+          {leads.length > 1 ? <button type="button" className="bb-acard-link" onClick={onNext} aria-label={`${leads.length - 1} more new leads, show the next one`}>+{leads.length - 1} more</button> : null}
+        </>}
+        onClose={() => onHide(lead)} closeLabel="Hide for me" />
     </div>
+  );
+}
+
+/** One lead in the Leads button's latest-10 list: Call (the office call, as on the lead row) and Claim; a click opens the
+ *  lead's facts with Text and Details (the existing details popup, which has every other lead action). */
+function LeadCard({ lead, index, open, onToggle, data, callerName, onDetails }: {
+  lead: CommandLead; index: number; open: boolean; onToggle: () => void; data: ReturnType<typeof useBaseboardLeads>; callerName: string; onDetails: (lead: CommandLead) => void;
+}) {
+  const now = Date.now();
+  const mine = Boolean(lead.claimedBy) && lead.claimedBy === callerName;
+  const claimable = !lead.claimedBy && !lead.isBooked;
+  const tag = lead.isBooked ? <span className="bb-acard-tag">Booked</span>
+    : lead.claimedBy ? <span className="bb-acard-tag">{mine ? "Yours" : firstName(lead.claimedBy)}</span>
+    : <span className="bb-acard-tag is-lead">New lead</span>;
+  return (
+    <BbCard tone="lead" index={index} open={open} onToggle={onToggle} label={`Lead: ${lead.name}`}
+      face={<SourceFace lead={lead} />} name={lead.name} tag={tag} when={formatRelative(leadReceivedAt(lead))} line={leadWhat(lead) || lead.sourceLabel}
+      more={<>
+        <dl className="bb-acard-facts">
+          <dt>Source</dt><dd>{lead.sourceLabel}</dd>
+          {lead.location ? <><dt>Where</dt><dd>{lead.location}</dd></> : null}
+          {lead.phone ? <><dt>Phone</dt><dd>{formatPhoneDisplay(lead.phone)}</dd></> : null}
+          {lead.requestedDates ? <><dt>Dates</dt><dd>{lead.requestedDates}</dd></> : null}
+          <dt>Came in</dt><dd>{leadCameIn(leadReceivedAt(lead), now)}</dd>
+          {lead.claimedBy ? <><dt>Claimed</dt><dd>{mine ? "You" : lead.claimedBy}</dd></> : null}
+        </dl>
+        <div className="bb-acard-small">
+          {lead.phone ? <button type="button" onClick={() => data.openText(lead)}>Text</button> : null}
+          <button type="button" onClick={() => onDetails(lead)}>Details</button>
+        </div>
+      </>}
+      buttons={<>
+        {lead.phone ? <button type="button" className="is-primary" disabled={data.callPending} aria-label={`Call ${lead.name} through office`} onClick={() => void data.callLead(lead)}><Phone aria-hidden="true" />{data.callPending ? "Starting…" : "Call"}</button> : null}
+        {claimable ? <button type="button" className={lead.phone ? undefined : "is-primary"} disabled={data.claimPending} title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button>
+          : lead.phone ? <button type="button" onClick={() => data.openText(lead)}><MessageSquare aria-hidden="true" />Text</button> : <button type="button" onClick={() => onDetails(lead)}>Details</button>}
+      </>} />
   );
 }
 
 /** waitingSince: when the oldest new lead nobody has claimed came in (the top bar shows how long it has waited). */
 export type LeadsSummary = { count: number; ringing: boolean; waitingSince: number | null };
 
-export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: {
-  open: boolean; onOpen: () => void; onClose: () => void; onSummary: (summary: LeadsSummary) => void;
+/** `listOpen`: the top bar's Leads button slid in the latest 10 leads as cards (owner-approved 2026-12-31, "Build the card
+ *  look"); "All leads" there opens this panel as before. */
+export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary, listOpen, onCloseList }: {
+  open: boolean; onOpen: () => void; onClose: () => void; onSummary: (summary: LeadsSummary) => void; listOpen: boolean; onCloseList: () => void;
 }) {
   const data = useBaseboardLeads();
   const { leads, board, callerName } = data;
@@ -264,6 +303,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   const [lostUndo, setLostUndo] = useState<LeadLostUndo | null>(null);
   const [detailsId, setDetailsId] = useState<number | null>(null);
   const [callNotesLead, setCallNotesLead] = useState<CommandLead | null>(null);
+  const [cardOpenId, setCardOpenId] = useState<number | null>(null);
   const callNotesTrigger = useRef<HTMLButtonElement | null>(null);
   const details = detailsId === null ? null : leads.find((lead) => lead.id === detailsId) ?? null;
   const lastActionAt = useRef(0);
@@ -380,7 +420,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
   ];
   const hint = <span>{lists.loaded ? "Newest first" : "Quote forms and Thumbtack · newest first"}</span>;
   const allShown = lists.all.slice(0, shownCount);
-  const showNotice = Boolean(data.notice) && (open || Boolean(details) || Date.now() - lastActionAt.current < 8_000);
+  const showNotice = Boolean(data.notice) && (open || listOpen || Boolean(details) || Date.now() - lastActionAt.current < 8_000);
 
   return <>
     {open ? (
@@ -417,6 +457,16 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary }: 
         </div>
       </aside>
     ) : null}
+
+    {/* The Leads button's latest 10, as cards in the arrival column (newest first, same order as "All leads"). */}
+    <CardList open={listOpen} label={cardListLabel("leads", Math.min(LATEST_CARDS, lists.all.length))} onClose={onCloseList}
+      extra={<button type="button" onClick={() => { onCloseList(); onOpen(); }}>All leads</button>}>
+      {lists.all.slice(0, LATEST_CARDS).map((lead, index) => (
+        <LeadCard key={lead.id} lead={lead} index={index} open={cardOpenId === lead.id} data={data} callerName={callerName} onDetails={(item) => setDetailsId(item.id)}
+          onToggle={() => setCardOpenId((current) => current === lead.id ? null : lead.id)} />
+      ))}
+      {!lists.all.length ? <p className="bb-clist-empty">{data.leadsLoading ? "Loading leads…" : "No leads yet."}</p> : null}
+    </CardList>
 
     {/* In the arrival column at the top right, above mentions and texts; it stays until the lead is claimed or hidden. */}
     {(ringingLeads.length || taken) ? <InArrivalSlot slot="leads"><NewLeadAlert leads={ringingLeads} index={alertIndex} taken={taken} photoFor={photoFor} claimPending={data.claimPending}

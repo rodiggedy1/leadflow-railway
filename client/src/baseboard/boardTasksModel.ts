@@ -146,3 +146,12 @@ export function closedByAgent(task: Pick<CustomerTask, "status" | "completedBy">
 export function filterClosed<T extends Pick<CustomerTask, "status" | "completedBy">>(list: readonly T[], filter: ClosedFilter): T[] {
   return filter === "all" ? [...list] : list.filter((task) => closedByAgent(task) === (filter === "ai"));
 }
+
+/** The Tasks button's cards (owner-approved 2026-12-31, "Build the card look"): the latest `limit` open tasks, plus every
+ *  task already shown while the list is open (a finished one stays as a slim Done line, it never disappears). Newest first,
+ *  the same order as the tasks panel's queue. */
+export function taskCardsShown(tasks: readonly CustomerTask[], seen: ReadonlySet<number>, limit = 10): CustomerTask[] {
+  const newest = [...tasks].sort((left, right) => right.receivedAt - left.receivedAt || right.id - left.id);
+  const ids = new Set([...newest.filter((task) => task.status !== "done").slice(0, limit).map((task) => task.id), ...Array.from(seen)]);
+  return newest.filter((task) => ids.has(task.id));
+}
