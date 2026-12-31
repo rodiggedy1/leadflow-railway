@@ -422,7 +422,7 @@ export default function PhotoPage() {
           </div>}
           <button type="button" className="mibp-main" onClick={() => openPhoto(main)} aria-label={`Open ${LABEL[main.kind].toLowerCase()} photo full size`}>
             {/* Every photo is loaded once and kept here, so tapping a thumbnail or a tab shows its photo at once. */}
-            {lists.all.map((photo, position) => <img key={`${photo.url}-${position}`} className={photo === main ? "on" : undefined} src={shownPhoto(photo.url)} alt="" decoding="async" draggable={false} />)}
+            {lists.all.map((photo, position) => <img key={`${photo.url}-${position}`} className={photo === main ? "on" : undefined} src={shownPhoto(photo.url)} fetchPriority={photo === main ? "high" : "low"} alt="" decoding="async" draggable={false} />)}
             <span className={`mibp-tag ${main.kind}`}>{LABEL[main.kind]}</span>
             <span className="mibp-open" aria-hidden="true"><Icon name="expand" /></span>
           </button>
