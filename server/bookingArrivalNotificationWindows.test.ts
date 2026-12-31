@@ -107,7 +107,7 @@ function fixture(priceSnapshot: unknown, payment = payments[0], requestedLocalTi
   db.state.booking = [{
     id: 7, publicBookingNumber: "MIB-7", customerName: "Submitted Customer",
     customerPhone: recipients[0], address: "123 Main Street", serviceName: "Deep Cleaning",
-    bedrooms: 2, bathrooms: 2, extras: [{ label: "inside fridge", quantity: 2 }],
+    bedrooms: 2, bathrooms: 2, extras: [{ label: "inside fridge", quantity: 2 }], recurrence: "weekly",
     requestedLocalDate: "2027-02-15", requestedLocalTime, firstCleaningTotalCents: 32123,
     bookedByAgentId: 9, bookedByAgentName: "Original Agent", priceSnapshot,
     paymentMethod: payment.paymentMethod, paymentStatus: payment.paymentStatus,
@@ -141,7 +141,13 @@ function expectMessages(window: string, schedule: string, paid: boolean) {
       : `🎉 New booking! Submitted Customer — $321.23 · ${note}`,
     quickAction: "announce_booking",
     metadata: JSON.stringify({ personName: "Submitted Customer", amount: "$321.23", note,
-      bookingId: 7, bookedByAgentId: 9, bookedByAgentName: "Original Agent" }),
+      bookingId: 7, bookedByAgentId: 9, bookedByAgentName: "Original Agent",
+      // The new-booking card (owner, 2026-12-31): the same facts the texts carry, for the board card only.
+      card: {
+        date: "2027-02-15", time: schedule.endsWith(window) ? "11:00" : schedule.slice("2027-02-15 at ".length),
+        window: schedule.endsWith(window) ? window : null, service: "Deep Cleaning", bedrooms: 2, bathrooms: 2,
+        address: "123 Main Street", recurrence: "weekly", cashAppPaid: paid, bookingNumber: "MIB-7",
+      } }),
   }]);
   expect(mocks.broadcast).toHaveBeenCalledTimes(1);
   expect(mocks.broadcast).toHaveBeenCalledWith("new_message", { channel: "command" });
@@ -270,8 +276,11 @@ describe("saved arrival windows in the real completion dispatcher, with offline 
     // Fingerprints captured from untouched bc63fd6, the approved worktree baseline. The loop's one reviewed change
     // (owner-approved 2026-12-03, Instinct books new cleanings by text): with customerAlreadyTexted, the purchaser_sms
     // channel is skipped (Instinct's reply was the customer's confirmation); every other caller is unchanged.
+    // Second reviewed change (owner, 2026-12-31, the new-booking card): the Command Chat post's metadata also saves a
+    // `card` object (date, time, window, service, rooms, address, recurrence, Cash App, booking number). The texts, the
+    // recipients, the ledger and the post's body are unchanged (checked byte-for-byte by the tests above).
     expect(digest(source.slice(source.indexOf("  for (const channel of CHANNELS) {"))))
-      .toBe("753a02ba1a2e03e9d3cf962d48ed379a27ed5de7fcdb4516bd685cfe3fbbd5e8");
+      .toBe("c0204de0a5470d270645a0d354907318fd3b0974b1a5d574360582a03744f2fd");
     expect(digest(source.slice(source.indexOf("const CS_SUPPORT_NUMBER"), source.indexOf("function isDuplicateEntry"))))
       .toBe("9958417070b648f5ed772419a5040494c0d0accac9ecf5f38411c4572b09ec5c");
     expect(digest(source.slice(source.indexOf("  const operationsText ="), source.indexOf("\n\n  for (const channel"))))

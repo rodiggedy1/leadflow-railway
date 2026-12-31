@@ -125,7 +125,7 @@ import { AgentPostBody } from "@/baseboard/AgentPostBody";
 import { AgentDoneMessage } from "@/baseboard/AgentDoneMessage";
 import { answerThreadId, paragraphs, postPartsFrom } from "@/baseboard/agentPostModel";
 import { CardFold, WrapUpLine } from "@/baseboard/CardFold";
-import { MY_HOME_CHANGE, MY_HOME_REQUEST, MyHomeChangeCard, PortalRequestCard, changeCardStatus } from "@/baseboard/BoardChangeCards";
+import { MY_HOME_CHANGE, MY_HOME_REQUEST, MyHomeChangeCard, NEW_BOOKING, NewBookingCard, PortalRequestCard, changeCardStatus } from "@/baseboard/BoardChangeCards";
 import { readOpenThread, withoutOpenThread } from "@/baseboard/agentHandoffsModel";
 import { readOpenMessage, searchResultLink, withoutOpenMessage } from "@/baseboard/boardSearchModel";
 import { showBoard } from "@/baseboard/boardNav";
@@ -3069,6 +3069,13 @@ function LiveMessage({ message, callerName, photoUrl, photoMap, grouped = false,
       const who = poster(BOARD_PERSONAS.felix);
       return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={launch27CardStatus(message.metadata)} />, <BoardLaunch27Card message={message} />);
     }
+    // New bookings (owner, 2026-12-31: "i would rather use our new card… never close it"): Maya delivers the change card,
+    // done, and it never folds.
+    if (message.quickAction === NEW_BOOKING) {
+      const who = poster(BOARD_PERSONAS.maya);
+      return wrap(who, <AgentLine messageId={message.id} agent={who.name} status={changeCardStatus(NEW_BOOKING, message.body, message.metadata) ?? message.body} />,
+        <NewBookingCard message={message} at={message.ts} agent={who} />, false, true);
+    }
     // My Home changes (owner-approved demo 2026-12-30): the change card, done when nothing is left to do; a move the
     // customer only asked for waits as "Over to you". Maya's AI still writes her line, from what the card says.
     if (message.quickAction === MY_HOME_CHANGE || message.quickAction === MY_HOME_REQUEST) {
@@ -4947,6 +4954,8 @@ function ThreadRootCard({ entry }: { entry: ThreadEntryLike }) {
       ? <MyHomeChangeCard message={message} at={message.ts} agent={maya} />
       : <PortalRequestCard message={message} at={message.ts} agent={maya} />;
   }
+  // New bookings (owner, 2026-12-31): the same new-booking card as on the board.
+  if (boardLook && message.quickAction === NEW_BOOKING) return <NewBookingCard message={message} at={message.ts} agent={{ name: BOARD_PERSONAS.maya.name, photo: BOARD_PERSONAS.maya.photo }} />;
   const confirmationReply = confirmationReplyFromMessage(message);
   if (confirmationReply) return boardLook ? <BoardConfirmationReply alert={confirmationReply} timestamp={message.ts} messageId={message.id} metadata={message.metadata} /> : <ConfirmationReplyCard alert={confirmationReply} timestamp={message.ts} />;
   const callHandoff = callHandoffFromMessage(message);
@@ -4976,7 +4985,7 @@ function TaskThreadRoot({ entry }: { entry: ThreadEntryLike & { id: number } }) 
 function threadRootHasCard(entry: ThreadEntryLike): boolean {
   if (entry.id === undefined) return false;
   const message = threadEntryMessage({ ...entry, id: entry.id });
-  return ["payment_recovery", "launch27_change", "lockout_case", "emergency_case", CLAUDE_CUSTOMER_TASK_ACTION].includes(message.quickAction ?? "")
+  return ["payment_recovery", "launch27_change", "lockout_case", "emergency_case", NEW_BOOKING, CLAUDE_CUSTOMER_TASK_ACTION].includes(message.quickAction ?? "")
     || ((message.quickAction === MY_HOME_CHANGE || message.quickAction === MY_HOME_REQUEST) && Boolean(changeCardStatus(message.quickAction, message.body, message.metadata)))
     || Boolean(confirmationReplyFromMessage(message) || callHandoffFromMessage(message) || (message.role === "system" && systemAlertView(message.body)));
 }

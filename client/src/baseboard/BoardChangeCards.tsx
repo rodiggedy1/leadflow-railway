@@ -6,13 +6,21 @@
 import { useContext } from "react";
 import { CardLink, ClaimFoot, ReceiptBelow, useBoardCardClaim } from "./BoardCard";
 import { ChangeCard } from "./ChangeCard";
-import { myHomeView, portalRequestView, readMyHomeChange } from "./changeCardModel";
+import { myHomeView, newBookingView, portalRequestView, readMyHomeChange, readNewBooking } from "./changeCardModel";
 
-type CardMessage = { id: number; body?: string | null; metadata?: string | null };
+type CardMessage = { id: number; body?: string | null; metadata?: string | null; from?: string | null };
 type Agent = { name: string; photo?: string | null };
 
 export const MY_HOME_CHANGE = "customer_portal_visit_changed";
 export const MY_HOME_REQUEST = "customer_portal_reschedule_request";
+export const NEW_BOOKING = "announce_booking";
+
+/** A new booking (owner, 2026-12-31: "i would rather use our new card… never close it"): always done, never folds. */
+export function NewBookingCard({ message, at, agent }: { message: CardMessage; at: number; agent: Agent }) {
+  const view = newBookingView(readNewBooking(message.metadata, message.body, message.from ?? null), at);
+  return <ChangeCard momentKey={`card:${message.id}`} agent={agent} view={view} at={at}
+    footer={<div className="bdr-links"><CardLink href="/admin/bookings">Open booking</CardLink></div>} />;
+}
 
 /** The customer moved, skipped or cancelled it themselves in My Home. */
 export function MyHomeChangeCard({ message, at, agent, quiet = false }: { message: CardMessage; at: number; agent: Agent; quiet?: boolean }) {
@@ -56,5 +64,6 @@ export function changeCardStatus(quickAction: string | null | undefined, body: s
     return change ? myHomeView(change, null).status : null;
   }
   if (quickAction === MY_HOME_REQUEST) return portalRequestView(body, metadata, null).status;
+  if (quickAction === NEW_BOOKING) return newBookingView(readNewBooking(metadata, body), null).status;
   return null;
 }

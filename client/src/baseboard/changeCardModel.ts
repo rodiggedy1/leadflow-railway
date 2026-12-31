@@ -203,6 +203,91 @@ export function portalRequestView(body: string | null | undefined, metadata: str
     status: `${first} asked through My Home to move their cleaning${toTile ? ` to ${tileText(toTile)}` : ""}. Nothing has been changed yet; someone needs to set the new time.` };
 }
 
+// ── New booking (owner, 2026-12-31: "i would rather use our new card… never close it") ──────────────────────────────
+
+export type NewBooking = {
+  customer: string; amount: string | null; service: string | null;
+  date: string | null; time: string | null; whenText: string | null;
+  bedrooms: number | null; bathrooms: number | null; address: string | null; recurrence: string | null;
+  cashAppPaid: boolean;
+  /** "online" (website), "staff" (a person booked it in LeadFlow), "my_home", or "posted" (someone announced it). */
+  how: "online" | "staff" | "my_home" | "posted";
+  bookedBy: string | null;
+};
+
+const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+const RECURRENCE: Record<string, string> = { "one-time": "One-time", weekly: "Every week", biweekly: "Every 2 weeks", monthly: "Every month" };
+/** Post authors that are not a person ("🎉 New Booking", "System", "Office"). */
+const POSTER = /new booking|^system$|^office$/i;
+
+/**
+ * What a new-booking card says. Website bookings carry the facts as data (metadata.card); every other post (My Home,
+ * an announced booking, older posts) is read from its name, amount and note ("Standard Cleaning · 2027-01-07 at 08:30").
+ */
+export function readNewBooking(metadata: string | null | undefined, body: string | null | undefined, from: string | null = null): NewBooking {
+  const meta = objectOf(metadata);
+  const card = objectOf(meta.card);
+  const text = String(body ?? "").trim();
+  const named = /new booking[!:]?\s*(.+?)(?:\s+[—·]\s+|$)/i.exec(text)?.[1]?.trim() || null;
+  const customer = str(meta.personName) ?? named ?? "A customer";
+  const amount = str(meta.amount) ?? (/\$\d[\d,]*(?:\.\d{2})?/.exec(text)?.[0] ?? null);
+  // An older note: "Service · 2027-01-07 at 08:30", "Service · 2027-01-07 08:30", or words of its own.
+  const note = str(meta.note);
+  const noteParts = note ? note.split("·").map(part => part.trim()) : [];
+  const noteWhen = noteParts.find(part => ISO.test(part.slice(0, 10))) ?? null;
+  const noteDate = noteWhen ? noteWhen.slice(0, 10) : null;
+  const noteTime = noteWhen ? noteWhen.slice(10).replace(/^\s*(at\s+)?/i, "").trim() || null : null;
+  const hasCard = Object.keys(card).length > 0;
+  const date = hasCard && isIsoDate(card.date) ? card.date : noteDate;
+  const time = hasCard ? str(card.window) ?? clockText(str(card.time)) : noteTime ? clockText(noteTime) : null;
+  // A note with no date (an announced booking: "Standard Cleaning", "Referred by…") shows as a chip.
+  const service = hasCard ? str(card.service) : noteWhen ? noteParts.filter(part => part !== noteWhen).join(" · ") || null : note;
+  // A LeadFlow booking (it has a booking id) was made online, or by staff in LeadFlow; anything else was announced.
+  const staff = str(meta.bookedByAgentName);
+  const poster = from && from.trim() && !POSTER.test(from.trim()) ? from.trim() : null;
+  const how: NewBooking["how"] = meta.bookingId ? (staff ? "staff" : "online") : meta.publicRequestNumber ? "my_home" : "posted";
+  return { customer, amount, service, date, time,
+    whenText: null, bedrooms: hasCard ? count(card.bedrooms) : null, bathrooms: hasCard ? count(card.bathrooms) : null,
+    address: hasCard ? str(card.address) : null, recurrence: hasCard ? str(card.recurrence) : null,
+    cashAppPaid: hasCard ? card.cashAppPaid === true : /cash app paid/i.test(text), how,
+    bookedBy: how === "staff" ? staff : how === "posted" ? str(meta.bookedByAgentMetricName) ?? poster : null };
+}
+
+/** The new-booking card: always done (nothing for anyone to do), and it stays open on the board and in threads. */
+export function newBookingView(booking: NewBooking, at: number | null): ChangeView {
+  const first = firstOf(booking.customer);
+  // My Home also books other services (handyman, lawn care…); everything else is a cleaning.
+  const cleaning = booking.how !== "my_home" || !booking.service || /clean/i.test(booking.service);
+  const what = cleaning ? "a cleaning" : `a ${booking.service} visit`;
+  const day = booking.date ? shortDay(booking.date) : null;
+  const tile: ChangeTile = booking.date
+    ? { label: cleaning ? "New cleaning" : "New booking", date: booking.date, time: booking.time, kind: "date", tone: "new" }
+    : { label: "New booking", kind: "text", text: booking.whenText ?? "Date not on this post", tone: "new" };
+  const steps: DoneStep[] = [
+    { text: booking.how === "online" ? `${first} booked it online`
+      : booking.how === "staff" ? `${firstOf(booking.bookedBy ?? "Staff")} booked it for ${first}`
+      : booking.how === "my_home" ? `${first} booked it in My Home`
+      : booking.bookedBy ? `${firstOf(booking.bookedBy)} booked ${first}` : `${first} is booked`, at, kind: "done" },
+  ];
+  // Every LeadFlow booking goes on the schedule (as Unassigned) when it is made.
+  if (day && (booking.how === "online" || booking.how === "staff")) steps.push({ text: `On the schedule for ${day}`, at, kind: "done" });
+  if (booking.cashAppPaid) steps.push({ text: `Cash App paid ${booking.amount ?? "the first cleaning"} today`, at, kind: "done" });
+  else if (booking.how === "online" || booking.how === "staff") steps.push({ text: "Nothing charged until the cleaning is done", at, kind: "done" });
+  else if (booking.how === "my_home") steps.push({ text: "Card on file, not charged today", at, kind: "done" });
+  const rooms = booking.bedrooms !== null && booking.bathrooms !== null ? `${booking.bedrooms} bed / ${booking.bathrooms} bath` : null;
+  const chips: ChangeChip[] = [booking.service, booking.amount ? (booking.cashAppPaid ? `${booking.amount} paid` : booking.amount) : null, rooms,
+    booking.recurrence ? RECURRENCE[booking.recurrence] ?? booking.recurrence : null, booking.address]
+    .filter((value): value is string => Boolean(value)).map(value => ({ text: value }));
+  const when = [day, booking.time].filter(Boolean).join(" · ") || booking.whenText;
+  const sub = booking.how === "online" ? "Booked online" : booking.how === "staff" ? `Booked by ${booking.bookedBy}`
+    : booking.how === "my_home" ? "Booked in My Home" : booking.bookedBy ? `Booked by ${booking.bookedBy}` : "New booking";
+  const status = `${first} just booked ${what}${when ? ` for ${when}` : ""}${booking.amount ? ` (${booking.amount})` : ""}`
+    + `${booking.how === "online" ? " online" : booking.how === "my_home" ? " in My Home" : booking.how === "staff" ? `; ${firstOf(booking.bookedBy ?? "staff")} booked it` : ""}.`
+    + `${booking.cashAppPaid ? " Paid by Cash App today." : ""} A new booking to celebrate; nothing for us to do.`;
+  return { state: "done", title: `${booking.customer} booked ${what}`, sub, strip: { from: tile, to: null }, chips, steps,
+    foldLine: `${booking.customer} booked ${what}${when ? ` · ${when}` : ""}`, status };
+}
+
 // ── Team strip (an emergency team swap, a team change) ──────────────────────────────────────────────────────────────
 
 export function teamStrip(fromTeam: string | null, toTeam: string, toNote: string | null = null): ChangeStripData {

@@ -190,6 +190,20 @@ export async function sendBookingCompletionNotifications(bookingId: number, opti
             bookingId,
             bookedByAgentId: booking.bookedByAgentId,
             bookedByAgentName: booking.bookedByAgentName,
+            // The new-booking card on the boards (owner, 2026-12-31: "i would rather use our new card… never close it").
+            // Display only: the same facts the texts above already carry.
+            card: {
+              date: booking.requestedLocalDate,
+              time: booking.requestedLocalTime,
+              window: arrivalPreference ? arrivalWindow : null,
+              service: booking.serviceName,
+              bedrooms: booking.bedrooms,
+              bathrooms: booking.bathrooms,
+              address: booking.address,
+              recurrence: booking.recurrence,
+              cashAppPaid: isCashAppPaidToday,
+              bookingNumber: booking.publicBookingNumber,
+            },
           }),
         });
         broadcastOpsUpdate("new_message", { channel: "command" });
