@@ -7,10 +7,11 @@ Branch: `claude/texts-list-fix` (from main 363dbb70a, the header arrivals releas
    accept the lead on Thumbtack." no longer counts toward the waiting number, the faces on the texts button,
    the arrival cards or the "Waiting for a reply" section. Same exact-sentence rule as the server's
    `isThumbtackRelayNotice`. The conversation still shows as a normal row.
-2. **The texts list uses the demo look.** "Waiting for a reply" and "Recent" headings, plain white rows with thin
-   dividers, red time when someone has waited too long.
+2. **The texts list is just the most recent texts, newest first** (owner: "just put the most recent"): no
+   waiting-first order, no section headings. Plain white rows with thin dividers, red time when someone has waited
+   over 15 minutes.
 3. **No more "Show all 3,442 texts".** The list shows the 5 most recent; "Show more" opens the 10 most recent in
-   place ("+N more waiting" shows when more people are waiting than fit). The full history stays in the inbox.
+   place. The full history stays in the inbox.
 
 Files: client/src/baseboard/NewTextsButton.tsx, client/src/baseboard/new-texts.css, server/newTextsButton.test.ts.
 No server, database, scheduled job, integration or customer-message change.

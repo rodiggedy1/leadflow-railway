@@ -5,7 +5,7 @@
 //   the count turns red once someone has waited over 15 minutes.
 // - A new text slides in as a small card at the top right (under any new-lead card) with Reply and Later. Up to 3 stack;
 //   each one tucks itself back into the button after 8 seconds unless the mouse is on it.
-// - Clicking the button shows the 5 most recent texts (people waiting first, under "Waiting for a reply"); "Show more" opens
+// - Clicking the button shows the 5 most recent texts, newest first (owner: "just put the most recent"); "Show more" opens
 //   the 10 most recent right there instead of going to the inbox. Thumbtack's automatic notice is not a wait.
 //   Picking a person opens the existing reply drawer and the list stays open.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
@@ -50,12 +50,11 @@ export function waitingTexts<T extends BoardTextConversation>(conversations: rea
     .sort((a, b) => textTime(b) - textTime(a));
 }
 
-/** The list: people waiting first, then everyone else, each newest first. */
+/** The list: the most recent texts, newest first. */
 export function newTextsList<T extends BoardTextConversation>(conversations: readonly T[], unreadIds: readonly number[]) {
-  const waiting = waitingTexts(conversations, unreadIds);
-  const waitingIds = new Set(waiting.map((c) => c.id));
-  const rest = conversations.filter((c) => !waitingIds.has(c.id)).sort((a, b) => textTime(b) - textTime(a));
-  return { rows: [...waiting, ...rest], waiting: waitingIds, unread: new Set(unreadIds) };
+  const waitingIds = new Set(waitingTexts(conversations, unreadIds).map((c) => c.id));
+  const rows = [...conversations].sort((a, b) => textTime(b) - textTime(a));
+  return { rows, waiting: waitingIds, unread: new Set(unreadIds) };
 }
 
 /** Texts that came in since the last look (`seen`: each conversation's newest time then), still waiting, newest first. */
@@ -170,23 +169,16 @@ export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: 
   const [all, setAll] = useState(false);
   const { rows, waiting } = newTextsList(texts.conversations, unreadIds);
   const shown = rows.slice(0, all ? SHOWN_MORE : SHOWN_FIRST);
-  const firstRecent = shown.findIndex((c) => !waiting.has(c.id));
-  const moreWaiting = Math.max(0, waiting.size - shown.filter((c) => waiting.has(c.id)).length);
-  const row = (conversation: BoardTextConversation, index: number) => {
+  const row = (conversation: BoardTextConversation) => {
     const name = textName(conversation);
     const words = conversation.lastMessageText?.trim() || textPreview(conversation);
-    const isWaiting = waiting.has(conversation.id);
     return (
-      <React.Fragment key={conversation.id}>
-        {index === 0 && isWaiting ? <h4 className="bb-nt-label">Waiting for a reply</h4> : null}
-        {index === firstRecent ? <h4 className="bb-nt-label">Recent</h4> : null}
-        <button type="button" className={`bb-nt-row${isWaiting ? " is-waiting" : ""}`} onClick={() => texts.onOpen(conversation)}
-          aria-label={`${isWaiting ? "Waiting for a reply:" : "Texts with"} ${name}: open texts`}>
-          <img src={texts.portraitFor(name)} alt="" />
-          <span className="bb-nt-words"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><small>{words}</small></span>
-          <time className={isWaiting && isLate(conversation, nowMs) ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time>
-        </button>
-      </React.Fragment>
+      <button key={conversation.id} type="button" className="bb-nt-row" onClick={() => texts.onOpen(conversation)}
+        aria-label={`Texts with ${name}: open texts`}>
+        <img src={texts.portraitFor(name)} alt="" />
+        <span className="bb-nt-words"><b>{name}{conversation.personType === "team" ? " · Team" : ""}</b><small>{words}</small></span>
+        <time className={waiting.has(conversation.id) && isLate(conversation, nowMs) ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time>
+      </button>
     );
   };
   return (
@@ -198,8 +190,7 @@ export function NewTextsList({ texts, unreadIds, onClose, nowMs = Date.now() }: 
         {!rows.length ? <p className="bb-nt-empty">No texts yet.</p> : null}
       </div>
       {rows.length > SHOWN_FIRST ? (
-        <footer className="bb-nt-foot">
-          <span>{moreWaiting ? `+${moreWaiting} more waiting` : null}</span>
+        <footer className="bb-nt-foot is-end">
           <button type="button" className="bb-nt-all" aria-expanded={all} onClick={() => setAll((value) => !value)}>
             {all ? "Show fewer" : "Show more"}
           </button>

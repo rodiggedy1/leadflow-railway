@@ -42,14 +42,14 @@ describe("people waiting for a reply", () => {
     expect(isThumbtackNotice("We couldn't connect you yet.")).toBe(false);
     expect(waitingTexts([notice, real], [20, 21]).map((c) => c.id)).toEqual([21]);
     expect(arrivedTexts(new Map(), [notice], [20])).toEqual([]);
-    expect(newTextsList([notice, real], [20, 21]).rows.map((c) => c.id)).toEqual([21, 20]);
+    expect(newTextsList([notice, real], [20, 21]).rows.map((c) => c.id)).toEqual([20, 21]); // still listed, newest first
     // Same sentence as the server's rule.
     expect(read("server/leads/conversationThread.ts")).toContain(`=== "we couldn't connect you yet. to contact this customer, accept the lead on thumbtack.";`);
   });
 
-  it("lists people waiting first, then everyone else, each newest first, with nothing left out", () => {
+  it("lists the most recent texts, newest first (no waiting-first order), with nothing left out", () => {
     const { rows, waiting } = newTextsList(conversations, [2, 4, 6, 5]);
-    expect(rows.map((c) => c.id)).toEqual([2, 4, 6, 5, 3, 7, 1]);
+    expect(rows.map((c) => c.id)).toEqual([2, 5, 3, 4, 7, 1, 6]);
     expect([...waiting]).toEqual([2, 4, 6]);
     const many = Array.from({ length: 40 }, (_, i) => text(100 + i, `Test ${i}`, i, "hi"));
     expect(newTextsList(many, []).rows).toHaveLength(40);
@@ -73,38 +73,33 @@ describe("people waiting for a reply", () => {
 });
 
 describe("the list: 5 first, Show more opens the 10 most recent right there (demo look)", () => {
-  it("shows the 5 most recent under Waiting for a reply / Recent, with Show more, never a link to the inbox", () => {
+  it("shows the 5 most recent, newest first, with Show more and no waiting sections, never a link to the inbox", () => {
     const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts: texts(), unreadIds: [2, 4, 6], onClose: () => undefined, nowMs: NOW }));
     const words = decode(html);
     expect(SHOWN_FIRST).toBe(5);
     expect((html.match(/class="bb-nt-row[ "]/g) ?? [])).toHaveLength(5);
-    expect(words).toContain("3 waiting");
-    expect(words).toMatch(/Waiting for a reply Nora Fictional[\s\S]*Robin Vale[\s\S]* Recent Dana Reyes/);
+    expect(words).toMatch(/Nora Fictional[\s\S]*Dana Reyes[\s\S]*Casey Lark[\s\S]*Rita & Jo · Team[\s\S]*Jo Park/);
+    expect(words).not.toMatch(/Waiting for a reply|Recent|more waiting|Show all/);
     expect(words).toContain("Show more");
-    expect(words).not.toMatch(/Show all|more waiting/);
     expect(html).toContain('aria-expanded="false"');
     expect(words).toContain("Nora Fictional Can you come Friday instead of Thursday? now");
-    expect(words).toContain("Rita & Jo · Team");
-    expect(words).not.toContain("Jordan Ellis"); // 7th: only after Show more
-    expect(html).toMatch(/<time class="is-late">4 h/);
+    expect(words).not.toContain("Robin Vale"); // 7th newest: only after Show more
     expect(html).not.toMatch(/<a |Send|Delete|Mark read|inbox/i);
     const labels = Array.from(html.matchAll(/<button[^>]*aria-label="([^"]+)"/g), (m) => m[1]);
     expect(labels.every((label) => /open texts$/.test(label) || label === "Close texts list")).toBe(true);
   });
 
-  it("says how many more people are waiting when they don't all fit", () => {
-    const many: CommandSearchTexts = { ...texts(), conversations: Array.from({ length: 9 }, (_, i) => text(200 + i, `Test ${i}`, i, "hi")) };
-    const words = decode(renderToStaticMarkup(React.createElement(NewTextsList, { texts: many, unreadIds: many.conversations.map((c) => c.id), onClose: () => undefined, nowMs: NOW })));
-    expect(words).toContain("9 waiting");
-    expect(words).toContain("+4 more waiting Show more");
-    expect(words).not.toContain("Recent");
+  it("the time is red when someone has waited over 15 minutes", () => {
+    const two: CommandSearchTexts = { ...texts(), conversations: [conversations[5]!, conversations[0]!] };
+    const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts: two, unreadIds: [6], onClose: () => undefined, nowMs: NOW }));
+    expect(html).toMatch(/<time class="is-late">4 h/);
+    expect((html.match(/is-late/g) ?? [])).toHaveLength(1);
   });
 
-  it("no Show more with 5 or fewer, no count when nobody is waiting, and says when there are no texts", () => {
+  it("no Show more with 5 or fewer, and says when there are no texts", () => {
     const few: CommandSearchTexts = { ...texts(), conversations: conversations.slice(0, 4) };
     const html = renderToStaticMarkup(React.createElement(NewTextsList, { texts: few, unreadIds: [], onClose: () => undefined, nowMs: NOW }));
-    expect(decode(html)).not.toMatch(/Show more|\d+ waiting|Waiting for a reply/);
-    expect(decode(html)).toContain("Recent");
+    expect(decode(html)).not.toMatch(/Show more|\d+ waiting/);
     expect(decode(renderToStaticMarkup(React.createElement(NewTextsList, { texts: { ...few, conversations: [] }, unreadIds: [], onClose: () => undefined, nowMs: NOW })))).toContain("No texts yet.");
   });
 
@@ -116,7 +111,7 @@ describe("the list: 5 first, Show more opens the 10 most recent right there (dem
     expect(source).not.toMatch(/Show all/);
     const css = read("client/src/baseboard/new-texts.css");
     expect(css).toContain(".bb-root .bb-nt-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }");
-    expect(css).toContain(".bb-root .bb-nt-label { margin: 0; padding: 12px 16px 6px;");
+    expect(css).not.toContain(".bb-nt-label");
     expect(css).toContain(".bb-root .bb-nt-row > time.is-late { color: #c2321f; font-weight: 650; }");
   });
 });

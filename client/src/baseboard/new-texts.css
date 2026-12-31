@@ -17,9 +17,8 @@
 .bb-root .bb-nt-close { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border: 0; border-radius: 7px; background: transparent; color: #777777; cursor: pointer; }
 .bb-root .bb-nt-close:hover { background: var(--bb-hover, #f6f6f3); color: #333333; }
 .bb-root .bb-nt-close svg { width: 16px; height: 16px; }
-/* The list, demo look (owner, 2026-12-31): section headings, plain white rows with thin dividers, red time when late. */
+/* The list, demo look (owner, 2026-12-31): most recent first, plain white rows with thin dividers, red time when late. */
 .bb-root .bb-nt-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.bb-root .bb-nt-label { margin: 0; padding: 12px 16px 6px; color: #8a8f98; font: 650 11px/1.2 var(--bb-font, inherit); letter-spacing: .08em; text-transform: uppercase; }
 .bb-root .bb-nt-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid #f0f0ed; background: #ffffff; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .bb-root .bb-nt-row:hover { background: #f7f7f5; }
 .bb-root .bb-nt-row img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: #eeeeec; }
@@ -29,6 +28,7 @@
 .bb-root .bb-nt-row > time { align-self: center; color: var(--bb-faint, #888888); font-size: 12px; white-space: nowrap; }
 .bb-root .bb-nt-row > time.is-late { color: #c2321f; font-weight: 650; }
 .bb-root .bb-nt-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--bb-divider, #efefeb); border-radius: 0 0 12px 12px; background: #ffffff; color: #777a80; font-size: 12.5px; }
+.bb-root .bb-nt-foot.is-end { justify-content: flex-end; }
 .bb-root .bb-nt-all { padding: 4px 6px; margin-right: -6px; border: 0; border-radius: 6px; background: transparent; color: #1d4f9e; font: 650 12.5px/1 var(--bb-font, inherit); cursor: pointer; }
 .bb-root .bb-nt-all:hover { background: #f1f5fd; }
 .bb-root .bb-nt-sep { margin: 8px 8px 4px; color: var(--bb-faint, #888888); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
