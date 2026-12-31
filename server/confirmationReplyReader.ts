@@ -73,14 +73,16 @@ export async function readConfirmationReply(
   ].filter(Boolean).join("\n\n");
   const startedMs = Date.now();
   try {
+    // AI cost Phase 3: the model chosen in Settings → AI models (Haiku 5.5 unless changed).
+    const model = await (await import("./aiModels")).modelFor("confirmation_reply").catch(() => CONFIRMATION_REPLY_MODEL);
     const message = await client.create({
-      model: CONFIRMATION_REPLY_MODEL,
+      model,
       max_tokens: 300,
       system: CONFIRMATION_REPLY_INSTRUCTIONS,
       output_config: { format: { type: "json_schema", schema: CONFIRMATION_REPLY_SCHEMA as unknown as Record<string, unknown> } },
       messages: [{ role: "user", content: lines }],
     });
-    recordDirectAiCall({ kind: "confirmation_reply", model: CONFIRMATION_REPLY_MODEL, message, startedMs, systemChars: CONFIRMATION_REPLY_INSTRUCTIONS.length, messageChars: lines.length });
+    recordDirectAiCall({ kind: "confirmation_reply", model, message, startedMs, systemChars: CONFIRMATION_REPLY_INSTRUCTIONS.length, messageChars: lines.length });
     const text = message.content.find((part) => part.type === "text")?.text ?? "";
     return readConfirmationReplyAnswer(JSON.parse(text));
   } catch (error) {

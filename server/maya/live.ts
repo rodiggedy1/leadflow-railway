@@ -79,6 +79,8 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
       return createSalesAgentClient(apiKey);
     },
     model: SALES_AGENT_MODEL,
+    // AI cost Phase 3 (owner-approved 2026-12-31): each job's model from Settings → AI models (Sonnet 5.6 unless changed).
+    models: async (key) => (await import("../aiModels")).choiceFor(key),
     // Their morning duties too (owner-approved 2026-12-20), so they can be asked about them, or for a summary, any time.
     system: async (teammate) => {
       const [base, duties] = await Promise.all([mayaSystemPrompt(teammate), dutiesFor(db, teammate).catch(() => null)]);
@@ -222,6 +224,8 @@ export async function startMorningUpdatesLive(trigger: "schedule" | "refresh"): 
       return apiKey ? createSalesAgentClient(apiKey) : null;
     },
     model: SALES_AGENT_MODEL,
+    // AI cost Phase 3 (owner-approved 2026-12-31): each job's model from Settings → AI models (Sonnet 5.6 unless changed).
+    models: async (key) => (await import("../aiModels")).choiceFor(key),
     system: (teammate) => mayaSystemPrompt(teammate),
     tools: (message, teammate) => createMayaTools(db, message, { teammate, post: { broadcast: deps.broadcast, push: deps.push } }),
     speak: async (text, teammate, date) => {

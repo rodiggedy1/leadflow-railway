@@ -232,6 +232,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
   const controller = new AbortController();
   const signal = controller.signal;
   let sessionId: string | undefined;
+  let sessionModelId = SESSION_MODEL_ID;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const onAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -331,7 +332,9 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
       throw new ManagedAgentDemoError("ENVIRONMENT_MISMATCH", undefined, undefined, "not_started");
     }
     await trace({ stage: "configuration_verified" });
-    const sessionModel: ObjectValue = { ...(base.model as ObjectValue), id: SESSION_MODEL_ID };
+    // AI cost Phase 3: the model chosen for this job in Settings → AI models (Sonnet 5.6 unless changed).
+    sessionModelId = options.usageKind ? await (await import("../aiModels")).modelForKind(options.usageKind).catch(() => SESSION_MODEL_ID) : SESSION_MODEL_ID;
+    const sessionModel: ObjectValue = { ...(base.model as ObjectValue), id: sessionModelId };
     const session = await jsonRequest("POST", "/v1/sessions", {
       agent: { type: "agent_with_overrides", id: EXISTING_AGENT_ID,
         version: EXISTING_AGENT_VERSION, model: sessionModel, tools, mcp_servers: [], skills: [],
@@ -498,7 +501,7 @@ async function runManagedAgentSession(options: SessionRunOptions): Promise<RunRe
     } catch { /* redacted */ }
     throw safe;
   } finally {
-    measured.tell(options.usageKind ?? "agent_session", SESSION_MODEL_ID, finished);
+    measured.tell(options.usageKind ?? "agent_session", sessionModelId, finished);
     controller.abort();
     options.signal?.removeEventListener("abort", onAbort);
     if (reader) {
@@ -634,6 +637,22 @@ function systemBlocks(text: string, shared: number | undefined, ttl: "5m" | "1h"
  * retry), refusal fallback off. The fixed instructions are the only cached block; the customer
  * part is the single user message after the cache marker and is never part of the cached prefix. */
 async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<RunResult> {
+  // AI cost Phase 3 (owner-approved 2026-12-31): the model chosen for this job in Settings → AI models (Sonnet 5.6 unless
+  // changed). A cheaper model that can't finish (refused, cut off, rejected, unreadable or an AI error) hands the same
+  // request to Sonnet 5.6 once: these drafts have no tools, so nothing was done by the first try.
+  const { modelForKind } = await import("../aiModels");
+  const model = await modelForKind(options.usageKind).catch(() => SESSION_MODEL_ID);
+  try {
+    return await runMessagesApiDraftWith(options, model);
+  } catch (error) {
+    const code = error instanceof ManagedAgentDemoError ? error.code : null;
+    if (model === SESSION_MODEL_ID || options.signal?.aborted || code === "CANCELLED" || code === "MISSING_API_KEY" || code === "INVALID_PAYLOAD") throw error;
+    console.warn(`[claude-usage] ${model} couldn't finish (${code ?? "error"}); handed to ${SESSION_MODEL_ID}`);
+    return runMessagesApiDraftWith(options, SESSION_MODEL_ID);
+  }
+}
+
+async function runMessagesApiDraftWith(options: InitialLeadDraftOptions, model: string): Promise<RunResult> {
   if (!nonempty(options.userPrompt)) throw new ManagedAgentDemoError("INVALID_PAYLOAD", undefined, undefined, "not_started");
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key || !key.trim()) throw new ManagedAgentDemoError("MISSING_API_KEY", undefined, undefined, "not_started");
@@ -645,7 +664,7 @@ async function runMessagesApiDraft(options: InitialLeadDraftOptions): Promise<Ru
     let message: Anthropic.Message;
     // Same fixed address as the session path; no environment setting can redirect it.
     const create = (schema: Record<string, unknown> | undefined) => new Anthropic({ apiKey: key, baseURL: ORIGIN, maxRetries: 0 }).messages.create({
-      model: SESSION_MODEL_ID,
+      model,
       max_tokens: MESSAGES_API_MAX_TOKENS,
       output_config: { effort: MESSAGES_API_EFFORT, ...(schema ? { format: { type: "json_schema" as const, schema } } : {}) },
       ...(options.systemPrompt ? { system: systemBlocks(options.systemPrompt, options.sharedSystemChars, cacheTtl) } : {}),

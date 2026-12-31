@@ -7,6 +7,7 @@ const create = vi.fn();
 vi.mock("@anthropic-ai/sdk", () => ({ default: class { messages = { create }; } }));
 
 import { MESSAGES_API_EFFORT, MESSAGES_API_MAX_TOKENS, SESSION_MODEL_ID } from "./instinct/claudeAgentClient";
+import { setAiModelReader } from "./aiModels";
 import {
   LINE_INSTRUCTIONS, LINE_SCHEMA, agentInstructions, boardAgentLine, boardCardLine, boardNoteLine, cardLineKey, readLineAnswer,
   handledBy, resetBoardAgentLinesForTests, settleBoardAgentLinesForTests, taskFacts,
@@ -65,8 +66,11 @@ const answer = (line: string) => ({ id: "msg_invented", model: "claude-sonnet-5-
   content: [{ type: "text", text: JSON.stringify({ line }) }] });
 const STATUS = "Krystle texted that the team is running about 15 minutes late for Jane's cleaning. Can someone let Jane know?";
 
-beforeEach(async () => { await settleBoardAgentLinesForTests(); resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented"); });
-afterEach(() => { vi.unstubAllEnvs(); });
+// AI cost Phase 3 (owner-approved 2026-12-31): these tests were written for Sonnet 5.6 and keep it chosen in Settings; the new
+// default (Haiku 5.5, with Sonnet 5.6 taking over if it can't finish) has its own test at the end.
+beforeEach(async () => { await settleBoardAgentLinesForTests(); resetBoardAgentLinesForTests(); create.mockReset(); vi.stubEnv("ANTHROPIC_API_KEY", "test-key-invented");
+  setAiModelReader(async () => JSON.stringify({ card_introduction: "sonnet" })); });
+afterEach(() => { vi.unstubAllEnvs(); setAiModelReader(null); });
 
 describe("Maya's line is written by an AI (owner, 2026-12-18)", () => {
   it("asks the AI once, then shows the line; the same card state never asks again", async () => {
@@ -397,5 +401,18 @@ describe("an agent working a card says what it is doing", () => {
     expect(await handledBy(task(), "Felix")).toBeNull();
     // Instinct already handled every step (the "Handled" card): nothing for Maya to do.
     expect(await handledBy(task({ items: [{ id: "i1", title: "Done", evidenceQuote: "x", completedBy: actor("leadflow-ai", "LeadFlow AI"), completedAt: NOW }] }), "Maya")).toBeNull();
+  });
+});
+
+describe("AI cost Phase 3: the card line's model (owner-approved 2026-12-31)", () => {
+  it("by default Haiku 5.5 writes the line; if it can't, Sonnet 5.6 writes it, once", async () => {
+    setAiModelReader(async () => "");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    create.mockRejectedValueOnce(new Error("overloaded")).mockResolvedValue(answer("The team is running about 15 minutes late. Can someone let the customer know?"));
+    const db = fakeDb(task());
+    await boardAgentLine(db, { taskId: 41, status: STATUS }); await settleBoardAgentLinesForTests();
+    expect(await boardAgentLine(db, { taskId: 41, status: STATUS })).toEqual({ line: "The team is running about 15 minutes late. Can someone let the customer know?", pending: false });
+    expect(create.mock.calls.map((call) => call[0].model)).toEqual(["claude-haiku-5-5", SESSION_MODEL_ID]);
+    warn.mockRestore();
   });
 });

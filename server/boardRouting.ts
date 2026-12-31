@@ -646,14 +646,16 @@ async function sortOne(db: any, job: SortJob): Promise<void> {
   const sdk = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0 });
   const question = `${facts}\n\nConversation (oldest first):\n${text || "(no message text)"}`;
   const startedMs = Date.now();
+  // AI cost Phase 3: the model chosen in Settings → AI models (Haiku 5.5 unless changed).
+  const model = await (await import("./aiModels")).modelFor("board_sorting").catch(() => BOARD_SORT_MODEL);
   const message = await sdk.messages.create({
-    model: BOARD_SORT_MODEL,
+    model,
     max_tokens: 300,
     system: SORT_INSTRUCTIONS,
     output_config: { format: { type: "json_schema", schema: SORT_SCHEMA as unknown as Record<string, unknown> } },
     messages: [{ role: "user", content: question }],
   } as any);
-  recordDirectAiCall({ kind: "board_sorting", model: BOARD_SORT_MODEL, message, startedMs, systemChars: SORT_INSTRUCTIONS.length, messageChars: question.length });
+  recordDirectAiCall({ kind: "board_sorting", model, message, startedMs, systemChars: SORT_INSTRUCTIONS.length, messageChars: question.length });
   const block = (message.content as Array<{ type: string; text?: string }>).find((part) => part.type === "text");
   let parsed: unknown = null;
   try { parsed = JSON.parse(block?.text ?? ""); } catch { parsed = null; }

@@ -150,7 +150,7 @@ describe("Maya in Command Chat: wiring", () => {
     expect(settings).toMatch(/key: "mayaCommandChat",\s+value: "true"/);
     expect(settings).toContain("mayaSwitch: adminAgentProcedure.query");
     expect(settings).toContain("setMayaSwitch: adminAgentProcedure.input");
-    expect(settingsPage).toContain("<SalesAgentSwitchLive /><AutopilotSwitchesLive /><MayaSwitchLive />");
+    expect(settingsPage).toContain("<SalesAgentSwitchLive /><AiModelsLive /><AutopilotSwitchesLive /><MayaSwitchLive />");
   });
   it("uses no new model: the salesperson's model", () => {
     expect(chat).not.toMatch(/claude-[a-z]+-\d/);

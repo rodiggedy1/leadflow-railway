@@ -25,7 +25,7 @@ import { readBoardCardState } from "../../shared/boardCardState";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { CHANGE_PART_CHANNEL, changeFlagOf, isDecisionStep, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
-import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, withCardRules, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
+import { boardChatTeammates, chosenModel, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, withCardRules, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { ruleAnswer } from "./ruleCards";
@@ -674,6 +674,18 @@ async function customerCheck(db: Db, input: { root: Pick<CardRow, "authorName">;
 /** What isn't worth a message by itself. */
 const QUIET_ACTIONS = new Set(["finish_card", "claim_task", "same_job"]);
 
+/** "Haiku checks, Sonnet acts" (AI cost Phase 3): what the checking model may do on its own: lookups, or finish_card by
+ * itself saying nothing new happened, with nothing done, nothing to send and nothing changed. Anything else is Sonnet's. */
+export function onlyChecking(calls: ReadonlyArray<{ name: string; input: Record<string, unknown> }>): boolean {
+  if (!calls.length) return false;
+  if (calls.every((call) => RUN_TOGETHER.has(call.name))) return true;
+  if (calls.length !== 1 || calls[0].name !== "finish_card") return false;
+  const input = calls[0].input;
+  const list = (value: unknown) => Array.isArray(value) && value.length > 0;
+  return input.nothing_new === true && input.outcome !== "handled" && input.only_ok_left !== true && input.same_job_as === undefined
+    && !list(input.done_items) && !list(input.drop_reminders) && !input.check_back;
+}
+
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws. */
 async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<FollowThroughState> {
   const { trigger, root, teammate, replyId, handoff, look, resume } = work;
@@ -831,7 +843,16 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true)), FINISH_CARD_TOOL, RESOLVE_CARD_TOOL];
     cardTools = new Set(tools.map((tool) => tool.name).filter((tool) => tool !== "finish_card" && tool !== RESOLVE_CARD));
     const lookTag = { source: "card" as const, kind: `look:${root.quickAction}`, agent: teammate.name, refId: root.id };
-    const result = await runMayaTurn({ client, model: deps.model, system, tools, conversation, runTool, ...(doing ? { onTool: doing } : {}),
+    // AI cost Phase 3 (owner-approved 2026-12-31): the model chosen in Settings → AI models. "Haiku checks, Sonnet acts" on
+    // coming back to a card: Haiku reads the card and may only look things up or conclude nothing new happened (the quiet
+    // "checked" below); anything to do, decide or write hands the card to Sonnet 5.6 from the start. Where "nothing new"
+    // can't end the look (a reminder came due, or work from a first try is on the card), Sonnet does it all.
+    const pick = await chosenModel(deps, look ? "card_recheck" : "card_work");
+    const checks = pick.check && Boolean(look && !look.reminder && !before.length && !resume);
+    const model = pick.check && !checks ? pick.escalateTo ?? deps.model : pick.model;
+    const routing = checks ? { escalateTo: pick.escalateTo, handOver: (calls: ReadonlyArray<{ name: string; input: Record<string, unknown> }>) => !onlyChecking(calls), handOverText: true }
+      : model !== pick.escalateTo && pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: (name: string) => RUN_TOGETHER.has(name) } : {};
+    const result = await runMayaTurn({ client, model, ...routing, system, tools, conversation, runTool, ...(doing ? { onTool: doing } : {}),
       ...(records ? { alreadyRead: records.read } : {}),
       // Their message came with finish_card (or resolve_card, which finishes the card only when every step worked), by
       // itself: that was the last step.

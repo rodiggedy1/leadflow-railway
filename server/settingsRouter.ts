@@ -594,6 +594,28 @@ export const settingsRouter = router({
     return { enabled: input.enabled };
   }),
 
+  /** AI models (AI cost Phase 3, owner-approved 2026-12-31): which model does each AI job, saved in one settings row and
+   * used from the next AI call (no redeploy). Admin staff only, like the other AI switches. */
+  aiModels: adminAgentProcedure.query(async () => {
+    const { AI_MODEL_SETTING } = await import("./aiModels");
+    const { readAiModelChoices } = await import("../shared/aiModels");
+    return { choices: readAiModelChoices(await getSetting(AI_MODEL_SETTING, "")) };
+  }),
+  setAiModel: adminAgentProcedure.input(z.object({ key: z.string().max(60), choice: z.enum(["sonnet", "haiku", "opus", "haiku_check"]) })).mutation(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("DB unavailable");
+    const { AI_MODEL_SETTING, clearAiModelCache } = await import("./aiModels");
+    const { aiFunction, isAiFunctionKey, readAiModelChoices } = await import("../shared/aiModels");
+    if (!isAiFunctionKey(input.key) || !(aiFunction(input.key).choices as readonly string[]).includes(input.choice)) throw new Error("That model isn't one of this job's choices.");
+    const choices = { ...readAiModelChoices(await getSetting(AI_MODEL_SETTING, "")), [input.key]: input.choice };
+    const value = JSON.stringify(choices);
+    await db.insert(appSettings).values({ key: AI_MODEL_SETTING, value, label: "AI models",
+      description: "Which AI model does each AI job (Settings → AI models). Anything not listed uses its default.", fieldType: "text" })
+      .onDuplicateKeyUpdate({ set: { value } });
+    clearAiModelCache();
+    return { choices };
+  }),
+
   /** Maya in Command Chat (owner-approved 2026-12-19): one on/off switch, on by default. Admin staff only, like the other AI switches. */
   mayaSwitch: adminAgentProcedure.query(async () => {
     const db = await getDb();

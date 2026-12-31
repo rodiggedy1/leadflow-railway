@@ -651,7 +651,9 @@ export async function liveMoveDecider(): Promise<MoveDecider | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   const { createSalesAgentClient, SALES_AGENT_MODEL } = await import("../instinct/salesAgent/agent");
-  return { client: createSalesAgentClient(apiKey), model: SALES_AGENT_MODEL };
+  // AI cost Phase 3: the "Morning check and meeting" choice in Settings → AI models (Sonnet 5.6 unless changed).
+  const model = await (await import("../aiModels")).modelFor("morning").catch(() => SALES_AGENT_MODEL);
+  return { client: createSalesAgentClient(apiKey), model };
 }
 
 /** The live app's way of answering: the board chat's own (./live). */

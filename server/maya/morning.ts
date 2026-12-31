@@ -20,7 +20,7 @@ import { and, desc, eq, gte, like } from "drizzle-orm";
 import { appSettings, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER } from "../../shared/boardTeams";
 import { morningSpeech, sayDatesAndTimes } from "../../shared/morningVoice";
-import { MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, withOwnInstructions, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type SystemPrompt, type Teammate } from "./chat";
+import { chosenModel, MAYA_TEAMMATE, postMayaMessage, realTags, runMayaTurn, taggablePeople, withOwnInstructions, type ChatRow, type MayaClient, type MayaPostDeps, type MayaTools, type SystemPrompt, type Teammate } from "./chat";
 import { activePlanFor, cleanSteps, newPlan, planBody, savePlan } from "./plans";
 import { documentsMedia, type DocumentStore, type StoredDocument } from "./documents";
 import { CARD_PICK_SCHEMA, cleanCardPicks, MAX_CARDS, type CardPick } from "./meetingCards";
@@ -406,6 +406,8 @@ export type MorningDeps = MayaPostDeps & {
   felix?(): Promise<import("./felixPause").FelixSwitch>;
   client(): MayaClient | null;
   model: string;
+  /** AI cost Phase 3: each job's choice in Settings → AI models (live app). Left out (tests): `model`. */
+  models?(key: import("../../shared/aiModels").AiFunctionKey): Promise<import("../../shared/aiModels").AiModelChoice>;
   system(teammate: Teammate): Promise<SystemPrompt>;
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
   /** The spoken clip, stored: its link and length, or null when there is none (no key, or it failed). */
@@ -441,8 +443,10 @@ export async function checkOneTeammate(db: Db, agent: DutyAgent, deps: MorningDe
   const definitions = [...tools.definitions.filter((tool) => MORNING_LOOKUPS.includes(tool.name)), MORNING_REPORT_TOOL];
   const boardActions = tools.definitions.map((tool) => tool.name).filter((name) => !MORNING_LOOKUPS.includes(name));
   const { RUN_TOGETHER } = await import("./tools");
+  const pick = await chosenModel(deps, "morning");
   const result = await runMayaTurn({
-    client, model: deps.model, system: withOwnInstructions(system, morningSystem(boardActions)), tools: definitions,
+    client, model: pick.model, ...(pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: (name: string) => RUN_TOGETHER.has(name) } : {}),
+    system: withOwnInstructions(system, morningSystem(boardActions)), tools: definitions,
     conversation: [{ role: "user", content: morningRequest(agent, now()) }],
     usageTag: { source: "morning", kind: "update", agent: teammate.name },
     runTool: async (name, input) => {
@@ -530,14 +534,14 @@ export function openingRequest(person: string, reports: ReadonlyArray<Pick<Morni
 }
 
 /** Maya's opening, spoken; null when the AI can't write it (the meeting then starts with the first update, as before). */
-export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "model" | "speak" | "nowMs">, person: string,
+export async function writeMeetingOpening(deps: Pick<MorningDeps, "client" | "model" | "models" | "speak" | "nowMs">, person: string,
   reports: MorningReport[], missed: string[], date: string): Promise<MeetingOpening | null> {
   const now = deps.nowMs ?? Date.now;
   const client = deps.client();
   if (!client || !reports.length) return null;
   let spoken = "";
   const result = await runMayaTurn({
-    client, model: deps.model, system: OPENING_SYSTEM, tools: [MEETING_OPENING_TOOL],
+    client, model: (await chosenModel(deps, "morning")).model, system: OPENING_SYSTEM, tools: [MEETING_OPENING_TOOL],
     conversation: [{ role: "user", content: openingRequest(person, reports, missed, now()) }],
     usageTag: { source: "morning", kind: "meeting_opening", agent: MAYA_TEAMMATE.name },
     runTool: async (name, input) => {

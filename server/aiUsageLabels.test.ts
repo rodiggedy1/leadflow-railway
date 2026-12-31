@@ -62,7 +62,7 @@ describe("calls that were not recorded before", () => {
   });
 
   it("sorting a conversation to its board is recorded", () => {
-    expect(read("server/boardRouting.ts")).toContain('recordDirectAiCall({ kind: "board_sorting", model: BOARD_SORT_MODEL, message,');
+    expect(read("server/boardRouting.ts")).toContain('recordDirectAiCall({ kind: "board_sorting", model, message,');
   });
 
   it("a broken recorder, or an answer without counts, changes nothing", async () => {

@@ -30,6 +30,7 @@ import { readPostParts } from "./postParts";
 import type { Report } from "./reportCard";
 import { recordAiUsage, tokensOf, type AiUsageSource } from "../aiUsage";
 import type { AiUsageStep } from "../aiUsage";
+import { ESCALATION_MODEL, modelIdOf, type AiFunctionKey, type AiModelChoice } from "../../shared/aiModels";
 
 export const MAYA_NAME = "Maya";
 /** Settings switch (owner-approved 2026-12-19, recommendation 5): ON unless staff turn it off. */
@@ -508,16 +509,53 @@ type MayaTurnInput = { client: MayaClient; model: string; system: SystemPrompt; 
   finishedMessage?: (toolsInStep: readonly string[]) => string | null;
   /** Lookups that may run at the same time (AI cost Phase 2, owner-approved 2026-12-31): when every tool the AI asks for in
    * one step is one of these, they run together; anything else runs one after another, as before. */
-  together?: (name: string) => boolean };
+  together?: (name: string) => boolean;
+  /** AI cost Phase 3 (owner-approved 2026-12-31): the model that takes over (Sonnet 5.6) when this cheaper one can't finish,
+   * as long as everything it did is safe to do again (`repeatable`: lookups). The new model starts the request afresh. */
+  escalateTo?: string;
+  repeatable?: (name: string) => boolean;
+  /** "Haiku checks, Sonnet acts": true when the AI asks for something the checking model doesn't do (anything but lookups
+   * and "nothing new"). Nothing of that step runs; escalateTo takes the request over from the start. */
+  handOver?: (calls: ReadonlyArray<{ name: string; input: Record<string, unknown> }>) => boolean;
+  /** With handOver: a reply written in words (not through a finishing tool) is handed over too. */
+  handOverText?: boolean };
+
+/** What one try did, for deciding whether another model may take the request over. */
+type TurnTrack = { called: string[]; handedOver: boolean };
 
 export async function runMayaTurn(input: MayaTurnInput): Promise<MayaTurnResult> {
   // Owner-approved 2026-12-29 (AI cost monitoring): each AI call and each tool of a recorded session, as numbers only.
-  const steps: AiUsageStep[] | undefined = input.usageTag ? [] : undefined;
-  const result = await runMayaTurnLoop(input, steps);
-  if (input.usageTag) {
-    recordAiUsage({ ...input.usageTag, model: input.model, ok: result.ok, aiCalls: result.steps, ...result.usage }, steps);
+  const run = async (attempt: MayaTurnInput, track: TurnTrack) => {
+    const steps: AiUsageStep[] | undefined = attempt.usageTag ? [] : undefined;
+    const result = await runMayaTurnLoop(attempt, steps, track);
+    if (attempt.usageTag) {
+      recordAiUsage({ ...attempt.usageTag, model: attempt.model, ok: result.ok, aiCalls: result.steps, ...result.usage }, steps);
+    }
+    return result;
+  };
+  const track: TurnTrack = { called: [], handedOver: false };
+  const first = await run(input, track);
+  const next = input.escalateTo;
+  if (first.ok || !next || next === input.model || first.reason === "nothing to answer") return first;
+  if (!track.handedOver && !track.called.every((name) => input.repeatable?.(name) ?? false)) return first;
+  console.info(`[Maya] ${input.model} ${track.handedOver ? "handed the request over" : `couldn't finish (${first.reason})`}; ${next} takes it over`);
+  const second = await run({ ...input, model: next, escalateTo: undefined, handOver: undefined, handOverText: undefined }, { called: [], handedOver: false });
+  const usage = { inputTokens: first.usage.inputTokens + second.usage.inputTokens, outputTokens: first.usage.outputTokens + second.usage.outputTokens,
+    cacheReadTokens: first.usage.cacheReadTokens + second.usage.cacheReadTokens, cacheWriteTokens: first.usage.cacheWriteTokens + second.usage.cacheWriteTokens };
+  return { ...second, steps: first.steps + second.steps, actions: [...first.actions, ...second.actions], usage };
+}
+
+/** The model for one teammate job (AI cost Phase 3): Settings → AI models when the app reads it (deps.models), else deps.model,
+ * as before. `escalateTo` is Sonnet 5.6 for a cheaper or different model; `check` is "Haiku checks, Sonnet acts". */
+export async function chosenModel(deps: { model: string; models?(key: AiFunctionKey): Promise<AiModelChoice> }, key: AiFunctionKey): Promise<{ model: string; escalateTo?: string; check: boolean }> {
+  if (!deps.models) return { model: deps.model, check: false };
+  try {
+    const choice = await deps.models(key);
+    const model = modelIdOf(choice);
+    return { model, check: choice === "haiku_check", ...(model !== ESCALATION_MODEL ? { escalateTo: ESCALATION_MODEL } : {}) };
+  } catch {
+    return { model: deps.model, check: false };
   }
-  return result;
 }
 
 /** Notes one step for ai_usage_steps; never throws and never changes the session. */
@@ -526,7 +564,7 @@ function noteStep(steps: AiUsageStep[] | undefined, step: () => AiUsageStep): vo
   try { steps.push(step()); } catch { /* measuring never changes the outcome */ }
 }
 
-async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): Promise<MayaTurnResult> {
+async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[], track?: TurnTrack): Promise<MayaTurnResult> {
   const maxSteps = input.maxSteps ?? MAYA_MAX_STEPS;
   const messages = input.conversation.slice();
   const actions: MayaActionRecord[] = [];
@@ -590,8 +628,14 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
       if (response.stop_reason === "refusal") return { ok: false, reason: "the AI declined to answer", steps: step + 1, actions, usage };
       if (response.stop_reason === "max_tokens") return { ok: false, reason: "the answer was cut off", steps: step + 1, actions, usage };
       if (!text) return { ok: false, reason: "the AI wrote no answer", steps: step + 1, actions, usage };
+      if (input.handOver && input.handOverText) { if (track) track.handedOver = true; return { ok: false, reason: "handed over", steps: step + 1, actions, usage }; }
       return { ok: true, text, steps: step + 1, actions, usage };
     }
+    if (input.handOver?.(calls.map((call) => ({ name: call.name, input: (call.input ?? {}) as Record<string, unknown> })))) {
+      if (track) track.handedOver = true;
+      return { ok: false, reason: "handed over", steps: step + 1, actions, usage };
+    }
+    track?.called.push(...calls.map((call) => call.name));
     messages.push({ role: "assistant", content: response.content });
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** The tool rows of this step, by result (the size limit below may still leave an answer out). */
@@ -818,6 +862,8 @@ export type MayaDeps = MayaPostDeps & {
   switchOn(): Promise<boolean>;
   client(): MayaClient | null;
   model: string;
+  /** AI cost Phase 3: each job's choice in Settings → AI models (live app). Left out (tests): everything uses `model`. */
+  models?(key: AiFunctionKey): Promise<AiModelChoice>;
   /** Builds the system prompt (the teammate's instructions + Instinct's reading rules + company knowledge). */
   system(teammate: Teammate): Promise<SystemPrompt>;
   tools(message: ChatRow, teammate: Teammate): Promise<MayaTools>;
@@ -1176,7 +1222,9 @@ async function answerWhileTyping(db: Db, message: ChatRow, teammate: Teammate, d
   try { tools = await deps.tools(message, teammate); } catch (error) { return fail(`tools unavailable: ${error instanceof Error ? error.message : String(error)}`); }
   const sends = openCard ? (await import("./cardSends")).threadSends(db, message, openCard, tools) : null;
   const { RUN_TOGETHER } = await import("./tools");
-  const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation, runTool: sends?.run ?? tools.run, onTool: showDoing(stopTyping),
+  const pick = await chosenModel(deps, "board_answer");
+  const result = await runMayaTurn({ client, model: pick.model, ...(pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: (name: string) => RUN_TOGETHER.has(name) } : {}),
+    system, tools: tools.definitions, conversation, runTool: sends?.run ?? tools.run, onTool: showDoing(stopTyping),
     together: (name) => RUN_TOGETHER.has(name), usageTag: { source: "board_answer", agent: teammate.name, refId: message.id } });
   // A call the teammate started still goes ahead after their reply (or the failure note) is posted, as it did before.
   const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
@@ -1213,7 +1261,10 @@ export async function continueAfterCall(db: Db, message: ChatRow, teammate: Team
     if (last && last.role === "user") last.content = `${last.content as string}\n\n${note}`;
     else turns.push({ role: "user", content: note });
     const tools = await deps.tools(message, teammate);
-    const result = await runMayaTurn({ client, model: deps.model, system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping),
+    const pick = await chosenModel(deps, "board_answer");
+    const { RUN_TOGETHER } = await import("./tools");
+    const result = await runMayaTurn({ client, model: pick.model, ...(pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: (name: string) => RUN_TOGETHER.has(name) } : {}),
+      system, tools: tools.definitions, conversation: turns, runTool: tools.run, onTool: showDoing(stopTyping),
       usageTag: { source: "plan_step", agent: teammate.name, refId: message.id } });
     const after = async () => { try { await tools.afterReply?.(); } catch (error) { console.error(`${who} after-reply work stopped:`, error instanceof Error ? error.message : error); } };
     if (!result.ok) {

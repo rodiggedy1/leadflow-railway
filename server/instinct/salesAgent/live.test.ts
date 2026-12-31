@@ -121,7 +121,7 @@ describe("the switch: OFF unless staff turn it on", () => {
 
   it("Settings > General shows its own AI salesperson card first in the automation column (not the owner-login General card)", () => {
     const page = read("client/src/pages/SettingsExactLive.tsx");
-    expect(page).toContain('<section className="settings-column"><SalesAgentSwitchLive /><AutopilotSwitchesLive />');
+    expect(page).toContain('<section className="settings-column"><SalesAgentSwitchLive /><AiModelsLive /><AutopilotSwitchesLive />');
     expect(page).toContain("trpc.settings.salesAgentSwitch.useQuery(undefined, { retry: false })");
     expect(page).toContain("onClick={() => save.mutate({ enabled: !enabled })}");
     expect(page).toContain("<b>AI: new salesperson for new customers</b>");

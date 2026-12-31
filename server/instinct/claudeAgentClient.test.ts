@@ -596,6 +596,11 @@ describe("scoped source extraction preservation", () => {
       .replace("if (signal.aborted) {\n    // The operation/hook was evaluated before this helper. Observe late failure\n    // even when cancellation wins before Promise.race can attach its handlers.\n    void promise.catch(() => undefined);\n    throw new ManagedAgentDemoError(\"CANCELLED\", sessionId);\n  }",
         "if (signal.aborted) throw new ManagedAgentDemoError(\"CANCELLED\", sessionId);");
     const core = source.slice(coreStart, wrapperStart)
+      // AI cost Phase 3 (owner-approved 2026-12-31): the session's model is the one chosen in Settings → AI models.
+      .replace("  let sessionModelId = SESSION_MODEL_ID;\n", "")
+      .replace("    // AI cost Phase 3: the model chosen for this job in Settings → AI models (Sonnet 5.6 unless changed).\n    sessionModelId = options.usageKind ? await (await import(\"../aiModels\")).modelForKind(options.usageKind).catch(() => SESSION_MODEL_ID) : SESSION_MODEL_ID;\n", "")
+      .replace("id: sessionModelId };", "id: SESSION_MODEL_ID };")
+      .replace("\"agent_session\", sessionModelId, finished)", "\"agent_session\", SESSION_MODEL_ID, finished)")
       // AI cost recording (owner-approved 2026-12-29): reads the counts in the session's own events; asks and changes nothing.
       .replace("  const measured = measureSession();\n  let finished = false;\n", "")
       .replace("      measured.event(event);\n", "")

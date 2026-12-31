@@ -16,7 +16,8 @@ describe("Sonnet 5.6 everywhere Sonnet ran", () => {
     expect(readFileSync(SALES_AGENT_FILE, "utf8")).toContain('export const SALES_AGENT_MODEL = "claude-sonnet-5-6";');
     const live = readFileSync("server/maya/live.ts", "utf8");
     expect(live.match(/model: SALES_AGENT_MODEL,/g)).toHaveLength(2);
-    expect(readFileSync("server/maya/meeting.ts", "utf8")).toContain("model: SALES_AGENT_MODEL };");
+    // AI cost Phase 3 (owner-approved 2026-12-31): the meeting's model is chosen in Settings → AI models; Sonnet 5.6 by default and on any trouble.
+    expect(readFileSync("server/maya/meeting.ts", "utf8")).toContain('modelFor("morning").catch(() => SALES_AGENT_MODEL);');
   });
 
   it("no server code still names Sonnet 5.5 as a model to call", () => {
