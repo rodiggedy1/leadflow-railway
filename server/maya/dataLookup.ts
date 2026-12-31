@@ -125,22 +125,39 @@ export function plainValue(value: unknown): unknown {
  * such a record used to pass every limit and was then never read at all). The rest is read part by part. */
 export const LONG_VALUE_PART_CHARS = 40_000;
 
-/** The first part of each very long value of a record that doesn't fit in one answer, and how to read on. */
+/** The first part of each very long value of a record that doesn't fit in one answer, and how to read on. The parts together
+ * stay within one answer (AI cost Phase 1, owner-approved 2026-12-31: a record with many long values came to 648,000
+ * characters): once that is used up, a long value is not shown and the note says how to read it, from its start. */
 function firstParts(columns: string[], raw: Record<string, unknown>, hidden: string[]): { row: Record<string, unknown>; notes: string[] } {
   const row: Record<string, unknown> = {};
   const notes: string[] = [];
+  let room = ANSWER_CHARS - columns.length * 40;
+  const long: string[] = [];
   for (const column of columns) {
     if (hidden.includes(column)) { row[column] = "[private]"; continue; }
     const value = raw[column];
     const whole = typeof value === "string" ? value : value && typeof value === "object" && !(value instanceof Date) && !Buffer.isBuffer(value) ? JSON.stringify(value) : null;
-    if (whole === null || whole.length <= LONG_VALUE_PART_CHARS) { row[column] = plainValue(value); continue; }
+    if (whole === null || whole.length <= LONG_VALUE_PART_CHARS) { row[column] = plainValue(value); room -= JSON.stringify(row[column] ?? null).length; continue; }
+    long.push(column);
+  }
+  for (const column of long) {
+    const value = raw[column];
+    const whole = typeof value === "string" ? value : JSON.stringify(value);
+    const size = Math.min(LONG_VALUE_PART_CHARS, Math.max(0, room));
+    if (size < 1000) {
+      row[column] = `[${whole.length} characters, not shown: this record is bigger than one answer]`;
+      notes.push(`${column} is ${whole.length} characters long and isn't shown; read it with SUBSTRING(CAST(\`${column}\` AS CHAR), 1, ${LONG_VALUE_PART_CHARS}), and so on to the end`);
+      continue;
+    }
     // Never half of an emoji; the database counts characters, not halves.
-    const part = whole.slice(0, LONG_VALUE_PART_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+    const part = whole.slice(0, size).replace(/[\uD800-\uDBFF]$/, "");
     const shown = Array.from(part).length;
     row[column] = scrubText(part);
+    room -= JSON.stringify(row[column]).length;
     notes.push(`${column} is ${whole.length} characters long and only its start is shown; read on with SUBSTRING(CAST(\`${column}\` AS CHAR), ${shown + 1}, ${LONG_VALUE_PART_CHARS}), and so on to the end`);
   }
-  return { row, notes };
+  // In the order of the columns, as before.
+  return { row: Object.fromEntries(columns.map((column) => [column, row[column]])), notes };
 }
 
 export type LookupAnswer = {

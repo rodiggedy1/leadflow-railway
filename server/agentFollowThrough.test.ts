@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  CARD_NOT_ALLOWED, cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_BATCH, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
+  CARD_NOT_ALLOWED, CARD_RULES, CARD_RULES_POINTER, cardDetails, cardToolDefinitions, FINISH_CARD_TOOL, FOLLOW_THROUGH_AGENTS, FOLLOW_THROUGH_BATCH, FOLLOW_THROUGH_LEAVE_FOR_PERSON, FOLLOW_THROUGH_PLAYBOOK, followKey,
   followThroughNote, followThroughTeammate, needsFollowThrough, readFollowKey,
 } from "./maya/followThrough";
 import { emailThreadOf, portalJobOf } from "./maya/followThroughTools";
@@ -122,8 +122,10 @@ describe("what the teammate is told", () => {
     expect(FOLLOW_THROUGH_PLAYBOOK).toMatch(/key under the mat[^\n]*If the cleaning is today, text the team/);
     for (const kept of ["refunds", "credits", "discounts", "charging a card", "free touch-up", "stopping a customer's service for good", "complaints about a specific cleaner", "damage claims", "switching which team"])
       expect(FOLLOW_THROUGH_LEAVE_FOR_PERSON).toContain(kept);
-    expect(note).toContain(FOLLOW_THROUGH_PLAYBOOK);
-    expect(note).toContain(FOLLOW_THROUGH_LEAVE_FOR_PERSON);
+    // In the card's saved instructions (AI cost Phase 1, 2026-12-31): the same words, and the card's message points to them.
+    expect(CARD_RULES).toContain(FOLLOW_THROUGH_PLAYBOOK);
+    expect(CARD_RULES).toContain(FOLLOW_THROUGH_LEAVE_FOR_PERSON);
+    expect(note).toContain(CARD_RULES_POINTER);
   });
   it("card details leave out the big and private parts", () => {
     expect(cardDetails(JSON.stringify({ a: 1, transcript: "long", bodyHtml: "<p>" }))).toBe("{\"a\":1}");

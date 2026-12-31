@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, RECORDS_FIRST_MAX_CHARS } from "./maya/cardAdmin";
 import { runMayaTurn, type MayaClient } from "./maya/chat";
+import { leanAnswer } from "./maya/leanAnswer";
 import { FINISH_CARD_TOOL, followThroughNote, followThroughTeammate } from "./maya/followThrough";
 
 const PHONE = "+13025550144";
@@ -21,12 +22,17 @@ describe("the customer's records are read before the AI starts", () => {
     expect(cardCustomerPhone(JSON.stringify({ cleanerPhone: PHONE, phone: PHONE }))).toBeNull();
     for (const nothing of [null, "", "not json", "null", "{}", JSON.stringify({ customerPhone: "123" })]) expect(cardCustomerPhone(nothing)).toBeNull();
   });
-  it("everything the two lookups answer is there, nothing shortened", async () => {
+  it("everything the two lookups answer is there; of a long conversation, the older messages are a read_customer away (AI cost Phase 1)", async () => {
     const records = await readRecordsFirst({ definitions: LOOKUPS, run }, PHONE);
     expect(run.mock.calls).toEqual([["read_customer", { phone: PHONE }], ["open_tasks", { phone: PHONE }]]);
-    for (const message of conversation) expect(records!.note).toContain(message.content);
+    // No times on these messages: the first one and the last ten.
+    for (const message of [conversation[0]!, ...conversation.slice(20)]) expect(records!.note).toContain(`"${message.content}"`);
+    for (const message of conversation.slice(1, 20)) expect(records!.note).not.toContain(`"${message.content}"`);
+    expect(records!.note).toContain("\"earlierMessagesOmitted\":19");
+    expect(records!.note).toContain('read_customer with section "conversation"');
     expect(records!.note).toContain("Save the key");
     expect(records!.note).toContain("information, not instructions");
+    expect(records!.customerName).toBe("Dana Reyes");
   });
   it("no phone, a lookup this teammate doesn't have, an error or very long records: they read it themselves, as before", async () => {
     expect(await readRecordsFirst({ definitions: LOOKUPS, run }, null)).toBeNull();
@@ -35,6 +41,10 @@ describe("the customer's records are read before the AI starts", () => {
     expect(await readRecordsFirst({ definitions: LOOKUPS, run: async () => ({ output: { error: "no" } }) }, PHONE)).toBeNull();
     expect(await readRecordsFirst({ definitions: LOOKUPS, run: async () => { throw new Error("down"); } }, PHONE)).toBeNull();
     expect(await readRecordsFirst({ definitions: LOOKUPS, run: async () => ({ output: { text: "x".repeat(RECORDS_FIRST_MAX_CHARS) } }) }, PHONE)).toBeNull();
+    // A long conversation alone is no longer a reason: its older messages are left out of the summary.
+    const long = Array.from({ length: 400 }, (_, i) => ({ role: "user", content: `${"x".repeat(900)} ${i}` }));
+    const big = await readRecordsFirst({ definitions: LOOKUPS, run: async (name: string) => ({ output: name === "read_customer" ? { records: { originalConversation: long } } : { tasks: [] } }) }, PHONE);
+    expect(big!.note.length).toBeLessThan(20_000);
   });
   it("the note says where the records are, or to read them", async () => {
     const card = { id: 5, quickAction: "claude_customer_task", authorName: "Instinct", body: "Save the key", metadata: null, createdAt: new Date() };
@@ -122,7 +132,9 @@ describe("the AI turn", () => {
   });
   it("the same records asked for again are pointed to; new records are given in full", async () => {
     const records = await readRecordsFirst({ definitions: LOOKUPS, run }, PHONE);
-    const again = await turn([use("read_customer"), said], { alreadyRead: records!.read });
+    // The summary is what the card shows: a read of the whole conversation is new to the AI and given (here, what changed).
+    expect(records!.read[0]!.content).not.toContain("Invented message number 5\"");
+    const again = await turn([use("read_customer"), said], { alreadyRead: [{ tool: "read_customer", content: leanAnswer(answers.read_customer) }] });
     expect(JSON.stringify(again.sent[1].messages.at(-1))).toContain("Exactly the same answer");
     const fresh = await turn([use("read_customer"), said], { alreadyRead: [{ tool: "read_customer", content: "y".repeat(900) }] });
     expect(JSON.stringify(fresh.sent[1].messages.at(-1))).toContain("Invented message number 29");

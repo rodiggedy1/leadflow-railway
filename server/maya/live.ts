@@ -100,8 +100,8 @@ async function liveMayaDeps(): Promise<{ db: NonNullable<Awaited<ReturnType<type
     // Working on a card: their photo at the top of the board (owner-approved 2026-12-23, ../chatTyping).
     working: startAgentWorking,
     // Board memory (owner-approved 2026-12-21, ./boardMemory): the board's recent main chat and cards, read before answering.
-    boardContext: (message, teammate, rows) => recentBoardActivity(db, { channel: teammate.channel, place: teammate.place, beforeId: message.id,
-      skipIds: rows.map((row) => row.id), nowMs: Date.now() }),
+    boardContext: (message, teammate, rows, focus) => recentBoardActivity(db, { channel: teammate.channel, place: teammate.place, beforeId: message.id,
+      skipIds: rows.map((row) => row.id), nowMs: Date.now(), ...(focus ? { focus } : {}) }),
   };
   return { db, deps };
 }

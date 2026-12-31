@@ -80,6 +80,9 @@ describe("in a request", () => {
     const changing = await run([{ stop_reason: "tool_use", content: [call("a", "read_customer")], usage }, { stop_reason: "tool_use", content: [call("b", "read_customer")], usage }, done],
       { get read_customer() { return { n: n++, records: conversation }; } });
     expect(changing.results.map((one) => one.content.includes("Exactly the same"))).toEqual([false, false]);
+    // Only one value changed (AI cost Phase 1, 2026-12-31): the second answer is what changed, not the whole file again.
+    expect(changing.results[0].content).toBe(leanAnswer({ n: 0, records: conversation }));
+    expect(JSON.parse(changing.results[1].content)).toMatchObject({ changed: { n: 1 } });
   });
   it("short results (a text sent, a task ticked) are never replaced", async () => {
     const { results } = await run([{ stop_reason: "tool_use", content: [call("a", "text_customer"), call("b", "text_customer")], usage }, done], { text_customer: { sent: true, to: "+12025550101" } });

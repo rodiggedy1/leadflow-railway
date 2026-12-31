@@ -25,7 +25,7 @@ import { readBoardCardState } from "../../shared/boardCardState";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { CHANGE_PART_CHANNEL, changeFlagOf, isDecisionStep, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
-import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
+import { boardChatTeammates, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, withCardRules, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { ruleAnswer } from "./ruleCards";
@@ -244,6 +244,12 @@ export const FOLLOW_THROUGH_PLAYBOOK = [
 
 export const FOLLOW_THROUGH_LEAVE_FOR_PERSON = "ALWAYS LEAVE FOR A PERSON (do the parts you can, then say what's left): refunds, credits, discounts and charging a card; a free touch-up visit; stopping a customer's service for good; complaints about a specific cleaner; damage claims; switching which team is on the schedule; a new phone number; anything you're not sure about.";
 
+/** The fixed card rules (AI cost Phase 1, owner-approved 2026-12-31): the owner's list and what is always left for a person, word
+ * for word, kept in the instructions for an hour (./chat withCardRules) instead of in every card's first message. */
+export const CARD_RULES = ["=== CARD RULES (for every card you pick up or look at again) ===", FOLLOW_THROUGH_PLAYBOOK, "", FOLLOW_THROUGH_LEAVE_FOR_PERSON].join("\n");
+/** Where the card's message points to them. */
+export const CARD_RULES_POINTER = "THE CARD RULES (what to do for each kind of work, and what you ALWAYS LEAVE FOR A PERSON) are in your instructions, under CARD RULES. Follow them for this card.";
+
 export function easternTime(ms: number): string {
   return new Date(ms).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
@@ -361,9 +367,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     cardPermissionNote(card.quickAction, people, true),
     (records ? LOOK_FIRST_READ : LOOK_FIRST) + " Instinct (the texting AI) may already have answered, made the change or told the team. Never send a text the customer already got, never make a change twice, never contradict what Instinct told them. If it's already handled, say so and finish.",
     "",
-    FOLLOW_THROUGH_PLAYBOOK,
-    "",
-    FOLLOW_THROUGH_LEAVE_FOR_PERSON,
+    CARD_RULES_POINTER,
     "",
     "A TASK CARD (Instinct's task with a checklist): LeadFlow claims it for you when you start, so go straight to the work and go through each item. In finish_card, done_items is the ids of the items you really finished: LeadFlow ticks exactly those, and closes the task when you end it as handled. Leave the others out (a person can take the task over from you).",
     "THE WHOLE CARD IS YOURS: do every part of it yourself, also what is usually another teammate's area (the schedule, the team in the field, a payment link, the customer). You have the same tools as they do, and nobody else is called in. Leave only what a person must decide or do.",
@@ -587,6 +591,8 @@ export type CardRuleNote = { rule: string; answered: true };
 export type HandoffMeta = { from: string; to: string; askId: number; timedOut?: boolean };
 
 type Work = {
+  /** The card rules go in the instructions (the note points to them): a card picked up or looked at again. */
+  cardRules?: true;
   /** What they picked up: the card (or a later portal message under it), or the ask they answer. */
   trigger: CardRow;
   /** The card itself (the thread's first message). */
@@ -703,7 +709,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
   try {
     const client = deps.client();
     if (!client) return await fail("no Claude key is set");
-    const system = await deps.system(teammate);
+    const system = work.cardRules ? withCardRules(await deps.system(teammate), CARD_RULES) : await deps.system(teammate);
     // The tools work as if the card's own author asked, in the card's thread: a timer or a call the teammate starts wakes
     // them later in that thread (where their message is), not in the board's main chat.
     if (resume && !look) armed = timersFromMetadata((await readCard(db, replyId))?.metadata ?? null);
@@ -796,8 +802,14 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
       }
       return notes.run(name, input, () => (extraNames.has(name) ? extra.run(name, input) : base.run(name, input)));
     };
-    const context = deps.boardContext ? await deps.boardContext(root, teammate, [root]).catch(() => null) : null;
-    const records = await readRecordsFirst(base, cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata));
+    // The card summary (AI cost Phase 1, ./cardBrief): the records, the older text messages a read_customer away.
+    const phone = cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata);
+    const openedMs = new Date(root.createdAt).getTime();
+    const records = await readRecordsFirst(base, phone, Number.isFinite(openedMs) ? openedMs : null);
+    // The board's recent activity about this card and this customer; the rest is a board_history away (./boardMemory).
+    const session = (await import("../boardRouting")).contactFromMetadata(root.metadata).sessionId ?? (root as { sessionId?: number | null }).sessionId ?? null;
+    const focus = { cardId: root.id, phone, sessionId: session, names: records?.customerName ? [records.customerName] : [] };
+    const context = deps.boardContext ? await deps.boardContext(root, teammate, [root], focus).catch(() => null) : null;
     // Booking changes on this same card that wait for staff (one request, one card): the teammate does the rest around them.
     const staffChanges = !handoff && root.quickAction === "claude_customer_task" ? await (await import("../instinct/changeParts")).changesForStaffNote(db, root).catch(() => null) : null;
     const others = !handoff && root.quickAction === "claude_customer_task"
@@ -903,7 +915,7 @@ async function workPickedUp(db: Db, card: CardRow, teammate: Teammate, replyId: 
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
   const people = await peopleToTag(deps);
   try {
-    return await workCard(db, deps, { trigger: card, root, teammate, replyId, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, ...(resume ? { resume } : {}), ...(working ? { typing: working } : {}) });
+    return await workCard(db, deps, { trigger: card, root, teammate, replyId, cardRules: true, note: (records) => followThroughNote(card, thread, teammate, people, records), handoff: null, ...(resume ? { resume } : {}), ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
 }
 
@@ -942,15 +954,14 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
     cardPermissionNote(root.quickAction, people, true),
     ...(toClick ? [toClick] : []),
     records ? LOOK_FIRST_READ : LOOK_FIRST, "",
-    FOLLOW_THROUGH_PLAYBOOK, "",
-    FOLLOW_THROUGH_LEAVE_FOR_PERSON, "",
+    CARD_RULES_POINTER, "",
     "ON A TASK CARD, LeadFlow ticks exactly the done_items you give in finish_card, and closes the task when you end it as handled. A step about money (a refund, a charge, a fee, a credit) is done only when the records show it or a person said what was decided; \"I handled it\" alone doesn't settle it.",
     "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself, with your message in it (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings.",
     ...(records ? ["", records.note] : []),
   ].join("\n");
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
   try {
-    return await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, note, handoff: null, ...(resume ? { resume: { ...resume, note: resumeNote(resume.earlier) } } : {}), look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id, from: Date.now(), events: input.events, ...(input.reminder ? { reminder: input.reminder } : {}) }, ...(working ? { typing: working } : {}) });
+    return await workCard(db, deps, { trigger: root, root, teammate, replyId: input.anchorId, cardRules: true, note, handoff: null, ...(resume ? { resume: { ...resume, note: resumeNote(resume.earlier) } } : {}), look: { owner, reminders, seen: input.seen, afterId: newest[0]?.id ?? root.id, from: Date.now(), events: input.events, ...(input.reminder ? { reminder: input.reminder } : {}) }, ...(working ? { typing: working } : {}) });
   } finally { working?.(); }
 }
 

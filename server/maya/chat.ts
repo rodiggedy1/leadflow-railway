@@ -20,7 +20,7 @@ import { threadMembers, threadTeammateEvent } from "../../shared/threadTeammates
 import { and, asc, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { agents, opsChatMessages } from "../../drizzle/schema";
 import { BOARD_TEAM_ROSTER, MANAGER_ROLE } from "../../shared/boardTeams";
-import { leanAnswer, SAME_ANSWER_MIN_CHARS, sameAnswerNote } from "./leanAnswer";
+import { leanAnswer, repeatNote, SAME_ANSWER_MIN_CHARS, sameAnswerNote } from "./leanAnswer";
 import { activePlanFor, messagesSincePlan, newPlan, planBody, savePlan, type AgentPlan } from "./plans";
 import type { CardPick } from "./meetingCards";
 import type { AgentTimer } from "./timers";
@@ -403,7 +403,10 @@ export function teammateInstructions(teammate: Teammate, persona?: { role: strin
  * hour and every teammate reuses it; `own` is what is only for this one (name, job, chat, voice, duties) and is read
  * right after it. Plain text (one part) is sent as it always was.
  */
-export type SystemParts = { shared: string; own: string };
+export type SystemParts = { shared: string; own: string;
+  /** A card's work (owner-approved 2026-12-31, AI cost Phase 1): the fixed card rules, word for word the same on every card,
+   * kept for an hour right after the shared part, instead of in each card's first message. */
+  cardRules?: string };
 export type SystemPrompt = string | SystemParts;
 
 /** The start of the shared part: who they are is in their own part. */
@@ -418,16 +421,25 @@ export function splitTeammateInstructions(teammate: Teammate, persona?: { role: 
 
 /** Adds instructions that are only for this request, after everything else (never in the shared part). */
 export function withOwnInstructions(system: SystemPrompt, text: string): SystemPrompt {
-  return typeof system === "string" ? `${system}\n\n${text}` : { shared: system.shared, own: `${system.own}\n\n${text}` };
+  return typeof system === "string" ? `${system}\n\n${text}` : { ...system, own: `${system.own}\n\n${text}` };
+}
+
+/** Adds a card's fixed rules (the same words on every card) as their own part, kept for an hour. Plain text: added at the end. */
+export function withCardRules(system: SystemPrompt, rules: string): SystemPrompt {
+  return typeof system === "string" ? `${system}\n\n${rules}` : { ...system, cardRules: rules };
 }
 
 /** The whole instructions as one text. */
-export const systemText = (system: SystemPrompt): string => typeof system === "string" ? system : `${system.shared}\n\n${system.own}`;
+export const systemText = (system: SystemPrompt): string => typeof system === "string" ? system
+  : [system.shared, system.cardRules, system.own].filter((part) => typeof part === "string").join("\n\n");
 
-/** The instructions as sent: the shared part kept for an hour; the own part is kept with the conversation (withNewestCached). */
+/** The instructions as sent: the shared part (and a card's fixed rules) kept for an hour; the own part is kept with the
+ * conversation (withNewestCached). */
 function systemBlocks(system: SystemPrompt): Anthropic.TextBlockParam[] {
   if (typeof system === "string") return [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
-  return [{ type: "text", text: system.shared, cache_control: { type: "ephemeral", ttl: "1h" } }, { type: "text", text: system.own }];
+  return [{ type: "text", text: system.shared, cache_control: { type: "ephemeral", ttl: "1h" } },
+    ...(system.cardRules ? [{ type: "text" as const, text: system.cardRules, cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }] : []),
+    { type: "text", text: system.own }];
 }
 
 export type MayaClient = { create(params: Anthropic.MessageCreateParamsNonStreaming): Promise<Anthropic.Message> };
@@ -524,6 +536,16 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
   let atSizeLimit = false;
   /** Answers already in this request, word for word, with the tool that gave them (./leanAnswer). */
   const alreadyRead = new Map<string, string>((input.alreadyRead ?? []).filter((answer) => answer.content.length >= SAME_ANSWER_MIN_CHARS).map((answer) => [answer.content, answer.tool]));
+  /** The same, by tool, newest last: a re-read that differs in only a few places is given as what changed (repeatNote). */
+  const readByTool = new Map<string, string[]>();
+  for (const [content, tool] of Array.from(alreadyRead.entries())) readByTool.set(tool, [...(readByTool.get(tool) ?? []), content]);
+  const repeatOf = (tool: string, content: string): string | null => {
+    if (content.length < SAME_ANSWER_MIN_CHARS) return null;
+    const exact = alreadyRead.get(content);
+    if (exact) return sameAnswerNote(exact);
+    for (const earlier of (readByTool.get(tool) ?? []).slice(-3).reverse()) { const note = repeatNote(tool, earlier, content); if (note) return note; }
+    return null;
+  };
   for (let step = 0; ; step++) {
     const toolsOff = step > maxSteps || atSizeLimit;
     const callStarted = Date.now();
@@ -601,9 +623,9 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
     let size = fixedSize + JSON.stringify(messages).length;
     for (let i = 0; i < results.length; i++) {
       const content = typeof results[i]!.content === "string" ? results[i]!.content as string : "";
-      const readBefore = content.length >= SAME_ANSWER_MIN_CHARS ? alreadyRead.get(content) : undefined;
+      const readBefore = repeatOf(calls[i]!.name, content);
       if (readBefore) {
-        results[i] = { ...results[i]!, content: sameAnswerNote(readBefore) };
+        results[i] = { ...results[i]!, content: readBefore };
         const row = toolRows[i];
         if (row) row.resultChars = String(results[i]!.content).length;
       }
@@ -613,7 +635,10 @@ async function runMayaTurnLoop(input: MayaTurnInput, measured?: AiUsageStep[]): 
         results[i] = { type: "tool_result", tool_use_id: results[i]!.tool_use_id, is_error: true, content: SIZE_LIMIT_RESULT };
         const row = toolRows[i];
         if (row) row.sizeLimited = true;
-      } else if (content.length >= SAME_ANSWER_MIN_CHARS && !readBefore) alreadyRead.set(content, calls[i]!.name);
+      } else if (content.length >= SAME_ANSWER_MIN_CHARS && !readBefore) {
+        alreadyRead.set(content, calls[i]!.name);
+        readByTool.set(calls[i]!.name, [...(readByTool.get(calls[i]!.name) ?? []), content]);
+      }
       size += JSON.stringify(results[i]).length;
     }
     if (atSizeLimit) console.warn(`[Maya] size limit reached after ${step + 1} steps; answering with what was read`);
@@ -788,7 +813,8 @@ export type MayaDeps = MayaPostDeps & {
   working?(board: string, name: string): AgentTyping;
   /** Board memory (owner-approved 2026-12-21, ./boardMemory): what happened on the teammate's board lately, read before
    * they answer. `rows` is the conversation they are answering (left out of the recent activity). */
-  boardContext?(message: ChatRow, teammate: Teammate, rows: ChatRow[]): Promise<string | null>;
+  /** `focus` (a card's work, AI cost Phase 1): only the activity about this card and this customer; the rest is a board_history away. */
+  boardContext?(message: ChatRow, teammate: Teammate, rows: ChatRow[], focus?: import("./boardMemory").ActivityFocus): Promise<string | null>;
 };
 
 /** Puts the board's recent activity (./boardMemory) in front of the first message the teammate reads (a person's turn). */

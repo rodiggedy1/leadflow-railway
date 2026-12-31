@@ -180,7 +180,49 @@ export function recentActivityBlock(place: string, rows: MemoryRow[], threadTitl
  * the main chat (no cards, no failure notes), its thread replies and the cards on this board. Command Chat's cards are
  * its own board's. Thread replies are read as many as main chat messages (RECENT_CHAT_MESSAGES), newest kept.
  */
-export async function recentBoardActivity(db: Db, input: { channel: string; place: string; beforeId: number; skipIds: Iterable<number>; nowMs: number }): Promise<string | null> {
+/** A card's work (owner-approved 2026-12-31, AI cost Phase 1: "full access to information, minimal context loaded upfront"):
+ * the recent activity about this card and its customer. `names`: the customer's name(s) as the records hold them. */
+export type ActivityFocus = { cardId: number; phone?: string | null; sessionId?: number | null; names?: string[] };
+
+/** Whether a line is about the card or its customer: the card itself or its thread, a card or message for the same phone, or
+ * one that names the customer or gives their number. */
+export function aboutFocus(row: MemoryRow, focus: ActivityFocus): boolean {
+  if (row.id === focus.cardId || row.threadParentId === focus.cardId) return true;
+  const phone = phoneKey(focus.phone ?? null);
+  const contact = contactFromMetadata(row.metadata);
+  if (phone && contact.key === phone) return true;
+  // A text-conversation card carries its conversation, not the phone.
+  if (focus.sessionId && (contact.sessionId ?? row.sessionId ?? null) === focus.sessionId) return true;
+  const body = row.body ?? "";
+  const digits = phone ? phone.slice(-10) : null;
+  if (digits && body.replace(/\D/g, "").includes(digits)) return true;
+  const text = body.toLowerCase();
+  return (focus.names ?? []).some((name) => { const full = name.trim().toLowerCase(); return full.length >= 4 && full.includes(" ") && text.includes(full); });
+}
+
+/** The lines about the card and its customer (thread replies under one of them too), and how many others there were. */
+export function focusedRows(rows: MemoryRow[], focus: ActivityFocus): { rows: MemoryRow[]; others: number } {
+  const about = new Set(rows.filter((row) => aboutFocus(row, focus)).map((row) => row.id));
+  for (const row of rows) if (row.threadParentId && about.has(row.threadParentId)) about.add(row.id);
+  const kept = rows.filter((row) => about.has(row.id));
+  return { rows: kept, others: rows.length - kept.length };
+}
+
+/** The recent-activity block of a card's work: only what is about the card and its customer, and what else there is. */
+export function focusedActivityBlock(place: string, rows: MemoryRow[], focus: ActivityFocus, threadTitles?: Map<number, string>): string | null {
+  const { rows: kept, others } = focusedRows(rows, focus);
+  if (!rows.length) return null;
+  const rest = others ? ` ${others} other ${others === 1 ? "line" : "lines"} from those days ${others === 1 ? "is" : "are"} about other things and ${others === 1 ? "isn't" : "aren't"} shown here: board_history has ${others === 1 ? "it" : "them"}, and anything older.` : "";
+  if (!kept.length) return `[Recent activity on ${place}: nothing in its main chat, its threads or its cards from the last ${RECENT_DAYS} days was about this card or this customer.${rest}]`;
+  const sorted = kept.slice().sort((a, b) => msOf(a.createdAt) - msOf(b.createdAt) || a.id - b.id);
+  return [
+    `[Recent activity on ${place} about this card and this customer (its main chat, its threads and its cards from the last ${RECENT_DAYS} days, oldest first).${rest} For your background only: answer the message below.]`,
+    ...sorted.map((row) => activityLine(row, threadTitles)),
+    "[End of recent activity. The conversation you are answering follows.]",
+  ].join("\n");
+}
+
+export async function recentBoardActivity(db: Db, input: { channel: string; place: string; beforeId: number; skipIds: Iterable<number>; nowMs: number; focus?: ActivityFocus }): Promise<string | null> {
   const skip = new Set(input.skipIds);
   const since = new Date(input.nowMs - RECENT_DAYS * 24 * 60 * 60 * 1000);
   const chat = await db.select(FIELDS).from(opsChatMessages)
@@ -197,6 +239,10 @@ export async function recentBoardActivity(db: Db, input: { channel: string; plac
       lt(opsChatMessages.id, input.beforeId), gte(opsChatMessages.createdAt, since)))
     .orderBy(desc(opsChatMessages.id)).limit(RECENT_CHAT_MESSAGES) as MemoryRow[];
   const rows = [...chat, ...cards, ...replies].filter((row) => !skip.has(row.id) && row.quickAction !== FAILED_ACTION);
+  if (input.focus) {
+    const kept = focusedRows(rows, input.focus).rows;
+    return focusedActivityBlock(input.place, rows, input.focus, await threadTitlesFor(db, kept));
+  }
   return recentActivityBlock(input.place, rows, await threadTitlesFor(db, rows));
 }
 
@@ -245,14 +291,32 @@ export function searchWords(query: string): string[] {
   return Array.from(new Set(stems)).slice(0, 8);
 }
 
-/** How many of the words a message has, in its text or in what was done with it. */
+/** The values saved with a message (names, phones, links, what was said), without the field names: a word like "card" or
+ * "task" matched every card through its saved field names (AI cost Phase 1, owner-approved 2026-12-31). */
+export function savedValues(metadata: string | null): string {
+  if (!metadata) return "";
+  try {
+    const out: string[] = [];
+    const walk = (value: unknown) => {
+      if (typeof value === "string") out.push(value);
+      else if (typeof value === "number" || typeof value === "boolean") out.push(String(value));
+      else if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value === "object") Object.values(value).forEach(walk);
+    };
+    walk(JSON.parse(metadata));
+    return out.join("\n");
+  } catch { return metadata; }
+}
+
+/** How many of the words a message has, in its text, in what was done with it or in its saved values. */
 export function wordsMatched(row: Pick<MemoryRow, "body" | "metadata">, words: string[]): number {
-  const text = `${row.body ?? ""}\n${actionsDone(row.metadata).join("\n")}\n${row.metadata ?? ""}`.toLowerCase();
+  const text = `${row.body ?? ""}\n${actionsDone(row.metadata).join("\n")}\n${savedValues(row.metadata)}`.toLowerCase();
   return words.filter((word) => text.includes(word)).length;
 }
 
 /** Searches one board's history. `board` is the chat channel; its cards live in Command Chat's feed. */
-export async function searchBoardHistory(db: Db, board: string, input: HistoryInput, nowMs: number): Promise<{ results: string[]; total: number; board: string; note?: string } | { error: string }> {
+/** `shown`: the messages already given by board_history in this request (AI cost Phase 1): listed again in one short line. */
+export async function searchBoardHistory(db: Db, board: string, input: HistoryInput, nowMs: number, shown?: Set<number>): Promise<{ results: string[]; total: number; board: string; note?: string } | { error: string }> {
   const query = typeof input.query === "string" ? input.query.trim().slice(0, 100) : "";
   const person = typeof input.person === "string" ? input.person.trim().slice(0, 80) : "";
   const fromDay = typeof input.from === "string" ? input.from.trim() : "";
@@ -292,16 +356,21 @@ export async function searchBoardHistory(db: Db, board: string, input: HistoryIn
   // Every match, best first, while the answer stays readable in one go (the note says when it doesn't).
   const results: string[] = [];
   let size = 0;
+  let again = 0;
   for (const row of all) {
-    const line = activityLine(row, titles);
+    const seen = shown?.has(row.id) ?? false;
+    const line = seen ? `- ${easternStamp(msOf(row.createdAt))} · ${row.authorName}: (already shown above)` : activityLine(row, titles);
     if (size + line.length > HISTORY_MAX_CHARS) break;
     results.push(line);
     size += line.length + 3;
+    if (seen) again += 1;
+    else shown?.add(row.id);
   }
   const readAll = chat.length < HISTORY_SAFETY_ROWS && scannedAll;
   const note = [
     results.length < all.length ? `Showing the first ${results.length} of ${all.length} found (all of them don't fit in one answer); narrow it down with words, a person or dates for the rest.` : null,
     readAll ? null : `Only the newest ${HISTORY_SAFETY_ROWS} messages were searched; narrow it down with dates for older ones.`,
+    again ? `${again} of these were already in an earlier board_history answer in this request, still above, so they are listed in one short line.` : null,
   ].filter(Boolean).join(" ");
   return { results, total: all.length, board, ...(note ? { note } : {}) };
 }

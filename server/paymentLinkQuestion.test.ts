@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { agentInstructions, cardFacts, paymentLinkQuestion } from "./boardAgentLines";
-import { followThroughNote, paymentCheckNote } from "./maya/followThrough";
+import { CARD_RULES, CARD_RULES_POINTER, followThroughNote, paymentCheckNote } from "./maya/followThrough";
 
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
 const visit = { kind: "visit", bookingId: 31, jobId: 77 };
@@ -46,7 +46,9 @@ describe("Elena's next-day check, without a second ask for the same text", () =>
     for (const extra of [{ target: { kind: "payments_page", customerPhone: "+12025550148" } }, { newCard: { brand: "visa", last4: "4242", seenAt: 1 } }]) {
       const note = followThroughNote(payCard(extra) as any, [], elena, ["Sam"]);
       expect(note).not.toMatch(/THE FIRST LINK TEXT IS ALREADY ASKED/);
-      expect(note).toContain("24. Card failed or expired: send_payment_link (the link to update their card). Set a timer for tomorrow to check if they added it; if not, remind them once.");
+      // The card rules sit in her saved instructions (AI cost Phase 1, 2026-12-31); the card's message points to them.
+      expect(CARD_RULES).toContain("24. Card failed or expired: send_payment_link (the link to update their card). Set a timer for tomorrow to check if they added it; if not, remind them once.");
+      expect(note).toContain(CARD_RULES_POINTER);
     }
   });
   it("covers exactly the cards where Mabel asks", () => {

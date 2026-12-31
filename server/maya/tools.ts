@@ -55,6 +55,7 @@ import { CARD_SEND_TOOLS, WAIT_ONLY_ON_CARD, withWaitForOk } from "./cardSends";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatRow, MayaPostDeps, MayaToolResult, MayaToolRunner, Teammate } from "./chat";
 import { sentText } from "./sentText";
+import { turnMs } from "./cardBrief";
 import type { startAgentCall } from "./calls";
 import { matchTeams, personNamed, reminderOwnerKey, reminderTime, reminderWhen } from "./remindersAndTeams";
 import { activePlanFor, afterCallNote, cleanSteps, savePlan, tickPlan, type AgentPlan, type PlanStepStatus } from "./plans";
@@ -92,12 +93,34 @@ const withTextCustomer = (schema: Anthropic.Tool["input_schema"]): Anthropic.Too
 const string = (description: string) => ({ type: "string", description });
 const integer = (description: string) => ({ type: "integer", description });
 
+/** read_customer's section and since (AI cost Phase 1, owner-approved 2026-12-31). `answer` null: the whole answer, as always. */
+export function readCustomerPart(input: Record<string, unknown>, whole: { customerName: string | null; first: Record<string, unknown>; originalConversation: unknown }):
+  { answer: Record<string, unknown> | null } | { error: string } {
+  const section = typeof input.section === "string" && input.section.trim() ? input.section.trim() : "everything";
+  if (!["everything", "conversation", "records"].includes(section)) return { error: "section is everything, conversation or records." };
+  const since = typeof input.since === "string" ? input.since.trim() : "";
+  if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) return { error: "Give since as YYYY-MM-DD." };
+  if (section === "everything" && !since) return { answer: null };
+  const turns = Array.isArray(whole.originalConversation) ? whole.originalConversation as Array<Record<string, unknown>> : [];
+  // From that New York day on; a message without a time is kept.
+  const day = (turn: Record<string, unknown>) => { const ms = turnMs(turn); return ms === null ? null : new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" }); };
+  const kept = since ? turns.filter((turn) => { const on = day(turn); return on === null || on >= since; }) : turns;
+  const before = typeof whole.first.earlierMessagesOmitted === "number" ? whole.first.earlierMessagesOmitted : 0;
+  const { earlierMessagesOmitted: _omitted, ...rest } = whole.first;
+  const conversation = { ...(before + turns.length - kept.length > 0 ? { earlierMessagesOmitted: before + turns.length - kept.length } : {}), originalConversation: kept };
+  if (section === "records") return { answer: { customerName: whole.customerName, records: whole.first } };
+  if (section === "conversation") return { answer: { customerName: whole.customerName, records: { currentLocalDate: rest.currentLocalDate, currentLocalTime: rest.currentLocalTime, contact: rest.contact, ...conversation } } };
+  return { answer: { customerName: whole.customerName, records: { ...rest, ...conversation } } };
+}
+
 export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"], priceSchema: Anthropic.Tool["input_schema"]): Anthropic.Tool[] {
   return [
     { name: "find_customer", description: "Search bookings and customers by name, phone, email, address or booking number (the Booking CRM search). Use it to find who someone means.",
       input_schema: { type: "object", properties: { query: string("What to search for.") }, required: ["query"] } },
-    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read it before you answer about a customer or act for them.",
-      input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
+    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read it before you answer about a customer or act for them. Optional: section \"conversation\" for only the text conversation, or \"records\" for everything but it; since (YYYY-MM-DD, New York) for only the messages from that day on.",
+      input_schema: { type: "object", properties: { phone: phoneProp,
+        section: { type: "string", enum: ["everything", "conversation", "records"], description: "Which part (optional; everything when left out)." },
+        since: string("Only the conversation's messages from this day on, YYYY-MM-DD New York time (optional; the older ones are counted in earlierMessagesOmitted).") }, required: ["phone"] } },
     { name: "upcoming_visits", description: "The customer's upcoming LeadFlow cleanings (booking id, booking number, date, time or arrival window, service, address, team).",
       input_schema: { type: "object", properties: { phone: phoneProp }, required: ["phone"] } },
     { name: "schedule_for_day", description: "Every cleaning on the Day Board for one date (customer, time, service, team, status).",
@@ -497,6 +520,8 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   let todaysJobsCard: { date: string; askedBy: string } | null = null;
   /** This turn's lookups by id ("L1", …) and the report card under this reply (show_report): its numbers come from them. */
   const lookupsThisTurn = new Map<string, ReportLookup>();
+  /** The board messages board_history already gave in this request (AI cost Phase 1): not repeated word for word. */
+  const historyShown = new Set<number>();
   let reportCard: Report | null = null;
   /** Invoice cards under this reply (owner-approved 2026-12-25): a set-up waiting for Confirm, and one person's invoices. */
   let invoiceSetupCard: number | null = null;
@@ -660,6 +685,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const extra = full.startsWith(base) ? full.slice(base.length).trim() : full;
         // What is open and booked comes before the conversation (all of it, as before).
         const { originalConversation, ...first } = context.payload;
+        // Only a part, when asked (AI cost Phase 1, owner-approved 2026-12-31): everything stays one read away.
+        const part = readCustomerPart(input, { customerName: context.customerName, first, originalConversation });
+        if ("error" in part) return { output: part };
+        if (part.answer) return { output: { ...part.answer, ...(extra && input.section !== "conversation" ? { readingRulesForTheseRecords: extra } : {}) } };
         return { output: { customerName: context.customerName, records: { ...first, originalConversation }, ...(extra ? { readingRulesForTheseRecords: extra } : {}) } };
       }
       case "upcoming_visits": {
@@ -1166,7 +1195,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const wanted = text(input.board);
         const board = own === "command" && wanted ? boardChannel(wanted) : own;
         if (!board) return { output: { error: `There's no board called "${wanted}". The boards: ${boardLabels().join(", ")}.` } };
-        return { output: await searchBoardHistory(db, board, input, now()) };
+        return { output: await searchBoardHistory(db, board, input, now(), historyShown) };
       }
       case "ratings": {
         const { ratingsCheck } = await import("./ratingsCheck");

@@ -53,3 +53,44 @@ export function leanAnswer(output: unknown): string {
 /** Shorter answers are simply repeated. */
 export const SAME_ANSWER_MIN_CHARS = 600;
 export const sameAnswerNote = (tool: string) => JSON.stringify({ sameAnswer: `Exactly the same answer as your earlier ${tool} call in this request, still above; nothing has changed since.` });
+
+/** A re-read that differs from an earlier one in only a few places (AI cost Phase 1, owner-approved 2026-12-31: the clock, a
+ * lookup id, one new message) is given as what changed: the rest is the earlier answer, still above. */
+export const REPEAT_MAX_CHANGES = 20;
+
+function leaves(value: Json, path: string, out: Map<string, string>): void {
+  if (Array.isArray(value)) { if (!value.length) out.set(path, "[]"); value.forEach((item, index) => leaves(item, `${path}[${index}]`, out)); return; }
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
+    if (!entries.length) out.set(path, "{}");
+    for (const [key, item] of entries) leaves(item, path ? `${path}.${key}` : key, out);
+    return;
+  }
+  out.set(path || "(answer)", JSON.stringify(value));
+}
+
+/** The note for a re-read: exactly the same, or the same except a few values; null when it should be given in full. */
+export function repeatNote(tool: string, earlier: string, now: string): string | null {
+  if (earlier === now) return sameAnswerNote(tool);
+  let before: Json, after: Json;
+  try { before = JSON.parse(earlier) as Json; after = JSON.parse(now) as Json; } catch { return null; }
+  const old = new Map<string, string>(), fresh = new Map<string, string>();
+  leaves(before, "", old);
+  leaves(after, "", fresh);
+  const changed: Record<string, Json> = {};
+  const gone: string[] = [];
+  let count = 0;
+  for (const [path, value] of Array.from(fresh.entries())) {
+    if (old.get(path) === value) continue;
+    if (++count > REPEAT_MAX_CHANGES) return null;
+    changed[path] = JSON.parse(value) as Json;
+  }
+  for (const path of Array.from(old.keys())) {
+    if (fresh.has(path)) continue;
+    if (++count > REPEAT_MAX_CHANGES) return null;
+    gone.push(path);
+  }
+  const note = JSON.stringify({ sameAnswerExcept: `The same answer as your earlier ${tool} call in this request, still above, except what is listed here (changed: each field with its new value; gone: no longer in the answer).`,
+    earlierAnswerStarts: earlier.slice(0, 80), changed, ...(gone.length ? { gone } : {}) });
+  return note.length * 2 <= now.length ? note : null;
+}

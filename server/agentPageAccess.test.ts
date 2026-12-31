@@ -265,7 +265,7 @@ describe("board memory: recent activity before every answer", () => {
   it("the live app reads it for every answer and after a call or timer", () => {
     const chat = read("server/maya/chat.ts");
     expect(chat.match(/withRecentActivity\(conversationTurns\(rows, teammate\), await recentActivityFor\(deps, message, teammate, rows\)\)/g)).toHaveLength(2);
-    expect(read("server/maya/live.ts")).toContain("boardContext: (message, teammate, rows) => recentBoardActivity(db, {");
+    expect(read("server/maya/live.ts")).toContain("boardContext: (message, teammate, rows, focus) => recentBoardActivity(db, {");
   });
 });
 
