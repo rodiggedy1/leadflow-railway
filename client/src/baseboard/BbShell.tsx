@@ -10,7 +10,8 @@ import { BbIcon } from "./BbIcon";
 import { easternIsoDate } from "./metricsToday";
 import { UtilityCallsAndAvailability, UtilityLeadsButton, UtilityNotifications, UtilityTasksLink } from "./BbUtility";
 import { CommandSearch, type CommandSearchTexts } from "./BoardTexts";
-import { NewTextsButton } from "./NewTextsButton";
+import { NewTextsButton, TextArrivalCards } from "./NewTextsButton";
+import { PageTextCards } from "./PageTextCards";
 import { ArrivalStack } from "./arrivalStack";
 import { shortcutOnPage } from "./commandBarModel";
 import type { LeadsSummary } from "./BoardLeadsRuntime";
@@ -405,6 +406,10 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
       <TaskCardList open={cardList === "tasks"} onClose={closeCardList} onOpenConversation={openTaskConversation}
         onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }} />
       <BoardReminderPopup />
+      {/* New-text cards on every page (owner-approved 2027-01-01, "Every page"): on a board from the board's own text list,
+          elsewhere from the same list loaded here. Worked out from the texts, so a page change or refresh never loses them. */}
+      {signedIn && searchTexts?.newTexts ? <TextArrivalCards texts={searchTexts} unreadIds={searchTexts.newTexts.unreadIds} />
+        : signedIn && queryClient ? <PageTextCards /> : null}
       {/* Calls between office staff (owner-approved 2026-12-25): the ring and the call window, on every Baseboard page. */}
       {signedIn && queryClient ? <StaffCallLayer /> : null}
       {/* Mention cards, the mention sound and the super-alert alarm (owner-approved 2026-12-26), on every Baseboard page. */}

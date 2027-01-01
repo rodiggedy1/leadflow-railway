@@ -14,6 +14,9 @@ export type BoardTextConversation = {
   aiSummary: string | null;
   personType: "team" | "customer";
   teamName?: string | null;
+  /** Who wrote the newest message ("user": the customer or cleaner), and when the customer last texted (the list has both). */
+  lastSenderRole?: string | null;
+  lastCustomerMessageTs?: number | null;
 };
 
 /** The status pill turns red after this long waiting. */

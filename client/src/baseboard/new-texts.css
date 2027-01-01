@@ -48,6 +48,8 @@
 .bb-root .bb-ntc-stack { display: grid; gap: 10px; }
 .bb-root .bb-ntc-stack > .bb-acard { animation-fill-mode: backwards; transition: transform .2s ease, opacity .2s ease; }
 .bb-root .bb-ntc-stack > .bb-acard.is-leaving { pointer-events: none; animation: bb-ntc-out .36s cubic-bezier(.5, 0, .8, .3) forwards; }
+/* A card already shown before the page changed stays put instead of sliding in again (owner-approved 2027-01-01, "Every page"). */
+.bb-root .bb-ntc-stack > .bb-acard.is-settled:not(.is-leaving) { animation: none; }
 @keyframes bb-ntc-out { to { opacity: 0; transform: translate(-90px, -70px) scale(.35); } }
 /* Text message look (owner, 2027-01-01, "Build this look"): frosted card, a small green messages line with the time, the
    person and their words, a blue dot while they wait. The whole card opens the reply drawer; the X and an arrow show on

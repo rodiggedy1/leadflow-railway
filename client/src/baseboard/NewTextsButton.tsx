@@ -7,6 +7,13 @@
 //   already answered it (the count above still only counts people waiting). The 3 newest stay on screen, one under
 //   another, until someone closes one or replies (owner, 2027-01-01: "don't disappear the sms keep at least 3");
 //   a 4th new text moves the oldest card back into the button.
+//   Cards that never get lost (owner-approved 2027-01-01, "Every page"): the cards are worked out from the texts
+//   themselves, not remembered from the moment they arrived, so changing board, changing page or refreshing the browser
+//   shows the same cards. A card is a text nobody has opened on this computer yet (the same "seen" mark the count uses),
+//   newer than this computer's first look, and not closed here. The X is remembered in this browser (conversation number
+//   and text time only); the same person texting again brings the card back. Closing one lets the next unopened text in.
+//   They show on every Baseboard page (PageTextCards.tsx loads the same text list off the boards). A card already shown
+//   does not slide in again when the page changes.
 //   Text message look (owner, 2027-01-01, "Build this look"): a small green messages line ("Text message" or "Team text")
 //   and the time, the person and their words, a blue dot while they wait for a reply. No buttons: a click anywhere on the
 //   card opens the existing reply drawer (what Reply did); the X shows on hover. Same slide-in as the other cards.
@@ -14,8 +21,9 @@
 //   the cards already pop up): the 5 most recent texts, newest first, Show more for 10, Thumbtack's automatic notice left
 //   out. Picking a person opens the existing reply drawer and the box closes so it does not cover the drawer.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, MessageSquareText, X } from "lucide-react";
+import { customerTime as alertCustomerTime } from "@/lib/smsTextAlerts";
 import { LATE_AFTER_MS, textName, textPreview, textTime, timeLabel, type BoardTextConversation } from "./boardTextsModel";
 import type { CommandSearchTexts } from "./BoardTexts";
 import { InArrivalSlot } from "./arrivalStack";
@@ -59,21 +67,85 @@ export function newTextsList<T extends BoardTextConversation>(conversations: rea
   return { rows, waiting: waitingIds, unread: new Set(unreadIds) };
 }
 
-/** Texts that came in since the last look (`seen`: each conversation's newest time then), not opened here yet, newest first.
- *  Every new customer or cleaner text gets a card, even when Instinct already answered it before the list refreshed
- *  (owner, 2026-12-25: "every new text", and 2027-01-01 fix: the card had stopped showing for texts the AI answered fast).
- *  Thumbtack's automatic notice still gets none. */
-export function arrivedTexts<T extends BoardTextConversation>(seen: ReadonlyMap<number, number>, conversations: readonly T[], unreadIds: readonly number[]): T[] {
+/** When the customer (or cleaner) last texted: the same time the "not opened here" count uses; 0 = none. */
+const customerTime = (conversation: BoardTextConversation) => alertCustomerTime({ lastSenderRole: null, ...conversation });
+
+/** Where this browser keeps the text cards' first look and the cards closed with the X. */
+export const TEXT_CARDS_STORAGE_KEY = "leadflow.baseboard.textCards.v1";
+const MAX_CLOSED = 500;
+/** `since`: texts from before this computer's first look never get a card. `closed`: conversation number → the text time
+ *  the X was pressed for (a newer text from the same person brings the card back). */
+export type TextCardsStore = { since: number; closed: Record<string, number> };
+
+export function loadTextCardsStore(raw: string | null | undefined, now: number): TextCardsStore {
+  try {
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && Number.isFinite(parsed.since) && parsed.closed && typeof parsed.closed === "object") {
+      const closed: Record<string, number> = {};
+      for (const [id, ts] of Object.entries(parsed.closed)) if (Number.isFinite(ts)) closed[id] = Number(ts);
+      return { since: Number(parsed.since), closed };
+    }
+  } catch { /* unreadable: start fresh */ }
+  return { since: now, closed: {} };
+}
+
+/** The X (or opening the card): this text's card stays closed in this browser. Same object when nothing changed. */
+export function closeTextCard(store: TextCardsStore, conversation: BoardTextConversation): TextCardsStore {
+  const ts = customerTime(conversation), key = String(conversation.id);
+  if (!ts || (store.closed[key] ?? 0) >= ts) return store;
+  const entries = Object.entries({ ...store.closed, [key]: ts }).sort((a, b) => b[1] - a[1]).slice(0, MAX_CLOSED);
+  return { since: store.since, closed: Object.fromEntries(entries) };
+}
+
+/** The cards on screen: texts not opened on this computer yet, newer than its first look and not closed here, newest first,
+ *  the 3 newest. Every customer or cleaner text counts, even when Instinct already answered it (owner, 2026-12-25: "every
+ *  new text", and the 2027-01-01 fix for texts the AI answered fast). Thumbtack's automatic notice never gets one. */
+export function arrivalCards<T extends BoardTextConversation>(conversations: readonly T[], unreadIds: readonly number[], store: TextCardsStore): T[] {
   const unread = new Set(unreadIds);
-  return conversations.filter((c) => unread.has(c.id) && !isThumbtackNotice(c.lastMessageText) && textTime(c) > (seen.get(c.id) ?? 0))
-    .sort((a, b) => textTime(b) - textTime(a));
+  return conversations
+    .filter((c) => unread.has(c.id) && !isThumbtackNotice(c.lastMessageText) && customerTime(c) > Math.max(store.since, store.closed[String(c.id)] ?? 0))
+    .sort((a, b) => customerTime(b) - customerTime(a))
+    .slice(0, MAX_CARDS);
+}
+
+/** The card store, kept in this browser and followed across open tabs. */
+function useTextCardsStore(): [TextCardsStore, (conversation: BoardTextConversation) => void] {
+  const [store, setStore] = useState(() => loadTextCardsStore(typeof window === "undefined" ? null : window.localStorage?.getItem(TEXT_CARDS_STORAGE_KEY), Date.now()));
+  useEffect(() => {
+    try { window.localStorage.setItem(TEXT_CARDS_STORAGE_KEY, JSON.stringify(store)); } catch { /* storage unavailable: closed cards stay closed on this page only */ }
+  }, [store]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => { if (event.key === TEXT_CARDS_STORAGE_KEY) setStore(loadTextCardsStore(event.newValue, Date.now())); };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const close = useCallback((conversation: BoardTextConversation) => setStore((current) => closeTextCard(current, conversation)), []);
+  return [store, close];
+}
+
+/** Cards already on screen once in this browser tab: they don't slide in again when the page changes. */
+const shownCards = new Set<string>();
+const cardKeyOf = (conversation: BoardTextConversation) => `${conversation.id}-${customerTime(conversation)}`;
+
+/** The new-text cards in the arrival column, on every Baseboard page. `unreadIds`: texts not opened on this computer yet. */
+export function TextArrivalCards({ texts, unreadIds }: { texts: CommandSearchTexts; unreadIds: readonly number[] }) {
+  const [store, close] = useTextCardsStore();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => { const timer = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(timer); }, []);
+  const cards = arrivalCards(texts.conversations, unreadIds, store);
+  if (!cards.length) return null;
+  return (
+    <InArrivalSlot slot="texts">
+      <div className="bb-ntc-stack" aria-live="polite">
+        {cards.map((conversation) => <ArrivalCard key={cardKeyOf(conversation)} cardKey={cardKeyOf(conversation)} texts={texts} conversation={conversation} nowMs={nowMs} onGone={() => close(conversation)} />)}
+      </div>
+    </InArrivalSlot>
+  );
 }
 
 export const isLate = (conversation: BoardTextConversation, nowMs: number) => nowMs - textTime(conversation) > LATE_AFTER_MS;
 
 export const newTextsLabel = (count: number) => count === 0 ? "Texts" : count === 1 ? "1 text waiting" : `${count > 99 ? "99+" : count} texts waiting`;
-
-const timesOf = (conversations: readonly BoardTextConversation[]) => new Map(conversations.map((c) => [c.id, textTime(c)] as const));
 
 /** `listOpen` / `onToggleList` / `onCloseList`: the shell keeps one list open at a time (texts, leads or tasks). */
 export function NewTextsButton({ texts, listOpen, onToggleList, onCloseList }: {
@@ -82,32 +154,12 @@ export function NewTextsButton({ texts, listOpen, onToggleList, onCloseList }: {
   return texts.newTexts ? <NewTexts texts={texts} info={texts.newTexts} open={listOpen} onToggle={onToggleList} onClose={onCloseList} /> : null;
 }
 
-type Card = { key: string; conversation: BoardTextConversation };
-
+/** The button and its texts box. The new-text cards are TextArrivalCards, drawn by the shell on every page. */
 function NewTexts({ texts, info, open, onToggle, onClose }: { texts: CommandSearchTexts; info: NewTextsInfo; open: boolean; onToggle: () => void; onClose: () => void }) {
-  const [cards, setCards] = useState<Card[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => { const timer = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   const firstArrivals = useRef(info.arrivals);
-  const seenArrivals = useRef(info.arrivals);
-  // Each conversation's newest time before the latest refresh of the list: the page counts an arrival right after the
-  // refresh that brought it, so the texts newer than this are the ones that just came in.
-  const track = useRef<{ list: readonly BoardTextConversation[]; before: Map<number, number>; now: Map<number, number> } | null>(null);
-  if (!track.current) { const times = timesOf(texts.conversations); track.current = { list: texts.conversations, before: times, now: times }; }
-  else if (track.current.list !== texts.conversations) track.current = { list: texts.conversations, before: track.current.now, now: timesOf(texts.conversations) };
-  useEffect(() => {
-    if (info.arrivals <= seenArrivals.current) return;
-    seenArrivals.current = info.arrivals;
-    const arrived = arrivedTexts(track.current?.before ?? new Map(), texts.conversations, info.unreadIds);
-    setNowMs(Date.now());
-    if (!arrived.length) return;
-    setCards((current) => {
-      const fresh = arrived.slice(0, MAX_CARDS).map((conversation) => ({ key: `${conversation.id}-${textTime(conversation)}`, conversation }));
-      const freshIds = new Set(fresh.map((card) => card.conversation.id));
-      return [...fresh, ...current.filter((card) => !freshIds.has(card.conversation.id))].slice(0, MAX_CARDS);
-    });
-  }, [info.arrivals, info.unreadIds, texts.conversations]);
-  const remove = (key: string) => setCards((current) => current.filter((card) => card.key !== key));
+  useEffect(() => { setNowMs(Date.now()); }, [info.arrivals]);
 
   const waiting = waitingTexts(texts.conversations, info.unreadIds);
   const count = waiting.length;
@@ -123,13 +175,6 @@ function NewTexts({ texts, info, open, onToggle, onClose }: { texts: CommandSear
         {count ? <b key={info.arrivals} className={bumped ? "is-bump" : undefined}>{count > 99 ? "99+" : count}</b> : null}
       </button>
       {open ? <NewTextsList texts={texts} unreadIds={info.unreadIds} onClose={onClose} nowMs={nowMs} /> : null}
-      {cards.length ? (
-        <InArrivalSlot slot="texts">
-          <div className="bb-ntc-stack" aria-live="polite">
-            {cards.map((card) => <ArrivalCard key={card.key} texts={texts} conversation={card.conversation} onGone={() => remove(card.key)} />)}
-          </div>
-        </InArrivalSlot>
-      ) : null}
     </div>
   );
 }
@@ -151,8 +196,10 @@ const SmsIcon = () => (
 );
 
 /** One text as a card that looks like a text message. A click anywhere on it opens the existing reply drawer. */
-export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, onOpened, onClose }: {
+export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, settled = false, onOpened, onClose }: {
   texts: CommandSearchTexts; conversation: BoardTextConversation; nowMs: number; late?: boolean; index?: number; leaving?: boolean;
+  /** Already on screen before the page changed: no slide-in again. */
+  settled?: boolean;
   onOpened?: () => void; onClose?: () => void;
 }) {
   const name = textName(conversation);
@@ -160,7 +207,7 @@ export function TextCard({ texts, conversation, nowMs, late = false, index = 0, 
   const waiting = conversation.hasUnanswered;
   const open = () => { texts.onOpen(conversation); onOpened?.(); };
   return (
-    <article className={`bb-acard is-text bb-sms${leaving ? " is-leaving" : ""}`} style={{ "--bb-i": index } as React.CSSProperties}
+    <article className={`bb-acard is-text bb-sms${leaving ? " is-leaving" : ""}${settled ? " is-settled" : ""}`} style={{ "--bb-i": index } as React.CSSProperties}
       aria-label={`Text from ${name}`}
       onClick={(event) => { if (!(event.target as Element).closest("button, a")) open(); }}>
       <button type="button" className="bb-sms-main" onClick={open} aria-label={`Open the texts with ${name}${waiting ? ", waiting for a reply" : ""}`}>
@@ -181,10 +228,13 @@ export function TextCard({ texts, conversation, nowMs, late = false, index = 0, 
   );
 }
 
-/** One new text arriving: the text card. It stays until someone closes it or opens it (no timer). */
-export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now() }: {
-  texts: CommandSearchTexts; conversation: BoardTextConversation; onGone: () => void; nowMs?: number;
+/** One new text arriving: the text card. It stays until someone closes it or opens it (no timer). `cardKey`: a card
+ *  already shown in this tab (before a page change) appears in place instead of sliding in again. */
+export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now(), cardKey }: {
+  texts: CommandSearchTexts; conversation: BoardTextConversation; onGone: () => void; nowMs?: number; cardKey?: string;
 }) {
+  const [settled] = useState(() => cardKey !== undefined && shownCards.has(cardKey));
+  useEffect(() => { if (cardKey !== undefined) shownCards.add(cardKey); }, [cardKey]);
   const [leaving, setLeaving] = useState(false);
   const leave = () => setLeaving(true);
   const gone = useRef(onGone);
@@ -194,7 +244,7 @@ export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now() }:
     const timer = setTimeout(() => gone.current(), 360);
     return () => clearTimeout(timer);
   }, [leaving]);
-  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} onOpened={onGone} onClose={leave} />;
+  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} settled={settled} onOpened={onGone} onClose={leave} />;
 }
 
 /** The box the Texts button opens: the most recent texts, newest first. Picking one opens the existing reply drawer. */

@@ -5,7 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  ArrivalCard, MAX_CARDS, textCardWords, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivedTexts, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
+  ArrivalCard, MAX_CARDS, textCardWords, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivalCards, closeTextCard, loadTextCardsStore, TEXT_CARDS_STORAGE_KEY, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
 } from "../client/src/baseboard/NewTextsButton";
 import type { BoardTextConversation } from "../client/src/baseboard/boardTextsModel";
 import type { CommandSearchTexts } from "../client/src/baseboard/BoardTexts";
@@ -26,6 +26,9 @@ const conversations = [
   text(7, "Jo Park", 30, "We couldn't connect you yet", { hasUnanswered: false }),
 ];
 const decode = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+/** A customer text at that time (the list says when the customer last texted, even if a reply came after). */
+const incoming = (c: BoardTextConversation): BoardTextConversation => ({ ...c, lastCustomerMessageTs: c.lastMsgTs });
+const fresh = (since = NOW - 24 * 60 * 60_000) => loadTextCardsStore(JSON.stringify({ since, closed: {} }), NOW);
 const texts = (opened: number[] = []): CommandSearchTexts => ({ conversations, onOpen: (c) => opened.push(c.id), portraitFor: () => "/avatars/test.png" });
 
 describe("people waiting for a reply", () => {
@@ -41,7 +44,7 @@ describe("people waiting for a reply", () => {
     expect(isThumbtackNotice("  we couldn't connect you yet.\nTo contact this customer,  accept the lead on Thumbtack.  ")).toBe(true);
     expect(isThumbtackNotice("We couldn't connect you yet.")).toBe(false);
     expect(waitingTexts([notice, real], [20, 21]).map((c) => c.id)).toEqual([21]);
-    expect(arrivedTexts(new Map(), [notice], [20])).toEqual([]);
+    expect(arrivalCards([incoming(notice)], [20], fresh())).toEqual([]);
     // Owner, 2027-01-01: "just most recent excluding the thumbtack" notice.
     expect(newTextsList([notice, real], [20, 21]).rows.map((c) => c.id)).toEqual([21]);
     // Same sentence as the server's rule.
@@ -56,20 +59,46 @@ describe("people waiting for a reply", () => {
     expect(newTextsList(many, []).rows).toHaveLength(40);
   });
 
-  it("an arrival is an unopened text newer than the last look", () => {
-    const seen = new Map([[2, NOW - 5 * 60_000], [4, NOW - 6 * 60_000], [6, NOW - 240 * 60_000]]);
-    expect(arrivedTexts(seen, conversations, [2, 4, 6]).map((c) => c.id)).toEqual([2]);
-    expect(arrivedTexts(new Map(), conversations, [3]).map((c) => c.id)).toEqual([3]);
-    expect(arrivedTexts(seen, conversations, [])).toEqual([]); // already opened here: no card
+  it("a card is a text not opened on this computer, newest first, the 3 newest (owner-approved 2027-01-01, \"Every page\")", () => {
+    const all = conversations.map(incoming);
+    // 7's last message is Thumbtack-like but not the exact notice, so it counts; opened ones (not in the list) never do.
+    expect(arrivalCards(all, [2, 3, 4, 6], fresh()).map((c) => c.id)).toEqual([2, 3, 4]);
+    expect(arrivalCards(all, [6], fresh()).map((c) => c.id)).toEqual([6]);
+    expect(arrivalCards(all, [], fresh())).toEqual([]); // already opened here: no card
+    expect(MAX_CARDS).toBe(3);
+  });
+
+  it("the cards are worked out from the texts, so a page change or a refresh shows the same cards", () => {
+    const all = conversations.map(incoming);
+    const store = fresh();
+    const before = arrivalCards(all, [2, 3, 4, 6], store).map((c) => c.id);
+    // What a new page (or a refreshed browser) reads back from this browser's storage.
+    const reloaded = loadTextCardsStore(JSON.stringify(store), NOW + 60 * 60_000);
+    expect(arrivalCards(all, [2, 3, 4, 6], reloaded).map((c) => c.id)).toEqual(before);
+    // Nothing from before this computer's first look pops up.
+    expect(arrivalCards(all, [2, 3, 4, 6], loadTextCardsStore(null, NOW - 60_000)).map((c) => c.id)).toEqual([2]);
+    expect(loadTextCardsStore("not json", NOW)).toEqual({ since: NOW, closed: {} });
+  });
+
+  it("the X keeps a card closed until the same person texts again; closing one lets the next unopened text in", () => {
+    const all = conversations.map(incoming);
+    const closed = closeTextCard(fresh(), all[1]!); // Nora
+    expect(arrivalCards(all, [2, 3, 4, 6], closed).map((c) => c.id)).toEqual([3, 4, 6]);
+    expect(closeTextCard(closed, all[1]!)).toBe(closed); // closing twice changes nothing
+    const again = all.map((c) => c.id === 2 ? { ...c, lastMsgTs: NOW + 60_000, lastCustomerMessageTs: NOW + 60_000 } : c);
+    expect(arrivalCards(again, [2, 3, 4, 6], closed).map((c) => c.id)).toEqual([2, 3, 4]);
+    // A reply (Instinct or staff) after the customer's text doesn't bring a closed card back: only the customer's time counts.
+    const replied = all.map((c) => c.id === 2 ? { ...c, lastMsgTs: NOW + 60_000, hasUnanswered: false } : c);
+    expect(arrivalCards(replied, [2, 3, 4, 6], closed).map((c) => c.id)).toEqual([3, 4, 6]);
   });
 
   it("a text Instinct answered before the list refreshed still pops up as a card (regression, 2027-01-01)", () => {
-    const seen = new Map([[5, NOW - 10 * 60_000]]);
     // Dana texted, Instinct replied within seconds, so her conversation is no longer waiting when the page looks.
     expect(waitingTexts(conversations, [5])).toEqual([]);
-    expect(arrivedTexts(seen, conversations, [5]).map((c) => c.id)).toEqual([5]);
+    const all = conversations.map(incoming);
+    expect(arrivalCards(all, [5], fresh()).map((c) => c.id)).toEqual([5]);
     // Newest first, answered or not.
-    expect(arrivedTexts(new Map(), conversations, [2, 3, 5]).map((c) => c.id)).toEqual([2, 5, 3]);
+    expect(arrivalCards(all, [2, 3, 5], fresh()).map((c) => c.id)).toEqual([2, 5, 3]);
   });
 
   it("someone is late after 15 minutes; the label says waiting", () => {
@@ -189,7 +218,9 @@ describe("arrival cards", () => {
     const arrival = source.slice(source.indexOf("export function ArrivalCard("), source.indexOf("export function NewTextsList("));
     expect(arrival).not.toMatch(/setTimeout\(leave|CARD_STAYS_MS/);
     expect(source).not.toContain("CARD_STAYS_MS");
-    expect(source).toContain("].slice(0, MAX_CARDS);");
+    expect(source).toContain(".slice(0, MAX_CARDS);");
+    // No card list kept in memory any more (it was lost on a page change or refresh).
+    expect(source).not.toMatch(/useState<Card\[\]>|setCards|arrivedTexts/);
     expect(source).not.toMatch(/trpc|useMutation|sendSms|fetch\(/);
     const card = read("client/src/baseboard/cardLook.tsx");
     expect(card).toContain("onMouseEnter={onHold ? () => onHold(true) : undefined} onMouseLeave={onHold ? () => onHold(false) : undefined}");
@@ -281,5 +312,45 @@ describe("wiring kept from before", () => {
     const column = Number(/\.bb-root \.bb-arrivals \{[^}]*z-index: (\d+)/.exec(read("client/src/baseboard/arrivals.css"))?.[1]);
     expect(column).toBeGreaterThan(0);
     expect(column).toBeLessThan(drawer);
+  });
+});
+
+describe("text cards on every page (owner-approved 2027-01-01, \"Every page\")", () => {
+  it("the shell draws the cards on every page: from the board's list on a board, from the same list loaded elsewhere", () => {
+    const shell = read("client/src/baseboard/BbShell.tsx");
+    expect(shell).toContain("{signedIn && searchTexts?.newTexts ? <TextArrivalCards texts={searchTexts} unreadIds={searchTexts.newTexts.unreadIds} />");
+    expect(shell).toContain(": signedIn && queryClient ? <PageTextCards /> : null}");
+    // The button no longer keeps its own cards.
+    const button = read("client/src/baseboard/NewTextsButton.tsx");
+    const inner = button.slice(button.indexOf("function NewTexts("), button.indexOf("/** The text part of the card"));
+    expect(inner).not.toContain("ArrivalCard");
+  });
+
+  it("off the boards: same text list and refresh as the boards, the boards' opened mark read only, a click opens the text on the Command board", () => {
+    const page = read("client/src/baseboard/PageTextCards.tsx");
+    expect(page).toContain("trpc.commandCenter.listCommandChatInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 15_000 })");
+    expect(page).toContain("unreadSmsIds(seen, rows)");
+    expect(page).toContain("onOpen: (conversation) => navigate(openTextHref(conversation)),");
+    expect(page).not.toMatch(/setItem|useMutation|sendSms|fetch\(/);
+    expect(read("client/src/pages/CommandChatExactLive.tsx")).toMatch(/trpc\.commandCenter\.listCommandChatInbox\.useQuery\(\s*undefined,\s*\{ enabled: isAuthenticated, staleTime: 30_000, refetchOnWindowFocus: false, refetchInterval: 15_000/);
+  });
+
+  it("closed cards are kept in this browser and followed across open tabs; opening a card closes it too", () => {
+    const source = read("client/src/baseboard/NewTextsButton.tsx");
+    expect(TEXT_CARDS_STORAGE_KEY).toBe("leadflow.baseboard.textCards.v1");
+    expect(source).toContain("window.localStorage.setItem(TEXT_CARDS_STORAGE_KEY, JSON.stringify(store));");
+    expect(source).toContain('if (event.key === TEXT_CARDS_STORAGE_KEY) setStore(loadTextCardsStore(event.newValue, Date.now()));');
+    expect(source).toContain("onGone={() => close(conversation)}");
+    expect(source).toContain("onOpened={onGone} onClose={leave} />");
+  });
+
+  it("a card already shown does not slide in again when the page changes", () => {
+    const conversation = incoming(conversations[1]!);
+    const html = renderToStaticMarkup(React.createElement(ArrivalCard, { texts: texts(), conversation, onGone: () => undefined, nowMs: NOW, cardKey: "2-1" }));
+    expect(html).toMatch(/<article class="bb-acard is-text bb-sms" /); // first time: the usual slide-in
+    const source = read("client/src/baseboard/NewTextsButton.tsx");
+    expect(source).toContain("const [settled] = useState(() => cardKey !== undefined && shownCards.has(cardKey));");
+    expect(source).toContain("useEffect(() => { if (cardKey !== undefined) shownCards.add(cardKey); }, [cardKey]);");
+    expect(read("client/src/baseboard/new-texts.css")).toContain(".bb-root .bb-ntc-stack > .bb-acard.is-settled:not(.is-leaving) { animation: none; }");
   });
 });

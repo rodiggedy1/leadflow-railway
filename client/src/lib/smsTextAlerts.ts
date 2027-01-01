@@ -25,7 +25,7 @@ const textTime = (conversation: AlertableTextConversation): number => conversati
 const isIncoming = (conversation: AlertableTextConversation): boolean => conversation.lastSenderRole === "user";
 /** When the customer last texted (owner, 2026-12-25: a text the AI answered within seconds still counts as a new text).
  * Without that time, the newest message counts only when it is the customer's (as before). 0 = no customer text. */
-const customerTime = (conversation: AlertableTextConversation): number =>
+export const customerTime = (conversation: AlertableTextConversation): number =>
   conversation.lastCustomerMessageTs && conversation.lastCustomerMessageTs > 0 ? conversation.lastCustomerMessageTs
     : isIncoming(conversation) ? textTime(conversation) : 0;
 
