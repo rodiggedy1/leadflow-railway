@@ -5,7 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  ArrivalCard, MAX_CARDS, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivedTexts, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
+  ArrivalCard, MAX_CARDS, textCardWords, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivedTexts, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
 } from "../client/src/baseboard/NewTextsButton";
 import type { BoardTextConversation } from "../client/src/baseboard/boardTextsModel";
 import type { CommandSearchTexts } from "../client/src/baseboard/BoardTexts";
@@ -128,28 +128,68 @@ describe("the Texts button opens the texts box again (owner, 2027-01-01: \"bring
 });
 
 describe("arrival cards", () => {
-  it("a card shows who and what they said, with Reply, Open and close only", () => {
-    const html = renderToStaticMarkup(React.createElement(ArrivalCard, { texts: texts(), conversation: conversations[1]!, onGone: () => undefined, nowMs: NOW }));
+  const card = (conversation: BoardTextConversation, opened: number[] = [], gone: string[] = []) =>
+    renderToStaticMarkup(React.createElement(ArrivalCard, { texts: texts(opened), conversation, onGone: () => gone.push("gone"), nowMs: NOW }));
+
+  it("looks like a text message: green messages line with the time, the person, their words and a waiting dot (owner, 2027-01-01)", () => {
+    const html = card(conversations[1]!);
     const words = decode(html);
-    expect(words).toContain("Nora Fictional now Can you come Friday instead of Thursday?");
-    // The card itself (opens it), Reply, Open and close.
-    expect(html.match(/<button/g)).toHaveLength(4);
-    expect(words).toMatch(/Reply Open/);
-    expect(html).toContain('aria-label="Close the card for Nora Fictional"');
-    expect(html).not.toMatch(/Send|Delete|Mark read/);
+    expect(words).toContain("Text message now Nora Fictional Can you come Friday instead of Thursday?");
+    expect(html).toContain('class="bb-sms-ic"');
+    expect(html).toContain('class="bb-sms-dot" title="Waiting for a reply"');
+    expect(html).toContain('<img class="bb-sms-face" src="/avatars/test.png" alt=""/>');
+    // Team texts say so on the top line.
+    expect(decode(card(conversations[3]!))).toContain("Team text 6 min Rita & Jo Running about 15 min late");
   });
 
-  it("no list opens by itself any more; a card slides in instead, and the 3 newest stay until closed or replied to (no timer)", () => {
+  it("no Reply or Open buttons: the whole card opens the reply drawer, plus the close X", () => {
+    const html = card(conversations[1]!);
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Open the texts with Nora Fictional, waiting for a reply"');
+    expect(html).toContain('aria-label="Close the card for Nora Fictional"');
+    expect(decode(html)).not.toMatch(/Reply|Open |Less|Send|Delete|Mark read/);
+    const source = read("client/src/baseboard/NewTextsButton.tsx");
+    expect(source).toContain("const open = () => { texts.onOpen(conversation); onOpened?.(); };");
+    expect(source).toContain('onClick={(event) => { if (!(event.target as Element).closest("button, a")) open(); }}>');
+    expect(source).toContain("onOpened={onGone} onClose={leave} />");
+  });
+
+  it("once someone replied: no waiting dot, what it is about (if there is a summary) and the reply under it", () => {
+    const answered = text(40, "Dana Reyes", 1, "We'll be there at 9!", { hasUnanswered: false, aiSummary: "Asked to move Friday's cleaning" });
+    expect(textCardWords(answered)).toEqual({ message: "Asked to move Friday's cleaning", reply: "We'll be there at 9!" });
+    const html = card(answered);
+    expect(html).not.toContain("bb-sms-dot");
+    expect(decode(html)).toContain("Dana Reyes Asked to move Friday's cleaning Replied · We'll be there at 9!");
+    // No summary: just the reply. Nothing at all: the usual preview text.
+    expect(textCardWords({ ...answered, aiSummary: null })).toEqual({ message: null, reply: "We'll be there at 9!" });
+    expect(textCardWords({ ...answered, aiSummary: null, lastMessageText: null })).toEqual({ message: null, reply: "No message preview available." });
+    expect(textCardWords(conversations[1]!)).toEqual({ message: "Can you come Friday instead of Thursday?", reply: null });
+  });
+
+  it("keeps the other cards' slide-in and the tuck into the button; the X and arrow show on hover", () => {
+    const html = card(conversations[1]!);
+    expect(html).toMatch(/<article class="bb-acard is-text bb-sms" style="--bb-i:0"/);
+    const cards = read("client/src/baseboard/cards.css");
+    expect(cards).toContain("animation: bb-acard-in .34s cubic-bezier(.2, .9, .3, 1.15) both;");
+    const css = read("client/src/baseboard/new-texts.css");
+    expect(css).toContain(".bb-root .bb-ntc-stack > .bb-acard.is-leaving { pointer-events: none; animation: bb-ntc-out");
+    expect(css).not.toMatch(/\.bb-sms[^{]*\{[^}]*animation/);
+    expect(css).toContain(".bb-root .bb-sms:hover .bb-sms-x, .bb-root .bb-sms-x:focus-visible { opacity: 1; }");
+    expect(css).toContain("@media (hover: none) { .bb-root .bb-sms-x, .bb-root .bb-sms-go { opacity: 1; transform: none; } }");
+    expect(css).toContain(".bb-root .bb-sms-msg { display: -webkit-box;");
+    expect(css).toContain("-webkit-line-clamp: 3; }");
+  });
+
+  it("no list opens by itself any more; a card slides in instead, and the 3 newest stay until closed or opened (no timer)", () => {
     const source = read("client/src/baseboard/NewTextsButton.tsx");
     expect(source).not.toMatch(/setOpen\(true\)/);
     expect(MAX_CARDS).toBe(3);
     expect(source).toContain('<InArrivalSlot slot="texts">');
     // Owner, 2027-01-01: "don't disappear the sms keep at least 3": no tuck-away timer on the arrival card.
-    const arrival = source.slice(source.indexOf("export function ArrivalCard("), source.indexOf("export function TextCardList("));
+    const arrival = source.slice(source.indexOf("export function ArrivalCard("), source.indexOf("export function NewTextsList("));
     expect(arrival).not.toMatch(/setTimeout\(leave|CARD_STAYS_MS/);
     expect(source).not.toContain("CARD_STAYS_MS");
     expect(source).toContain("].slice(0, MAX_CARDS);");
-    expect(source).toContain("onReplied={onGone} onClose={leave} />");
     expect(source).not.toMatch(/trpc|useMutation|sendSms|fetch\(/);
     const card = read("client/src/baseboard/cardLook.tsx");
     expect(card).toContain("onMouseEnter={onHold ? () => onHold(true) : undefined} onMouseLeave={onHold ? () => onHold(false) : undefined}");

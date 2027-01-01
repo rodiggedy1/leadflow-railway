@@ -44,13 +44,46 @@
 
 
 /* Arrival cards for new texts (in the arrival column, arrivals.css). The 3 newest stay on screen as full cards, one
-   under another, until closed or replied to (owner, 2027-01-01: "keep at least 3"). Each tucks into the button when it goes. */
+   under another, until closed or opened (owner, 2027-01-01: "keep at least 3"). Each tucks into the button when it goes. */
 .bb-root .bb-ntc-stack { display: grid; gap: 10px; }
 .bb-root .bb-ntc-stack > .bb-acard { animation-fill-mode: backwards; transition: transform .2s ease, opacity .2s ease; }
 .bb-root .bb-ntc-stack > .bb-acard.is-leaving { pointer-events: none; animation: bb-ntc-out .36s cubic-bezier(.5, 0, .8, .3) forwards; }
 @keyframes bb-ntc-out { to { opacity: 0; transform: translate(-90px, -70px) scale(.35); } }
+/* Text message look (owner, 2027-01-01, "Build this look"): frosted card, a small green messages line with the time, the
+   person and their words, a blue dot while they wait. The whole card opens the reply drawer; the X and an arrow show on
+   hover. It keeps the one card's slide-in (cards.css bb-acard-in) and the tuck into the button above. */
+.bb-root .bb-acard.bb-sms { display: block; padding: 0; border-radius: 22px; background: rgba(255, 255, 255, .84); -webkit-backdrop-filter: saturate(180%) blur(28px); backdrop-filter: saturate(180%) blur(28px); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .9), 0 0 0 .5px rgba(16, 20, 28, .09), 0 18px 40px -14px rgba(16, 20, 28, .28), 0 2px 6px -2px rgba(16, 20, 28, .08); color: #0d0e10; }
+.bb-root .bb-acard.bb-sms:not(.is-leaving) { transition: box-shadow .25s ease, transform .25s cubic-bezier(.16, 1, .3, 1); }
+.bb-root .bb-acard.bb-sms:not(.is-leaving):hover { box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .9), 0 0 0 .5px rgba(16, 20, 28, .09), 0 24px 50px -16px rgba(16, 20, 28, .34), 0 2px 6px -2px rgba(16, 20, 28, .08); }
+.bb-root .bb-sms-main { display: block; width: 100%; padding: 12px 40px 14px 14px; border: 0; border-radius: 22px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bb-root .bb-sms-main:active { transform: scale(.985); }
+.bb-root .bb-sms-app { display: flex; align-items: center; gap: 7px; height: 20px; margin: 0 -26px 9px 0; color: #8a8e96; font-size: 12.5px; line-height: 1; }
+.bb-root .bb-sms-ic { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 5.5px; background: linear-gradient(180deg, #5ee37f, #1fb24d); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
+.bb-root .bb-sms-ic svg { width: 12px; height: 12px; fill: #ffffff; }
+.bb-root .bb-sms-kind { color: #5d6169; font-weight: 550; }
+.bb-root .bb-sms-app > time { margin-left: auto; padding-right: 30px; white-space: nowrap; }
+.bb-root .bb-sms-app > time.is-late { color: #c2321f; font-weight: 650; }
+.bb-root .bb-sms-body { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 11px; }
+.bb-root .bb-sms-face { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: #e6e7ea; }
+.bb-root .bb-sms-words { display: grid; align-content: start; min-width: 0; }
+.bb-root .bb-sms-who { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.bb-root .bb-sms-who b { overflow: hidden; font-size: 15px; font-weight: 650; letter-spacing: -.012em; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-sms-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #0a72ff; }
+.bb-root .bb-sms-msg { display: -webkit-box; margin-top: 1px; overflow: hidden; color: #3c3f45; font-size: 14.5px; line-height: 1.42; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.bb-root .bb-sms-rep { display: -webkit-box; margin-top: 6px; overflow: hidden; color: #8a8e96; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bb-root .bb-sms-rep:first-child, .bb-root .bb-sms-who + .bb-sms-rep { margin-top: 2px; }
+.bb-root .bb-sms-rep em { color: #5d6169; font-style: normal; font-weight: 550; }
+.bb-root .bb-sms-go { position: absolute; top: 50%; right: 12px; display: grid; place-items: center; width: 26px; height: 26px; margin-top: 2px; border-radius: 50%; background: #0a72ff; color: #ffffff; opacity: 0; transform: translateX(-4px); transition: opacity .2s ease, transform .25s cubic-bezier(.16, 1, .3, 1); }
+.bb-root .bb-sms-go svg { width: 15px; height: 15px; stroke-width: 2.6; }
+.bb-root .bb-sms:hover .bb-sms-go, .bb-root .bb-sms-main:focus-visible .bb-sms-go { opacity: 1; transform: none; }
+.bb-root .bb-sms-x { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .05); color: #6b6f77; cursor: pointer; opacity: 0; transition: opacity .2s ease, background .2s ease; }
+.bb-root .bb-sms-x svg { width: 12px; height: 12px; stroke-width: 2.6; }
+.bb-root .bb-sms:hover .bb-sms-x, .bb-root .bb-sms-x:focus-visible { opacity: 1; }
+.bb-root .bb-sms-x:hover { background: rgba(0, 0, 0, .09); }
+@media (hover: none) { .bb-root .bb-sms-x, .bb-root .bb-sms-go { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .bb-root .bb-nt-button > b.is-bump { animation: none; }
+  .bb-root .bb-sms-main:active { transform: none; }
   .bb-root .bb-ntc-stack > .bb-acard.is-leaving { animation: none; opacity: 0; }
 }
 @media (max-width: 760px) {

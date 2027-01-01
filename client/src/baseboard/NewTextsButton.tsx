@@ -3,20 +3,23 @@
 // - The count is people waiting for a reply: a customer or cleaner texted, nobody has opened it on this computer, and the
 //   last message is still theirs (an Instinct or staff reply takes it off). Faces of the newest ones sit in the button;
 //   the count turns red once someone has waited over 15 minutes.
-// - Every new text slides in as a card at the top right (under any new-lead card) with Reply and Open, even if Instinct
+// - Every new text slides in as a card at the top right (under any new-lead card), even if Instinct
 //   already answered it (the count above still only counts people waiting). The 3 newest stay on screen, one under
 //   another, until someone closes one or replies (owner, 2027-01-01: "don't disappear the sms keep at least 3");
 //   a 4th new text moves the oldest card back into the button.
+//   Text message look (owner, 2027-01-01, "Build this look"): a small green messages line ("Text message" or "Team text")
+//   and the time, the person and their words, a blue dot while they wait for a reply. No buttons: a click anywhere on the
+//   card opens the existing reply drawer (what Reply did); the X shows on hover. Same slide-in as the other cards.
 // - Clicking the button opens the texts box under it again (owner, 2027-01-01: "bring back the sms box", only on a click:
 //   the cards already pop up): the 5 most recent texts, newest first, Show more for 10, Thumbtack's automatic notice left
 //   out. Picking a person opens the existing reply drawer and the box closes so it does not cover the drawer.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
 import React, { useEffect, useRef, useState } from "react";
-import { MessageSquareText, X } from "lucide-react";
+import { ChevronRight, MessageSquareText, X } from "lucide-react";
 import { LATE_AFTER_MS, textName, textPreview, textTime, timeLabel, type BoardTextConversation } from "./boardTextsModel";
 import type { CommandSearchTexts } from "./BoardTexts";
 import { InArrivalSlot } from "./arrivalStack";
-import { BbCard } from "./cardLook";
+import "./cards.css";
 import "./new-texts.css";
 
 /** How many texts the box shows before "Show more", and after it. */
@@ -131,39 +134,58 @@ function NewTexts({ texts, info, open, onToggle, onClose }: { texts: CommandSear
   );
 }
 
-/** One text as a card: who, when, what they said; Reply opens the existing reply drawer, Open (or a click on the card) shows
- *  the whole message right there. */
-export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, onReplied, onClose, onHold, open, onToggle }: {
+/** The text part of the card: their words while they wait for a reply; once someone replied, what the conversation is about
+ *  (if Command Chat has a summary) and the reply under it. */
+export function textCardWords(conversation: BoardTextConversation): { message: string | null; reply: string | null } {
+  const last = conversation.lastMessageText?.trim() || null;
+  if (conversation.hasUnanswered) return { message: last || textPreview(conversation), reply: null };
+  const summary = conversation.aiSummary?.trim() || null;
+  return { message: summary, reply: last ?? (summary ? null : textPreview(conversation)) };
+}
+
+/** The small green messages icon on the card's top line. */
+const SmsIcon = () => (
+  <span className="bb-sms-ic" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M12 3.2C6.6 3.2 2.3 6.8 2.3 11.2c0 2.5 1.4 4.7 3.6 6.2-.2 1.2-.8 2.4-1.7 3.3 1.9-.1 3.6-.8 4.8-1.8 1 .3 2 .4 3 .4 5.4 0 9.7-3.6 9.7-8.1S17.4 3.2 12 3.2z" /></svg>
+  </span>
+);
+
+/** One text as a card that looks like a text message. A click anywhere on it opens the existing reply drawer. */
+export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, onOpened, onClose }: {
   texts: CommandSearchTexts; conversation: BoardTextConversation; nowMs: number; late?: boolean; index?: number; leaving?: boolean;
-  onReplied?: () => void; onClose?: () => void; onHold?: (held: boolean) => void; open: boolean; onToggle: () => void;
+  onOpened?: () => void; onClose?: () => void;
 }) {
   const name = textName(conversation);
-  const words = conversation.lastMessageText?.trim() || textPreview(conversation);
-  const theirs = conversation.hasUnanswered;
-  const when = timeLabel(nowMs - textTime(conversation));
+  const { message, reply } = textCardWords(conversation);
+  const waiting = conversation.hasUnanswered;
+  const open = () => { texts.onOpen(conversation); onOpened?.(); };
   return (
-    <BbCard tone="text" index={index} open={open} onToggle={onToggle} leaving={leaving} onHold={onHold} label={`Text from ${name}`}
-      face={<img src={texts.portraitFor(name)} alt="" />} name={name}
-      tag={conversation.personType === "team" ? <span className="bb-acard-tag is-team">Team</span> : null}
-      when={<time className={late ? "is-late" : undefined}>{when}</time>} line={words}
-      more={<div className="bb-acard-thread">
-        <div className={`bb-acard-b ${theirs ? "is-them" : "is-us"}`}>{words}<small>{theirs ? name.split(/\s+/)[0] : "Us"} · {when}</small></div>
-        {conversation.aiSummary?.trim() ? <p className="bb-acard-note">{conversation.aiSummary.trim()}</p> : null}
-      </div>}
-      buttons={<>
-        <button type="button" className="is-primary" onClick={() => { texts.onOpen(conversation); onReplied?.(); }}>Reply</button>
-        <button type="button" aria-expanded={open} onClick={onToggle}>{open ? "Less" : "Open"}</button>
-      </>}
-      onClose={onClose} closeLabel={`Close the card for ${name}`} />
+    <article className={`bb-acard is-text bb-sms${leaving ? " is-leaving" : ""}`} style={{ "--bb-i": index } as React.CSSProperties}
+      aria-label={`Text from ${name}`}
+      onClick={(event) => { if (!(event.target as Element).closest("button, a")) open(); }}>
+      <button type="button" className="bb-sms-main" onClick={open} aria-label={`Open the texts with ${name}${waiting ? ", waiting for a reply" : ""}`}>
+        <span className="bb-sms-app"><SmsIcon /><span className="bb-sms-kind">{conversation.personType === "team" ? "Team text" : "Text message"}</span>
+          <time className={late ? "is-late" : undefined}>{timeLabel(nowMs - textTime(conversation))}</time></span>
+        <span className="bb-sms-body">
+          <img className="bb-sms-face" src={texts.portraitFor(name)} alt="" />
+          <span className="bb-sms-words">
+            <span className="bb-sms-who"><b>{name}</b>{waiting ? <i className="bb-sms-dot" title="Waiting for a reply" /> : null}</span>
+            {message ? <span className="bb-sms-msg">{message}</span> : null}
+            {reply ? <span className="bb-sms-rep"><em>Replied</em> · {reply}</span> : null}
+          </span>
+        </span>
+        <span className="bb-sms-go" aria-hidden="true"><ChevronRight /></span>
+      </button>
+      {onClose ? <button type="button" className="bb-sms-x" aria-label={`Close the card for ${name}`} title="Close" onClick={onClose}><X aria-hidden="true" /></button> : null}
+    </article>
   );
 }
 
-/** One new text arriving: the text card. It stays until someone closes it or replies (no timer). */
+/** One new text arriving: the text card. It stays until someone closes it or opens it (no timer). */
 export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now() }: {
   texts: CommandSearchTexts; conversation: BoardTextConversation; onGone: () => void; nowMs?: number;
 }) {
   const [leaving, setLeaving] = useState(false);
-  const [open, setOpen] = useState(false);
   const leave = () => setLeaving(true);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -172,8 +194,7 @@ export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now() }:
     const timer = setTimeout(() => gone.current(), 360);
     return () => clearTimeout(timer);
   }, [leaving]);
-  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} open={open} onToggle={() => setOpen((value) => !value)}
-    onReplied={onGone} onClose={leave} />;
+  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} onOpened={onGone} onClose={leave} />;
 }
 
 /** The box the Texts button opens: the most recent texts, newest first. Picking one opens the existing reply drawer. */
