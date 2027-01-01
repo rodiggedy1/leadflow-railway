@@ -14,11 +14,11 @@ import { salesAgentModel, SALES_AGENT_MODEL_SETTING } from "./instinct/salesAgen
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 
 describe("the jobs and their defaults", () => {
-  it("Sonnet 5.6 for everything that decides, acts or writes to people; Haiku only for the small background jobs and the card check", () => {
+  it("Sonnet 5.6 for everything that decides, acts or writes to people; new cards, rechecks and board answers: Haiku works, Sonnet for hard cases (2027-01-01)", () => {
     const byDefault = Object.fromEntries(AI_FUNCTIONS.map((fn) => [fn.key, fn.defaultChoice]));
     expect(byDefault).toEqual({
       customer_reply: "sonnet", first_reply: "sonnet", email_reply: "sonnet", call_summary: "sonnet", cleaner_notice: "sonnet", follow_up: "sonnet",
-      emergency: "sonnet", money_desk: "sonnet", staff_draft: "sonnet", board_answer: "sonnet", card_work: "sonnet", card_recheck: "haiku_check",
+      emergency: "sonnet", money_desk: "sonnet", staff_draft: "sonnet", board_answer: "haiku_works", card_work: "haiku_works", card_recheck: "haiku_works",
       morning: "sonnet", translation: "haiku", card_introduction: "haiku", complaint_check: "haiku", confirmation_reply: "haiku", board_sorting: "haiku",
       weekly_review: "sonnet",
     });
@@ -45,9 +45,9 @@ describe("the jobs and their defaults", () => {
     expect(readAiModelChoices("[1,2]")).toEqual(defaultAiModelChoices());
     const read = readAiModelChoices(JSON.stringify({ customer_reply: "haiku", card_recheck: "haiku", translation: "sonnet", made_up: "opus", board_answer: "gpt" }));
     expect(read.customer_reply).toBe("haiku");
-    expect(read.card_recheck).toBe("haiku_check");
+    expect(read.card_recheck).toBe("haiku_works");
     expect(read.translation).toBe("sonnet");
-    expect(read.board_answer).toBe("sonnet");
+    expect(read.board_answer).toBe("haiku_works");
     expect(Object.keys(read)).not.toContain("made_up");
   });
 });
@@ -199,10 +199,10 @@ describe("teammates: hand-over to Sonnet 5.6", () => {
   });
 
   it("without a choice from Settings (tests, or Settings can't be read), the teammates use their usual model", async () => {
-    expect(await chosenModel({ model: "claude-sonnet-5-6" }, "card_recheck")).toEqual({ model: "claude-sonnet-5-6", check: false });
-    expect(await chosenModel({ model: "claude-sonnet-5-6", models: async () => { throw new Error("x"); } }, "board_answer")).toEqual({ model: "claude-sonnet-5-6", check: false });
-    expect(await chosenModel({ model: "x", models: async () => "haiku_check" }, "card_recheck")).toEqual({ model: "claude-haiku-5-5", check: true, escalateTo: "claude-sonnet-5-6" });
-    expect(await chosenModel({ model: "x", models: async () => "sonnet" }, "board_answer")).toEqual({ model: "claude-sonnet-5-6", check: false });
+    expect(await chosenModel({ model: "claude-sonnet-5-6" }, "card_recheck")).toEqual({ model: "claude-sonnet-5-6", check: false, works: false });
+    expect(await chosenModel({ model: "claude-sonnet-5-6", models: async () => { throw new Error("x"); } }, "board_answer")).toEqual({ model: "claude-sonnet-5-6", check: false, works: false });
+    expect(await chosenModel({ model: "x", models: async () => "haiku_check" }, "card_recheck")).toEqual({ model: "claude-haiku-5-5", check: true, works: false, escalateTo: "claude-sonnet-5-6" });
+    expect(await chosenModel({ model: "x", models: async () => "sonnet" }, "board_answer")).toEqual({ model: "claude-sonnet-5-6", check: false, works: false });
   });
 
   it("what the checking model may do alone: lookups, or 'nothing new' with nothing done, sent or changed", () => {

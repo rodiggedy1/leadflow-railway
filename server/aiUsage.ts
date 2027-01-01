@@ -87,7 +87,10 @@ export async function writeAiUsage(pool: Pool, entry: AiUsageEntry, nowMs: numbe
  * output (only its size).
  */
 export type AiUsageStep = {
-  type: "call" | "tool";
+  /** "route" (owner-approved 2027-01-01, "Haiku works, Sonnet handles complexity"): the work went to another model here; model is
+   * the model it went to, toolName why ("asked", "failed", "sensitive", "resumed"), stopReason "acted" when the first model had
+   * already done something that worked, else "clean". "skip": code found nothing to do, so no AI was called (toolName why). */
+  type: "call" | "tool" | "route" | "skip";
   /** Which AI call of the session (0 = the first); a tool row has the number of the call that asked for it. */
   step: number;
   /** When it started (ms). */
@@ -128,13 +131,14 @@ const size = (value: number | null | undefined): number | null => (typeof value 
 /** The step as it is written: the columns of ai_usage_steps after id and usageId, in order. */
 export function aiUsageStepValues(step: AiUsageStep): Array<string | number | null> {
   const call = step.type === "call";
+  const mark = step.type === "route" || step.type === "skip";
   return [
-    timeOf(step.atMs), count(step.step), call ? "call" : "tool",
-    call ? label(step.model, 64) : null, call ? null : identifier(step.toolName, 64) ?? "other",
+    timeOf(step.atMs), count(step.step), call ? "call" : mark ? step.type : "tool",
+    call || mark ? label(step.model, 64) : null, call ? null : identifier(step.toolName, 64) ?? "other",
     step.ok ? 1 : 0, count(step.durationMs),
     call ? count(step.inputTokens ?? 0) : 0, call ? count(step.cacheReadTokens ?? 0) : 0, call ? count(step.cacheWriteTokens ?? 0) : 0,
     call ? count(step.cacheWrite1hTokens ?? 0) : 0, call ? count(step.outputTokens ?? 0) : 0,
-    call ? identifier(step.stopReason, 32) : null,
+    call || mark ? identifier(step.stopReason, 32) : null,
     call ? size(step.systemChars) : null, call ? size(step.toolsChars) : null, call ? size(step.toolCount) : null, call ? size(step.messagesChars) : null,
     call ? null : size(step.resultChars), !call && step.sizeLimited ? 1 : 0,
   ];

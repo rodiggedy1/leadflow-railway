@@ -136,8 +136,9 @@ describe("resolve_card: the AI decides, code does the work", () => {
     expect(schema.properties.finish.required).toEqual(["outcome", "summary"]);
     expect(resolveCardTool(FINISH_CARD_TOOL).description).toContain("exactly as if you called that tool");
     const source = readFileSync("server/maya/followThrough.ts", "utf8");
-    expect(source.match(/resolve_card does it all and finishes the card in one call/g)?.length).toBe(2);
-    expect(source).toContain("finish_card still works the same way");
+    // Owner-approved 2027-01-01 ("Make resolve_card the preferred execution path"): both card notes lead with it.
+    expect(source).toContain("resolve_card is the way to do it");
+    expect(source.match(/WHEN YOU'RE DONE: \$\{FINISH_HOW\}/g)?.length).toBe(2);
   });
 });
 

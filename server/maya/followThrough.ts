@@ -25,7 +25,7 @@ import { readBoardCardState } from "../../shared/boardCardState";
 import { LEADFLOW_AI_ACTOR } from "../../shared/claudeBookingActions";
 import { CHANGE_PART_CHANNEL, changeFlagOf, isDecisionStep, isLaunch27ChangeTask, isPaymentRecoveryTask } from "../../shared/claudeCustomerTasks";
 import { agentTypingKey, type AgentTyping } from "../chatTyping";
-import { boardChatTeammates, chosenModel, MAYA_TEAMMATE, runMayaTurn, showDoing, splitDoneTitle, withCardRules, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
+import { ALREADY_DONE, boardChatTeammates, callKey, chosenModel, MAYA_TEAMMATE, pickRouting, runMayaTurn, showDoing, splitDoneTitle, withCardRules, type ChatRow, type MayaActionRecord, type MayaDeps, type MayaToolRunner, type MayaTools, type Teammate } from "./chat";
 import type { LookDue, WaitingReminder } from "./cardFollowUp";
 import { cardCustomerPhone, createTaskPaperwork, LOOK_FIRST, LOOK_FIRST_READ, readFinish, readRecordsFirst, type RecordsFirst } from "./cardAdmin";
 import { ruleAnswer } from "./ruleCards";
@@ -37,7 +37,7 @@ import { reminderTime } from "./remindersAndTeams";
 import { asksCustomer, isCallItem, type CardSend, type CardSendItem } from "../../shared/cardSends";
 import { CARD_SEND_TOOLS, cardSendDefinitions, createCardSends, placeCardSend, waitingSends, waitingSendsNote } from "./cardSends";
 import { READ_ONLY, RUN_TOGETHER } from "./tools";
-import { RESOLVE_CARD, resolveCard, resolveCardTool } from "./resolveCard";
+import { RESOLVE_CARD, resolveCard, resolveCardTool, stepProblem } from "./resolveCard";
 import { actionsOf, claimResume, createWorkNotes, earlierWork, plainReason, readWork, resumeNote, resumeSoon, WORK_TRIES, workToResume, type EarlierWork, type ToResume, type WorkEntry } from "./resumeWork";
 import { answerKey, chainOutcome, approvedNote, closeHandledTask, handoffFromMetadata, handoffNote,
   handoffTeammate, saveTimeout, waitingAsks, type AgentHandoff } from "./handoffs";
@@ -352,6 +352,9 @@ export function paymentCheckNote(card: Pick<ChatRow, "quickAction" | "metadata">
     + "If their texts or calls show something staff should know now, say so. Then finish_card with \"needs_you\" (the payment is still open), without only_ok_left, and say when you'll check."];
 }
 
+/** How a card's work is done and finished (owner-approved 2027-01-01: resolve_card first; acting and finishing in one call). */
+const FINISH_HOW = "resolve_card is the way to do it: once you know what needs doing, give every step and how the card ends in that one call. LeadFlow does the steps in order, with every check, and finishes the card only if all of them worked (if one doesn't, nothing after it runs and you're told). You can also call your tools and put finish_card last in the same call: it counts only when everything before it worked.";
+
 /** What the teammate is told when they pick up a card. `people`: who to ask (./askPeople). */
 export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "authorName" | "body" | "metadata" | "createdAt">, thread: Array<Pick<ChatRow, "authorName" | "body">>, teammate: Teammate, people: readonly string[] = [], records: RecordsFirst | null = null): string {
   const at = card.createdAt instanceof Date ? card.createdAt.getTime() : new Date(card.createdAt).getTime();
@@ -372,7 +375,7 @@ export function followThroughNote(card: Pick<ChatRow, "id" | "quickAction" | "au
     "",
     "A TASK CARD (Instinct's task with a checklist): LeadFlow claims it for you when you start, so go straight to the work and go through each item. In finish_card, done_items is the ids of the items you really finished: LeadFlow ticks exactly those, and closes the task when you end it as handled. Leave the others out (a person can take the task over from you).",
     "THE WHOLE CARD IS YOURS: do every part of it yourself, also what is usually another teammate's area (the schedule, the team in the field, a payment link, the customer). You have the same tools as they do, and nobody else is called in. Leave only what a person must decide or do.",
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). What the customer asked for is done and they were told: that's \"handled\". Things they didn't ask about (for example the cleaning still has no team on the schedule) never keep their card open (owner, 2026-12-30: \"it should send the text messge and close\"). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings. Once you know what needs doing, resolve_card does it all and finishes the card in one call: the steps, then the same finish (finish_card still works the same way).",
+`WHEN YOU'RE DONE: ${FINISH_HOW} In finish_card (or resolve_card's finish): outcome \"handled\" when everything is done, \"needs_you\" when a person still has to do something (say what in the summary). What the customer asked for is done and they were told: that's \"handled\". Things they didn't ask about (for example the cleaning still has no team on the schedule) never keep their card open (owner, 2026-12-30: \"it should send the text messge and close\"). Put your message in it (message): it goes under the card, and your work on the card ends there. The message: one to three short sentences: what you did (who you texted or called, what you changed or saved) and what's left for a person, if anything. No greetings.`,
     ...(records ? ["", records.note] : []),
   ].join("\n");
 }
@@ -629,7 +632,7 @@ type LookWork = {
 
 /** Posts how a look ended as a new message in the card's thread; the card's line then shows it. */
 async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardSend?: CardSend | null }): Promise<number> {
-  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from, ...(look.reminder ? { reminder: true } : {}) },
+  const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from, ...(look.reminder ? { reminder: true, check: look.reminder.check.slice(0, 300) } : {}) },
     ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}) },
     ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}), ...(input.cardSend ? { cardSend: input.cardSend } : {}) };
   return insertId(await db.insert(opsChatMessages).values({ channel: root.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: input.text.slice(0, 8000),
@@ -684,6 +687,19 @@ export function onlyChecking(calls: ReadonlyArray<{ name: string; input: Record<
   const list = (value: unknown) => Array.isArray(value) && value.length > 0;
   return input.nothing_new === true && input.outcome !== "handled" && input.only_ok_left !== true && input.same_job_as === undefined
     && !list(input.done_items) && !list(input.drop_reminders) && !input.check_back;
+}
+
+/** Why code sends a card to Sonnet 5.6 from the start under "Haiku works" (owner-approved 2027-01-01: "Use Sonnet when the
+ * request is ... sensitive"): a second try after being cut off, a declined payment, a money step open on the card, or a
+ * booking change that left a schedule conflict, a fee or money for a decision. Null: Haiku works it (and hands it over itself
+ * when it needs more judgment). */
+export async function sonnetFirst(root: Pick<CardRow, "quickAction" | "metadata" | "cardStatus">, resumed: boolean, flagsOpen: (ids: string[] | null) => Promise<Map<string, string>>): Promise<string | null> {
+  if (resumed) return "resumed";
+  if (root.quickAction === "payment_recovery") return "sensitive";
+  const { cardSteps } = await import("./cardFollowUp");
+  if (cardSteps(root).some((step) => !step.done && isMoneyStep(step.title))) return "sensitive";
+  const open = await flagsOpen(null).catch(() => new Map<string, string>());
+  return Array.from(open.keys()).some((id) => ["conflict", "fee", "money"].includes(changeFlagOf(id)?.kind ?? "")) ? "sensitive" : null;
 }
 
 /** The teammate works the card: their AI turn with their tools, then how it went is saved on their message. Never throws. */
@@ -746,7 +762,18 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     /** The card's tools, for resolve_card's steps (set once the list is made, below). */
     let cardTools: ReadonlySet<string> = new Set();
     const doing = work.typing ? showDoing(work.typing) : undefined;
+    // "Haiku works" (owner-approved 2027-01-01): once Sonnet carries on from Haiku, nothing that worked is done again, also as a
+    // step of resolve_card (each step comes through here).
+    let carriedOn = false;
+    const doneBefore = new Set<string>();
     const runTool: MayaToolRunner = async (name, input) => {
+      const key = name === "finish_card" || name === RESOLVE_CARD || READ_ONLY.includes(name) ? null : callKey(name, input);
+      if (key && carriedOn && doneBefore.has(key)) return { output: { error: ALREADY_DONE } };
+      const result = await runCardTool(name, input);
+      if (key && !carriedOn && !stepProblem(result)) doneBefore.add(key);
+      return result;
+    };
+    const runCardTool: MayaToolRunner = async (name, input) => {
       // The whole plan in one call (AI cost Phase 2, ./resolveCard): each step comes back through this same runner.
       if (name === RESOLVE_CARD) {
         lastMessage = null;
@@ -849,14 +876,21 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     // can't end the look (a reminder came due, or work from a first try is on the card), Sonnet does it all.
     const pick = await chosenModel(deps, look ? "card_recheck" : "card_work");
     const checks = pick.check && Boolean(look && !look.reminder && !before.length && !resume);
-    const model = pick.check && !checks ? pick.escalateTo ?? deps.model : pick.model;
-    const routing = checks ? { escalateTo: pick.escalateTo, handOver: (calls: ReadonlyArray<{ name: string; input: Record<string, unknown> }>) => !onlyChecking(calls), handOverText: true }
-      : model !== pick.escalateTo && pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: (name: string) => RUN_TOGETHER.has(name) } : {};
+    // "Haiku works, Sonnet for hard cases" (owner-approved 2027-01-01): Haiku works the card from start to finish and hands it to
+    // Sonnet when it needs more judgment. What code already knows is sensitive goes to Sonnet from the start.
+    const sonnet = pick.works && pick.escalateTo ? await sonnetFirst(root, Boolean(resume) || before.length > 0, flagsOpen) : null;
+    const model = (pick.check && !checks) || sonnet ? pick.escalateTo ?? deps.model : pick.model;
+    const lookups = (name: string) => RUN_TOGETHER.has(name);
+    const routing = sonnet ? { routed: sonnet }
+      : pick.works ? { ...pickRouting(pick, lookups), notGuarded: (name: string) => lookups(name) || name === "finish_card" || name === RESOLVE_CARD, onEscalate: () => { carriedOn = true; } }
+      : checks ? { escalateTo: pick.escalateTo, handOver: (calls: ReadonlyArray<{ name: string; input: Record<string, unknown> }>) => !onlyChecking(calls), handOverText: true }
+      : model !== pick.escalateTo && pick.escalateTo ? { escalateTo: pick.escalateTo, repeatable: lookups } : {};
     const result = await runMayaTurn({ client, model, ...routing, system, tools, conversation, runTool, ...(doing ? { onTool: doing } : {}),
       ...(records ? { alreadyRead: records.read } : {}),
-      // Their message came with finish_card (or resolve_card, which finishes the card only when every step worked), by
-      // itself: that was the last step.
-      finishedMessage: (names) => (names.length === 1 && (names[0] === "finish_card" || names[0] === RESOLVE_CARD) ? lastMessage ?? (nothingNew ? "Nothing new." : null) : null),
+      // Their message came with finish_card (or resolve_card, which finishes the card only when every step worked): that was
+      // the last step. Finishing after the work in the same call (owner-approved 2027-01-01) counts only when it all worked.
+      finishedMessage: (names, allWorked) => { const last = names[names.length - 1]; return (last === "finish_card" || last === RESOLVE_CARD) && (names.length === 1 || allWorked) ? lastMessage ?? (nothingNew ? "Nothing new." : null) : null; },
+      finishing: (name) => name === "finish_card" || name === RESOLVE_CARD,
       // Lookups asked for together run together (AI cost Phase 2).
       together: (name) => RUN_TOGETHER.has(name),
       usageTag: { source: "card", kind: handoff ? "handoff" : root.quickAction ?? "ask", agent: teammate.name, refId: root.id },
@@ -993,7 +1027,7 @@ export async function lookAtCard(db: Db, deps: FollowThroughDeps, input: { cardI
     records ? LOOK_FIRST_READ : LOOK_FIRST, "",
     CARD_RULES_POINTER, "",
     "ON A TASK CARD, LeadFlow ticks exactly the done_items you give in finish_card, and closes the task when you end it as handled. A step about money (a refund, a charge, a fee, a credit) is done only when the records show it or a person said what was decided; \"I handled it\" alone doesn't settle it.",
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself, with your message in it (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings. Once you know what needs doing, resolve_card does it all and finishes the card in one call: the steps, then the same finish (finish_card still works the same way).",
+`WHEN YOU'RE DONE: ${FINISH_HOW} Put your message in the finish (message): one to three short sentences saying what changed, what you did, and what is left for a person, if anything. No greetings.`,
     ...(records ? ["", records.note] : []),
   ].join("\n");
   const working = (() => { try { return (deps.typing ? deps.typing(agentTypingKey({ threadParentId: root.id }, teammate.channel), teammate.name, teammate.channel) : deps.working?.(teammate.channel, teammate.name)) ?? null; } catch { return null; } })();
@@ -1008,8 +1042,30 @@ export async function lookForReminder(db: Db, deps: FollowThroughDeps, input: { 
   for (let tries = 0; inFlight.has(input.cardId) && tries < 150; tries += 1) await new Promise((resolve) => setTimeout(resolve, waitMs));
   const mine = !inFlight.has(input.cardId);
   if (mine) inFlight.add(input.cardId);
-  try { return await lookAtCard(db, deps, { ...input, seen: Date.now(), events: [] }); }
+  try {
+    if (!input.reminder.person && await sameCheckNoAi(db, input.cardId, input.teammate, input.reminder.check)) return "checked";
+    return await lookAtCard(db, deps, { ...input, seen: Date.now(), events: [] });
+  }
   finally { if (mine) inFlight.delete(input.cardId); }
+}
+
+/** AI cost Phase 4 (owner-approved 2027-01-01, ./cardDuty sameCheckJustDone): the same check was just done on this card and
+ * nothing happened since, the customer included, so no AI is called. Counted in ai_usage as model "code" with no AI calls. */
+async function sameCheckNoAi(db: Db, cardId: number, teammate: Teammate, check: string): Promise<boolean> {
+  try {
+    const [{ cardThread, customerWroteSince }, { sameCheckJustDone }] = await Promise.all([import("./cardFollowUp"), import("./cardDuty")]);
+    const now = Date.now(), card = await readCard(db, cardId);
+    const at = card ? sameCheckJustDone(await cardThread(db, cardId), teammate.name, check, now) : null;
+    if (!card || at === null || await customerWroteSince(db, card, at, now)) return false;
+    console.info(`[After the card] ${teammate.name}'s reminder on card ${cardId} is the same check done at ${new Date(at).toISOString()}, with nothing new since: no AI`);
+    const { recordAiUsage } = await import("../aiUsage");
+    recordAiUsage({ source: "card", kind: `look:${card.quickAction}`, agent: teammate.name, model: "code", ok: true, aiCalls: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, refId: cardId },
+      [{ type: "skip", step: 0, atMs: now, ok: true, durationMs: 0, model: "code", toolName: "same_check" }]);
+    return true;
+  } catch (error) {
+    console.warn(`[After the card] same-check test on card ${cardId} skipped:`, error instanceof Error ? error.message : error);
+    return false;
+  }
 }
 
 /** Something new on a card (./cardFollowUp cardsToLookAt): claimed first, so one server looks at it once. Never throws. */

@@ -184,7 +184,7 @@ export function handoffNote(card: Pick<ChatRow, "id" | "quickAction" | "authorNa
     "Do only what you were asked (and what that clearly needs). Don't redo what others on this card already did. If this card is a task someone else claimed, don't claim it or close it: just do your part.",
     "No more teammates can be asked on this card: if something is left that you can't do, leave it for a person.",
     leaveForPerson,
-    "WHEN YOU'RE DONE: once you have the results of everything else, call finish_card, by itself: \"handled\" when what you were asked is done, \"needs_you\" when a person still has to do something (say what). Put your reply to them in it (message); your work ends there. The reply: one to three short sentences, starting with what you did. No greetings.",
+    "WHEN YOU'RE DONE: resolve_card is the way to do it: once you know what needs doing, give every step and how it ends in that one call; LeadFlow does the steps in order, with every check, and finishes only if all of them worked. You can also call your tools and put finish_card last in the same call: it counts only when everything before it worked. In the finish: \"handled\" when what you were asked is done, \"needs_you\" when a person still has to do something (say what). Put your reply to them in it (message); your work ends there. The reply: one to three short sentences, starting with what you did. No greetings.",
     ...(records ? ["", records.note] : []),
   ].join("\n");
 }

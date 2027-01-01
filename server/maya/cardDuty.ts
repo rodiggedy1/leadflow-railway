@@ -72,3 +72,23 @@ export function customerCheckNote(sent: { count: number; when: string | null } |
       : "No answer: is one still needed? If not, finish the card. If it is, write one short, friendly follow-up for a person's OK, only when it helps the customer, and never a second one: after that, ask a person whether to call them or close this.",
   ].join(" ");
 }
+
+/** AI cost Phase 4 (owner-approved 2027-01-01: "Where code can conclusively determine that nothing needs doing, do not call
+ * either Haiku or Sonnet"): a reminder comes up again with the same check on the same card, and this teammate already did
+ * that very check here within SAME_CHECK_MS with nobody writing on the card since (a customer is checked apart, by the caller).
+ * Nothing has changed, so the answer would be the same. Returns when that check was done (null: look as usual). A reminder a
+ * person asked for is always looked at (the caller). */
+export const SAME_CHECK_MS = 30 * 60_000;
+export function sameCheckJustDone(rows: readonly CardThreadRow[], teammate: string, check: string, now: number): number | null {
+  const wanted = check.trim();
+  if (!wanted) return null;
+  const last = rows.slice().reverse().find((row) => {
+    if (row.authorName !== teammate || !isAiRow(row)) return false;
+    const look = objectOf(row.metadata).agentFollowThrough?.look;
+    return look?.reminder === true && typeof look.check === "string" && look.check.trim() === wanted;
+  });
+  if (!last || last.at > now || now - last.at > SAME_CHECK_MS) return null;
+  if (objectOf(last.metadata).agentFollowThrough?.state === "failed") return null;
+  // A person (or the customer, in the card's thread) wrote on the card since: that is news.
+  return rows.some((row) => row.at > last.at && row.authorRole !== "system" && !isAiRow(row) && row.body.trim()) ? null : last.at;
+}

@@ -248,6 +248,7 @@ const AI_PRICE_NOTE: Record<AiModelChoice, string> = {
   haiku: "$0.10 in / $0.50 out per million tokens ($0.50 / $2.50 when one request is over 100K tokens)",
   opus: "$4 in / $20 out per million tokens",
   haiku_check: "Haiku's price for checks that find nothing new; Sonnet's when there's work",
+  haiku_works: "Haiku's price for routine work; Sonnet's for the hard cases it hands over",
 };
 
 /** AI models (AI cost Phase 3, owner-approved 2026-12-31): which model does each AI job. Takes effect from the next AI call;

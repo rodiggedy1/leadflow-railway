@@ -601,7 +601,7 @@ export const settingsRouter = router({
     const { readAiModelChoices } = await import("../shared/aiModels");
     return { choices: readAiModelChoices(await getSetting(AI_MODEL_SETTING, "")) };
   }),
-  setAiModel: adminAgentProcedure.input(z.object({ key: z.string().max(60), choice: z.enum(["sonnet", "haiku", "opus", "haiku_check"]) })).mutation(async ({ input }) => {
+  setAiModel: adminAgentProcedure.input(z.object({ key: z.string().max(60), choice: z.enum(["sonnet", "haiku", "opus", "haiku_check", "haiku_works"]) })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const { AI_MODEL_SETTING, clearAiModelCache } = await import("./aiModels");

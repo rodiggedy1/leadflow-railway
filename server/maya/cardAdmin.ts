@@ -55,7 +55,7 @@ export async function readRecordsFirst(tools: Pick<MayaTools, "definitions" | "r
 
 /** What the teammate reads about looking first. */
 export const LOOK_FIRST = "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act.";
-export const LOOK_FIRST_READ = "LOOK FIRST: read the customer's records at the end of this message (their texts, calls, bookings and open tasks) and the card's thread before you act. Look up anything else you need, and check again with the tools whatever may have changed.";
+export const LOOK_FIRST_READ = "LOOK FIRST: read the customer's records at the end of this message (their texts, calls, bookings and open tasks) and the card's thread before you act. LeadFlow read those records when this started, so they are current: don't read them again. Look up anything else you need that isn't there.";
 
 type Finish = { outcome: "handled" | "needs_you"; doneItems: string[] };
 const itemIds = (value: unknown): string[] => (Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string" && Boolean(id.trim())).map((id) => id.trim());
