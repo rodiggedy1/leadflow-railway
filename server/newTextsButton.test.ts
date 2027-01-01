@@ -5,9 +5,10 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  ArrivalCard, MAX_CARDS, textCardWords, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivalCards, closeTextCard, loadTextCardsStore, TEXT_CARDS_STORAGE_KEY, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
+  ArrivalCard, TextCard, MAX_CARDS, textCardWords, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivalCards, closeTextCard, loadTextCardsStore, TEXT_CARDS_STORAGE_KEY, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
 } from "../client/src/baseboard/NewTextsButton";
 import type { BoardTextConversation } from "../client/src/baseboard/boardTextsModel";
+import { lastExchange } from "../client/src/baseboard/textCardHistory";
 import type { CommandSearchTexts } from "../client/src/baseboard/BoardTexts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -180,19 +181,53 @@ describe("arrival cards", () => {
     const source = read("client/src/baseboard/NewTextsButton.tsx");
     expect(source).toContain("const open = () => { texts.onOpen(conversation); onOpened?.(); };");
     expect(source).toContain('onClick={(event) => { if (!(event.target as Element).closest("button, a")) open(); }}>');
-    expect(source).toContain("onOpened={onGone} onClose={leave} />");
+    expect(source).toContain("onOpened: onGone, onClose: leave };");
   });
 
   it("once someone replied: no waiting dot, what it is about (if there is a summary) and the reply under it", () => {
     const answered = text(40, "Dana Reyes", 1, "We'll be there at 9!", { hasUnanswered: false, aiSummary: "Asked to move Friday's cleaning" });
-    expect(textCardWords(answered)).toEqual({ message: "Asked to move Friday's cleaning", reply: "We'll be there at 9!" });
+    expect(textCardWords(answered)).toEqual({ message: "Asked to move Friday's cleaning", reply: "We'll be there at 9!", replier: null });
     const html = card(answered);
     expect(html).not.toContain("bb-sms-dot");
     expect(decode(html)).toContain("Dana Reyes Asked to move Friday's cleaning Replied · We'll be there at 9!");
     // No summary: just the reply. Nothing at all: the usual preview text.
-    expect(textCardWords({ ...answered, aiSummary: null })).toEqual({ message: null, reply: "We'll be there at 9!" });
-    expect(textCardWords({ ...answered, aiSummary: null, lastMessageText: null })).toEqual({ message: null, reply: "No message preview available." });
-    expect(textCardWords(conversations[1]!)).toEqual({ message: "Can you come Friday instead of Thursday?", reply: null });
+    expect(textCardWords({ ...answered, aiSummary: null })).toEqual({ message: null, reply: "We'll be there at 9!", replier: null });
+    expect(textCardWords({ ...answered, aiSummary: null, lastMessageText: null })).toEqual({ message: null, reply: "No message preview available.", replier: null });
+    expect(textCardWords(conversations[1]!)).toEqual({ message: "Can you come Friday instead of Thursday?", reply: null, replier: null });
+  });
+
+  it("once someone replied: the customer's last text, then the reply and who sent it in smaller text (owner, 2027-01-01)", () => {
+    const history = JSON.stringify([
+      { role: "user", content: "Hi, are you open Saturday?", ts: 1 },
+      { role: "assistant", content: "Yes we are!", ts: 2, senderName: "Instinct" },
+      { role: "user", content: "Do I need to leave out any supplies for Friday, or does the team bring everything?", ts: 3 },
+      { role: "note", content: "Staff note, not a reply", ts: 4, senderName: "Jo" },
+      { role: "assistant", content: "The team brings everything, nothing needed on your end.", ts: 5, senderName: "Instinct" },
+    ]);
+    const exchange = lastExchange(history);
+    expect(exchange).toEqual({
+      customer: "Do I need to leave out any supplies for Friday, or does the team bring everything?",
+      reply: "The team brings everything, nothing needed on your end.", replier: "Instinct",
+    });
+    const answered = text(41, "Nora Fictional", 1, "The team brings everything, nothing needed on your end.", { hasUnanswered: false, aiSummary: "Asked about supplies" });
+    expect(textCardWords(answered, exchange)).toEqual({ message: exchange!.customer, reply: exchange!.reply, replier: "Instinct" });
+    const html = renderToStaticMarkup(React.createElement(TextCard, { texts: texts([]), conversation: answered, nowMs: NOW, exchange }));
+    expect(decode(html)).toContain("Nora Fictional Do I need to leave out any supplies for Friday, or does the team bring everything? Instinct replied · The team brings everything, nothing needed on your end.");
+    expect(html).toContain('class="bb-sms-rep is-exchange"');
+    // A person who replied is named; a reply with no sender is Instinct's.
+    expect(lastExchange(JSON.stringify([{ role: "user", content: "Thanks!" }, { role: "assistant", content: "Anytime", senderName: "Jo" }]))!.replier).toBe("Jo");
+    expect(lastExchange([{ role: "user", content: "Thanks!" }, { role: "assistant", content: "Anytime" }])!.replier).toBe("Instinct");
+    // No reply after their last text, no customer text, or unreadable history: the card shows what it did before.
+    expect(lastExchange(JSON.stringify([{ role: "assistant", content: "Hi" }, { role: "user", content: "Still there?" }]))).toEqual({ customer: "Still there?", reply: null, replier: null });
+    expect(textCardWords(answered, { customer: "Still there?", reply: null, replier: null })).toEqual({ message: "Asked about supplies", reply: answered.lastMessageText, replier: null });
+    expect(lastExchange(JSON.stringify([{ role: "assistant", content: "Hi" }]))).toBeNull();
+    expect(lastExchange("not json")).toBeNull();
+    expect(textCardWords(answered, null).replier).toBeNull();
+    // A waiting text keeps its own words and never needs the history.
+    expect(textCardWords(conversations[1]!, exchange)).toEqual({ message: "Can you come Friday instead of Thursday?", reply: null, replier: null });
+    const source = read("client/src/baseboard/NewTextsButton.tsx");
+    expect(source).toContain("const withHistory = Boolean(useContext(QueryClientContext)) && !conversation.hasUnanswered;");
+    expect(read("client/src/baseboard/textCardHistory.ts")).toContain("trpc.leads.getCsConversation.useQuery({ sessionId }");
   });
 
   it("keeps the other cards' slide-in and the tuck into the button; the X and arrow show on hover", () => {
@@ -341,7 +376,7 @@ describe("text cards on every page (owner-approved 2027-01-01, \"Every page\")",
     expect(source).toContain("window.localStorage.setItem(TEXT_CARDS_STORAGE_KEY, JSON.stringify(store));");
     expect(source).toContain('if (event.key === TEXT_CARDS_STORAGE_KEY) setStore(loadTextCardsStore(event.newValue, Date.now()));');
     expect(source).toContain("onGone={() => close(conversation)}");
-    expect(source).toContain("onOpened={onGone} onClose={leave} />");
+    expect(source).toContain("onOpened: onGone, onClose: leave };");
   });
 
   it("a card already shown does not slide in again when the page changes", () => {

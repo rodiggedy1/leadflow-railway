@@ -46,3 +46,15 @@ up to 3 cards after a refresh, where before a refresh showed none.
 - Code: revert this commit (git revert <sha>) and release as usual.
 - Database: none (no database change).
 - Browser storage: the new key leadflow.baseboard.textCards.v1 is simply ignored after a rollback.
+
+## Added: the last exchange on answered cards (owner, 2027-01-01)
+"it has the client name and message and then the instinct reply at the bottom in smaller text"
+
+- An answered text's card now shows the customer's last text as the main line and, under it in smaller grey text,
+  a reply arrow and "Instinct replied · <reply>" (or the staff member's name when a person replied).
+- Where it comes from: the same conversation history the reply drawer already loads (leads.getCsConversation), read only,
+  kept 30 minutes, so opening the card's drawer is instant too. Loaded only for answered cards (at most 3 on screen).
+  No server change, no new query, no database change.
+- Until the history loads, or if it can't be read, the card shows exactly what it showed before.
+- Files: client/src/baseboard/textCardHistory.ts (new), NewTextsButton.tsx, new-texts.css, server/newTextsButton.test.ts.
+- Rollback: revert this commit (code). Database: nothing to undo.

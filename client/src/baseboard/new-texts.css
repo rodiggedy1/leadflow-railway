@@ -92,3 +92,7 @@
   .bb-root .bb-nt-button span, .bb-root .bb-nt-faces { display: none; }
   .bb-root .bb-nt-button { width: 30px; padding: 0; justify-content: center; }
 }
+/* The reply under the customer's last text (owner, 2027-01-01): a small reply arrow, then "Instinct replied · …". */
+.bb-root .bb-sms-rep.is-exchange { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; -webkit-line-clamp: unset; }
+.bb-root .bb-sms-rep.is-exchange > span { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.bb-root .bb-sms-rep-ic { flex: none; width: 14px; height: 14px; margin-top: 1px; color: #9a9ea6; }

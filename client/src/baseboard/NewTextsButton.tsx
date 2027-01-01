@@ -21,12 +21,14 @@
 //   the cards already pop up): the 5 most recent texts, newest first, Show more for 10, Thumbtack's automatic notice left
 //   out. Picking a person opens the existing reply drawer and the box closes so it does not cover the drawer.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronRight, MessageSquareText, X } from "lucide-react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { ChevronRight, MessageSquareText, Reply, X } from "lucide-react";
 import { customerTime as alertCustomerTime } from "@/lib/smsTextAlerts";
 import { LATE_AFTER_MS, textName, textPreview, textTime, timeLabel, type BoardTextConversation } from "./boardTextsModel";
 import type { CommandSearchTexts } from "./BoardTexts";
 import { InArrivalSlot } from "./arrivalStack";
+import { useTextExchange, type TextExchange } from "./textCardHistory";
 import "./cards.css";
 import "./new-texts.css";
 
@@ -179,13 +181,16 @@ function NewTexts({ texts, info, open, onToggle, onClose }: { texts: CommandSear
   );
 }
 
-/** The text part of the card: their words while they wait for a reply; once someone replied, what the conversation is about
- *  (if Command Chat has a summary) and the reply under it. */
-export function textCardWords(conversation: BoardTextConversation): { message: string | null; reply: string | null } {
+/** The text part of the card: their words while they wait for a reply. Once someone replied: the customer's last text and,
+ *  under it in smaller text, the reply and who sent it (owner, 2027-01-01: "the client name and message and then the
+ *  instinct reply at the bottom in smaller text"), read from the conversation's history (`exchange`). Until that has
+ *  loaded, or if it can't be read: what the conversation is about (if Command Chat has a summary) and the reply, as before. */
+export function textCardWords(conversation: BoardTextConversation, exchange: TextExchange | null = null): { message: string | null; reply: string | null; replier: string | null } {
   const last = conversation.lastMessageText?.trim() || null;
-  if (conversation.hasUnanswered) return { message: last || textPreview(conversation), reply: null };
+  if (conversation.hasUnanswered) return { message: last || textPreview(conversation), reply: null, replier: null };
+  if (exchange?.customer && exchange.reply) return { message: exchange.customer, reply: exchange.reply, replier: exchange.replier };
   const summary = conversation.aiSummary?.trim() || null;
-  return { message: summary, reply: last ?? (summary ? null : textPreview(conversation)) };
+  return { message: summary, reply: last ?? (summary ? null : textPreview(conversation)), replier: null };
 }
 
 /** The small green messages icon on the card's top line. */
@@ -196,14 +201,16 @@ const SmsIcon = () => (
 );
 
 /** One text as a card that looks like a text message. A click anywhere on it opens the existing reply drawer. */
-export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, settled = false, onOpened, onClose }: {
+export function TextCard({ texts, conversation, nowMs, late = false, index = 0, leaving = false, settled = false, exchange = null, onOpened, onClose }: {
   texts: CommandSearchTexts; conversation: BoardTextConversation; nowMs: number; late?: boolean; index?: number; leaving?: boolean;
+  /** The customer's last text and the reply after it, from the conversation's history (see textCardWords). */
+  exchange?: TextExchange | null;
   /** Already on screen before the page changed: no slide-in again. */
   settled?: boolean;
   onOpened?: () => void; onClose?: () => void;
 }) {
   const name = textName(conversation);
-  const { message, reply } = textCardWords(conversation);
+  const { message, reply, replier } = textCardWords(conversation, exchange);
   const waiting = conversation.hasUnanswered;
   const open = () => { texts.onOpen(conversation); onOpened?.(); };
   return (
@@ -218,7 +225,7 @@ export function TextCard({ texts, conversation, nowMs, late = false, index = 0, 
           <span className="bb-sms-words">
             <span className="bb-sms-who"><b>{name}</b>{waiting ? <i className="bb-sms-dot" title="Waiting for a reply" /> : null}</span>
             {message ? <span className="bb-sms-msg">{message}</span> : null}
-            {reply ? <span className="bb-sms-rep"><em>Replied</em> · {reply}</span> : null}
+            {reply ? <span className={`bb-sms-rep${replier ? " is-exchange" : ""}`}>{replier ? <Reply className="bb-sms-rep-ic" aria-hidden="true" /> : null}<span><em>{replier ? `${replier} replied` : "Replied"}</em> · {reply}</span></span> : null}
           </span>
         </span>
         <span className="bb-sms-go" aria-hidden="true"><ChevronRight /></span>
@@ -236,6 +243,8 @@ export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now(), c
   const [settled] = useState(() => cardKey !== undefined && shownCards.has(cardKey));
   useEffect(() => { if (cardKey !== undefined) shownCards.add(cardKey); }, [cardKey]);
   const [leaving, setLeaving] = useState(false);
+  // Only an answered text needs the history (a waiting one already shows the customer's words), and only inside the app.
+  const withHistory = Boolean(useContext(QueryClientContext)) && !conversation.hasUnanswered;
   const leave = () => setLeaving(true);
   const gone = useRef(onGone);
   gone.current = onGone;
@@ -244,7 +253,14 @@ export function ArrivalCard({ texts, conversation, onGone, nowMs = Date.now(), c
     const timer = setTimeout(() => gone.current(), 360);
     return () => clearTimeout(timer);
   }, [leaving]);
-  return <TextCard texts={texts} conversation={conversation} nowMs={nowMs} leaving={leaving} settled={settled} onOpened={onGone} onClose={leave} />;
+  const props = { texts, conversation, nowMs, leaving, settled, onOpened: onGone, onClose: leave };
+  return withHistory ? <TextCardWithExchange {...props} /> : <TextCard {...props} />;
+}
+
+/** The card of an answered text, with the customer's last text and the reply read from the conversation's history. */
+function TextCardWithExchange(props: React.ComponentProps<typeof TextCard>) {
+  const exchange = useTextExchange(props.conversation.id, true);
+  return <TextCard {...props} exchange={exchange} />;
 }
 
 /** The box the Texts button opens: the most recent texts, newest first. Picking one opens the existing reply drawer. */
