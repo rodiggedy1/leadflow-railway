@@ -130,7 +130,7 @@ run("Money Desk on a real local database", () => {
     expect(second.posted).toBe(false);
     const [rows] = await pool.query("SELECT channel, authorName, body FROM ops_chat_messages WHERE activeDedupKey = ?", [`money-desk:${today}`]) as any;
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ channel: "command", authorName: "Maya" });
+    expect(rows[0]).toMatchObject({ channel: "command", authorName: "LeadFlow" });
     expect(posts).toEqual(["new_message"]);
   });
 
@@ -140,7 +140,7 @@ run("Money Desk on a real local database", () => {
     expect(await postMoneyDeskBoard(db, snapshot, (event) => events.push(event))).toEqual({ posted: 5 });
     expect(await postMoneyDeskBoard(db, snapshot, (event) => events.push(event))).toEqual({ posted: 0 });
     const [rows] = await pool.query("SELECT channel, authorName, authorRole, metadata FROM ops_chat_messages WHERE activeDedupKey LIKE ? ORDER BY id", [`money-desk-board:${today}:%`]) as any;
-    expect(rows.map((row: any) => row.authorName)).toEqual(["Maya", "Rafael", "Rafael", "Rafael", "Sofia"]);
+    expect(rows.map((row: any) => row.authorName)).toEqual(["LeadFlow", "Rafael", "Rafael", "Rafael", "Sofia"]);
     expect(rows.every((row: any) => row.channel === "money-desk" && row.authorRole === "agent")).toBe(true);
     const quoted = JSON.parse(rows[1].metadata).moneyDeskCard;
     expect(quoted).toMatchObject({ kind: "list", day: today, card: { key: "quoted" } });

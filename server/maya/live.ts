@@ -161,8 +161,10 @@ export function timerWake(db: Parameters<typeof continueAfterCall>[0], deps: May
     if (card && onCard && cardIsOpen(card)) {
       if (!await deps.switchOn()) return "skipped";
       const tell = await personToTell(db, request, Date.now());
-      const ended = await lookForReminder(db, await withCardTools(db, deps), { cardId: card.id, anchorId: row.id, teammate, reminder: { check: timer.check, tell, person: Boolean(tell) && tell === request.authorName,
-        note: [timerWakeNote(timer, row.body, tell), ...(timer.waitFor === "customer" ? [customerCheckNote(await unansweredBy(db, cardCustomerPhone(card.metadata)).catch(() => null))] : [])].join("\n\n") } });
+      const ended = await lookForReminder(db, await withCardTools(db, deps), { cardId: card.id, anchorId: row.id, teammate, reminder: { check: timer.check, tell, person: Boolean(tell) && tell === request.authorName, ...(timer.waitFor ? { waitFor: timer.waitFor } : {}),
+        note: [timerWakeNote(timer, row.body, tell), ...(timer.waitFor === "customer" ? [customerCheckNote(await unansweredBy(db, cardCustomerPhone(card.metadata)).catch(() => null))] : []),
+          // Owner-approved 2027-01-01: a check that finds nothing new posts nothing; one a person asked for always answers them.
+          ...(Boolean(tell) && tell === request.authorName ? [] : ["If nothing changed since your last message on this card, finish with nothing_new true: nothing is posted."])].join("\n\n") } });
       if (ended !== "skipped") return ended === "failed" ? "failed" : "answered";
     }
     // A timer set while working a card (owner, 2026-12-27): the same ask-first rule as on the card.

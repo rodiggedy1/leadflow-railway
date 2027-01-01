@@ -32,9 +32,16 @@ function dayTime(ms: number): number {
   return hour >= OPEN_HOUR && hour < CLOSE_HOUR ? ms : morning(ms, hour < OPEN_HOUR ? 0 : 1);
 }
 
-/** After this many checks in a row with nothing new, at least this long until the next one. The checks never stop. */
+/** A teammate's own reminders on a card: after this many checks in a row with nothing new, at least this long until the next one. */
 export const CHECK_GAPS_MS: readonly number[] = [0, 0, 0, 2 * HOUR_MS, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
 export const checkGap = (quiet: number) => CHECK_GAPS_MS[Math.min(Math.max(0, quiet), CHECK_GAPS_MS.length - 1)]!;
+
+/** LeadFlow's own checks on a customer's answer (owner-approved 2027-01-01: "Three consecutive quiet checks before stopping"):
+ * the first as before, the second at least 3 days later, the third at least 7 days later, then no more. Only a change that
+ * mattered to the open work starts the count again (./cardFollowUp: a look that posted, or a person writing on the card). */
+export const MAX_QUIET_CHECKS = 3;
+export const CUSTOMER_CHECK_GAPS_MS: readonly number[] = [0, 3 * DAY_MS, 7 * DAY_MS];
+const customerCheckGap = (quiet: number) => CUSTOMER_CHECK_GAPS_MS[Math.min(Math.max(0, quiet), CUSTOMER_CHECK_GAPS_MS.length - 1)]!;
 
 /** The latest a check about an appointment still helps (owner-approved 2027-01-01: "All appointment-related reminders must
  * occur early enough to be useful before the appointment"): three hours before it starts; for a start before 11 AM, 5 PM the
@@ -62,8 +69,22 @@ export function customerCheckAt(input: { now: number; nextCleaning: number | nul
   if (!appointment) return checkAtByCleaning(input);
   return beforeAppointment(checkAtByCleaning({ ...input, nextCleaning: appointment }), input.now, appointment);
 }
+/** Two reminders check the same thing: the same words, whatever the letter case, punctuation and spacing. */
+const NOT_A_WORD = new RegExp("[^\\p{L}\\p{N}]+", "gu");
+const purposeOf = (check: string) => check.toLowerCase().replace(NOT_A_WORD, " ").trim();
+export const samePurpose = (a: string, b: string) => Boolean(purposeOf(a)) && purposeOf(a) === purposeOf(b);
+
+/** The next check on the customer's answer, or null: three in a row found nothing new. Then one last check still comes while
+ * it can help before the card's appointment ("Appointment-related checks must remain relevant to the appointment"). */
+export function nextCustomerCheckAt(input: { now: number; nextCleaning: number | null; chosen?: number | null; quiet: number; appointment?: number | null }): number | null {
+  if (input.quiet < MAX_QUIET_CHECKS) return customerCheckAt(input);
+  const appointment = input.appointment && input.appointment > input.now ? input.appointment : null;
+  if (!appointment) return null;
+  const latest = latestUsefulCheck(appointment);
+  return latest > input.now ? latest : null;
+}
 function checkAtByCleaning(input: { now: number; nextCleaning: number | null; chosen?: number | null; quiet: number }): number {
-  const { now, chosen } = input, gap = now + checkGap(input.quiet);
+  const { now, chosen } = input, gap = now + customerCheckGap(input.quiet);
   if (chosen && chosen > now) return chosen >= gap ? chosen : dayTime(gap);
   const left = input.nextCleaning && input.nextCleaning > now ? input.nextCleaning - now : null;
   if (left !== null && left < DAY_MS) {
@@ -75,11 +96,14 @@ function checkAtByCleaning(input: { now: number; nextCleaning: number | null; ch
   return dayTime(Math.max(at, gap));
 }
 
-/** Checks in a row that found nothing new: their own reminders on this card since a customer or a person here did something. */
+/** Checks in a row that found nothing new: their own reminders on this card since something changed the open work (a person
+ * here wrote, or a look about news posted: ./cardFollowUp newsAt). The checks that posted nothing are noted as quietChecks. */
 export function quietChecks(rows: readonly CardThreadRow[], history: LookHistory): number {
   const people = rows.filter((row) => row.authorRole !== "system" && !isAiRow(row) && row.body.trim()).map((row) => row.at);
   const outside = Math.max(0, history.newsAt ?? 0, ...people);
-  return rows.filter((row) => isAiRow(row) && row.at > outside && objectOf(row.metadata).agentFollowThrough?.look?.reminder === true).length;
+  const posted = rows.filter((row) => isAiRow(row) && row.at > outside && objectOf(row.metadata).agentFollowThrough?.look?.reminder === true).length;
+  const silent = rows.flatMap((row) => { const at = objectOf(row.metadata).quietChecks; return Array.isArray(at) ? at.filter((ms) => typeof ms === "number" && ms > outside) : []; }).length;
+  return posted + silent;
 }
 
 /** Our texts since the customer last wrote. */

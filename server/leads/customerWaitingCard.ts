@@ -23,7 +23,7 @@ interface Inserter { insert(table: any): { values(row: Record<string, unknown>):
 
 export async function postCustomerWaitingCard(db: Inserter, input: WaitingCardInput, broadcast: (event: string, data: Record<string, unknown>) => void): Promise<void> {
   await db.insert(opsChatMessages).values({
-    channel: "command", authorName: "Maya", authorRole: "system", body: input.body, quickAction: WAITING_CARD_ACTION,
+    channel: "command", authorName: "LeadFlow", authorRole: "system", body: input.body, quickAction: WAITING_CARD_ACTION,
     sessionId: input.sessionId,
     metadata: JSON.stringify({ customerPhone: `+1${input.phone}`, customerName: input.name, askedAtMs: input.requestAtMs, silenceAtMs: input.anchorMs, staffReason: input.staffReason }),
   });

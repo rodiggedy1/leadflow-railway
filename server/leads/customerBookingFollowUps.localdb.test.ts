@@ -124,7 +124,7 @@ run("follow-ups for existing customers who asked to book, on a real local TiDB",
     const summary = await runConversationFollowUps(db, deps, await at(et(18, 11, 10)));
     expect(summary).toMatchObject({ cards: 1, sent: 0 });
     const [card] = await cards();
-    expect(card).toMatchObject({ channel: "command", authorName: "Maya", authorRole: "system", sessionId: ids.rae });
+    expect(card).toMatchObject({ channel: "command", authorName: "LeadFlow", authorRole: "system", sessionId: ids.rae });
     expect(card.body).toBe(`⏳ Waiting on customer — Rae Test\nAsked to book on Tue 12/15.\nNo reply to 3 follow-ups. Please call or text them, or mark this done.\n"${FOLLOW_UP}"`);
     expect(JSON.parse(card.metadata)).toEqual({ customerPhone: "+12155550410", customerName: "Rae Test", askedAtMs: et(15, 9), silenceAtMs: et(15, 9, 2), staffReason: null });
     expect(broadcasts).toEqual(["new_message"]);

@@ -537,7 +537,7 @@ export function cohortMorningLine(summaries: CohortSummary[]): string {
 /** Once a day (the day's unique key). Posts a board message only; sends no texts. */
 export async function postCohortMorningLine(db: Db, summaries: CohortSummary[], day: string, broadcast: (event: string, data: Record<string, unknown>) => void): Promise<{ posted: boolean }> {
   try {
-    await db.insert(opsChatMessages).values({ channel: COHORT_BOARD, authorName: "Maya", authorRole: "agent", body: cohortMorningLine(summaries),
+    await db.insert(opsChatMessages).values({ channel: COHORT_BOARD, authorName: "LeadFlow", authorRole: "agent", body: cohortMorningLine(summaries),
       activeDedupKey: `money-desk-board:${day}:cohorts` });
   } catch (error) {
     const value = error as { code?: string; cause?: { code?: string } };

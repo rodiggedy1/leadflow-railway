@@ -242,8 +242,8 @@ run("reminders and staff replies on cards, on a real local TiDB", () => {
     const due = await reminder(id);
     script.push(toolUse("finish_card", { outcome: "needs_you", summary: "No answer yet.", nothing_new: true, message: "@Jo Park still no answer." }));
     expect(await due.fire()).toBe("fired");
-    // A reminder always reports, even when nothing changed.
-    expect((await thread(id)).at(-1)).toMatchObject({ authorName: "Marcus", body: "@Jo Park still no answer." });
+    // Owner-approved 2027-01-01: a check that finds nothing new posts nothing; it is counted on the reminder's message.
+    expect((await thread(id)).some((message: { body: string }) => message.body === "@Jo Park still no answer.")).toBe(false);
     expect(readBoardCardState((await row(id)).metadata).doneBy).toBeNull();
   });
 

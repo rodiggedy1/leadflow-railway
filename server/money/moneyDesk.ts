@@ -466,7 +466,7 @@ export async function postMoneyDeskMorningLine(db: Db, nowMs: number, broadcast:
   if (!body) return { posted: false, line: null };
   try {
     await db.insert(opsChatMessages).values({
-      channel: "command", authorName: "Maya", authorRole: "agent", body,
+      channel: "command", authorName: "LeadFlow", authorRole: "agent", body,
       activeDedupKey: `money-desk:${snapshot.day}`,
       metadata: JSON.stringify({ moneyDesk: { day: snapshot.day, totals: snapshot.cards.map(card => ({ key: card.key, count: card.count, totalCents: card.totalCents })), href: "/admin/boards/money-desk" } }),
     });

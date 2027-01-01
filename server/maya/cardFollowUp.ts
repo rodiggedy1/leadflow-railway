@@ -479,7 +479,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
     const newest = email?.threadId ? mail.threads.get(email.threadId) : undefined;
     if (newest && newest.at > seen && !mail.list.some((row) => row.threadId === email!.threadId && Math.abs(row.at - newest.at) < 1000)) events.push(newest);
     if (phone) {
-      for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ ...text, text: `The customer texted: "${text.text}"` });
+      for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ ...text, text: `The customer texted: "${text.text}"${text.answered ? " (already answered by us)" : ""}` });
       const staff = sent.get(phone);
       if (staff && staff.at > seen) events.push(await staffTextNews(db, card.id, phone, staff, seen));
       for (const call of called) {
@@ -538,7 +538,10 @@ export async function claimLook(db: Db, due: Pick<LookDue, "anchorId" | "claimed
   return changeMetadata(db, due.anchorId, (metadata) => num(metadata.agentLook?.at) !== due.claimedAt ? null
     // What is done during the look is noted beside it (./resumeWork): kept for a second try, empty for a new look.
     : { ...metadata, agentLook: { at: now, seen: due.seen, upTo: due.upTo, tries: due.tries + 1,
-      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due), newsAt: onlyFromAi(due.events) ? due.history.newsAt ?? 0 : now },
+      looks: [...due.history.looks, now].slice(-20), chain: due.tries ? due.history.chain : lookChain(due),
+      // Only news that changed the open work starts the quiet checks again (owner-approved 2027-01-01): set after the look, by
+      // ./followThrough lookAgain, when the look was not quiet.
+      newsAt: due.history.newsAt ?? 0 },
       agentWork: due.tries && Array.isArray(metadata.agentWork) ? metadata.agentWork : [] });
 }
 
@@ -557,7 +560,9 @@ export async function waitingReminders(db: Db, cardId: number): Promise<WaitingR
 
 export type LookNoteInput = { teammate: string; events: readonly CardEvent[]; retry?: boolean; owner: string | null; reminders: readonly WaitingReminder[]; steps: readonly CardStep[]; last?: boolean;
   /** Their own reminder on the card is up: what it says (./timers timerWakeNote). */
-  reminder?: string };
+  reminder?: string;
+  /** A person asked for that reminder: it always gets an answer. */
+  personAsked?: boolean };
 /** What the teammate reads first when they come back to a card (./followThrough adds the card, its thread and the records). */
 export function lookOpening(input: LookNoteInput): string[] {
   return [
@@ -570,20 +575,24 @@ export function lookOpening(input: LookNoteInput): string[] {
 }
 
 /** How to come back to a card. */
-export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last" | "reminder">): string[] {
+export function lookRules(input: Pick<LookNoteInput, "owner" | "retry" | "last" | "reminder" | "personAsked">): string[] {
   return [
     "COMING BACK TO A CARD:",
     "- Read what happened since: the thread, the customer's texts and calls, the bookings. Work out what this card is still about and what is already settled, by anyone: you, Instinct, a coworker by text or by phone, or the customer who changed their mind.",
     "- Never do anything twice. Don't text, call, book or change what is already done; check the records first.",
     "- A step that is done, by anyone, goes in done_items. Never tick a step you can't see is done.",
     "- Everything settled: finish_card \"handled\", so the card closes. Say who or what settled it.",
-    "- Something still open: do your part now, then finish_card \"needs_you\" and say only what is still left, as it stands now. Your message replaces what you said before: rewrite a draft the news made out of date, or say it isn't needed anymore.",
+    // Owner-approved 2027-01-01: "Stop requiring agents to repeatedly restate unresolved issues, tag the same staff members and
+    // summarize previously completed work."
+    "- Something still open: do your part now, then finish_card \"needs_you\". If that changed what is left, say in one or two sentences what changed; rewrite a draft the news made out of date, or say it isn't needed anymore. Don't repeat what is still the same or what was done before: the card already shows it.",
+    "- A text marked (already answered by us) got its reply, from Instinct or the office: don't answer it again or redo what was done. Only see whether it changes what is open on this card.",
     "- A promise a coworker made, a refund, a payment, a complaint or a question nobody answered is not settled because time passed or the customer went quiet.",
     "- Say who has the next move with waiting_for. For the customer, LeadFlow sets a check for you; don't write to them again before they had time to answer.",
     "- A waiting reminder that no longer makes sense: put its id in drop_reminders. Keep one that is still needed; the card then stays open until it's checked.",
-    ...(input.reminder ? [] : ["- What came in has nothing to do with this card, or changes nothing on it: finish_card \"needs_you\" with nothing_new true. Then nothing is posted."]),
+    // Also when their own or LeadFlow's check is up (owner-approved 2027-01-01); a reminder a person asked for always gets an answer.
+    ...(input.personAsked ? [] : ["- Nothing that came in, or nothing since your last check, changes what is left: finish_card \"needs_you\" with nothing_new true. Nothing is posted and your last message stays."]),
     ...(input.owner ? [`- ${input.owner} HAS THIS CARD. It's theirs to close: don't take over what they are doing. Tick what is done, and if nothing is left say so and ask @${input.owner} whether to close it.`] : []),
-    ...(input.last ? ["- THIS IS YOUR LAST LOOK FOR NOW: only your own work was new, twice in a row. You won't be woken again until the customer or a coworker does something, so say exactly what is left and tag the person who has to do it."] : []),
+    ...(input.last ? ["- THIS IS YOUR LAST LOOK FOR NOW: only your own work was new, twice in a row. You won't be woken again until the customer or a coworker does something. If you haven't already told the person who has to do what is left, on this card, tag them once with it. If you already did, use nothing_new."] : []),
     ...(input.retry ? ["- Your last try at this look was cut off partway. Something may already have gone out: check the records and the thread before each step."] : []),
   ];
 }

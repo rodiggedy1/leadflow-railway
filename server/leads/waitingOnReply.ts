@@ -233,7 +233,7 @@ export async function postWaitingOnReplyMorningLine(db: Db, nowMs: number, broad
   const day = `${wall.year}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
   try {
     await db.insert(opsChatMessages).values({
-      channel: "command", authorName: "Maya", authorRole: "agent", body,
+      channel: "command", authorName: "LeadFlow", authorRole: "agent", body,
       activeDedupKey: `waiting-on-reply:${day}`,
       metadata: JSON.stringify({ waitingOnReply: { count: rows.length, oldestMs: Math.max(...rows.map(row => row.waitedMs)), at: nowMs } }),
     });

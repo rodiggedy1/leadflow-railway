@@ -60,7 +60,7 @@ describe("Money Desk morning posts", () => {
   const today = snapshot([[23, 842000], [6, 3120000], [11, 1460000], [5, 125000]]);
   it("posts Maya's summary, then Rafael's three lists and Sofia's money at risk, once a day each", () => {
     const posts = moneyDeskBoardPosts(today);
-    expect(posts.map((post) => post.authorName)).toEqual(["Maya", "Rafael", "Rafael", "Rafael", "Sofia"]);
+    expect(posts.map((post) => post.authorName)).toEqual(["LeadFlow", "Rafael", "Rafael", "Rafael", "Sofia"]);
     expect(posts.map((post) => post.dedupKey)).toEqual(["summary", "quoted", "regulars", "one_time", "at_risk"].map((key) => `money-desk-board:2026-12-26:${key}`));
     expect(posts[0].body).toBe(mayaGreeting(today));
     expect(posts[0].meta).toMatchObject({ kind: "summary", day: "2026-12-26" });

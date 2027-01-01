@@ -49,7 +49,7 @@ export function moneyDeskReplyCard(snapshot: MoneySnapshot): MoneyDeskCardMeta {
 export function moneyDeskBoardPosts(snapshot: MoneySnapshot): Array<{ authorName: string; body: string; dedupKey: string; meta: MoneyDeskCardMeta }> {
   const totals = snapshot.cards.map(({ key, count, totalCents, totalLabel }) => ({ key, count, totalCents, totalLabel }));
   return [
-    { authorName: "Maya", body: mayaGreeting(snapshot), dedupKey: `money-desk-board:${snapshot.day}:summary`, meta: { day: snapshot.day, kind: "summary", totals } },
+    { authorName: "LeadFlow", body: mayaGreeting(snapshot), dedupKey: `money-desk-board:${snapshot.day}:summary`, meta: { day: snapshot.day, kind: "summary", totals } },
     ...snapshot.cards.map((card, position) => ({
       authorName: card.teammate,
       body: CARD_INTRO[card.key],

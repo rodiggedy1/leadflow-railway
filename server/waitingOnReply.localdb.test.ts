@@ -69,7 +69,7 @@ run("Waiting on reply on a real local database", () => {
     expect(posts).toEqual(["new_message"]);
     const [rows] = await pool.query("SELECT channel, authorName, authorRole, body FROM ops_chat_messages WHERE activeDedupKey LIKE 'waiting-on-reply:%'");
     expect(rows).toHaveLength(1);
-    expect((rows as any[])[0]).toMatchObject({ channel: "command", authorName: "Maya", authorRole: "agent" });
+    expect((rows as any[])[0]).toMatchObject({ channel: "command", authorName: "LeadFlow", authorRole: "agent" });
     expect((rows as any[])[0].body).toMatch(/haven't answered us\. Oldest: \d+ days?\.|hasn't answered us\. Oldest: \d+ days?\./);
   });
 
