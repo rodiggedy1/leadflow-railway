@@ -19,7 +19,8 @@ export const EMAIL_CUSTOMER_TOOL: Anthropic.Tool = {
   description: "Email a customer or lead from the company email, only when the person in the chat told you to. If they already have an email conversation with us, it goes in as a reply there; otherwise it starts a new email with your subject. Use the email address on their record or lead, or the one a person gave you. Set attachPdfs true to attach the PDFs you made this turn (a proposal from make_proposal, or attach_document).",
   input_schema: { type: "object", properties: {
     email: { type: "string", description: "Their email address." },
-    customerName: { type: "string", description: "Their full name, if known." },
+    customerName: { type: "string", description: "Their full name (LeadFlow checks the email is theirs)." },
+    record: { type: "string", description: "Their LeadFlow record key from find_customer (for example booking:123): LeadFlow checks the email is theirs. Give it, or their name." },
     subject: { type: "string", description: "The subject, for a new email (a reply keeps its conversation's subject)." },
     text: { type: "string", description: "The email, plain text, warm and short, signed as Maids in Black." },
     attachPdfs: { type: "boolean", description: "true to attach the PDFs you made this turn." },

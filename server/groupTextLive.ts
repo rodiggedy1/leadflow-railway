@@ -26,8 +26,11 @@ export function sendOutcome(error: string | undefined): SendResult {
 export function liveGroupTextDeps(db: Db): GroupTextDeps {
   return {
     send: async (phone, body, name, group) => {
-      const [{ sendSms }, { ENV }, { appendCsOutboundMessage }] = await Promise.all([
-        import("./openphone"), import("./_core/env"), import("./sms/appendCsOutboundMessage")]);
+      const [{ sendSms }, { ENV }, { appendCsOutboundMessage }, { groupRecipientStillVerified }] = await Promise.all([
+        import("./openphone"), import("./_core/env"), import("./sms/appendCsOutboundMessage"), import("./maya/recipientCheck")]);
+      // Recipient check (owner-approved 2027-01-01): checked again just before it goes out; not sent when it doesn't check out.
+      const checked = await groupRecipientStillVerified({ db, messageId: group.requestMessageId ?? 0, rootId: null }, { phone, name });
+      if (!checked.ok) return { ok: false, error: `Not sent: ${checked.error}` };
       const result = await sendSms({ to: phone, content: body, fromNumberId: ENV.openPhoneCsNumberId || undefined });
       if (!result.success) return sendOutcome(result.error);
       await appendCsOutboundMessage({ db, recipientPhone: phone, recipientName: name, message: body, senderName: group.agent,

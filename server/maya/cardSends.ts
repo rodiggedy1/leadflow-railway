@@ -45,14 +45,18 @@ export function withWaitForOk(tool: Anthropic.Tool): Anthropic.Tool {
 export const WAIT_ONLY_ON_CARD = "wait_for_ok only works in an open card's thread. Write the exact words in your message and ask; send it when they say yes.";
 
 /** One message or call as it will go out, or why it can't. */
-export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name: string, input: Record<string, unknown>, files: readonly CardSendFile[]): Promise<CardSendItem | string> {
+export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name: string, input: Record<string, unknown>, files: readonly CardSendFile[],
+  check?: import("./recipientCheck").RecipientCheck): Promise<CardSendItem | string> {
   const { wait_for_ok: _asked, ...given } = input;
   const body = text(given.text), who = text(given.customerName);
   const phone = async (raw: unknown) => (await import("../utils/phone")).normalizePhone(text(raw));
   const base = { tool: name, input: given };
   switch (name) {
     case "text_customer": {
-      const to = await phone(given.phone);
+      let to = await phone(given.phone);
+      // Recipient check (owner-approved 2027-01-01): nothing waits on a card for a number that isn't theirs (a record key alone
+      // gives the record's number); the click checks again.
+      if (check && (to || text(given.record))) { const checked = await check.phone({ phone: to ?? undefined, record: given.record, name: who }); if (!checked.ok) return checked.error; to = checked.value; }
       if (!to) return "That isn't a US phone number.";
       if (!body) return "The text is empty.";
       if (body.length > 1600) return "The text is too long (1600 characters at most).";
@@ -61,6 +65,7 @@ export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name
     case "email_customer": {
       const to = text(given.email).replace(/^.*<([^>]+)>.*$/, "$1").toLowerCase();
       if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(to)) return "That isn't an email address.";
+      if (check) { const checked = await check.email({ email: to, record: given.record, name: who }); if (!checked.ok) return checked.error; }
       if (!body) return "The email is empty.";
       if (body.length > 10000) return "The email is too long (10000 characters at most).";
       const thread = await (await import("./emailCustomer")).emailThreadWith(db, to);
@@ -92,10 +97,12 @@ export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name
       } catch (error) { return error instanceof Error ? error.message : String(error); }
     }
     case "call_person": {
-      const to = text(given.phone), name = text(given.personName), about = text(given.about), words = text(given.instructions);
-      if (!to || !name) return "Give their phone number and name.";
+      let to = text(given.phone);
+      const name = text(given.personName), about = text(given.about), words = text(given.instructions);
+      if ((!to && !(check && text(given.record))) || !name) return "Give their phone number and name.";
       if (!about || words.length < 10) return "Say what the call is about and what to tell them.";
       if (words.length > 1000) return "What to say is too long (1000 characters at most).";
+      if (check) { const checked = await check.phone({ phone: to || undefined, record: given.record, name, international: true }); if (!checked.ok) return checked.error; to = checked.value; }
       return { ...base, to: `${name}, ${to}`, text: words, subject: about, contact: contactOf(to) };
     }
     default: return "This can't wait on a card.";
@@ -105,12 +112,12 @@ export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name
 const SAVED = "Nothing went out. It's on the card now, word for word, with buttons for a person; one click sends it or drops it, and finishes the card. Don't write it again in your message and don't say it was sent: say in one line why, and tag who should click. To change it, call the tool again. Then finish_card \"needs_you\", with only_ok_left true when this click is all that's left.";
 
 /** What one turn of a teammate puts on the card. The same kind of message to the same person: the last one counts. */
-export function createCardSends(db: Db, card: Pick<ChatRow, "metadata">, files: () => readonly CardSendFile[]) {
+export function createCardSends(db: Db, card: Pick<ChatRow, "metadata">, files: () => readonly CardSendFile[], check?: import("./recipientCheck").RecipientCheck) {
   const items: CardSendItem[] = [];
   return {
     items: () => items,
     async add(name: string, input: Record<string, unknown>): Promise<MayaToolResult> {
-      const item = await cardSendItem(db, card, name, input, files());
+      const item = await cardSendItem(db, card, name, input, files(), check);
       if (typeof item === "string") return { output: { error: item } };
       const same = items.findIndex((other) => isCallItem(other) === isCallItem(item) && other.contact === item.contact);
       if (same >= 0) items.splice(same, 1, item); else items.push(item);
@@ -190,7 +197,7 @@ async function takeForThread(db: Db, cardId: number, call: boolean, contact: str
 
 /** The teammate's tools in an open card's thread: a yes sends what waits once, and wait_for_ok puts new words on the card. */
 export function threadSends(db: Db, message: ChatRow, card: ChatRow, tools: MayaTools) {
-  const sends = createCardSends(db, card, () => tools.attached?.() ?? []);
+  const sends = createCardSends(db, card, () => tools.attached?.() ?? [], tools.recipients);
   return {
     items: sends.items,
     /** What goes on the reply: with new words, the card's own teammate's part is what the click finishes. */

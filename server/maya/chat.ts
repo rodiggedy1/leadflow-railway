@@ -1011,6 +1011,8 @@ function startTyping(deps: MayaDeps, message: ChatRow, teammate: Teammate): Agen
 /** afterReply: work the tools left for after the teammate's reply is posted (a call: owner, 2026-12-19, "post the response
  * first and then call"). */
 export type MayaTools = { definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply?: () => Promise<void>;
+  /** The recipient check for this turn (./recipientCheck): words held on a card are checked the same way before they wait. */
+  recipients?: import("./recipientCheck").RecipientCheck;
   /** Invoice cards under the reply (owner-approved 2026-12-25): { invoiceSetup: { id } } and/or { invoicePerson: { search } }. */
   invoiceCards?: () => Record<string, unknown> | null;
   /** The steps of a plan the teammate wrote this turn (./plans): posted under their reply, to be OK'd. */

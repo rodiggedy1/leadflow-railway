@@ -74,6 +74,7 @@ import { ATTACH_PHOTOS_TOOL, CLEANING_PHOTOS_TOOL, PHOTO_PAGE_LINK_TOOL, type Cl
 import { SHOW_REPORT_TOOL, type Report, type ReportLookup } from "./reportCard";
 import { BOARD_HISTORY_TOOL, searchBoardHistory } from "./boardMemory";
 import { EMAIL_CUSTOMER_TOOL, emailCustomer } from "./emailCustomer";
+import { createRecipientCheck, stillVerified, type RecipientCheck, type RecipientDeps } from "./recipientCheck";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -84,6 +85,10 @@ export const MAYA_ACTOR = { id: "maya-ai", name: "Maya" } as const;
 export const MAYA_SOURCE_PREFIX = "maya-chat:";
 
 const phoneProp = { type: "string", description: "The customer's phone number (any format)." };
+/** Recipient check (owner-approved 2027-01-01, ./recipientCheck): who an action is for, so LeadFlow can check the number or
+ * email is theirs. Never invent a number or email: it is refused unless it is on their LeadFlow record or the team gave it. */
+const recordProp = { type: "string", description: "Their LeadFlow record key from find_customer, schedule_for_day or upcoming_visits (for example booking:123 or leadflow:job:456): LeadFlow reads the number or email from the record and checks it is theirs (the phone can then be left out). Give it, or their name." };
+const nameProp = { type: "string", description: "Their name (LeadFlow checks the number is theirs)." };
 /** A PDF titled as a proposal, quote or estimate: always make_proposal instead (owner, 2026-12-30). */
 export const PROPOSAL_WORDS = /\b(proposals?|quotes?|quotations?|estimates?)\b/i;
 /** Owner, 2026-12-19: Maya never texts a customer unless the team told her to. Off unless set to true. */
@@ -129,26 +134,26 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "open_tasks", description: "Open customer tasks (not done yet): id, title, customer, who claimed it, and its items. With a phone, only that customer's; without one, everyone's.",
       input_schema: { type: "object", properties: { phone: string("A customer's phone, for only their open tasks (optional).") } } },
     { name: "text_customer", description: "Text a customer from the customer service line, only when the person in the chat told you to. The text is added to their conversation. Make sure you have the right person first. When the same message goes to several customers (for example \"text everyone booked on the 25th\"), use group_text with who \"customers\" instead: one card, each customer gets it once. A message that's different for each customer (their own time, address or details) is texted one by one with this tool, as many customers as needed.",
-      input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name, if known."), text: string("The text, written the way Instinct texts customers.") }, required: ["phone", "text"] } },
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: string("Their name (LeadFlow checks the number is theirs)."), record: recordProp, text: string("The text, written the way Instinct texts customers.") }, required: ["text"] } },
     EMAIL_CUSTOMER_TOOL,
     { name: "change_booking", description: "Change a customer's upcoming LeadFlow cleaning the way Instinct does (reschedule, cancel, skip, instructions or extras, book the same cleaning again, or a team request). LeadFlow makes the change, checks it and tells the team. The customer is texted the confirmation only with textCustomer true. A team switch (reassign_team with the new team's name in teamName, scope visit for that cleaning or future for it and every later one) is made only when a person in the chat asked for it; LeadFlow first checks the team is an active team and isn't marked off that day. Otherwise it's left on the task card for staff. Add preferredTeam true when the customer's preferred team should change too. The result says what was done and what is left.",
       input_schema: { type: "object", properties: {
-        phone: phoneProp,
+        phone: phoneProp, customerName: nameProp, record: recordProp,
         title: string("Short task title, for example \"Reschedule Friday's cleaning to Monday\"."),
         bookingAction: { type: "object", description: "The change, in Instinct's bookingAction format (type, visitDate, newDate, newTime, scope, instructions, extras, teamName, shortGapConfirmed). evidenceQuote: the words from the team's request.", additionalProperties: true },
         textCustomer: TEXT_CUSTOMER_PROP,
-      }, required: ["phone", "title", "bookingAction"] } },
+      }, required: ["title", "bookingAction"] } },
     // Preferred team (owner-approved 2026-12-25, "Approve team plan"): saved on the customer's LeadFlow booking; moves nothing.
     { name: "preferred_team", description: "Save, change or clear a customer's preferred team on their LeadFlow booking (shown beside the assigned team, on the schedule and in the morning check). It never moves a cleaning: to switch the team on the schedule use change_booking (reassign_team).",
-      input_schema: { type: "object", properties: { phone: phoneProp,
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: nameProp, record: recordProp,
         team: string("The team's name, \"last\" for the team on their last cleaning, or \"none\" to clear it."),
-        said: string("The words the preference comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
+        said: string("The words the preference comes from (the customer's or the team's), if any.") }, required: ["team"] } },
     // Don't-send teams (owner, 2026-12-25: "if staff asks a teammate the teammate should add the don't send tag in booking crm").
     { name: "dont_send_team", description: "Add a team the customer doesn't want sent again to their LeadFlow booking: the don't-send tag in Booking CRM, also shown on the schedule and in the morning check. Use it whenever the customer or the team asks not to send a team again; remove true takes it off. It never moves a cleaning: to switch the team on the schedule use change_booking (reassign_team).",
-      input_schema: { type: "object", properties: { phone: phoneProp,
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: nameProp, record: recordProp,
         team: string("The team's name, or \"last\" for the team on their last cleaning."),
         remove: { type: "boolean", description: "true to take the team off their don't-send list." },
-        said: string("The words it comes from (the customer's or the team's), if any.") }, required: ["phone", "team"] } },
+        said: string("The words it comes from (the customer's or the team's), if any.") }, required: ["team"] } },
     // Emergency mode (owner-approved 2026-12-25): a team can't work today (car broke down, can't come in).
     { name: "team_emergency", description: "Start emergency mode when someone tells you a team can't make it to one or more of today's jobs, for any reason (car broke down, sick, family emergency, stuck, just can't make it). LeadFlow checks with that team which of today's jobs they can't make (or takes the jobs you give in jobIds), texts those customers that we're sorting it out, offers the jobs to the other teams working today, gives each job to the first team that takes it, and tells the customer. Its card in Command Chat shows how it's going. Only when a person in the chat said the team can't work; one emergency per team per day.",
       input_schema: { type: "object", properties: { team: string("The team's name (\"Rosa\" works for \"Team Rosa\")."),
@@ -158,11 +163,11 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "book_cleaning", description: "Book a new cleaning for a customer (the salesperson's booking: the booking and its payment link; the \"You're booked\" text goes to the customer only with textCustomer true). Only when the team asks you to book it and you have the details.",
       input_schema: withTextCustomer(bookingSchema) },
     { name: "send_payment_link", description: "Text the customer the secure link to add or update the card for a LeadFlow booking, only when the person in the chat told you to send it.",
-      input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id (from upcoming_visits)."), text: string("Optional: your own text; it must contain {link} where the link goes.") }, required: ["bookingId"] } },
+      input_schema: { type: "object", properties: { bookingId: integer("The LeadFlow booking id (from upcoming_visits)."), customerName: string("Who it is for (LeadFlow checks the booking is theirs)."), text: string("Optional: your own text; it must contain {link} where the link goes.") }, required: ["bookingId"] } },
     { name: "get_eta", description: "Ask today's team for their arrival time for this customer's cleaning (the Get ETA). With textCustomer true the customer is texted the team's answer; otherwise the answer goes on the Get ETA card for staff.",
-      input_schema: { type: "object", properties: { phone: phoneProp, textCustomer: TEXT_CUSTOMER_PROP }, required: ["phone"] } },
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: nameProp, record: recordProp, textCustomer: TEXT_CUSTOMER_PROP }, required: [] } },
     { name: "create_task", description: "Create a task card for a customer in Command Chat (for something a person has to do).",
-      input_schema: { type: "object", properties: { phone: phoneProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["phone", "title", "items"] } },
+      input_schema: { type: "object", properties: { phone: phoneProp, customerName: nameProp, record: recordProp, title: string("Task title."), items: { type: "array", items: { type: "string" }, description: "The steps (at least one)." } }, required: ["title", "items"] } },
     { name: "claim_task", description: "Claim a task (it becomes yours).", input_schema: { type: "object", properties: { taskId: integer("Task id.") }, required: ["taskId"] } },
     { name: "complete_task_item", description: "Tick one item of a task as done.", input_schema: { type: "object", properties: { taskId: integer("Task id."), itemId: string("Item id, for example item-1.") }, required: ["taskId", "itemId"] } },
     { name: "complete_task", description: "Mark a task done (claims it first if nobody has). The id of another card on the board works too, with forPerson, when that person says it's handled. When they covered only some of its steps, give items: only those are ticked and the task stays open. A general \"I handled it\" never settles a refund, charge, fee or credit: ask what was decided. When someone asks you to close out or mark done a task for them (or for someone else on the team), give forPerson: the task goes in that person's name and is marked done, with a note that you closed it for them. If someone else had claimed it, it's taken over from them and the result says who had it: tell the person who asked.",
@@ -176,12 +181,13 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
     { name: "call_person", description: "Call a person (customer, cleaner or team) with the AI caller, only when the person in the chat asked you to. Say what the call should tell them. The call starts right after your reply is posted and runs in the background: when it ends you post what happened here, with the recording and transcript, tagging the person who asked. So just say you're calling.",
       input_schema: { type: "object", properties: {
         phone: string("Their phone number (any format; +country code for numbers outside the US)."),
-        personName: string("Their name."),
+        personName: string("Their name (LeadFlow checks the number is theirs)."),
+        record: recordProp,
         about: string("A few words on what the call is about, for example \"the team running late today\"."),
         instructions: string("What the caller should tell them or ask, in full."),
         who: { type: "string", enum: ["customer", "cleaner"], description: "customer, or cleaner (a cleaner or a team)." },
         language: { type: "string", enum: ["en", "es"], description: "The call's language (en unless they speak Spanish)." },
-      }, required: ["phone", "personName", "about", "instructions", "who"] } },
+      }, required: ["personName", "about", "instructions", "who"] } },
     { name: "set_reminder", description: "Set a reminder for someone on the team, when they ask you to remind them (or someone else) of something. At that time it pops up on their screen with your name and photo, and you post it here tagging them. Give either inMinutes or at. Times are New York time; the time of each message is shown in the chat.",
       input_schema: { type: "object", properties: {
         text: string("What to remind them, written to them, for example \"Call Casey Lark back about Tuesday's charge\"."),
@@ -213,6 +219,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
       input_schema: { type: "object", properties: {
         team: string("The team's name."),
         phone: string("Or: a cleaner's phone (from find_team_member)."),
+        cleanerName: string("With phone: the cleaner's name (LeadFlow checks the number is theirs)."),
         text: string("The text."),
       }, required: ["text"] } },
     // Group texts (owner-approved 2026-12-23, ../groupTexts): the AI drafts, a person presses Send, a job sends.
@@ -224,7 +231,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         date: string("Everyone with a cleaning on this date, YYYY-MM-DD (from the schedule, the same as schedule_for_day): their teams, or with who \"customers\" the customers."),
         teams: { type: "array", items: { type: "string" }, description: "Or: these teams by name. [\"all\"] means every active team." },
         who: { type: "string", enum: ["teams", "customers"], description: "Teams and cleaners (the default) or customers." },
-        customers: { type: "array", items: { type: "object", properties: { name: string("The customer's name."), phone: phoneProp }, required: ["phone"] },
+        customers: { type: "array", items: { type: "object", properties: { name: string("The customer's name (LeadFlow checks the number is theirs)."), phone: phoneProp, record: recordProp }, required: ["phone"] },
           description: "With who \"customers\": these customers (or as well as everyone on date)." },
       }, required: ["title", "text"] } },
     { name: "plan_steps", description: "When a request has two or more things to do (for example: call a customer, then text the team what they said, then set a reminder), FIRST write the steps with this tool, before doing any of them. Then do nothing else this turn: your reply tells the person who asked that this is your plan and asks them to OK it (the checklist is shown under your reply, so don't repeat the steps). When they OK it, do the steps in order and tick each one off with tick_step. If they change something, write the plan again. A one-step request needs no plan.",
@@ -275,6 +282,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
         name: string("The customer's name."),
         email: string("The customer's email (where the invoice goes)."),
         phone: string("The customer's phone, if known."),
+        record: recordProp,
         from: string("With once: the first date to bill, YYYY-MM-DD."),
         to: string("With once: the last date to bill, YYYY-MM-DD."),
         weekday: { type: "string", enum: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"], description: "With weekly: the day it goes out, only if they asked for a day other than Monday." },
@@ -453,6 +461,8 @@ export type MayaToolDeps = { nowMs?: () => number; teammate?: Pick<Teammate, "na
   lookup?: (sql: unknown) => Promise<import("./dataLookup").LookupResult>;
   /** Tests only: how a group text is sent once the reply is posted (../groupTextLive otherwise). */
   groupTexts?: import("../groupTexts").GroupTextDeps;
+  /** Tests only: the recipient check's record readers (./recipientCheck liveRecipientDeps otherwise). */
+  recipients?: Partial<RecipientDeps>;
 };
 
 /** Who a teammate is on tasks, notes and booking records, and the source prefix of what they do (Maya's unchanged; a
@@ -469,7 +479,7 @@ export const READ_ONLY = ["look_up_data", "find_customer", "read_customer", "inv
  * except those that put something on the reply (a document, photos, a card or a report), which keep running in order. */
 export const RUN_TOGETHER: ReadonlySet<string> = new Set(READ_ONLY.filter((name) => !name.startsWith("attach_") && !name.startsWith("show_") && name !== "invoice_pdf"));
 /** The tools for one Command Chat message: the definitions and the runner. */
-export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; attached: () => StoredDocument[]; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
+export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDeps = {}): Promise<{ definitions: Anthropic.Tool[]; run: MayaToolRunner; afterReply: () => Promise<void>; recipients: RecipientCheck; planProposal: () => string[] | null; finishedPlan: () => AgentPlan | null; documents: () => string | null; attached: () => StoredDocument[]; photos: () => CleaningPhotosMetadata | null; leadPipeline: () => { date: string } | null; followUps: () => { atMs: number } | null; moneyDesk: () => Record<string, unknown> | null; todaysJobs: () => { date: string; askedBy: string } | null; report: () => Report | null; cards: () => CardPick[]; timers: () => AgentTimer[]; groupText: () => number | null; placeGroupTexts: (replyId: number | null, options?: { send?: boolean }) => Promise<void>; invoiceCards: () => Record<string, unknown> | null }> {
   const now = deps.nowMs ?? Date.now;
   const { actor: ACTOR, sourcePrefix } = teammateIdentity(deps.teammate);
   const place = deps.teammate && deps.teammate.channel !== "command" ? deps.teammate.place : "Command Chat";
@@ -552,6 +562,16 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
   async function phoneOf(raw: unknown): Promise<string | null> {
     const { normalizePhone } = await import("../utils/phone");
     return normalizePhone(text(raw));
+  }
+
+  /** Recipient check (owner-approved 2027-01-01, ./recipientCheck): every number or email an action goes to is checked to be
+   * the person meant, the same for every model and teammate. It runs before anything is sent, booked, changed or saved. */
+  const recipientContext = { db, messageId: message.id, rootId: message.threadParentId ?? null, ...(deps.recipients ? { deps: deps.recipients } : {}) };
+  const recipients: RecipientCheck = createRecipientCheck(recipientContext);
+  /** The customer's phone from the tool's input (phone, record, and their name in `nameKey`), checked. */
+  async function checkedPhone(input: Record<string, unknown>, nameKey = "customerName"): Promise<{ phone: string; name: string | null } | { error: string }> {
+    const checked = await recipients.phone({ phone: input.phone, record: input.record, name: input[nameKey] });
+    return checked.ok ? { phone: checked.value, name: checked.name } : { error: checked.error };
   }
 
   /** The customer as the "message" Instinct's shared task, booking-change and Get ETA code work from. */
@@ -738,31 +758,36 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return { output: { tasks: tasks.map((task) => taskSummary(task as never)), total: tasks.length } };
       }
       case "text_customer": {
-        const phone = await phoneOf(input.phone);
         const body = text(input.text);
-        if (!phone) return fail(name, "That isn't a US phone number.");
         if (!body) return fail(name, "The text is empty.");
         if (body.length > 1600) return fail(name, "The text is too long (1600 characters at most).");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
+        const who = text(input.customerName) || checked.name || "";
         // No limit on customers texted one by one (owner, 2026-12-28: "i can only text 2"): the same message to many is a
         // group text (the tool descriptions say so); a personal message per customer goes one by one.
-        const sent = await sendText(phone, body, text(input.customerName) || null);
+        const sent = await sendText(phone, body, who || null);
         if (!sent.ok) return fail(name, sent.error);
-        customersTextedThisTurn.set(phoneKey(phone), { phone, name: text(input.customerName) || phone, language: "en", at: now() });
+        customersTextedThisTurn.set(phoneKey(phone), { phone, name: who || phone, language: "en", at: now() });
         return done(name, { sent: true, to: phone }, `Texted ${text(input.customerName) || phone}: "${body.slice(0, 160)}"`, body);
       }
       case "email_customer": {
         // Owner-approved 2026-12-27: email a customer the same way as a text (./emailCustomer).
-        const sent = await emailCustomer(db, input, { agentId: ACTOR.id, agentName: ACTOR.name, pdfs: attached });
+        const checked = await recipients.email({ email: input.email, record: input.record, name: input.customerName });
+        if (!checked.ok) return fail(name, checked.error);
+        const sent = await emailCustomer(db, { ...input, email: checked.value }, { agentId: ACTOR.id, agentName: ACTOR.name, pdfs: attached });
         if (!sent.ok) return fail(name, sent.error);
         const who = text(input.customerName) || sent.to;
         return done(name, { sent: true, to: sent.to, inTheirEmailConversation: sent.reply, attached: sent.attached },
           `Emailed ${who}: "${text(input.text).slice(0, 160)}"`, text(input.text));
       }
       case "change_booking": {
-        const phone = await phoneOf(input.phone);
         const title = text(input.title) || "Booking change";
-        if (!phone) return fail(name, "That isn't a US phone number.");
         if (!input.bookingAction || typeof input.bookingAction !== "object") return fail(name, "No change was given.");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const [{ createClaudeCustomerTaskPersistence, openTaskForConversation }, { attachProposedBookingAction, getBookingActionView }, { sourceFromBinding }, { runBookingAutopilot }] = await Promise.all([
           import("../instinct/claudeCustomerTasksStore"), import("../instinct/claudeBookingActions"), import("../instinct/etaRequest"), import("../instinct/bookingAutopilot")]);
         const source = sourceFromBinding(await binding(phone, "booking"));
@@ -867,8 +892,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           started.alreadyOpen ? `${team.teamName}'s emergency was already open` : `Emergency started: ${team.teamName}`);
       }
       case "dont_send_team": {
-        const phone = await phoneOf(input.phone);
-        if (!phone) return fail(name, "That isn't a US phone number.");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const prefs = await import("../teams/teamPreferences");
         const avoid = input.remove !== true;
         const saved = await prefs.setAvoidTeamForPhone(db, { phone, team: text(input.team), avoid, source: "agent", setBy: ACTOR.name,
@@ -878,8 +904,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           avoid ? `Don't send: ${saved.team.name}` : `Took ${saved.team.name} off the don't-send list`);
       }
       case "preferred_team": {
-        const phone = await phoneOf(input.phone);
-        if (!phone) return fail(name, "That isn't a US phone number.");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const prefs = await import("../teams/teamPreferences");
         const wanted = text(input.team);
         const said = text(input.said) || null;
@@ -896,8 +923,10 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           `Preferred team: ${saved.team.name}`);
       }
       case "book_cleaning": {
-        const phone = await phoneOf(input.phone);
-        if (!phone) return fail(name, "That isn't a US phone number.");
+        // The booking's own name is who it's for (a new customer is booked with the number the team or the customer gave).
+        const checked = await checkedPhone(input, "name");
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const { createSalesAgentBooker } = await import("../instinct/salesAgent/booking");
         const { phone: _phone, textCustomer: _text, ...raw } = input;
         // The team asked for this booking, so the AI booking switch and pause don't stop it.
@@ -915,6 +944,11 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         if (!bookingId) return fail(name, "Give the LeadFlow booking id.");
         const [{ createPaymentLink, sendPaymentLink }, { sendSms }] = await Promise.all([import("../bookingPaymentLink"), import("../openphone")]);
         const link = await createPaymentLink(db, bookingId);
+        // Recipient check (owner-approved 2027-01-01): the link goes to the booking's own phone; a booking that isn't the person's
+        // the AI named is refused.
+        const meant = text(input.customerName);
+        if (meant && link.customerName && !(await import("./recipientCheck")).sameName(meant, link.customerName))
+          return fail(name, `Not sent: booking ${bookingId} is ${link.customerName}'s, not ${meant}'s. Check the booking id (upcoming_visits).`);
         // Never a second card link in a day, whoever sent the first (owner, 2026-12-23).
         const { recentCardLinkText } = await import("./paymentLinkRepeat");
         const earlier = link.customerPhone ? await recentCardLinkText(db, link.customerPhone, now()) : null;
@@ -934,8 +968,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return done(name, { sent: true, to: link.customerName }, `Sent the payment link for booking ${bookingId} to ${link.customerName}`);
       }
       case "get_eta": {
-        const phone = await phoneOf(input.phone);
-        if (!phone) return fail(name, "That isn't a US phone number.");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const { startInstinctEtaRequest } = await import("../instinct/etaRequest");
         // The team asked for it, so a pause on Instinct for this customer doesn't stop it.
         const textCustomer = input.textCustomer === true || await tellsCustomerOnCard(phone);
@@ -947,11 +982,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return { output: { outcome, meaning: meaning[outcome] ?? outcome }, action: { tool: name, ok, summary: `Get ETA: ${outcome}` } };
       }
       case "create_task": {
-        const phone = await phoneOf(input.phone);
         const title = text(input.title);
         const items = (Array.isArray(input.items) ? input.items : []).map(text).filter(Boolean).slice(0, 10);
-        if (!phone) return fail(name, "That isn't a US phone number.");
         if (!title || !items.length) return fail(name, "A task needs a title and at least one step.");
+        const checked = await checkedPhone(input);
+        if ("error" in checked) return fail(name, checked.error);
+        const { phone } = checked;
         const { createInstinctTask, sourceFromBinding } = await import("../instinct/etaRequest");
         const source = sourceFromBinding(await binding(phone, "task"));
         // The person's open card from today takes these steps instead of a new card (owner, 2026-12-27: one card per person).
@@ -1034,13 +1070,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         return { output: { cleaners: rows, total: rows.length } };
       }
       case "call_person": {
-        const phone = text(input.phone);
         const personName = text(input.personName);
         const about = text(input.about);
         const instructions = text(input.instructions);
-        if (!phone || !personName) return fail(name, "Give their phone number and name.");
+        if ((!text(input.phone) && !text(input.record)) || !personName) return fail(name, "Give their record key or phone number, and their name.");
         if (!about || instructions.length < 10) return fail(name, "Say what the call is about and what to tell them.");
         if (!deps.post) return fail(name, "Calls can't be made from here.");
+        const checked = await recipients.phone({ phone: input.phone, record: input.record, name: personName, international: true });
+        if (!checked.ok) return fail(name, checked.error);
+        const phone = checked.value;
         const post = deps.post;
         const [{ placeQueuedAgentCall, pretendCallsOnly }, { MAYA_TEAMMATE }] = await Promise.all([import("./calls"), import("./chat")]);
         const teammate: Teammate = deps.teammate ? { role: "", ...deps.teammate } : MAYA_TEAMMATE;
@@ -1055,7 +1093,15 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           const outcome = !result ? "Its result never came back." : `Outcome: ${result.status}${result.endedReason && result.status === "failed" ? ` (${result.endedReason})` : ""}. ${result.summary?.trim() ?? ""}`.trim();
           await continueAfterCall(afterCallNote({ personName, outcomeText: outcome, transcript: result?.transcript ?? null, plan: latest?.plan ?? null, requester: message.authorName }));
         } : undefined;
-        queuedCalls.push(() => placeQueuedAgentCall(db, message, teammate, call, { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend, ...(then ? { then } : {}) }));
+        const callDeps = { post, nowMs: now, byName: ACTOR.name, ...deps.calls, pretend, ...(then ? { then } : {}) };
+        // Checked again when it is placed, after the reply is posted; if it no longer checks out, nobody is dialled and the
+        // teammate says why in the chat (the failure note of any call that can't be placed).
+        queuedCalls.push(async () => {
+          const again = await stillVerified(recipientContext, { phone, name: personName, record: text(input.record) || null, international: true });
+          if (again.ok && again.value === phone) return placeQueuedAgentCall(db, message, teammate, call, callDeps);
+          const why = again.ok ? "The number no longer matches their record." : again.error;
+          return placeQueuedAgentCall(db, message, teammate, call, { ...callDeps, pretend: false, place: async () => { throw new Error(`Not called: ${why}`); } });
+        });
         return done(name, { calling: true, startsAfterYourReply: true, ...(pretend ? { note: "Staging: a pretend call (nobody is dialled)." } : {}) },
           `Calling ${personName}${pretend ? " (staging pretend call)" : ""}`);
       }
@@ -1236,6 +1282,9 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           if (!to) return fail(name, "Give the team's name, or a cleaner's phone from find_team_member.");
           const cleaner = await cleanerByPhone(to);
           if (!cleaner) return fail(name, "That number isn't a team or cleaner. For a customer use text_customer.");
+          // Recipient check: the cleaner meant (when named) must be the one on that number.
+          const meant = text(input.cleanerName);
+          if (meant && !(await import("./recipientCheck")).sameName(meant, cleaner)) return fail(name, `Nothing was sent: that number is ${cleaner}'s, not ${meant}'s. Check who you mean (find_team_member).`);
           who = cleaner;
         }
         if (!to) return fail(name, `${who}'s phone isn't a US number.`);
@@ -1278,8 +1327,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
           }
           for (const one of named) {
             const who = text(one?.name);
-            const phone = await phoneOf(one?.phone);
-            if (!phone) { notReachable.push(`${who || text(one?.phone) || "A customer"} (not a US phone)`); continue; }
+            const raw = await phoneOf(one?.phone);
+            if (!raw) { notReachable.push(`${who || text(one?.phone) || "A customer"} (not a US phone)`); continue; }
+            // Recipient check: each customer named must be the one on that number; anyone who isn't is left out and said.
+            const checked = await recipients.phone({ phone: raw, record: one?.record, name: who });
+            if (!checked.ok) { notReachable.push(`${who || "A customer"} (not checked: ${checked.error})`); continue; }
+            const phone = checked.value;
             if (!picked.has(phoneKey(phone))) picked.set(phoneKey(phone), { phone, name: who || phone, cleanings: 0 });
           }
           for (const missing of noPhone) notReachable.push(`${missing} (no phone saved)`);
@@ -1580,7 +1633,12 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const repeat = text(input.repeat) === "once" ? "once" : "weekly";
         const weekday = input.weekday ? ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].indexOf(text(input.weekday).toLowerCase()) : undefined;
         const { draftInvoiceSetup, periodLabel, money: dollars, WEEKDAYS: days } = await import("../invoiceSchedules");
-        const drafted = await draftInvoiceSetup(await invoiceDeps(), { kind: repeat, name: text(input.name), email: text(input.email), phone: text(input.phone),
+        // Recipient check (owner-approved 2027-01-01): the invoice's email (and phone, when given) must be the customer's.
+        const toEmail = await recipients.email({ email: input.email, record: input.record, name: input.name });
+        if (!toEmail.ok) return fail(name, toEmail.error);
+        const toPhone = text(input.phone) ? await recipients.phone({ phone: input.phone, record: input.record, name: input.name }) : null;
+        if (toPhone && !toPhone.ok) return fail(name, toPhone.error);
+        const drafted = await draftInvoiceSetup(await invoiceDeps(), { kind: repeat, name: text(input.name), email: toEmail.value, phone: toPhone?.ok ? toPhone.value : "",
           weekday: weekday === undefined || weekday < 0 ? undefined : weekday, remind: input.reminders !== false, from: text(input.from) || undefined, to: text(input.to) || undefined,
           place: { channel: planPlace.channel, threadParentId: message.threadParentId ?? null, teammate: teammateName }, requestedBy: message.authorName ?? null });
         if (!drafted.ok) return fail(name, drafted.reason);
@@ -1722,7 +1780,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
       }
     } catch (error) { console.error("[Group text] card not placed:", error instanceof Error ? error.message : error); }
   };
-  return { definitions, run: wrapped, afterReply, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), attached: () => attached.slice(), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
+  return { definitions, run: wrapped, afterReply, recipients, planProposal: () => proposed, finishedPlan: () => finished, documents: () => documentsMedia(attached), attached: () => attached.slice(), photos: () => photoCard, leadPipeline: () => pipelineCard, followUps: () => followUpsCard, moneyDesk: () => moneyDeskCard, todaysJobs: () => todaysJobsCard, report: () => reportCard, cards: () => shown.slice(), timers: () => timersSet.slice(),
     groupText: () => draftedGroupTexts[0]?.id ?? null, placeGroupTexts,
     // A set-up card already shows the draft, so the same reply doesn't also get the person's list (it showed the draft twice).
     invoiceCards: () => invoiceSetupCard ? { invoiceSetup: { id: invoiceSetupCard } } : invoicePersonCard !== null ? { invoicePerson: { search: invoicePersonCard } } : null };

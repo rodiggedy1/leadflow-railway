@@ -26,6 +26,8 @@ import { createMayaTools } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 import { cleanerProfiles, leadflowJobs } from "../drizzle/schema";
 import { avatarColor, filterPeople, FIRST_PEOPLE_SHOWN, groupTextIdFromMetadata, initialsOf, personStatus } from "../client/src/baseboard/GroupTextCard";
+// Recipient check (owner-approved 2027-01-01): a person on the team gave these invented numbers in the chat.
+vi.mock("./maya/recipientCheck", async () => (await import("./maya/recipientCheckTestStaff")).staffGaveNumbers(["2025550111", "2025550122", "2025550133", "2025550155", "2025550161", "2025550162", "2025550163", "2025550164"]));
 import { askFirstTools } from "./maya/followThrough";
 import { doingLabel } from "./maya/doingLabels";
 

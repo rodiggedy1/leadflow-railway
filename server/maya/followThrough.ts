@@ -758,7 +758,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     let lastMessage: string | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     // What they want to send or say waits on the card for one click (./cardSends).
-    const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? []);
+    const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? [], base.recipients);
     /** The card's tools, for resolve_card's steps (set once the list is made, below). */
     let cardTools: ReadonlySet<string> = new Set();
     const doing = work.typing ? showDoing(work.typing) : undefined;

@@ -32,6 +32,8 @@ vi.mock("./teams/teamPreferences", async (original) => ({ ...(await original<typ
   teamMarkedOff: fakes.markedOff, setPreferredTeamForPhone: fakes.setPreferred, preferenceBookingsForPhone: fakes.prefBookings, saveTeamPreference: fakes.savePreference,
   readAvoidedTeams: fakes.avoided, setAvoidTeamForPhone: fakes.setAvoid }));
 
+// Recipient check (owner-approved 2027-01-01): a person on the team gave these invented numbers in the chat.
+vi.mock("./maya/recipientCheck", async () => (await import("./maya/recipientCheckTestStaff")).staffGaveNumbers(["2025550101", "2028885362", "2035550142", "5550100005"]));
 import { createMayaTools, MAYA_ACTOR, teammateIdentity } from "./maya/tools";
 import type { ChatRow } from "./maya/chat";
 

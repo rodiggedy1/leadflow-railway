@@ -16,6 +16,8 @@ import { teammateIdentity } from "./tools";
 type Db = any;
 
 export type CardToolDeps = {
+  /** Tests only: the recipient check's record readers (./recipientCheck liveRecipientDeps otherwise). */
+  recipients?: Partial<import("./recipientCheck").RecipientDeps>;
   /** Texts the customer (the portal reply's text). */
   sendSms?(input: { to: string; content: string }): Promise<{ success: boolean; messageId?: string | null; error?: string | null }>;
   /** Sends the email reply in its thread. */
@@ -78,8 +80,22 @@ export async function createCardTools(db: Db, card: ChatRow, teammate: Teammate,
           if (!bookingId) return fail(name, "Give the booking id.");
           const [{ bookings }, { eq }, service, activity] = await Promise.all([
             import("../../drizzle/schema"), import("drizzle-orm"), import("../bookingCustomerDetailsService"), import("../bookingActivityService")]);
-          const [row] = await db.select({ customerName: bookings.customerName, customerEmail: bookings.customerEmail, address: bookings.address }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+          const [row] = await db.select({ customerName: bookings.customerName, customerEmail: bookings.customerEmail, customerPhone: bookings.customerPhone, address: bookings.address }).from(bookings).where(eq(bookings.id, bookingId)).limit(1);
           if (!row) return fail(name, `Booking ${bookingId} wasn't found.`);
+          // Recipient check (owner-approved 2027-01-01): the booking is this card's customer's, and a new email comes from the
+          // customer or the team (never a guess). Nothing is saved otherwise.
+          const check = await import("./recipientCheck");
+          const cardPhone = check.usPhone((await import("./cardAdmin")).cardCustomerPhone(card.metadata));
+          const cardEmail = thread ? check.emailOf(thread.to) : "";
+          const bookingPhone = check.usPhone(row.customerPhone), bookingEmail = check.emailOf(row.customerEmail);
+          if ((cardPhone || cardEmail) && !((cardPhone && cardPhone === bookingPhone) || (cardEmail && cardEmail === bookingEmail)))
+            return fail(name, `Nothing was saved: booking ${bookingId} (${row.customerName ?? "no name"}) isn't this card's customer's booking. Check the booking id (find_customer).`);
+          const newEmail = input.customerEmail === undefined ? "" : check.emailOf(input.customerEmail);
+          if (newEmail && newEmail !== bookingEmail) {
+            const legit = await check.createRecipientCheck({ db, messageId: card.id, rootId: card.id, ...(deps.recipients ? { deps: deps.recipients } : {}) })
+              .newContact({ value: newEmail, customerPhone: cardPhone ?? bookingPhone });
+            if (!legit.ok) return fail(name, legit.error);
+          }
           const parsed = service.updateBookingCustomerDetailsInputSchema.safeParse({
             bookingId,
             customerName: text(input.customerName) || row.customerName,

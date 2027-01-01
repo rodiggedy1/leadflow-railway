@@ -12,6 +12,8 @@ vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { agentCallMeta, callFollowUpText, placeQueuedAgentCall, pretendCheck, PRETEND_PREFIX, startAgentCall, watchAgentCall, type AgentCallCheck } from "./maya/calls";
 import { createMayaTools } from "./maya/tools";
+// Recipient check (owner-approved 2027-01-01): a person on the team gave these invented numbers in the chat.
+vi.mock("./maya/recipientCheck", async () => (await import("./maya/recipientCheckTestStaff")).staffGaveNumbers(["5555550142"]));
 import { MAYA_TEAMMATE, type ChatRow, type Teammate } from "./maya/chat";
 import { AGENT_CALL_LONGEST_SECONDS } from "./leadflowCallMatrixRouter";
 import { agentCallFromMetadata, transcriptTurns } from "../client/src/baseboard/AgentCallResult";

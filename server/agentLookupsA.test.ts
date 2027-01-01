@@ -14,6 +14,8 @@ vi.mock("./instinct/cleanerNotices", () => ({ listTeamAvailabilityNotes: fakes.c
 vi.mock("./sseBroadcast", () => ({ broadcastOpsUpdate: vi.fn() }));
 
 import { createMayaTools } from "./maya/tools";
+// Recipient check (owner-approved 2027-01-01): a person on the team gave these invented numbers in the chat.
+vi.mock("./maya/recipientCheck", async () => (await import("./maya/recipientCheckTestStaff")).staffGaveNumbers(["2025550101", "2025550199"]));
 import { BOARD_TEAM_ROSTER } from "../shared/boardTeams";
 import { PAGES, READ_TOOL_PAGES } from "./maya/pageAccess";
 import { bookingNotesFor, scheduleWeek, startTime } from "./maya/pageReaders";
