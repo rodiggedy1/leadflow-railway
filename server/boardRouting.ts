@@ -241,6 +241,30 @@ async function loadRows(db: any, keys: readonly string[]): Promise<Map<string, B
   return map;
 }
 
+/** Someone actually chose this board: the sorter (sure of it) or a person. Not LeadFlow's first guess, and not the
+ * Schedule board a conversation is parked on when a manager flag is closed. */
+export const boardWasChosen = (row: Pick<BoardRow, "decidedBy" | "reason"> | null): boolean =>
+  row?.decidedBy === "ai" || (row?.decidedBy === "staff" && /^Sorted by /.test(row.reason ?? ""));
+
+/**
+ * The board a card's conversation is on right now, for choosing who works an Instinct task (owner-approved 2027-01-01,
+ * ./maya/taskRouting): an open manager flag is Command Chat's, a cleaning today is Same day operations', else the board
+ * someone chose for it. Null when that isn't known: no contact on the card, never really sorted, or it couldn't be read.
+ * Read-only.
+ */
+export async function sortedBoardOf(db: any, metadata: string | null | undefined, now = Date.now()): Promise<RouteBoard | null> {
+  try {
+    const key = contactFromMetadata(metadata).key;
+    if (!key) return null;
+    const row = (await loadRows(db, [key])).get(key) ?? null;
+    if (escalationOpen(row)) return COMMAND_BOARD;
+    if ((await loadToday(db, now)).sameDay.has(key)) return SAME_DAY_BOARD;
+    return row && boardWasChosen(row) ? displayBoard(row, false, COMMAND_BOARD) : null;
+  } catch {
+    return null;
+  }
+}
+
 const clip = (value: string | null | undefined, length: number) => (value ? value.replace(/\s+/g, " ").trim().slice(0, length) : null);
 const phoneVariants = (key: string) => { const ten = key.slice(-10); return [`+1${ten}`, `1${ten}`, ten]; };
 

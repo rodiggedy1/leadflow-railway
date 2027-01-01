@@ -108,7 +108,7 @@ describe("how agents write: parts only in threads, emoji as before", () => {
       .replace(/  \/\/ Owner, 2026-12-30: "the language of the agents[\s\S]*?"Only if something is still open that you are not handling, say plainly what someone needs to do \(/,
         '  "If something is still open, say plainly what someone needs to do (')
       .replace("; handling?: string | null", "").replace(/      : input\.handling \?[^\n]*\n/, "")
-      .replace(", handling: await handledBy(task, job.agent)", "").replace(/\/\*\* The agent writing the line when[\s\S]*?\n}\n\n/, "")).toBe(main);
+      .replace(", handling: await handledBy(task, job.agent, db)", "").replace(/\/\*\* The agent writing the line when[\s\S]*?\n}\n\n/, "")).toBe(main);
     const mainChat = execSync("git show 27f93bbd:server/maya/chat.ts", { encoding: "utf8" });
     const start = (text: string) => text.slice(text.indexOf("export const MAYA_INSTRUCTIONS"), text.indexOf("].join(\"\\n\");", text.indexOf("export const MAYA_INSTRUCTIONS")));
     // The one line added since (owner, 2026-12-28: tables by default, PDFs only when asked) is the only difference.

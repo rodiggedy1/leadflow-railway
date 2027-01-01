@@ -36,10 +36,12 @@ export async function announceCardNews(tx: Q, card: CustomerTask, input: { key: 
     if (rowsOf(await tx.execute(sql`SELECT id FROM ops_chat_messages WHERE activeDedupKey = ${dedup} LIMIT 1`)).length) return;
     const [row] = rowsOf(await tx.execute(sql`SELECT channel, authorName, body FROM ops_chat_messages WHERE id = ${card.id} LIMIT 1`));
     if (!row || row.channel === CHANGE_PART_CHANNEL) return;
-    // The card's own AI teammate (one card, one voice): the AI that has it, or the one who follows this kind of card through.
+    // The card's own AI teammate (one card, one voice): the AI that has it, the one working it (owner-approved 2027-01-01:
+    // Instinct's tasks go to the teammate whose work they are), or the one who follows this kind of card through.
     const owner = card.owner && AI_ID.test(card.owner.id) && card.owner.id !== "leadflow-ai" ? card.owner.name : null;
-    const { followThroughTeammate } = await import("../maya/followThrough");
-    const author = owner ?? followThroughTeammate("claude_customer_task")?.name ?? "Maya";
+    const [{ followThroughTeammate }, { cardTeammateName }] = await Promise.all([import("../maya/followThrough"), import("../maya/taskRouting")]);
+    const working = owner ? null : await cardTeammateName(tx, card.id).catch(() => null);
+    const author = owner ?? working ?? followThroughTeammate("claude_customer_task")?.name ?? "Maya";
     const metadata = JSON.stringify({ cardNews: { cardId: card.id }, customerPhone: card.customerPhone });
     await tx.execute(sql`INSERT INTO ops_chat_messages (channel, authorName, authorRole, body, metadata, replyToId, replyToBody, replyToAuthor, activeDedupKey, createdAt)
       VALUES (${row.channel}, ${author}, 'agent', ${cardNewsText(card, input.text)}, ${metadata}, ${card.id}, ${String(card.title ?? row.body ?? "").slice(0, 512)},

@@ -177,6 +177,6 @@ describe("LeadFlow signs what code posts; the AI teammates sign what they write"
     expect(source("./leads/customerWaitingCard.ts")).toContain("channel: \"command\", authorName: \"LeadFlow\", authorRole: \"system\", body: input.body");
   });
   it("a card's news, which its teammate later rewrites in their own words, stays theirs", () => {
-    expect(source("./instinct/cardUpdates.ts")).toContain("const author = owner ?? followThroughTeammate(\"claude_customer_task\")?.name ?? \"Maya\";");
+    expect(source("./instinct/cardUpdates.ts")).toContain("const author = owner ?? working ?? followThroughTeammate(\"claude_customer_task\")?.name ?? \"Maya\";");
   });
 });

@@ -25,6 +25,18 @@ async function cardTeammate(): Promise<TaskActor> {
   const [{ followThroughTeammate }, { teammateIdentity }] = await Promise.all([import("../maya/followThrough"), import("../maya/tools")]);
   return teammateIdentity(followThroughTeammate(CLAUDE_CUSTOMER_TASK_ACTION)).actor;
 }
+/** The teammate working this card (its pickup message's author), as the one who ticks and closes it; the fallback when
+ * nobody has picked it up or they can't be found. */
+async function cardActor(db: any, cardId: number, fallback: TaskActor): Promise<TaskActor> {
+  try {
+    const [{ cardTeammateName }, { handoffTeammate }, { teammateIdentity }] = await Promise.all([import("../maya/taskRouting"), import("../maya/handoffs"), import("../maya/tools")]);
+    const name = await cardTeammateName(db, cardId);
+    const teammate = name ? handoffTeammate(name) : null;
+    return teammate ? teammateIdentity(teammate).actor : fallback;
+  } catch {
+    return fallback;
+  }
+}
 const isAi = (actor: { id: string }) => /^[a-z]+-ai$/.test(actor.id);
 const persistence = createClaudeCustomerTaskPersistence();
 const rowsOf = (result: unknown): Record<string, any>[] => (Array.isArray(result) && Array.isArray(result[0]) ? result[0] : (result as Record<string, any>[]) ?? []);
@@ -149,7 +161,7 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
   checkedAt = nowMs;
   let changedCards = 0;
   try {
-    const TEAMMATE = await cardTeammate();
+    const DEFAULT_TEAMMATE = await cardTeammate();
     const open = rowsOf(await db.execute(sql`SELECT id, metadata FROM ops_chat_messages WHERE quickAction = ${CLAUDE_CUSTOMER_TASK_ACTION} AND channel = 'command'
       AND metadata NOT LIKE ${'%"status":"done"%'} ORDER BY id`))
       .map(row => { const task = decode(row.metadata)?.task; return { id: Number(row.id), phone: (task?.customerPhone ?? null) as string | null, items: (task?.items ?? []) as CustomerTask["items"] }; }).filter(card => Array.isArray(card.items));
@@ -181,6 +193,9 @@ export async function recheckChangeFlags(db: BookingActionDb & { transaction: an
         const allTicked = all.length > 0 && card.items.length > 0 && card.items.every(item => item.completedBy);
         if (!missing && !conflicts.size && !settled.size && !already.length && !allTicked) continue;
         let changed = false;
+        // The teammate working this card ticks and closes it (owner-approved 2027-01-01: Instinct's tasks go to the
+        // teammate whose work they are, ../maya/taskRouting); else as before.
+        const TEAMMATE = await cardActor(db, card.id, DEFAULT_TEAMMATE);
         await changeCard(db, card.id, async (tx, task, now) => {
           if (await addFlagSteps(tx, task, mine, now)) changed = true;
           for (const { record } of mine) {

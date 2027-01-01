@@ -315,10 +315,13 @@ async function readTask(db: any, taskId: number): Promise<CustomerTask | null> {
 
 /** The agent writing the line when that agent works this card itself (../maya/followThrough picks it up: nobody has claimed
  * it, or an AI teammate has), else null (owner, 2026-12-30: "if it's something they are doing the language should reflect it"). */
-export async function handledBy(task: CustomerTask, agent: string): Promise<string | null> {
+export async function handledBy(task: CustomerTask, agent: string, db?: any): Promise<string | null> {
   if (task.status === "done") return null;
   const { followThroughTeammate, taskNeedsFollowThrough } = await import("./maya/followThrough");
-  if (followThroughTeammate(CLAUDE_CUSTOMER_TASK_ACTION)?.name !== agent) return null;
+  // The teammate this card goes to (owner-approved 2027-01-01: Instinct's tasks go to the teammate whose work they are,
+  // ./maya/taskRouting); as before when that can't be read.
+  const working = db ? await (await import("./maya/taskRouting")).workingTeammateName(db, task.id).catch(() => null) : null;
+  if ((working ?? followThroughTeammate(CLAUDE_CUSTOMER_TASK_ACTION)?.name) !== agent) return null;
   const aiOwner = task.status === "claimed" && /^[a-z]+-ai$/.test(task.owner?.id ?? "") && task.owner?.name === agent;
   return aiOwner || taskNeedsFollowThrough({ task } as Record<string, unknown>) ? agent : null;
 }
@@ -369,7 +372,7 @@ async function writeLine(db: any, job: LineJob): Promise<void> {
     const phone = "customerPhone" in task ? task.customerPhone : null;
     const isCleaner = await isCleanerPhone(db, phone);
     // The conversation comes with Instinct's context below (owner, 2026-12-19: "give her instinct's everything").
-    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [], agentReply: await agentReply(db, task).catch(() => null), handling: await handledBy(task, job.agent) });
+    facts = taskFacts(task, { status: job.status, isCleaner, conversation: [], agentReply: await agentReply(db, task).catch(() => null), handling: await handledBy(task, job.agent, db) });
     where = { sessionId: task.sessionId, phone };
   } else if (job.kind === "note") {
     postedAt = job.since ?? null;

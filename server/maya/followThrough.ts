@@ -1042,7 +1042,8 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
 
 /** One card: claim, wake the teammate, save how it went, then start the teammates they asked. Never throws. */
 export async function followThroughCard(db: Db, card: CardRow, deps: FollowThroughDeps): Promise<FollowThroughState | "taken" | "skipped"> {
-  const teammate = teammateForCard(card);
+  // An Instinct task goes to the teammate whose work it is (owner-approved 2027-01-01, ./taskRouting); they keep the card.
+  const teammate = await (await import("./taskRouting")).routedTaskTeammate(db, card).catch(() => null) ?? teammateForCard(card);
   if (!teammate) return "skipped";
   const replyId = await claimCard(db, card, teammate);
   if (!replyId) return "taken";

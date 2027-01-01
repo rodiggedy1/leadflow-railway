@@ -37,7 +37,8 @@ const NOTE_KEY_PREFIX = "asknote:";
 
 /** Who can be asked: the teammates who pick up cards (./followThrough), their board and their area (for the AI to choose). */
 export const HANDOFF_TEAM: Readonly<Record<string, { board: string; area: string }>> = {
-  Maya: { board: "command", area: "customers: texting or emailing a customer, their questions, notes on their cleanings, Instinct's tasks" },
+  // Owner-approved 2027-01-01: Instinct's tasks go to the teammate whose work they are (./taskRouting), Maya keeps the rest.
+  Maya: { board: "command", area: "customers: texting or emailing a customer, their questions, notes on their cleanings" },
   Grant: { board: "schedule", area: "the schedule: moving, skipping or adding a cleaning, arrival times, team requests, reminders about a cleaning" },
   Felix: { board: "same-day-operations", area: "today's cleanings: the teams in the field, ETAs, late or missing teams, texting the cleaners" },
   Elena: { board: "payments", area: "payments: failed or expired cards, card links, receipts, what a customer owes" },
