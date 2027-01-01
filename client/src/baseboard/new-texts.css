@@ -1,6 +1,29 @@
-/* Texts in the boards' top bar (owner-approved 2026-12-24; arrival cards 2026-12-31). The list the button opens and the
-   arrival cards use the one card look (cards.css, "Build the card look" 2026-12-31). */
+/* Texts in the boards' top bar (owner-approved 2026-12-24; arrival cards 2026-12-31). The arrival cards use the one card
+   look (cards.css, "Build the card look" 2026-12-31); the button opens the plain texts box below. */
 .bb-root .bb-nt { position: relative; z-index: 45; display: flex; margin-right: 4px; }
+/* The texts box the button opens (restored 2027-01-01, owner: "bring back the sms box"). While open it sits above the
+   arrival cards (z-index 89) and under the reply drawer (92). */
+.bb-root .bb-nt.is-open { z-index: 91; }
+.bb-root .bb-nt-list { position: absolute; top: 38px; right: 0; width: min(400px, calc(100vw - 20px)); max-height: min(560px, calc(100vh - 70px)); display: flex; flex-direction: column; border: 1px solid var(--bb-border, #e5e5e1); border-radius: 12px; background: #ffffff; box-shadow: 0 14px 34px rgba(0, 0, 0, .14); color: var(--bb-text, #292a28); animation: bb-nt-in .18s ease-out; }
+@keyframes bb-nt-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.bb-root .bb-nt-list > header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--bb-divider, #efefeb); }
+.bb-root .bb-nt-list > header strong { font-size: 13px; }
+.bb-root .bb-nt-close { display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; border: 0; border-radius: 7px; background: transparent; color: #777777; cursor: pointer; }
+.bb-root .bb-nt-close:hover { background: var(--bb-hover, #f6f6f3); color: #333333; }
+.bb-root .bb-nt-close svg { width: 16px; height: 16px; }
+.bb-root .bb-nt-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.bb-root .bb-nt-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid #f0f0ed; background: #ffffff; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bb-root .bb-nt-row:hover { background: #f7f7f5; }
+.bb-root .bb-nt-row img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: #eeeeec; }
+.bb-root .bb-nt-words { display: grid; gap: 2px; min-width: 0; }
+.bb-root .bb-nt-words b { overflow: hidden; color: #1f2024; font-size: 13.5px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-nt-words small { overflow: hidden; color: #6b6e76; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.bb-root .bb-nt-row > time { align-self: center; color: var(--bb-faint, #888888); font-size: 12px; white-space: nowrap; }
+.bb-root .bb-nt-row > time.is-late { color: #c2321f; font-weight: 650; }
+.bb-root .bb-nt-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--bb-divider, #efefeb); border-radius: 0 0 12px 12px; background: #ffffff; }
+.bb-root .bb-nt-all { padding: 4px 6px; margin-right: -6px; border: 0; border-radius: 6px; background: transparent; color: #1d4f9e; font: 650 12.5px/1 var(--bb-font, inherit); cursor: pointer; }
+.bb-root .bb-nt-all:hover { background: #f1f5fd; }
+.bb-root .bb-nt-empty { margin: 8px 16px; color: var(--bb-label, #777777); font-size: 12.5px; }
 .bb-root .bb-nt-button { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px; border: 1px solid var(--bb-border, #e5e5e1); border-radius: 8px; background: #ffffff; color: #555555; font: 600 12.5px/1 var(--bb-font, inherit); white-space: nowrap; cursor: pointer; }
 .bb-root .bb-nt-button svg { width: 15px; height: 15px; }
 .bb-root .bb-nt-button:hover { background: var(--bb-hover, #f6f6f3); }
@@ -20,16 +43,10 @@
 .bb-root .bb-nt-button.is-late > .bb-nt-dot, .bb-root .bb-utility-end .bb-nt-button.is-late > .bb-nt-dot { background: #d93b2b; }
 
 
-/* Arrival cards for new texts (in the arrival column, arrivals.css). Several at once stack as one card with the others
-   peeking behind it. Each tucks back into the button when it goes. */
-.bb-root .bb-ntc-stack { display: grid; }
-.bb-root .bb-ntc-stack > .bb-acard { grid-area: 1 / 1; animation-fill-mode: backwards; transition: transform .2s ease, opacity .2s ease; }
-.bb-root .bb-ntc-stack > .bb-acard:nth-child(1) { z-index: 3; }
-.bb-root .bb-ntc-stack > .bb-acard:nth-child(2) { z-index: 2; transform: translateY(9px) scale(.96); }
-.bb-root .bb-ntc-stack > .bb-acard:nth-child(3) { z-index: 1; transform: translateY(18px) scale(.92); }
-.bb-root .bb-ntc-stack > .bb-acard:nth-child(n+2) > * { visibility: hidden; }
-.bb-root .bb-ntc-stack:has(> .bb-acard:nth-child(2)) { padding-bottom: 9px; }
-.bb-root .bb-ntc-stack:has(> .bb-acard:nth-child(3)) { padding-bottom: 18px; }
+/* Arrival cards for new texts (in the arrival column, arrivals.css). The 3 newest stay on screen as full cards, one
+   under another, until closed or replied to (owner, 2027-01-01: "keep at least 3"). Each tucks into the button when it goes. */
+.bb-root .bb-ntc-stack { display: grid; gap: 10px; }
+.bb-root .bb-ntc-stack > .bb-acard { animation-fill-mode: backwards; transition: transform .2s ease, opacity .2s ease; }
 .bb-root .bb-ntc-stack > .bb-acard.is-leaving { pointer-events: none; animation: bb-ntc-out .36s cubic-bezier(.5, 0, .8, .3) forwards; }
 @keyframes bb-ntc-out { to { opacity: 0; transform: translate(-90px, -70px) scale(.35); } }
 @media (prefers-reduced-motion: reduce) {

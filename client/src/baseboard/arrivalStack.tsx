@@ -1,7 +1,7 @@
 // Arrival cards (owner-approved 2026-12-31, "let's do arrival cards"): one column at the top right of every board page.
 // Top to bottom: the new-lead card (one at a time with "+N more"; it stays until someone claims or closes it, owner: "keep
-// leads open until closed"), the mention cards (their own "+N more"), then new-text cards (stacked as one card with the
-// others peeking behind it; each tucks away after 8 seconds). One column, so nothing covers anything else ("same location
+// leads open until closed"), the mention cards (their own "+N more"), then new-text cards (the 3 newest, one under another,
+// staying until closed or replied to). One column, so nothing covers anything else ("same location
 // for mentions as well"); it never grows past the screen. Under them, the top bar's latest-10 list (owner-approved
 // 2026-12-31, "Build the card look": Texts, Leads and Tasks slide their latest 10 in here as the same cards).
 import React, { createContext, useContext, useMemo, useState, type ReactNode } from "react";

@@ -5,9 +5,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  ArrivalCard, CARD_STAYS_MS, MAX_CARDS, TextCardList, arrivedTexts, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
+  ArrivalCard, MAX_CARDS, NewTextsList, SHOWN_FIRST, SHOWN_MORE, arrivedTexts, isLate, isThumbtackNotice, newTextsLabel, newTextsList, waitingTexts,
 } from "../client/src/baseboard/NewTextsButton";
-import { LATEST_CARDS, cardListLabel } from "../client/src/baseboard/cardLook";
 import type { BoardTextConversation } from "../client/src/baseboard/boardTextsModel";
 import type { CommandSearchTexts } from "../client/src/baseboard/BoardTexts";
 
@@ -36,14 +35,15 @@ describe("people waiting for a reply", () => {
     expect(waitingTexts(conversations, [])).toEqual([]);
   });
 
-  it("Thumbtack's automatic notice is not someone waiting (no count, no face, no card), but the conversation stays in the list", () => {
+  it("Thumbtack's automatic notice is not someone waiting (no count, no face, no card) and is left out of the texts box", () => {
     const notice = text(20, "Casey Lark", 3, "We couldn’t connect you yet. To contact this customer, accept the lead on Thumbtack.");
     const real = text(21, "Dana Reyes", 4, "We couldn't connect you yet. Also can you come Friday?");
     expect(isThumbtackNotice("  we couldn't connect you yet.\nTo contact this customer,  accept the lead on Thumbtack.  ")).toBe(true);
     expect(isThumbtackNotice("We couldn't connect you yet.")).toBe(false);
     expect(waitingTexts([notice, real], [20, 21]).map((c) => c.id)).toEqual([21]);
     expect(arrivedTexts(new Map(), [notice], [20])).toEqual([]);
-    expect(newTextsList([notice, real], [20, 21]).rows.map((c) => c.id)).toEqual([20, 21]); // still listed, newest first
+    // Owner, 2027-01-01: "just most recent excluding the thumbtack" notice.
+    expect(newTextsList([notice, real], [20, 21]).rows.map((c) => c.id)).toEqual([21]);
     // Same sentence as the server's rule.
     expect(read("server/leads/conversationThread.ts")).toContain(`=== "we couldn't connect you yet. to contact this customer, accept the lead on thumbtack.";`);
   });
@@ -82,30 +82,28 @@ describe("people waiting for a reply", () => {
   });
 });
 
-describe("the Texts button: the latest 10 slide in as cards (card look)", () => {
-  const list = (props: Partial<React.ComponentProps<typeof TextCardList>> = {}) =>
-    renderToStaticMarkup(React.createElement(TextCardList, { texts: texts(), unreadIds: [2, 4, 6], open: true, onClose: () => undefined, nowMs: NOW, ...props }));
+describe("the Texts button opens the texts box again (owner, 2027-01-01: \"bring back the sms box\")", () => {
+  const list = (props: Partial<React.ComponentProps<typeof NewTextsList>> = {}) =>
+    renderToStaticMarkup(React.createElement(NewTextsList, { texts: texts(), unreadIds: [2, 4, 6], onClose: () => undefined, nowMs: NOW, ...props }));
 
-  it("shows the most recent texts as cards, newest first, with Reply and Open, never a link to the inbox", () => {
+  it("shows the 5 most recent texts as rows, newest first, with no waiting heading", () => {
     const html = list();
     const words = decode(html);
-    expect((html.match(/class="bb-acard is-text/g) ?? [])).toHaveLength(7);
-    expect(words).toMatch(/Nora Fictional[\s\S]*Dana Reyes[\s\S]*Casey Lark[\s\S]*Rita & Jo Team[\s\S]*Jo Park[\s\S]*Jordan Ellis[\s\S]*Robin Vale/);
-    expect(words).toContain("Latest texts Close");
-    expect(words).toContain("Nora Fictional now Can you come Friday instead of Thursday?");
-    expect((words.match(/Reply Open/g) ?? [])).toHaveLength(7);
-    expect(words).not.toMatch(/Waiting for a reply|more waiting|Show all|Show more/);
-    expect(html).not.toMatch(/<a |Send|Delete|Mark read|inbox/i);
+    expect(SHOWN_FIRST).toBe(5);
+    expect(SHOWN_MORE).toBe(10);
+    expect((html.match(/class="bb-nt-row"/g) ?? [])).toHaveLength(5);
+    expect(words).toMatch(/Nora Fictional[\s\S]*Dana Reyes[\s\S]*Casey Lark[\s\S]*Rita & Jo · Team[\s\S]*Jo Park/);
+    expect(words).toContain("Nora Fictional Can you come Friday instead of Thursday? now");
+    expect(words).toContain("Show more");
+    expect(words).not.toMatch(/Waiting for a reply|waiting|Latest/);
+    expect(html).not.toMatch(/bb-acard|<a |Send|Delete|Mark read/);
   });
 
-  it("never more than the latest 10", () => {
-    const many = Array.from({ length: 40 }, (_, i) => text(100 + i, `Test ${i}`, i, "hi"));
-    const html = list({ texts: { ...texts(), conversations: many }, unreadIds: [] });
-    expect(LATEST_CARDS).toBe(10);
-    expect((html.match(/class="bb-acard is-text/g) ?? [])).toHaveLength(10);
-    expect(decode(html)).toContain("Latest 10 texts");
-    expect(decode(html)).not.toContain("Test 10 ");
-    expect(cardListLabel("leads", 3)).toBe("Latest leads");
+  it("leaves out Thumbtack's automatic notice", () => {
+    const notice = text(30, "Casey Lark", 1, "We couldn't connect you yet. To contact this customer, accept the lead on Thumbtack.");
+    const html = list({ texts: { ...texts(), conversations: [notice, conversations[1]!] }, unreadIds: [30, 2] });
+    expect((html.match(/class="bb-nt-row"/g) ?? [])).toHaveLength(1);
+    expect(decode(html)).not.toContain("Thumbtack");
   });
 
   it("the time is red when someone has waited over 15 minutes", () => {
@@ -114,20 +112,18 @@ describe("the Texts button: the latest 10 slide in as cards (card look)", () => 
     expect((html.match(/is-late/g) ?? [])).toHaveLength(1);
   });
 
-  it("says when there are no texts, and shows nothing while closed", () => {
+  it("says when there are no texts", () => {
     expect(decode(list({ texts: { ...texts(), conversations: [] } }))).toContain("No texts yet.");
-    expect(list({ open: false })).toBe("");
   });
 
-  it("a card opens in place with the whole message; Reply opens the existing reply drawer", () => {
+  it("opens only on a click (the cards already pop up), and picking a person opens the reply drawer and closes the box", () => {
     const source = read("client/src/baseboard/NewTextsButton.tsx");
-    expect(source).toContain('onClick={() => { texts.onOpen(conversation); onReplied?.(); }}>Reply</button>');
-    expect(source).toContain('<button type="button" aria-expanded={open} onClick={onToggle}>{open ? "Less" : "Open"}</button>');
-    expect(source).toContain("const shown = rows.slice(0, LATEST_CARDS);");
-    const css = read("client/src/baseboard/cards.css");
-    expect(css).toContain(".bb-root .bb-acard.is-open .bb-acard-more { grid-template-rows: 1fr; }");
-    expect(css).toContain("animation-delay: calc(var(--bb-i, 0) * 45ms)");
-    expect(css).toContain("@keyframes bb-acard-out");
+    expect(source).toContain("{open ? <NewTextsList texts={texts} unreadIds={info.unreadIds} onClose={onClose} nowMs={nowMs} /> : null}");
+    expect(source).toContain("onClick={() => { texts.onOpen(conversation); onClose(); }}");
+    expect(source).not.toMatch(/onToggle\(\)|setOpen\(true\)/);
+    const css = read("client/src/baseboard/new-texts.css");
+    expect(css).toContain(".bb-root .bb-nt.is-open { z-index: 91; }");
+    expect(css).toContain(".bb-root .bb-nt-list { position: absolute; top: 38px; right: 0;");
   });
 });
 
@@ -143,14 +139,16 @@ describe("arrival cards", () => {
     expect(html).not.toMatch(/Send|Delete|Mark read/);
   });
 
-  it("no list opens by itself any more; a card slides in instead, up to 3, gone after 8 seconds unless the mouse is on it or it is open", () => {
+  it("no list opens by itself any more; a card slides in instead, and the 3 newest stay until closed or replied to (no timer)", () => {
     const source = read("client/src/baseboard/NewTextsButton.tsx");
     expect(source).not.toMatch(/setOpen\(true\)/);
-    expect(CARD_STAYS_MS).toBe(8_000);
     expect(MAX_CARDS).toBe(3);
     expect(source).toContain('<InArrivalSlot slot="texts">');
-    expect(source).toContain("if (held || open || leaving) return;");
-    expect(source).toContain("onHold={setHeld}");
+    // Owner, 2027-01-01: "don't disappear the sms keep at least 3": no tuck-away timer on the arrival card.
+    const arrival = source.slice(source.indexOf("export function ArrivalCard("), source.indexOf("export function TextCardList("));
+    expect(arrival).not.toMatch(/setTimeout\(leave|CARD_STAYS_MS/);
+    expect(source).not.toContain("CARD_STAYS_MS");
+    expect(source).toContain("].slice(0, MAX_CARDS);");
     expect(source).toContain("onReplied={onGone} onClose={leave} />");
     expect(source).not.toMatch(/trpc|useMutation|sendSms|fetch\(/);
     const card = read("client/src/baseboard/cardLook.tsx");
@@ -192,10 +190,11 @@ describe("one arrival column: leads, mentions, texts never pile on each other", 
     expect(read("client/src/components/MentionAlerts.tsx")).toContain('<InArrivalSlot slot="mentions">');
   });
 
-  it("several text cards stack as one with the others peeking behind (never a tall tower)", () => {
+  it("the 3 newest text cards show in full, one under another (none hidden behind the first)", () => {
     const css = read("client/src/baseboard/new-texts.css");
-    expect(css).toContain(".bb-root .bb-ntc-stack > .bb-acard:nth-child(n+2) > * { visibility: hidden; }");
-    expect(css).not.toContain(".bb-ntc-stack:hover");
+    expect(css).toContain(".bb-root .bb-ntc-stack { display: grid; gap: 10px; }");
+    expect(css).not.toMatch(/bb-ntc-stack > \.bb-acard:nth-child\(n\+2\) > \* \{ visibility: hidden/);
+    expect(css).not.toContain("grid-area: 1 / 1");
   });
 
   it("every card in the column has the same look: white, 14px corners, one soft shadow, small buttons", () => {

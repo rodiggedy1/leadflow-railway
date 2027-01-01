@@ -287,7 +287,8 @@ describe("card look fixes", () => {
   it("opening a text, details or booking from a slide-in list slides the list away so it never covers them", () => {
     expect(RUNTIME).toContain("if (listOpenNow.current && (detailsId !== null || textOpen || data.leadBookingDraft || callNotesLead)) onCloseList();");
     expect(RUNTIME).toContain("}, [callNotesLead, data.leadBookingDraft, detailsId, onCloseList, textOpen]);");
-    expect(TEXTS).toContain("onToggle={() => setOpenId((current) => current === conversation.id ? null : conversation.id)} onReplied={onClose} />");
+    // Texts: the button opens the texts box again (owner, 2027-01-01); picking a person opens the drawer and closes the box.
+    expect(TEXTS).toContain("onClick={() => { texts.onOpen(conversation); onClose(); }}");
     expect(taskCard).toContain('onClick={() => { context.onOpenConversation!(task); onLeave(); }}>{"email" in task ? "Open email" : "Open text"}</button>');
     expect(TASKS).toContain("onPopup={() => setPopupId(task.id)} onLeave={onClose} />");
     // The task popup and Mark done box sit above the list (they stay; closing the list would close them).
