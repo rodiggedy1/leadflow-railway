@@ -56,11 +56,20 @@ describe("people waiting for a reply", () => {
     expect(newTextsList(many, []).rows).toHaveLength(40);
   });
 
-  it("an arrival is a waiting text newer than the last look", () => {
+  it("an arrival is an unopened text newer than the last look", () => {
     const seen = new Map([[2, NOW - 5 * 60_000], [4, NOW - 6 * 60_000], [6, NOW - 240 * 60_000]]);
     expect(arrivedTexts(seen, conversations, [2, 4, 6]).map((c) => c.id)).toEqual([2]);
     expect(arrivedTexts(new Map(), conversations, [3]).map((c) => c.id)).toEqual([3]);
-    expect(arrivedTexts(seen, conversations, [5]).map((c) => c.id)).toEqual([]); // answered: no card
+    expect(arrivedTexts(seen, conversations, [])).toEqual([]); // already opened here: no card
+  });
+
+  it("a text Instinct answered before the list refreshed still pops up as a card (regression, 2027-01-01)", () => {
+    const seen = new Map([[5, NOW - 10 * 60_000]]);
+    // Dana texted, Instinct replied within seconds, so her conversation is no longer waiting when the page looks.
+    expect(waitingTexts(conversations, [5])).toEqual([]);
+    expect(arrivedTexts(seen, conversations, [5]).map((c) => c.id)).toEqual([5]);
+    // Newest first, answered or not.
+    expect(arrivedTexts(new Map(), conversations, [2, 3, 5]).map((c) => c.id)).toEqual([2, 5, 3]);
   });
 
   it("someone is late after 15 minutes; the label says waiting", () => {

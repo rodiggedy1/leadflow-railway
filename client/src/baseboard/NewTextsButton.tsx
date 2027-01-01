@@ -3,7 +3,8 @@
 // - The count is people waiting for a reply: a customer or cleaner texted, nobody has opened it on this computer, and the
 //   last message is still theirs (an Instinct or staff reply takes it off). Faces of the newest ones sit in the button;
 //   the count turns red once someone has waited over 15 minutes.
-// - A new text slides in as a card at the top right (under any new-lead card) with Reply and Open. Up to 3 stack;
+// - Every new text slides in as a card at the top right (under any new-lead card) with Reply and Open, even if Instinct
+//   already answered it (the count above still only counts people waiting). Up to 3 stack;
 //   each one tucks itself back into the button after 8 seconds unless the mouse is on it or it is open.
 // - Clicking the button slides in the 10 most recent texts as the same cards, newest first (owner: "just put the most
 //   recent"), in the same spot. Reply opens the existing reply drawer and the list slides away so it does not cover the
@@ -53,9 +54,14 @@ export function newTextsList<T extends BoardTextConversation>(conversations: rea
   return { rows, waiting: waitingIds, unread: new Set(unreadIds) };
 }
 
-/** Texts that came in since the last look (`seen`: each conversation's newest time then), still waiting, newest first. */
+/** Texts that came in since the last look (`seen`: each conversation's newest time then), not opened here yet, newest first.
+ *  Every new customer or cleaner text gets a card, even when Instinct already answered it before the list refreshed
+ *  (owner, 2026-12-25: "every new text", and 2027-01-01 fix: the card had stopped showing for texts the AI answered fast).
+ *  Thumbtack's automatic notice still gets none. */
 export function arrivedTexts<T extends BoardTextConversation>(seen: ReadonlyMap<number, number>, conversations: readonly T[], unreadIds: readonly number[]): T[] {
-  return waitingTexts(conversations, unreadIds).filter((c) => textTime(c) > (seen.get(c.id) ?? 0));
+  const unread = new Set(unreadIds);
+  return conversations.filter((c) => unread.has(c.id) && !isThumbtackNotice(c.lastMessageText) && textTime(c) > (seen.get(c.id) ?? 0))
+    .sort((a, b) => textTime(b) - textTime(a));
 }
 
 export const isLate = (conversation: BoardTextConversation, nowMs: number) => nowMs - textTime(conversation) > LATE_AFTER_MS;
