@@ -44,5 +44,6 @@ Screen-only change (client code + tests). No server, database, scheduled-job, te
   protected files unchanged.
 
 ## Rollback
-- **Code:** redeploy `b8e022504` (the current live main), or revert this commit.
+- **Code:** fixes 1-4 went live as `913b2f3ff`; to undo only item 5 (the buttons), redeploy `913b2f3ff`.
+  To undo everything in this note, redeploy `b8e022504`.
 - **Database:** nothing to undo. No database changes.
