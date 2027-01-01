@@ -92,23 +92,12 @@ export function tagsMaya(body: string): boolean {
   return tagsTeammate(body, MAYA_NAME);
 }
 
-/** Whether Maya answers this new message. `around` holds the message it quote-replies, its thread's first message and the
- * thread message right before it (whichever apply). */
-export function mayaShouldAnswer(message: ChatRow, around: ThreadAround): boolean {
+/** Whether Maya answers this new message in Command Chat: it is for her (boardAddressee, owner 2027-01-01). `around` holds
+ * the message it quote-replies and its thread so far (or the thread's first message and the one right before it). */
+export function mayaShouldAnswer(message: ChatRow, around: ThreadAround & { people?: readonly string[] }): boolean {
   if (message.channel !== COMMAND || message.cleanerJobId != null || message.dmThread) return false;
-  if (message.authorRole === "system" || isMayaMessage(message) || message.quickAction === MAYA_FAILED_ACTION) return false;
-  if (!message.body.trim()) return false;
-  if (tagsMaya(message.body)) return true;
-  if (isMayaMessage(around.repliedTo)) return true;
-  // Thread teammates (owner-approved 2026-12-23): once Maya is in a thread she answers every message there with no @,
-  // except one that @'s only people.
-  if (message.threadParentId && around.threadRows) {
-    if (tagsSomeone(message.body)) return false;
-    // Membership decides alone, so after "Maya left the thread" she waits for an @ again.
-    return threadMembers(around.threadRows.map(memberRow), [MAYA_NAME]).length > 0;
-  }
-  if (message.threadParentId && (isMayaMessage(around.threadParent) || isMayaMessage(around.previousInThread))) return true;
-  return false;
+  const to = boardAddressee(message, around);
+  return to.to === "ai" && to.names.includes(MAYA_NAME);
 }
 
 /**
@@ -117,18 +106,17 @@ export function mayaShouldAnswer(message: ChatRow, around: ThreadAround): boolea
  * person's yes in the thread is the go-ahead). Only for a message Maya doesn't answer; one that @'s only people is left to
  * them. `find` gives the teammate for a name.
  */
-export function cardThreadTeammate(message: ChatRow, threadRows: ChatRow[] | undefined, find: (name: string) => Teammate | null): Teammate | null {
+export function cardThreadTeammate(message: ChatRow, threadRows: ChatRow[] | undefined, find: (name: string) => Teammate | null, people: readonly string[] = []): Teammate | null {
   if ((message.channel ?? COMMAND) !== COMMAND || !message.threadParentId || !threadRows?.length) return null;
-  if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
-    || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim()) return null;
-  const workers = new Set(threadRows.filter((row) => row.authorRole === "agent" && row.authorName !== MAYA_NAME && String(row.metadata ?? "").includes("agentFollowThrough"))
-    .map((row) => row.authorName));
-  if (!workers.size) return null;
-  const last = [...threadRows].reverse().find((row) => row.authorRole === "agent" && workers.has(row.authorName));
-  const mate = last ? find(last.authorName) : null;
-  if (!mate) return null;
-  if (tagsSomeone(message.body) && !tagsTeammate(message.body, mate.name)) return null;
-  return mate;
+  if (message.cleanerJobId != null || message.dmThread) return null;
+  // Only a message that is for them (owner, 2027-01-01): a reply right after them, their name or an @.
+  const to = boardAddressee(message, { threadRows, people });
+  if (to.to !== "ai") return null;
+  for (const name of to.names) {
+    const mate = name === MAYA_NAME ? null : find(name);
+    if (mate) return mate;
+  }
+  return null;
 }
 
 /**
@@ -157,21 +145,15 @@ export function taggedThreadTeammates(message: ChatRow, find: (name: string) => 
  * one answers: the one who spoke there last. Null when the message @'s someone, is not a person's thread message, or no
  * AI teammate is in the thread. The name only; the caller finds the teammate.
  */
-export function threadSpeaker(message: ChatRow, threadRows: ChatRow[] | undefined): string | null {
+export function threadSpeaker(message: ChatRow, threadRows: ChatRow[] | undefined, people: readonly string[] = []): string | null {
   if (!message.threadParentId || !threadRows?.length) return null;
   const channel = message.channel ?? COMMAND;
   if (channel !== COMMAND && !BOARD_TEAM_ROSTER[channel]) return null;
-  if (message.cleanerJobId != null || message.dmThread || message.authorRole === "system" || message.authorRole === "agent"
-    || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim() || tagsSomeone(message.body)) return null;
-  const names = channel === COMMAND ? [MAYA_NAME, ...BOARD_TEAMMATE_NAMES]
-    : Array.from(new Set([...(BOARD_TEAM_ROSTER[channel]?.team ?? []).map((member) => member.name), ...BOARD_TEAMMATE_NAMES]));
-  const members = threadMembers(threadRows.map(memberRow), names);
-  if (!members.length) return null;
-  for (let index = threadRows.length - 1; index >= 0; index -= 1) {
-    const row = threadRows[index];
-    if (row.authorRole === "agent" && members.includes(row.authorName)) return row.authorName;
-  }
-  return members[members.length - 1];
+  if (message.cleanerJobId != null || message.dmThread) return null;
+  // Owner, 2027-01-01: only the teammate right before it (or the one this person was just talking to); staff talking
+  // among themselves wakes nobody.
+  const to = boardAddressee(message, { threadRows, people });
+  return to.to === "ai" && to.by === "thread" ? to.names[to.names.length - 1]! : null;
 }
 
 /** Every board teammate's name (Maya excluded), once each. */
@@ -203,6 +185,8 @@ export function calledByName(body: string, names: readonly string[]): string | n
 
 const BOARD_TEAMMATE_NAMES = Array.from(new Set(Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name))))
   .filter((name) => name !== MAYA_NAME);
+/** Every AI teammate's name, Maya first. */
+const ALL_AI_NAMES: readonly string[] = [MAYA_NAME, ...BOARD_TEAMMATE_NAMES];
 
 /** A board teammate by name, from the first board whose team has them (Maya excluded), or null. */
 export function anyBoardTeammate(name: string): Teammate | null {
@@ -231,47 +215,167 @@ export function tagsSomeone(body: string): boolean {
   return /(^|[^\w@])@[A-Za-z]/.test(body);
 }
 
-function memberRow(row: ChatRow) {
+function memberRow(row: { authorRole: string | null; authorName: string; body: string; metadata?: string | null }) {
   // A teammate's own posts make it a member; a person's post only does through an @.
   return { from: row.authorRole === "agent" ? row.authorName : "", body: row.body, metadata: row.metadata ?? null };
+}
+
+/**
+ * Who a person's message on a board is for, decided in code before any AI call (owner, 2027-01-01: "I want deterministic
+ * routing before any AI execution. Messages addressed to humans should not wake an AI. Messages addressed to a specific AI
+ * should only wake that AI. Replies to human teammates should not wake Maya. General staff conversations should not
+ * automatically wake Maya"). In this order:
+ * 1. @ tags: only the AI teammates tagged. A message that tags only people is for people.
+ * 2. A name at the start or the end ("Maya, close this", "Jo, did you call her?"): that AI teammate, or people.
+ * 3. A quote-reply: to an AI teammate's message, that teammate; to a coworker's message, people.
+ * 4. In a thread, with none of those: the AI teammate whose message (or "joined the thread" line) is right before it, or
+ *    the AI teammate(s) that same person's message right before it went to. Anything else is staff talking: nobody.
+ *    An AI teammate who left the thread is reached again only by an @, its name or a quote-reply.
+ */
+export type Addressee = { to: "ai"; names: string[]; by: "tag" | "name" | "quote" | "thread" } | { to: "people"; by: "tag" | "name" | "quote" } | { to: "nobody" };
+export type AddresseeRow = { id: number; authorName: string; authorRole: string | null; body: string; metadata?: string | null; quickAction?: string | null; replyToId?: number | null; threadParentId?: number | null };
+const NOBODY: Addressee = { to: "nobody" };
+
+/** A coworker's own words (not an AI teammate's, not a system line, not a join/leave line, not empty). */
+function isPersonRow(row: AddresseeRow): boolean {
+  return row.authorRole !== "agent" && row.authorRole !== "system" && row.quickAction !== MAYA_FAILED_ACTION && Boolean(row.body?.trim())
+    && !threadTeammateEvent(row.metadata ?? null);
+}
+
+/** First names that are also everyday words: they count as a coworker's name only with a comma or a greeting ("Will, …"). */
+const WORD_NAMES = new Set("will may june april august bill mark grace hope joy sue rose art drew pat ray sky summer faith chase dawn iris ruby amber holly ivy jean rich frank max jack don guy lou sunny honey happy young king sage reed page".split(" "));
+const GREETING = /^(?:hey|hi|hello|ok|okay|yo|no|yes|thanks|thank you|please|so|sorry|morning|good morning)[\s,]+/i;
+const THANKS = new Set("thanks thank thx ty hey hi hello ok okay yes no please sorry bye morning night".split(" "));
+const ABOUT_PERSON = new Set([...Array.from(ABOUT), ..."on at in like than as via per see let get got help pay paid with without".split(" ")]);
+
+/**
+ * A coworker (one of `people`, the active team) spoken to by name, without the @: at the start ("Jo, did you call her?",
+ * "hey Jo can you…", "Jo can you…") or at the end ("thanks Jo", "can you take this, Jo?"). Talking about them ("Jo called
+ * her already", "ask Jo") doesn't count, nor an AI teammate's name, nor a message with an @ (the @ decides).
+ */
+export function calledPersonByName(body: string, people: readonly string[], aiNames: readonly string[] = ALL_AI_NAMES): boolean {
+  if (tagsSomeone(body)) return false;
+  const ai = new Set(aiNames.map((name) => name.toLowerCase()));
+  const surnames = new Map<string, Set<string>>();
+  for (const raw of people) {
+    const parts = String(raw ?? "").trim().toLowerCase().split(/\s+/);
+    const first = parts[0] ?? "";
+    if (first.length < 2 || !/^[a-z'’-]+$/.test(first) || ai.has(first)) continue;
+    const known = surnames.get(first) ?? new Set<string>();
+    if (parts[1]) known.add(parts[1]);
+    surnames.set(first, known);
+  }
+  if (!surnames.size) return false;
+  const said = body.trim();
+  const greet = GREETING.exec(said);
+  const rest = greet ? said.slice(greet[0].length) : said;
+  const start = /^([A-Za-z][A-Za-z'’-]*)(?![\w'’-])(\s*[,:!?-])?\s*(\S*)\s*(\S*)/.exec(rest);
+  const first = start?.[1]?.toLowerCase();
+  if (start && first && surnames.has(first)) {
+    if (start[2] || greet) return true;
+    let next = start[3] ?? "";
+    if (surnames.get(first)!.has(next.toLowerCase().replace(/[^a-z'’-]/g, ""))) next = start[4] ?? "";
+    const about = /^(?:is|was|has|had|wants|wanted|called|texted|emailed|said|says|asked|needs|needed|and|or)\b/i.test(next) && !said.endsWith("?");
+    if (!WORD_NAMES.has(first) && !about) return true;
+  }
+  const end = /(?:^|\s)(\S+?)(,)?\s+([A-Za-z]+)[\s.!?]*$/.exec(said);
+  const last = end?.[3]?.toLowerCase();
+  if (!end || !last || !surnames.has(last)) return false;
+  const before = end[1].toLowerCase().replace(/[^a-z']/g, "");
+  return Boolean(end[2]) || THANKS.has(before) || (said.endsWith("?") && !ABOUT_PERSON.has(before) && !WORD_NAMES.has(last));
+}
+
+/** Rules 1 to 3 for one message: tags, a name, a quote-reply. Null: none of them says. */
+function directAddressee(row: AddresseeRow, repliedTo: AddresseeRow | null | undefined, people: readonly string[], aiNames: readonly string[]): Addressee | null {
+  const body = row.body ?? "";
+  if (tagsSomeone(body)) {
+    const tagged = aiNames.filter((name) => tagsTeammate(body, name));
+    return tagged.length ? { to: "ai", names: tagged, by: "tag" } : { to: "people", by: "tag" };
+  }
+  const called = calledByName(body, aiNames);
+  if (called) return { to: "ai", names: [called], by: "name" };
+  if (calledPersonByName(body, people, aiNames)) return { to: "people", by: "name" };
+  if (repliedTo && repliedTo.authorName !== row.authorName) {
+    if (repliedTo.authorRole === "agent" && aiNames.includes(repliedTo.authorName)) return { to: "ai", names: [repliedTo.authorName], by: "quote" };
+    if (isPersonRow(repliedTo)) return { to: "people", by: "quote" };
+  }
+  return null;
+}
+
+/**
+ * Who each coworker's message in a thread is for, in one pass. `rows`: the thread's first message and its replies, oldest
+ * first (join/leave lines included). `quoted` finds a message a row quote-replies when it is not in the thread.
+ */
+export function threadAddressees(rows: readonly AddresseeRow[], people: readonly string[] = [], aiNames: readonly string[] = ALL_AI_NAMES,
+  quoted?: (row: AddresseeRow) => AddresseeRow | null | undefined): Map<number, Addressee> {
+  const sorted = rows.slice().sort((a, b) => a.id - b.id);
+  const byId = new Map(sorted.map((row) => [row.id, row]));
+  const out = new Map<number, Addressee>();
+  type Last = { kind: "ai"; names: string[] } | { kind: "person"; author: string; names: string[] };
+  let last: Last | null = null;
+  for (let index = 0; index < sorted.length; index += 1) {
+    const row = sorted[index];
+    const event = threadTeammateEvent(row.metadata ?? null);
+    if (event) {
+      if (event.action === "joined" && aiNames.includes(event.name)) last = { kind: "ai", names: [event.name] };
+      continue;
+    }
+    if (row.authorRole === "agent") {
+      if (aiNames.includes(row.authorName)) last = { kind: "ai", names: [row.authorName] };
+      continue;
+    }
+    if (!isPersonRow(row)) continue;
+    let to = directAddressee(row, (row.replyToId ? byId.get(row.replyToId) : null) ?? quoted?.(row) ?? null, people, aiNames);
+    if (!to && row.threadParentId) {
+      const names: string[] = !last ? [] : last.kind === "ai" ? last.names : last.author === row.authorName ? last.names : [];
+      // Still in the thread (not removed since): membership as the screen shows it (../../shared/threadTeammates).
+      const members = names.length ? threadMembers(sorted.slice(0, index).map(memberRow), names) : [];
+      to = members.length ? { to: "ai", names: members, by: "thread" } : NOBODY;
+    }
+    to ??= NOBODY;
+    out.set(row.id, to);
+    last = { kind: "person", author: row.authorName, names: to.to === "ai" ? to.names : [] };
+  }
+  return out;
+}
+
+/** Who this message is for (rules above). `around.threadRows`: its thread so far, first message first; `people`: the
+ * active team's names (boardPeople). */
+export function boardAddressee(message: AddresseeRow, around: ThreadAround & { people?: readonly string[] } = {}, aiNames: readonly string[] = ALL_AI_NAMES): Addressee {
+  if (!isPersonRow(message)) return NOBODY;
+  const people = around.people ?? [];
+  if (!message.threadParentId) return directAddressee(message, around.repliedTo, people, aiNames) ?? NOBODY;
+  const earlier = around.threadRows ?? [around.threadParent, around.previousInThread].filter((row): row is ChatRow => Boolean(row));
+  const rows = [...Array.from(new Map(earlier.filter((row) => row.id < message.id).map((row) => [row.id, row])).values()), message];
+  return threadAddressees(rows, people, aiNames, (row) => (row.id === message.id ? around.repliedTo : null)).get(message.id) ?? NOBODY;
+}
+
+/** The active team's names (for "Jo, …"), read at most every 10 minutes. A failed read leaves only that rule out. */
+let peopleCache: { at: number; names: string[] } | null = null;
+export const PEOPLE_CACHE_MS = 10 * 60_000;
+export async function boardPeople(db: Db, now = Date.now()): Promise<string[]> {
+  if (peopleCache && now - peopleCache.at < PEOPLE_CACHE_MS) return peopleCache.names;
+  try {
+    const rows = await db.select({ name: agents.name }).from(agents).where(eq(agents.isActive, 1));
+    const names = (Array.isArray(rows) ? rows : []).map((row: { name: string | null }) => String(row.name ?? "").trim()).filter(Boolean);
+    peopleCache = { at: now, names };
+    return names;
+  } catch (error) {
+    console.warn("[Board routing] team names unavailable:", error instanceof Error ? error.message : error);
+    return peopleCache?.names ?? [];
+  }
 }
 
 /** Which AI teammates answer this new message: Maya in Command Chat (mayaShouldAnswer); on a board, everyone of its
  * three who is tagged, else the one it quote-replies, else the one right before it in the thread (or who started it).
  * An AI teammate's own message never starts another one (no AI-to-AI loops). */
-export function teammatesToAnswer(message: ChatRow, around: ThreadAround): Teammate[] {
+export function teammatesToAnswer(message: ChatRow, around: ThreadAround & { people?: readonly string[] }): Teammate[] {
   if (message.channel === COMMAND) return mayaShouldAnswer(message, around) ? [MAYA_TEAMMATE] : [];
   const team = boardChatTeammates(message.channel);
   if (!team.length || message.cleanerJobId != null || message.dmThread) return [];
-  if (message.authorRole === "system" || message.authorRole === "agent" || message.quickAction === MAYA_FAILED_ACTION || !message.body.trim()) return [];
-  const tagged = team.filter((mate) => tagsTeammate(message.body, mate.name));
-  if (tagged.length) return tagged;
-  const author = (row: ChatRow | null | undefined) => team.find((mate) => isTeammateMessage(row, mate.name));
-  const repliedTo = author(around.repliedTo);
-  if (repliedTo) return [repliedTo];
-  // Thread teammates (owner-approved 2026-12-23): a teammate in the thread (posted there, @'d there or added) answers
-  // with no @. A message that @'s only people is left to them. With two or more in the thread, only one answers: the
-  // one who spoke last.
-  if (message.threadParentId && around.threadRows) {
-    if (tagsSomeone(message.body)) return [];
-    const members = threadMembers(around.threadRows.map(memberRow), team.map((mate) => mate.name));
-    if (members.length) {
-      let speaker = members[0];
-      for (let index = around.threadRows.length - 1; index >= 0; index -= 1) {
-        const row = around.threadRows[index];
-        if (row.authorRole === "agent" && members.includes(row.authorName)) { speaker = row.authorName; break; }
-      }
-      const mate = team.find((member) => member.name === speaker);
-      if (mate) return [mate];
-    }
-    // Nobody in the thread (or everyone was removed): wait for an @.
-    return [];
-  }
-  if (message.threadParentId) {
-    const inThread = author(around.previousInThread) ?? author(around.threadParent);
-    if (inThread) return [inThread];
-  }
-  return [];
+  // Only the board's own teammates the message is for (boardAddressee, owner 2027-01-01).
+  const to = boardAddressee(message, around);
+  return to.to === "ai" ? team.filter((mate) => to.names.includes(mate.name)) : [];
 }
 
 function ms(value: ChatRow["createdAt"]): number {
@@ -1181,56 +1285,48 @@ function armReplyTimers(deps: MayaDeps, replyId: number, timers: AgentTimer[] | 
   try { deps.armTimers(replyId, timers); } catch (error) { console.warn("[Maya timers] not started in the app:", error instanceof Error ? error.message : error); }
 }
 
+/**
+ * The AI teammates with these names where the message was written: this chat's own (Maya in Command Chat, the board's team
+ * on a board); in a thread also any board's teammate, with their home board's tools and limits (as before).
+ */
+async function teammatesNamed(message: ChatRow, names: readonly string[]): Promise<Teammate[]> {
+  const channel = message.channel ?? COMMAND;
+  const found: Teammate[] = [];
+  for (const name of names) {
+    let mate: Teammate | null = channel === COMMAND ? (name === MAYA_NAME ? MAYA_TEAMMATE : null)
+      : boardChatTeammates(channel).find((member) => member.name === name) ?? null;
+    if (!mate && message.threadParentId && BOARD_TEAMMATE_NAMES.includes(name)) {
+      const { handoffTeammate } = await import("./handoffs");
+      mate = handoffTeammate(name) ?? anyBoardTeammate(name);
+    }
+    if (mate && !found.some((other) => other.name === mate!.name)) found.push(mate);
+  }
+  return found;
+}
+
 /** Runs after a Command Chat or board message is saved (in the background: sending a message never waits for the AI). Each
  * teammate it is for answers in turn (two tagged teammates answer one after the other, like two people would). */
 export async function answerAsMaya(db: Db, messageId: number, deps: MayaDeps): Promise<"answered" | "failed" | "skipped"> {
   const message = await readRow(db, messageId);
   if (!message) return "skipped";
+  if (message.cleanerJobId != null || message.dmThread) return "skipped";
+  if ((message.channel ?? COMMAND) !== COMMAND && !BOARD_TEAM_ROSTER[message.channel ?? ""]) return "skipped";
   const repliedTo = message.replyToId ? await readRow(db, message.replyToId) : null;
-  let threadParent: ChatRow | null = null;
-  let previousInThread: ChatRow | null = null;
   let threadSoFar: ChatRow[] | undefined;
   if (message.threadParentId) {
-    threadParent = await readRow(db, message.threadParentId);
+    const threadParent = await readRow(db, message.threadParentId);
     const earlier = (await threadRows(db, message.threadParentId)).filter((row) => row.id < message.id);
-    const spoken = earlier.filter((row) => !threadTeammateEvent(row.metadata));
-    previousInThread = spoken[spoken.length - 1] ?? threadParent;
     threadSoFar = [...(threadParent ? [threadParent] : []), ...earlier];
   }
-  let teammates = teammatesToAnswer(message, { repliedTo, threadParent, previousInThread, threadRows: threadSoFar });
-  // A thread's AI teammates from any board answer with no @, the last one to speak (owner, 2026-12-28). A quote-reply to
-  // a teammate's message, or an @, keeps the choice above.
-  const speaker = threadSpeaker(message, threadSoFar);
-  const speakerMate = async () => {
-    if (!speaker) return null;
-    if (speaker === MAYA_NAME) return MAYA_TEAMMATE;
-    const own = boardChatTeammates(message.channel).find((mate) => mate.name === speaker);
-    if (own) return own;
-    const { handoffTeammate } = await import("./handoffs");
-    return handoffTeammate(speaker) ?? anyBoardTeammate(speaker);
-  };
-  const quoted = repliedTo && repliedTo.authorRole === "agent";
-  if (speaker && !quoted && teammates.length === 1 && teammates[0].name !== speaker) {
-    const mate = await speakerMate();
-    if (mate) teammates = [mate];
-  }
-  if (!teammates.length) {
+  // Who it is for is decided here, in code, before any AI call (owner, 2027-01-01, boardAddressee): a message for people,
+  // or staff talking among themselves, wakes no AI teammate.
+  const to = boardAddressee(message, { repliedTo, threadRows: threadSoFar, people: await boardPeople(db) });
+  let teammates: Teammate[] = [];
+  if (to.to === "ai") teammates = await teammatesNamed(message, to.names);
+  else if (to.to === "nobody" && !message.threadParentId) {
+    // Plans (owner-approved 2026-12-19): the person's answer right after the plan in the main chat. Never one for people.
     const planMate = await planFollowUpTeammate(db, message).catch(() => null);
     if (planMate) teammates = [planMate];
-  }
-  if (!teammates.length && message.threadParentId) {
-    const { handoffTeammate } = await import("./handoffs");
-    const cardMate = cardThreadTeammate(message, threadSoFar, handoffTeammate);
-    if (cardMate) teammates = [cardMate];
-    // A board teammate @'d in a Command Chat thread answers (owner, 2026-12-28); their home board's tools and limits.
-    if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => boardChatTeammates(message.channel).find((mate) => mate.name === name) ?? handoffTeammate(name) ?? anyBoardTeammate(name));
-    if (!teammates.length) { const mate = await speakerMate(); if (mate) teammates = [mate]; }
-  }
-  // Naming a teammate in a thread is enough, no @ needed: they answer instead of whoever spoke last. Never one more answer.
-  const called = message.threadParentId && teammates.length === 1 ? calledByName(message.body, [MAYA_NAME, ...BOARD_TEAMMATE_NAMES]) : null;
-  if (called && called !== teammates[0].name) {
-    const mate = boardChatTeammates(message.channel).find((member) => member.name === called) ?? (await import("./handoffs")).handoffTeammate(called) ?? anyBoardTeammate(called);
-    if (mate) teammates = [mate];
   }
   if (!teammates.length) return "skipped";
   if (!await deps.switchOn()) return "skipped";

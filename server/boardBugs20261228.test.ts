@@ -109,7 +109,9 @@ describe("3. @Grant in a Command Chat task thread", () => {
   });
   it("the step runs after the card-thread step; 'Add teammate' on a Command Chat card accepts board teammates, who then answer", () => {
     const chat = read("server/maya/chat.ts");
-    expect(chat).toContain("if (!teammates.length) teammates = taggedThreadTeammates(message, (name) => boardChatTeammates(message.channel).find((mate) => mate.name === name) ?? handoffTeammate(name) ?? anyBoardTeammate(name));");
+    // Owner, 2027-01-01: through the one who-is-it-for check; a board teammate named in a thread keeps their home board's tools.
+    expect(chat).toContain("if (!mate && message.threadParentId && BOARD_TEAMMATE_NAMES.includes(name)) {");
+    expect(chat).toContain("mate = handoffTeammate(name) ?? anyBoardTeammate(name);");
     expect(chat).toContain("? (event.name === MAYA_NAME ? MAYA_TEAMMATE : anyBoardTeammate(event.name))");
     const router = read("server/opsChatRouter.ts");
     expect(router).toContain("const everyBoardMate = Object.values(BOARD_TEAM_ROSTER).flatMap((board) => board.team.map((member) => member.name));");

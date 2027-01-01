@@ -875,7 +875,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     // "checked" below); anything to do, decide or write hands the card to Sonnet 5.6 from the start. Where "nothing new"
     // can't end the look (a reminder came due, or work from a first try is on the card), Sonnet does it all.
     const pick = await chosenModel(deps, look ? "card_recheck" : "card_work");
-    const checks = pick.check && Boolean(look && !look.reminder && !before.length && !resume);
+    // A coworker's message that code already knows is for this card's teammate (chat.ts boardAddressee) needs no Haiku check
+    // first (owner, 2027-01-01): "Do not use Haiku to decide whether Sonnet should respond when the intended recipient is known".
+    const checks = pick.check && Boolean(look && !look.reminder && !before.length && !resume && !look.events.some((event) => event.toAi));
     // "Haiku works, Sonnet for hard cases" (owner-approved 2027-01-01): Haiku works the card from start to finish and hands it to
     // Sonnet when it needs more judgment. What code already knows is sensitive goes to Sonnet from the start.
     const sonnet = pick.works && pick.escalateTo ? await sonnetFirst(root, Boolean(resume) || before.length > 0, flagsOpen) : null;

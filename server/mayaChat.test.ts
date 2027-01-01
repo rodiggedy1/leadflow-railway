@@ -26,7 +26,8 @@ describe("Maya in Command Chat: when she answers", () => {
   it("answers a quote-reply to her and a thread reply right after her (or in her own thread)", () => {
     expect(mayaShouldAnswer(row({ body: "thanks, also skip next week", replyToId: 5 }), { repliedTo: maya() })).toBe(true);
     expect(mayaShouldAnswer(row({ body: "and Friday?", threadParentId: 3 }), { threadParent: row({ id: 3 }), previousInThread: maya() })).toBe(true);
-    expect(mayaShouldAnswer(row({ body: "ok", threadParentId: 5 }), { threadParent: maya(), previousInThread: row({ id: 8, authorName: "Ana" }) })).toBe(true);
+    // Owner, 2027-01-01 ("Replies to human teammates should not wake Maya"): after a coworker's message, a plain reply is for people.
+    expect(mayaShouldAnswer(row({ body: "ok", threadParentId: 5 }), { threadParent: maya(), previousInThread: row({ id: 8, authorName: "Ana" }) })).toBe(false);
   });
   it("stays out of everything else", () => {
     expect(mayaShouldAnswer(row({ body: "lunch?" }), {})).toBe(false);

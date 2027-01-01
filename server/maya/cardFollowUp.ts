@@ -33,6 +33,7 @@ import { addedStepNews, aiWindows, callIsMinor, customerNews, isAiRow, lookIsDue
 import { unansweredTexts } from "./cardDuty";
 import { CUSTOMER_EMAIL_RECEIPT_CHANNEL } from "../instinct/claudeCustomerEmail";
 import { handoffTeammate } from "./handoffs";
+import { boardPeople, threadAddressees } from "./chat";
 import { changeMetadata, easternTime, timersFromMetadata, type AgentTimer } from "./timers";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -194,7 +195,7 @@ async function threadsOf(db: Db, cardIds: number[]): Promise<Map<number, ThreadR
   const out = new Map<number, ThreadRow[]>();
   for (const some of chunks(cardIds)) {
     const rows = await db.select({ id: opsChatMessages.id, cardId: opsChatMessages.threadParentId, authorName: opsChatMessages.authorName, authorRole: opsChatMessages.authorRole,
-      body: opsChatMessages.body, createdAt: opsChatMessages.createdAt, metadata: opsChatMessages.metadata }).from(opsChatMessages)
+      body: opsChatMessages.body, createdAt: opsChatMessages.createdAt, metadata: opsChatMessages.metadata, replyToId: opsChatMessages.replyToId }).from(opsChatMessages)
       .where(inArray(opsChatMessages.threadParentId, some)).orderBy(asc(opsChatMessages.id));
     for (const row of rows) out.set(row.cardId, [...(out.get(row.cardId) ?? []), { ...row, at: msOf(row.createdAt) }]);
   }
@@ -358,8 +359,8 @@ async function newestInThreads(db: Db, wanted: Array<{ threadId: string; mailbox
 }
 
 /** New in the card itself: a step added to it, a call result, a staff message the teammates haven't answered. `others`: when AI
- * teammates worked the customer's other cards. */
-export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number, others: readonly Window[] = []): CardEvent[] {
+ * teammates worked the customer's other cards. `people`: the active team's names (for "Jo, …"). */
+export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[], seen: number, others: readonly Window[] = [], people: readonly string[] = []): CardEvent[] {
   const events: CardEvent[] = [];
   const items = objectOf(card.metadata).task?.items, own = aiWindows(rows);
   for (const item of (Array.isArray(items) ? items : []) as Array<{ id?: unknown; title?: unknown; completedBy?: { id?: unknown; name?: unknown } | null; completedAt?: unknown }>) {
@@ -373,12 +374,15 @@ export function eventsOnCard(card: Pick<OpenCard, "metadata">, rows: ThreadRow[]
     if (added && added.at > seen) events.push(added);
   }
   const lastAnswer = Math.max(0, ...rows.filter(isAiRow).map((row) => row.id));
+  // A staff message is news only when it is for an AI teammate (owner, 2027-01-01: boardAddressee): an @, a name, a
+  // quote-reply, or a plain reply right after the teammate. Staff talking to each other on the card wakes nobody.
+  const addressed = threadAddressees(rows.map((row) => ({ ...row, threadParentId: row.cardId })), people);
   for (const row of rows) {
     if (row.at <= seen || row.authorRole === "system") continue;
     // The same request came in again on another card, which was closed into this one (../instinct/sameJob).
     if (objectOf(row.metadata).sameJob) { if (objectOf(row.metadata).sameJob.news) events.push({ at: row.at, text: `Another card about this was closed into this one: "${short(row.body)}"` }); }
     else if (isAiRow(row)) { if (objectOf(row.metadata).agentCall) events.push({ at: row.at, from: "ai", text: `${row.authorName}'s call ended: ${short(row.body)}` }); }
-    else if (row.id > lastAnswer && row.body.trim()) events.push({ at: row.at, from: "person", text: `${row.authorName} wrote in the card's thread: "${short(row.body)}"` });
+    else if (row.id > lastAnswer && row.body.trim() && addressed.get(row.id)?.to === "ai") events.push({ at: row.at, from: "person", toAi: true, text: `${row.authorName} wrote in the card's thread: "${short(row.body)}"` });
   }
   return events;
 }
@@ -436,10 +440,11 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   const cleaners = several.length ? await cleanersAmong(db, several, now) : new Set<string>();
   const oneLook = (card: OpenCard) => { const phone = mine.get(card.id); return phone && several.includes(phone) && !cleaners.has(phone) ? phone : null; };
   const due: LookDue[] = [];
+  const people = await boardPeople(db);
   const windows = new Map(cards.map((card) => [card.id, { phone: leadPhoneKey(cardCustomerPhone(card.metadata)), at: aiWindows(threads.get(card.id) ?? []) }]));
   for (const { card, seen, phone, email, anchorId, by, claimedAt, tries, retry, history } of watched) {
     const own = windows.get(card.id)?.at ?? [], others = phone ? Array.from(windows).flatMap(([id, entry]) => (id !== card.id && entry.phone === phone ? entry.at : [])) : [];
-    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others), onCard = new Set(events);
+    const events = eventsOnCard(card, threads.get(card.id) ?? [], seen, others, people), onCard = new Set(events);
     for (const row of mail.list) if (row.at > seen && (email?.threadId === row.threadId || email?.from.includes(row.from) || (phone && mail.phones.get(row.from)?.includes(phone)))) events.push({ at: row.at, text: row.text });
     const newest = email?.threadId ? mail.threads.get(email.threadId) : undefined;
     if (newest && newest.at > seen && !mail.list.some((row) => row.threadId === email!.threadId && Math.abs(row.at - newest.at) < 1000)) events.push(newest);

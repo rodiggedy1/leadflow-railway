@@ -19,8 +19,9 @@ import { handoffTeammate } from "./handoffs";
 /** from "ai": only an AI did this. "person": a coworker wrote on the card. minor: told with other news, never a reason to look. */
 export type CardEvent = { at: number; text: string; from?: "ai" | "person"; minor?: true;
   /** The customer's doing, or about them: the same news on each of their cards. */ shared?: true;
-  /** We answered this text, and it doesn't sound like something is settled. */ answered?: true };
-export type CardThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null };
+  /** We answered this text, and it doesn't sound like something is settled. */ answered?: true;
+  /** A coworker's message that code already knows is for an AI teammate (chat.ts boardAddressee). */ toAi?: true };
+export type CardThreadRow = { id: number; cardId: number; authorName: string; authorRole: string | null; body: string; at: number; metadata: string | null; replyToId?: number | null };
 /** What the card's earlier looks were: when, and how many in a row were only about an AI's own work. */
 export type LookHistory = { looks: readonly number[]; chain: number; /** The last look about something a customer or a person did. */ newsAt?: number };
 

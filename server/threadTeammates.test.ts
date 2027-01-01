@@ -83,7 +83,8 @@ describe("who answers in a board thread", () => {
     const rows = [parent, joined("Grant", 3), said("Grant", 4), person(5, "@Kai drive time?"), said("Kai", 6)];
     expect(names(teammatesToAnswer(person(9, "Great, thanks"), { threadParent: parent, previousInThread: rows[4], threadRows: rows }))).toEqual(["Kai"]);
     const rows2 = [parent, joined("Grant", 3), joined("Kai", 4)];
-    expect(names(teammatesToAnswer(person(9, "Anyone?"), { threadParent: parent, previousInThread: parent, threadRows: rows2 }))).toEqual(["Grant"]);
+    // Owner, 2027-01-01: the teammate right before the message answers; "Kai joined the thread" is the last line here.
+    expect(names(teammatesToAnswer(person(9, "Anyone?"), { threadParent: parent, previousInThread: parent, threadRows: rows2 }))).toEqual(["Kai"]);
   });
 
   it("after Remove nobody answers without an @", () => {

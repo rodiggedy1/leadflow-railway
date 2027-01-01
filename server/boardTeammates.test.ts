@@ -46,7 +46,8 @@ describe("who answers on a board", () => {
   it("a quote-reply to one of them, or a thread reply after one of them (or in their thread)", () => {
     expect(names(teammatesToAnswer(row({ body: "thanks, and Friday?", replyToId: 5 }), { repliedTo: ai("Bloom") }))).toEqual(["Bloom"]);
     expect(names(teammatesToAnswer(row({ body: "and Friday?", threadParentId: 3 }), { threadParent: row({ id: 3 }), previousInThread: ai("Rafael") }))).toEqual(["Rafael"]);
-    expect(names(teammatesToAnswer(row({ body: "ok", threadParentId: 5 }), { threadParent: ai("Scarlett"), previousInThread: row({ id: 8, authorName: "Ana" }) }))).toEqual(["Scarlett"]);
+    // Owner, 2027-01-01 ("Replies to human teammates should not wake Maya"): after a coworker's message, a plain reply is for people.
+    expect(names(teammatesToAnswer(row({ body: "ok", threadParentId: 5 }), { threadParent: ai("Scarlett"), previousInThread: row({ id: 8, authorName: "Ana" }) }))).toEqual([]);
   });
   it("only the teammates of that board (Maya, the manager, is on every board); other boards' teammates don't answer there", () => {
     expect(names(teammatesToAnswer(row({ body: "@Maya hi" }), {}))).toEqual(["Maya"]);

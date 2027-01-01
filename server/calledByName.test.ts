@@ -35,5 +35,6 @@ describe("who answers in the thread", () => {
   it("maya close this: Maya, not Grant who spoke last, and only one answers", async () => { expect(await who("maya close this")).toEqual(["Maya"]); });
   it("no name: still the one who spoke last", async () => { expect(await who("close this")).toEqual(["Grant"]); });
   it("grant by name when Maya spoke last", async () => { expect(await who("grant can you move it?", [card, said(2, "Grant"), said(3, "Maya")])).toEqual(["Grant"]); });
-  it("a name never wakes anyone in a thread no AI teammate is in", async () => { expect(await who("maya close this", [card])).toEqual([]); });
+  // Owner, 2027-01-01: a name at the start works like an @ ("Maya, close this" goes to Maya), in any thread.
+  it("a name at the start works like an @, even in a thread no AI teammate is in yet", async () => { expect(await who("maya close this", [card])).toEqual(["Maya"]); });
 });

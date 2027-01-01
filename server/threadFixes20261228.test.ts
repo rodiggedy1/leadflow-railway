@@ -65,11 +65,11 @@ describe("2. no @ needed: the teammate in the thread answers", () => {
     expect(threadSpeaker(row(4, { body: "hello", threadParentId: null }), rows)).toBeNull();
     expect(threadSpeaker(row(4, { body: "hello", channel: "not-a-board" }), rows)).toBeNull();
   });
-  it("is wired in after the usual choice; a quote-reply to a teammate or an @ keeps the usual choice", () => {
+  // Owner, 2027-01-01: one check in code decides who a message is for (boardAddressee); the thread rule is part of it.
+  it("is wired in through the one who-is-it-for check; a quote-reply to a teammate or an @ comes first", () => {
     const chat = read("server/maya/chat.ts");
-    expect(chat).toContain("const speaker = threadSpeaker(message, threadSoFar);");
-    expect(chat).toContain("if (speaker && !quoted && teammates.length === 1 && teammates[0].name !== speaker) {");
-    expect(chat).toContain("if (!teammates.length) { const mate = await speakerMate(); if (mate) teammates = [mate]; }");
+    expect(chat).toContain("const to = boardAddressee(message, { repliedTo, threadRows: threadSoFar, people: await boardPeople(db) });");
+    expect(chat).toContain("if (to.to === \"ai\") teammates = await teammatesNamed(message, to.names);");
   });
 });
 

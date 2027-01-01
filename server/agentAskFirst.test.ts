@@ -179,6 +179,7 @@ describe("wiring (pinned)", () => {
     const live = read("./maya/live.ts");
     expect(live).toContain("askPeople: () => staffToAsk(db, Date.now())");
     expect(live).toContain("askFirstTools(await deps.tools(message, mate), kind)");
-    expect(read("./maya/chat.ts")).toContain("cardThreadTeammate(message, threadSoFar, handoffTeammate)");
+    // Owner, 2027-01-01: a card's teammate answers in its thread through the one who-is-it-for check (boardAddressee).
+    expect(read("./maya/chat.ts")).toContain("mate = handoffTeammate(name) ?? anyBoardTeammate(name);");
   });
 });
