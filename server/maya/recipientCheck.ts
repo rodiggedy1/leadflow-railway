@@ -11,9 +11,14 @@
  *  3. something a person on the team wrote in this chat or thread (a staff message, or what was said in the meeting);
  *  4. a LeadFlow record holding that number or email whose name is the person meant.
  *
- * What never counts: anything an AI wrote (its messages, its earlier posts), a conversation only our side wrote to or that an
- * AI teammate started, and a number or email that is on record for someone else. When it can't be settled, nothing is done and
+ * What never counts: anything an AI wrote (its messages, its earlier posts), a conversation only an AI wrote to or that an AI
+ * teammate started, and a number or email that is on record for someone else. When it can't be settled, nothing is done and
  * the tool says why, so the AI can look the person up and try again (no extra AI call, no person asked to approve).
+ *
+ * Loosened (owner, 2027-01-01: "you took it too far"): a number that called us (phone agent, missed call, call recording,
+ * callback) and a text conversation where a person on our team texted them count as records too; and a name is needed only to
+ * catch a mix-up. With no name given, a number on any record is used. With a name, it is refused only when the number is on
+ * record for a different named person; a record with no name saved never blocks.
  */
 import { cardCustomerPhone } from "./cardAdmin";
 import { handoffTeammate } from "./handoffs";
@@ -83,6 +88,17 @@ function cardCustomer(root: ThreadRow | undefined): { phone: string | null; name
 
 const NOT_ON_RECORD = "Look the person up (find_customer, read_customer, find_team_member or schedule_for_day) and give the record key it shows (for example booking:123), or the number or email on their record with their name.";
 
+/** A number or email found on LeadFlow records: used unless it is on record for a different named person than the one meant
+ * (a name is needed only to catch a mix-up; a record with no name saved never blocks). */
+function onRecord(records: RecipientRecord[], value: string, meant: string | null, shown: string): Verified {
+  const match = meant ? records.find((record) => sameName(meant, record.name)) : undefined;
+  if (match) return { ok: true, value, name: match.name ?? meant, basis: "record" };
+  const names = Array.from(new Set(records.map((record) => text(record.name)).filter(Boolean)));
+  if (!meant) return { ok: true, value, name: names[0] ?? null, basis: "record" };
+  if (!names.length) return { ok: true, value, name: meant, basis: "record" };
+  return { ok: false, error: `Nothing was done: ${shown} is on record for ${names.slice(0, 3).join(", ")}, not ${meant}. Check who you mean. ${NOT_ON_RECORD}` };
+}
+
 /** The recipient check for one AI turn: the thread is read once, when first needed. */
 export function createRecipientCheck(ctx: RecipientContext) {
   const deps: RecipientDeps = { ...liveRecipientDeps, ...(ctx.deps ?? {}) };
@@ -127,14 +143,10 @@ export function createRecipientCheck(ctx: RecipientContext) {
       return { ok: true, value: given, name: card.name ?? meant, basis: "card" };
     }
     if (await staffGavePhone(given)) return { ok: true, value: given, name: meant, basis: "staff" };
-    if (!meant) return { ok: false, error: `Nothing was done: say who it's for (their name), or give their record key, so LeadFlow can check ${ending(given)} is theirs.` };
     const records = await deps.phoneRecords(ctx.db, given.slice(-10), meant).catch(() => null);
     if (records === null) return { ok: false, error: "LeadFlow couldn't check whose number this is just now. Nothing was done; try again." };
-    if (!records.length) return { ok: false, error: `Nothing was done: ${ending(given)} isn't on any LeadFlow record (customer, booking, lead, cleaner, team or applicant) and nobody on the team gave it here. Don't guess numbers. ${NOT_ON_RECORD}` };
-    const match = records.find((record) => sameName(meant, record.name));
-    if (match) return { ok: true, value: given, name: match.name ?? meant, basis: "record" };
-    const names = Array.from(new Set(records.map((record) => text(record.name)).filter(Boolean))).slice(0, 3);
-    return { ok: false, error: `Nothing was done: ${ending(given)} is on record for ${names.length ? names.join(", ") : "someone with no name saved"}, not ${meant}. Check who you mean. ${NOT_ON_RECORD}` };
+    if (!records.length) return { ok: false, error: `Nothing was done: ${ending(given)} isn't on any LeadFlow record (customer, booking, lead, caller, text conversation, cleaner, team or applicant) and nobody on the team gave it here. Don't guess numbers. ${NOT_ON_RECORD}` };
+    return onRecord(records, given, meant, ending(given));
   }
 
   /** Whose email it is, checked (the same way as a phone). */
@@ -147,14 +159,10 @@ export function createRecipientCheck(ctx: RecipientContext) {
     const card = cardCustomer(await root());
     if (card.email === given) return { ok: true, value: given, name: card.name ?? meant, basis: "card" };
     if (await staffGaveEmail(given)) return { ok: true, value: given, name: meant, basis: "staff" };
-    if (!meant) return { ok: false, error: `Nothing was done: say who it's for (their name), or give their record key, so LeadFlow can check ${given} is theirs.` };
     const records = await deps.emailRecords(ctx.db, given).catch(() => null);
     if (records === null) return { ok: false, error: "LeadFlow couldn't check whose email this is just now. Nothing was done; try again." };
     if (!records.length) return { ok: false, error: `Nothing was done: ${given} isn't on any LeadFlow record and nobody on the team gave it here. Don't guess emails. ${NOT_ON_RECORD}` };
-    const match = records.find((record) => sameName(meant, record.name));
-    if (match) return { ok: true, value: given, name: match.name ?? meant, basis: "record" };
-    const names = Array.from(new Set(records.map((record) => text(record.name)).filter(Boolean))).slice(0, 3);
-    return { ok: false, error: `Nothing was done: ${given} is on record for ${names.length ? names.join(", ") : "someone with no name saved"}, not ${meant}. Check who you mean. ${NOT_ON_RECORD}` };
+    return onRecord(records, given, meant, given);
   }
 
   /** New contact details saved on a record (a new email): only from a legitimate source, never an AI's guess — a person on the
@@ -217,6 +225,14 @@ const PHONE_TABLES: Array<{ source: string; table: string; id: string; name: str
   { source: "leadflow:job", table: "leadflow_jobs", id: "id", name: "customerName", phone: "customerPhone", looseFormat: true },
   { source: "past customer", table: "completed_jobs", id: "id", name: "name", phone: "phone", looseFormat: true },
 ];
+/** Numbers that called us, or that our team called (owner, 2027-01-01: callers count). Read last, exact stored forms only
+ * (these numbers are saved by the phone systems in a fixed format); voice_calls and missed_calls are indexed by number. */
+const CALL_TABLES: Array<{ source: string; table: string; name: string }> = [
+  { source: "caller", table: "voice_calls", name: "NULL" },
+  { source: "caller", table: "missed_calls", name: "NULL" },
+  { source: "caller", table: "callback_tasks", name: "callerName" },
+  { source: "caller", table: "openphone_call_recordings", name: "NULL" },
+];
 const EMAIL_TABLES: Array<{ source: string; table: string; id: string; name: string; email: string }> = [
   { source: "booking", table: "bookings", id: "id", name: "customerName", email: "customerEmail" },
   { source: "leadflow:job", table: "leadflow_jobs", id: "id", name: "customerName", email: "customerEmail" },
@@ -227,11 +243,21 @@ const EMAIL_TABLES: Array<{ source: string; table: string; id: string; name: str
   { source: "email", table: "gmail_thread_meta", id: "id", name: "senderName", email: "senderEmail" },
 ];
 
-/** A conversation counts only when the person wrote in it themselves, and it wasn't started by an AI teammate's text. */
+/** Who sent an outgoing text: an AI or automatic sender (never counts), or a person on our team. No name: unknown, not counted. */
+export function aiSender(name: unknown): boolean {
+  const who = text(name);
+  if (!who) return true;
+  return /^(instinct|leadflow( ai)?|jade|madison)\b/i.test(who) || /automatic/i.test(who) || handoffTeammate(who) !== null;
+}
+
+/** A conversation counts when the person wrote in it themselves (and it wasn't started by an AI teammate's text), or when a
+ * person on our team texted them (owner, 2027-01-01: texts our team sent count too, not only texts they sent us). */
 export function conversationCounts(history: unknown): boolean {
   let list: Array<{ role?: unknown; senderName?: unknown }> = [];
   try { list = typeof history === "string" ? JSON.parse(history) : Array.isArray(history) ? history as never : []; } catch { return false; }
-  if (!Array.isArray(list) || !list.some((one) => one?.role === "user")) return false;
+  if (!Array.isArray(list)) return false;
+  if (list.some((one) => one?.role === "assistant" && !aiSender(one.senderName))) return true;
+  if (!list.some((one) => one?.role === "user")) return false;
   const first = list[0];
   return !(first?.role === "assistant" && handoffTeammate(text(first.senderName)));
 }
@@ -261,6 +287,11 @@ export const liveRecipientDeps: RecipientDeps = {
     // Stored some other way (spaces, dots, a leading 1 with dashes): digits only, only when nothing matched at all.
     if (!found.length) for (const one of PHONE_TABLES.filter((table) => table.looseFormat)) {
       await read(one, sql`RIGHT(REGEXP_REPLACE(${sql.raw(one.phone)}, '[^0-9]', ''), 10) = ${ten}`);
+    }
+    // Callers: only when no record holds the number yet (a caller has no name saved, so it never settles a named person).
+    for (const one of CALL_TABLES) {
+      if (found.length) break;
+      await read({ source: one.source, table: one.table, id: "id", name: one.name, phone: "callerPhone" }, sql`callerPhone IN (${sql.join(forms.map((form) => sql`${form}`), sql`, `)})`);
     }
     return found;
   },

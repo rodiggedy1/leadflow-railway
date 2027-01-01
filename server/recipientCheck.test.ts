@@ -26,7 +26,7 @@ vi.mock("./maya/recipientCheck", async (original) => {
     real.groupRecipientStillVerified({ ...(ctx as object), deps: fakes.groupDeps ?? (ctx as { deps?: object }).deps ?? {} } as never, input) };
 });
 
-import { createRecipientCheck, conversationCounts, groupRecipientStillVerified, phonesIn, sameName, stillVerified, storedForms, usPhone,
+import { aiSender, createRecipientCheck, conversationCounts, groupRecipientStillVerified, phonesIn, sameName, stillVerified, storedForms, usPhone,
   type RecipientDeps, type RecipientRecord, type ThreadRow } from "./maya/recipientCheck";
 import { createMayaTools } from "./maya/tools";
 import { cardSendItem } from "./maya/cardSends";
@@ -85,11 +85,24 @@ describe("whose number it is (the check itself)", () => {
     expect(await check().phone({ phone: INVENTED, name: "Casey Lark" })).toMatchObject({ ok: false, error: expect.stringContaining("isn't on any LeadFlow record") });
     expect(await check().phone({ phone: NORA, name: "Casey Lark" })).toMatchObject({ ok: false, error: expect.stringContaining("is on record for Nora Fictional, not Casey Lark") });
   });
-  it("no name and no record key: asks who it's for, before reading any record", async () => {
+  it("no name and no record key (loosened, owner 2027-01-01): a number on any record is used; an invented one still isn't", async () => {
     const deps = fakeDeps();
     const result = await createRecipientCheck({ db: {}, messageId: 500, rootId: null, deps }).phone({ phone: CASEY });
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("say who it's for") });
-    expect(deps.calls.phone).toBe(0);
+    expect(result).toEqual({ ok: true, value: CASEY, name: "Casey Lark", basis: "record" });
+    expect(deps.calls.phone).toBe(1);
+    expect(await check().phone({ phone: INVENTED })).toMatchObject({ ok: false, error: expect.stringContaining("isn't on any LeadFlow record") });
+    expect(await check().email({ email: "casey@example.test" })).toMatchObject({ ok: true, value: "casey@example.test", name: "Casey Lark" });
+    expect(await check().email({ email: "nobody@example.test" })).toMatchObject({ ok: false, error: expect.stringContaining("isn't on any LeadFlow record") });
+  });
+  it("a caller or a team-texted number (no name saved) passes with or without a name; a named someone else still blocks", async () => {
+    const CALLER = "+12025550177";
+    const caller = { phoneRecords: async (_db: unknown, ten: string) => ten === "2025550177" ? [{ source: "caller", id: 9, name: null }] : records[ten] ?? [] };
+    expect(await check([], caller).phone({ phone: "(202) 555-0177" })).toEqual({ ok: true, value: CALLER, name: null, basis: "record" });
+    expect(await check([], caller).phone({ phone: "(202) 555-0177", name: "Robin Vale" })).toEqual({ ok: true, value: CALLER, name: "Robin Vale", basis: "record" });
+    // A named record for another person plus a nameless caller row: the number is someone else's, so it is refused.
+    const mixed = { phoneRecords: async () => [{ source: "caller", id: 9, name: null }, { source: "booking", id: 42, name: "Nora Fictional" }] };
+    expect(await check([], mixed).phone({ phone: "(202) 555-0177", name: "Robin Vale" })).toMatchObject({ ok: false, error: expect.stringContaining("is on record for Nora Fictional, not Robin Vale") });
+    expect(await check([], mixed).phone({ phone: "(202) 555-0177", name: "Nora" })).toMatchObject({ ok: true, name: "Nora Fictional" });
   });
   it("a number a person on the team wrote in the chat is theirs to use (even with no record)", async () => {
     expect(await check([staff(500, "@Maya text Robin at (202) 555-0199 please")]).phone({ phone: INVENTED, name: "Robin Vale" }))
@@ -136,7 +149,15 @@ describe("whose number it is (the check itself)", () => {
     expect(phonesIn("call (202) 555-0111 or 1-202-555-0122")).toEqual([CASEY, NORA]);
     expect(usPhone("555-0111")).toBeNull();
     expect(storedForms("2025550111")).toContain("(202) 555-0111");
-    expect(conversationCounts(JSON.stringify([{ role: "assistant", content: "Hi" }]))).toBe(false); // only our side wrote
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", content: "Hi" }]))).toBe(false); // nobody known wrote (no sender)
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "Instinct", content: "Hi" }]))).toBe(false); // only an AI wrote
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "Madison (automatic follow-up)", content: "Hi" }]))).toBe(false);
+    // A person on our team texted them (Command chat, or the Quo app: the staff name, or "OpenPhone" when it couldn't be matched).
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "Jo Park", content: "Here's your quote" }]))).toBe(true);
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "OpenPhone", content: "Here's your quote" }]))).toBe(true);
+    expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "Maya", content: "Hi" }, { role: "assistant", senderName: "Jo Park", content: "Hi again" }]))).toBe(true);
+    expect([aiSender("Instinct"), aiSender("LeadFlow AI"), aiSender("Jade"), aiSender("Maya"), aiSender(""), aiSender("Jo Park"), aiSender("OpenPhone")])
+      .toEqual([true, true, true, true, true, false, false]);
     expect(conversationCounts(JSON.stringify([{ role: "assistant", senderName: "Maya", content: "Hi" }, { role: "user", content: "yes" }]))).toBe(false); // an AI teammate started it
     expect(conversationCounts(JSON.stringify([{ role: "user", content: "Hi, can I book?" }]))).toBe(true);
   });
@@ -305,6 +326,11 @@ describe("what stayed the same", () => {
   it("no model routing changed and no new AI call: the check makes no request to any AI", () => {
     const src = read("maya/recipientCheck.ts");
     expect(src).not.toMatch(/anthropic|messages\.create|callModel/i);
+  });
+  it("callers are read from the call tables, last, only when no record holds the number", () => {
+    const source = read("maya/recipientCheck.ts");
+    for (const table of ["voice_calls", "missed_calls", "callback_tasks", "openphone_call_recordings"]) expect(source).toContain(`table: "${table}"`);
+    expect(source).toContain("for (const one of CALL_TABLES) {\n      if (found.length) break;");
   });
   it("the tools' required inputs are unchanged (record is optional, so existing flows keep working)", async () => {
     const { definitions } = await tools();
