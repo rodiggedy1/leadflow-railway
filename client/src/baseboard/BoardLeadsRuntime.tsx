@@ -123,6 +123,13 @@ function PersonFace({ name, mine = false, photoFor }: { name: string; mine?: boo
     : <span className={`bb-tp-ini${mine ? " is-mine" : ""}`} aria-hidden="true">{leadInitials(name)}</span>;
 }
 
+/** Who claimed the lead, at the right end of its card: their photo and first name ("You" for the person signed in). */
+function LeadClaimer({ lead, callerName, photoFor }: { lead: CommandLead; callerName: string; photoFor: (name: string) => string | null }) {
+  if (!lead.claimedBy) return null;
+  const mine = lead.claimedBy === callerName;
+  return <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span></span>;
+}
+
 type RowMode = "follow" | "coming" | "all";
 
 function LeadRow({ lead, entry, mode, index, expanded, onToggle, callerName, photoFor, data, onDetails, onLost }: {
@@ -165,7 +172,7 @@ function LeadRow({ lead, entry, mode, index, expanded, onToggle, callerName, pho
       <BbCard tone="lead" index={index} open={expanded} onToggle={onToggle} label={`Lead: ${lead.name}`}
         face={<SourceFace lead={lead} />} name={lead.name} tag={tag}
         when={<span className={waiting ? "is-late" : undefined}>{timeText}</span>}
-        side={lead.claimedBy ? <span className="bb-tp-whoname" title={mine ? "You" : lead.claimedBy} aria-label={`Claimed by ${mine ? "you" : lead.claimedBy}`}><PersonFace name={lead.claimedBy} mine={mine} photoFor={photoFor} /><span className="bb-lp-ownname">{mine ? "You" : firstName(lead.claimedBy)}</span></span> : null}
+        side={<LeadClaimer lead={lead} callerName={callerName} photoFor={photoFor} />}
         line={what || lead.sourceLabel}
         sub={<>
           {rowStatus.kind === "ai"
@@ -242,18 +249,21 @@ function NewLeadAlert({ leads, index, taken, photoFor, onNext, onClaimCall, onCl
 
 /** One lead in the Leads button's latest-10 list: Call (the office call, as on the lead row) and Claim; a click opens the
  *  lead's facts with Text and Details (the existing details popup, which has every other lead action). */
-function LeadCard({ lead, index, open, onToggle, data, callerName, onDetails }: {
-  lead: CommandLead; index: number; open: boolean; onToggle: () => void; data: ReturnType<typeof useBaseboardLeads>; callerName: string; onDetails: (lead: CommandLead) => void;
+function LeadCard({ lead, index, open, onToggle, data, callerName, photoFor, onDetails }: {
+  lead: CommandLead; index: number; open: boolean; onToggle: () => void; data: ReturnType<typeof useBaseboardLeads>; callerName: string;
+  photoFor: (name: string) => string | null; onDetails: (lead: CommandLead) => void;
 }) {
   const now = Date.now();
   const mine = Boolean(lead.claimedBy) && lead.claimedBy === callerName;
   const claimable = !lead.claimedBy && !lead.isBooked;
+  // Who claimed it shows as their photo and name (owner, 2027-01-01: "if you claim should be able to see your photo").
   const tag = lead.isBooked ? <span className="bb-acard-tag">Booked</span>
-    : lead.claimedBy ? <span className="bb-acard-tag">{mine ? "Yours" : firstName(lead.claimedBy)}</span>
+    : lead.claimedBy ? null
     : <span className="bb-acard-tag is-lead">New lead</span>;
   return (
     <BbCard tone="lead" index={index} open={open} onToggle={onToggle} label={`Lead: ${lead.name}`}
       face={<SourceFace lead={lead} />} name={lead.name} tag={tag} when={formatRelative(leadReceivedAt(lead))} line={leadWhat(lead) || lead.sourceLabel}
+      side={<LeadClaimer lead={lead} callerName={callerName} photoFor={photoFor} />}
       more={<>
         <dl className="bb-acard-facts">
           <dt>Source</dt><dd>{lead.sourceLabel}</dd>
@@ -399,6 +409,16 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary, li
     return () => document.removeEventListener("keydown", onKey);
   }, [callNotesLead, data.leadBookingDraft, data.text, details, onClose, open]);
 
+  // The latest-10 list sits above everything in the card column; when a lead's text conversation, details or booking box
+  // opens from it, the list slides away so the person can type (owner, 2027-01-01). Its Leads button brings it back.
+  // Only when one of them opens (or changes to another lead): the list can still be opened over one already open.
+  const listOpenNow = useRef(listOpen);
+  listOpenNow.current = listOpen;
+  const textOpen = data.text?.conversation ?? null;
+  useEffect(() => {
+    if (listOpenNow.current && (detailsId !== null || textOpen || data.leadBookingDraft || callNotesLead)) onCloseList();
+  }, [callNotesLead, data.leadBookingDraft, detailsId, onCloseList, textOpen]);
+
   // Call notes for the lead in the details popup (same check as the Leads page, for that one lead).
   const callNotesUtils = trpc.useUtils();
   const detailsNotesInput = useMemo(() => ({ leads: details ? [{ key: String(details.id), sessionId: details.sessionId, phone: details.phone }] : [] }), [details]);
@@ -460,7 +480,7 @@ export default function BoardLeadsRuntime({ open, onOpen, onClose, onSummary, li
     <CardList open={listOpen} label={cardListLabel("leads", Math.min(LATEST_CARDS, lists.all.length))} onClose={onCloseList}
       extra={<button type="button" onClick={() => { onCloseList(); onOpen(); }}>All leads</button>}>
       {lists.all.slice(0, LATEST_CARDS).map((lead, index) => (
-        <LeadCard key={lead.id} lead={lead} index={index} open={cardOpenId === lead.id} data={data} callerName={callerName} onDetails={(item) => setDetailsId(item.id)}
+        <LeadCard key={lead.id} lead={lead} index={index} open={cardOpenId === lead.id} data={data} callerName={callerName} photoFor={photoFor} onDetails={(item) => setDetailsId(item.id)}
           onToggle={() => setCardOpenId((current) => current === lead.id ? null : lead.id)} />
       ))}
       {!lists.all.length ? <p className="bb-clist-empty">{data.leadsLoading ? "Loading leads…" : "No leads yet."}</p> : null}

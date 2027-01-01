@@ -6,8 +6,8 @@
 // - A new text slides in as a card at the top right (under any new-lead card) with Reply and Open. Up to 3 stack;
 //   each one tucks itself back into the button after 8 seconds unless the mouse is on it or it is open.
 // - Clicking the button slides in the 10 most recent texts as the same cards, newest first (owner: "just put the most
-//   recent"), in the same spot. Reply opens the existing reply drawer and the list stays; clicking a card opens it right
-//   there. Thumbtack's automatic notice is not a wait.
+//   recent"), in the same spot. Reply opens the existing reply drawer and the list slides away so it does not cover the
+//   drawer (owner, 2027-01-01); clicking a card opens it right there. Thumbtack's automatic notice is not a wait.
 // Read only: it shows the text list Command Chat already loads. Nothing here sends a text or changes a conversation.
 import React, { useEffect, useRef, useState } from "react";
 import { MessageSquareText } from "lucide-react";
@@ -186,7 +186,7 @@ export function TextCardList({ texts, unreadIds, open, onClose, nowMs = Date.now
       {shown.map((conversation, index) => (
         <TextCard key={conversation.id} texts={texts} conversation={conversation} nowMs={nowMs} index={index}
           late={waiting.has(conversation.id) && isLate(conversation, nowMs)} open={openId === conversation.id}
-          onToggle={() => setOpenId((current) => current === conversation.id ? null : conversation.id)} />
+          onToggle={() => setOpenId((current) => current === conversation.id ? null : conversation.id)} onReplied={onClose} />
       ))}
       {!rows.length ? <p className="bb-clist-empty">No texts yet.</p> : null}
     </CardList>

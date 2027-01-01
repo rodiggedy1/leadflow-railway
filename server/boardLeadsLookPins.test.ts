@@ -71,7 +71,8 @@ describe("row markup", () => {
 
   it("time on top (red dot when waiting), then Claim or the claimer's photo and first name", () => {
     expect(RUNTIME).toContain('when={<span className={waiting ? "is-late" : undefined}>{timeText}</span>}');
-    expect(RUNTIME).toContain("side={lead.claimedBy ?");
+    expect(RUNTIME).toContain("side={<LeadClaimer lead={lead} callerName={callerName} photoFor={photoFor} />}");
+    expect(RUNTIME).toContain("if (!lead.claimedBy) return null;");
     expect(RUNTIME).toContain('title={`Claim ${lead.name}`} onClick={() => data.claimLead(lead)}>Claim</button>');
   });
 

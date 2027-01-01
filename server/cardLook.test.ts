@@ -53,10 +53,11 @@ describe("the card", () => {
   });
 
   it("done: a slim green line with the name, time and Done ✓ — no buttons, no tag, no close, it does not disappear", () => {
-    const html = card({ done: true, open: true });
+    const html = card({ done: true });
     expect(html).toContain('class="bb-acard is-task is-done"');
-    expect(decode(html)).toBe("M Move the cleaning 5m · Done ✓");
-    expect(html).not.toMatch(/Mark done|bb-acard-x|More here/);
+    expect(decode(html)).toBe("M Move the cleaning 5m · Done ✓ More here");
+    expect(html).toMatch(/<div inert="">\s*<p>More here<\/p>/);
+    expect(html).not.toMatch(/Mark done|bb-acard-x/);
     expect(CSS).toContain(".bb-root .bb-acard.is-done { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 14px; background: #f3f9f4;");
   });
 
@@ -198,7 +199,7 @@ describe("full Leads and Tasks panels as cards", () => {
 
   it("every task row is a card; a finished task is the slim Done line with who closed it; every action stays", () => {
     expect(taskRow).toContain('<BbCard tone="task" index={index} open={expanded} onToggle={onToggle} done={task.status === "done"} label={`Task: ${title}`}');
-    expect(taskRow).toContain("side={who.kind === \"none\" ? null : <span className=\"bb-tp-whoname\"><WhoFace who={who} photoFor={photoFor} />");
+    expect(taskRow).toContain("side={<TaskClaimer task={task} teams={teams} hideEmpty={rowClaim} />}");
     for (const action of ["onClick={looksGood}>", ">Mark done</button>", 'title="Claim this task" onClick={() => claim()}', "onClick={() => claim(task.owner!.id)}",
       "context.onOpenConversation!(task)", ">Open task</button>", "<TaskCompletionConfirm task={task}", '<p className="bb-acard-error" role="alert">{error}</p>']) {
       expect(taskRow).toContain(action);
@@ -219,7 +220,7 @@ describe("full Leads and Tasks panels as cards", () => {
   });
 
   it("Swoop: only the two panels' cards, delayed one after another (capped), on a grey panel, off for reduced motion", () => {
-    expect(CSS).toContain(".bb-root #bb-leads-panel, .bb-root #bb-tasks-panel { background: #f4f4f1; }");
+    expect(CSS).toContain(".bb-root #bb-leads-panel .bb-tp-list, .bb-root #bb-tasks-panel .bb-tp-list { border-top: 1px solid #ecece8; background: #f4f4f1; }");
     expect(CSS).toContain("animation: bb-pcard-swoop .55s cubic-bezier(.34, 1.45, .64, 1) both; animation-delay: calc(min(var(--bb-i, 0), 8) * 70ms); }");
     expect(CSS).toContain("@keyframes bb-pcard-swoop { from { opacity: 0; transform: translateX(160px) rotate(5deg) scale(.88); } 60% { opacity: 1; } }");
     const reduced = CSS.slice(CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
@@ -228,5 +229,78 @@ describe("full Leads and Tasks panels as cards", () => {
     // Stable keys: opening a card, a refresh or a button press never replays the swoop; a new lead mounts and swoops in.
     expect(RUNTIME).toContain("<LeadRow key={lead.id}");
     expect(PANEL).toContain("<TaskRow key={task.id}");
+  });
+});
+
+// Fixes after the card look went live (owner, 2027-01-01): "the headers of both the leads and the tasks lost their styling",
+// "when you click to text on a lead ... the lead list remains open so you can't text", "if you claim should be able to see
+// your photo", and "audit these two lists to make sure that we don't lose functionality".
+describe("card look fixes", () => {
+  const PANEL = read("client/src/baseboard/BoardTasksPanel.tsx");
+  const TEXTS = read("client/src/baseboard/NewTextsButton.tsx");
+  const leadCard = RUNTIME.slice(RUNTIME.indexOf("function LeadCard("), RUNTIME.indexOf("/** waitingSince"));
+  const leadRow = RUNTIME.slice(RUNTIME.indexOf("function LeadRow("), RUNTIME.indexOf("function NewLeadAlert("));
+  const taskCard = TASKS.slice(TASKS.indexOf("function TaskCard("), TASKS.indexOf("function TaskCardsInner("));
+  const h = React.createElement;
+
+  it("headers: the panel header, tabs and hint stay white as before; only the list behind the cards is grey", () => {
+    expect(CSS).not.toMatch(/#bb-leads-panel, \.bb-root #bb-tasks-panel \{ background/);
+    expect(CSS).toContain(".bb-root #bb-leads-panel .bb-tp-list, .bb-root #bb-tasks-panel .bb-tp-list { border-top: 1px solid #ecece8; background: #f4f4f1; }");
+    expect(read("client/src/baseboard/baseboard-tasks-panel.css")).toContain("overflow: hidden; border-left: 1px solid #e5e5e1; background: #ffffff;");
+  });
+
+  it("a finished task opens again (message, Open text, Open task) and closes back to the slim line", () => {
+    const props = { tone: "task" as const, done: true, onToggle: () => undefined, label: "Task: Move the cleaning", face: h("span", null, "M"), name: "Move the cleaning",
+      side: h("span", null, "Jo"), line: "Casey Lark", more: h("p", null, "Quote here"), buttons: h("button", { type: "button" }, "Open task") };
+    const shut = renderToStaticMarkup(h(BbCard, { ...props, open: false }));
+    expect(decode(shut)).toBe("M Move the cleaning · Done ✓ Jo Quote here");
+    expect(shut).toContain('aria-expanded="false"');
+    expect(shut).not.toContain("disabled");
+    const opened = renderToStaticMarkup(h(BbCard, { ...props, open: true }));
+    expect(opened).toContain('class="bb-acard is-task is-open is-done"');
+    expect(decode(opened)).toBe("M Move the cleaning · Done ✓ Jo Casey Lark Quote here Open task");
+    // Without a "more" part a done card stays the plain line.
+    expect(renderToStaticMarkup(h(BbCard, { ...props, more: undefined, open: true }))).toContain("disabled");
+    expect(CARD).toContain("if ((event.target as Element).closest(\"button, a, input, textarea, select, [role='dialog']\")) return;");
+    expect(CARD).not.toContain("Boolean(more) && !done");
+  });
+
+  it("who claimed it: photo and name on the slide-in lead and task cards, the same as in the panels", () => {
+    expect(RUNTIME).toContain("function LeadClaimer({ lead, callerName, photoFor }");
+    expect(leadCard).toContain("side={<LeadClaimer lead={lead} callerName={callerName} photoFor={photoFor} />}");
+    expect(leadRow).toContain("side={<LeadClaimer lead={lead} callerName={callerName} photoFor={photoFor} />}");
+    expect(RUNTIME).toContain("data={data} callerName={callerName} photoFor={photoFor} onDetails={(item) => setDetailsId(item.id)}");
+    expect(PANEL).toContain("export function TaskClaimer({ task, teams, hideEmpty = false }");
+    expect(taskCard).toContain('side={<TaskClaimer task={task} teams={teams} hideEmpty={task.status === "unclaimed" && !handled} />}');
+    expect(TASKS).toContain('import { KIND_ICONS, TaskClaimer, aiHandled, canOpenText, displayContact, taskAge } from "./BoardTasksPanel";');
+  });
+
+  it("the old \"Not claimed yet\" circle is back for a task nobody has and that has no Claim button of its own", () => {
+    expect(PANEL).toContain('if (who.kind === "none") return hideEmpty ? null : <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" />;');
+  });
+
+  it("opening a text, details or booking from a slide-in list slides the list away so it never covers them", () => {
+    expect(RUNTIME).toContain("if (listOpenNow.current && (detailsId !== null || textOpen || data.leadBookingDraft || callNotesLead)) onCloseList();");
+    expect(RUNTIME).toContain("}, [callNotesLead, data.leadBookingDraft, detailsId, onCloseList, textOpen]);");
+    expect(TEXTS).toContain("onToggle={() => setOpenId((current) => current === conversation.id ? null : conversation.id)} onReplied={onClose} />");
+    expect(taskCard).toContain('onClick={() => { context.onOpenConversation!(task); onLeave(); }}>{"email" in task ? "Open email" : "Open text"}</button>');
+    expect(TASKS).toContain("onPopup={() => setPopupId(task.id)} onLeave={onClose} />");
+    // The task popup and Mark done box sit above the list (they stay; closing the list would close them).
+    expect(taskCard).not.toMatch(/onPopup\(\);\s*onLeave|setConfirming\(true\); onLeave/);
+  });
+
+  it("one Open task button per slide-in task card (in the row when nothing else can be done, else inside)", () => {
+    expect(taskCard).toContain('{canClose || task.status === "unclaimed" ? <button type="button" onClick={onPopup}>Open task</button> : null}');
+    expect(taskCard).toContain('{!canClose && task.status !== "unclaimed" ? <button type="button" onClick={onPopup}>Open task</button> : null}');
+  });
+
+  it("audit against the rows before the card look: every action is still on the lead and task cards", () => {
+    for (const action of ["void data.callLead(lead)", "data.claimLead(lead)", "data.openText(lead)", "data.requestLeadBooked(lead)", "void data.unbookLead(lead)",
+      "void data.unclaimLead(lead)", "onDetails(lead)", "<LeadFollowUpStrip", "onLost={onLost}", "bought.label"]) expect(leadRow, action).toContain(action);
+    for (const action of ["onClick={looksGood}", ">Mark done</button>", "onClick={() => claim()}", "onClick={() => claim(task.owner!.id)}",
+      "context.onOpenConversation!(task)", ">Open task</button>", "<TaskCompletionConfirm task={task}"]) expect(PANEL, action).toContain(action);
+    for (const control of [">Show more</button>", ">Try again</button>", 'aria-label="Refresh leads"', 'aria-label="Close leads"', 'className="bb-lp-undo',
+      'className="bb-lp-pagelink', 'className="bb-lp-hint']) expect(RUNTIME, control).toContain(control);
+    for (const control of ['aria-label="Refresh tasks"', 'aria-label="Close tasks"', 'aria-label="Closed by"', 'className="bb-tp-grpfaces']) expect(PANEL, control).toContain(control);
   });
 });

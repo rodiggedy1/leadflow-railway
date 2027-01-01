@@ -71,11 +71,25 @@ function WhoFace({ who, photoFor }: { who: TaskFace; photoFor: (name: string) =>
     : <span className={`bb-tp-ini${who.mine ? " is-mine" : ""}`} title={label} aria-label={label}>{initialsOf(who.name)}</span>;
 }
 
+/** Who has the task, at the right end of its card: their profile photo (or the AI teammate's) and name, with an AI tag when an
+ *  AI teammate closed it. Nobody yet: the dashed "not claimed" circle, unless the card has its own Claim button. */
+export function TaskClaimer({ task, teams, hideEmpty = false }: { task: CustomerTask; teams: ReadonlyMap<string, string>; hideEmpty?: boolean }) {
+  const context = useCustomerTasks();
+  const { photoFor } = useContext(BoardPeople);
+  const team = taskTeamName(task, teams);
+  const handled = aiHandled(task);
+  const agentCloser = closedByAgent(task) ? task.completedBy!.name.trim().split(/\s+/)[0]!.toLowerCase() : null;
+  const closerFace = agentCloser && agentCloser in BOARD_PERSONAS ? agentCloser as keyof typeof BOARD_PERSONAS : null;
+  const who: TaskWho = closerFace ? { kind: "ai", face: closerFace } : taskWho(task, context.callerId, handled, team);
+  if (who.kind === "none") return hideEmpty ? null : <span className="bb-tp-unclaimed" title="Not claimed yet" aria-label="Not claimed yet" />;
+  const label = who.kind === "ai" ? BOARD_PERSONAS[who.face].name : who.mine ? "You" : who.name.split(/\s+/)[0];
+  return <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{label}</span>{agentCloser ? <span className="bb-tp-aitag">AI</span> : null}</span>;
+}
+
 function TaskRow({ task, index, teams, now, expanded, onToggle, onPopup }: {
   task: CustomerTask; index: number; teams: ReadonlyMap<string, string>; now: number; expanded: boolean; onToggle: () => void; onPopup: () => void;
 }) {
   const context = useCustomerTasks();
-  const { photoFor } = useContext(BoardPeople);
   const [error, setError] = useState("");
   const team = taskTeamName(task, teams);
   const handled = aiHandled(task);
@@ -115,7 +129,6 @@ function TaskRow({ task, index, teams, now, expanded, onToggle, onPopup }: {
   const detail = handled ? "" : taskDetailLine(task, title);
   // Claim right on the row for an unclaimed task (same claim action as the Claim button in the opened row).
   const rowClaim = task.status === "unclaimed" && !handled;
-  const whoLabel = who.kind === "ai" ? BOARD_PERSONAS[who.face].name : mine ? "You" : who.kind === "person" ? who.name.split(/\s+/)[0] : "";
   const takeOver = task.status === "claimed" && !mine && Boolean(task.owner) && !(handled && ownerId === LEADFLOW_AI_ACTOR.id);
   const text = latestTaskText(task);
   const tag = urgent ? <span className="bb-acard-tag is-urgent">Urgent</span> : team ? <span className="bb-acard-tag is-team">Team</span>
@@ -130,7 +143,7 @@ function TaskRow({ task, index, teams, now, expanded, onToggle, onPopup }: {
         face={<span className={`bb-acard-icon${urgent ? " is-urgent" : ""}`} aria-hidden="true"><KindIcon /></span>}
         name={title} tag={tag}
         when={<span className={overdue ? "is-late" : undefined}>{overdue ? "Overdue · " : ""}{taskAge(task.status === "done" && task.completedAt ? task.completedAt : task.receivedAt, now)}</span>}
-        side={who.kind === "none" ? null : <span className="bb-tp-whoname"><WhoFace who={who} photoFor={photoFor} /><span>{whoLabel}</span>{agentCloser ? <span className="bb-tp-aitag">AI</span> : null}</span>}
+        side={<TaskClaimer task={task} teams={teams} hideEmpty={rowClaim} />}
         line={did || detail || null}
         sub={<span className="bb-tp-sub" title={[taskChannel(task), contact].filter(Boolean).join(" · ")}><ChannelIcon task={task} /><span>{name}</span></span>}
         more={<>

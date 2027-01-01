@@ -15,15 +15,15 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useTaskPopupLook } from "@/components/taskPopupLook";
 import { LEADFLOW_AI_ACTOR } from "@shared/claudeBookingActions";
-import { KIND_ICONS, aiHandled, canOpenText, displayContact, taskAge } from "./BoardTasksPanel";
+import { KIND_ICONS, TaskClaimer, aiHandled, canOpenText, displayContact, taskAge } from "./BoardTasksPanel";
 import { taskCardsShown, taskDetailLine, taskKindIcon, taskOverdue, taskTeamName, taskUrgency } from "./boardTasksModel";
 import { BbCard, CardList, LATEST_CARDS, LIST_LEAVE_MS, cardListLabel, usePresence } from "./cardLook";
 
 const NO_TEAMS: ReadonlyMap<string, string> = new Map();
 const FAILED = "Task update failed. The latest owner and status are being refreshed; retry after reviewing them.";
 
-function TaskCard({ task, index, open, onToggle, onPopup, teams }: {
-  task: CustomerTask; index: number; open: boolean; onToggle: () => void; onPopup: () => void; teams: ReadonlyMap<string, string>;
+function TaskCard({ task, index, open, onToggle, onPopup, onLeave, teams }: {
+  task: CustomerTask; index: number; open: boolean; onToggle: () => void; onPopup: () => void; onLeave: () => void; teams: ReadonlyMap<string, string>;
 }) {
   const context = useCustomerTasks();
   const look = useTaskPopupLook();
@@ -64,13 +64,14 @@ function TaskCard({ task, index, open, onToggle, onPopup, teams }: {
         face={<span className={`bb-acard-icon${urgent ? " is-urgent" : ""}`} aria-hidden="true"><KindIcon /></span>}
         name={title} tag={tag}
         when={<span className={overdue ? "is-late" : undefined}>{overdue ? "Overdue · " : ""}{taskAge(task.receivedAt, now)}</span>}
+        side={<TaskClaimer task={task} teams={teams} hideEmpty={task.status === "unclaimed" && !handled} />}
         line={[name, detail].filter(Boolean).join(" · ")}
         more={<>
           {text ? <p className="bb-acard-quote">{text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text}</p> : null}
           <div className="bb-acard-small">
             {takeOver ? <button type="button" disabled={pending || !context.callerId} title={`Take over from ${task.owner!.name}`} onClick={() => claim(task.owner!.id)}>Take over</button> : null}
-            {canOpenText(task) && context.onOpenConversation ? <button type="button" onClick={() => context.onOpenConversation!(task)}>{"email" in task ? "Open email" : "Open text"}</button> : null}
-            <button type="button" onClick={onPopup}>Open task</button>
+            {canOpenText(task) && context.onOpenConversation ? <button type="button" onClick={() => { context.onOpenConversation!(task); onLeave(); }}>{"email" in task ? "Open email" : "Open text"}</button> : null}
+            {canClose || task.status === "unclaimed" ? <button type="button" onClick={onPopup}>Open task</button> : null}
           </div>
           {error ? <p className="bb-acard-error" role="alert">{error}</p> : null}
         </>}
@@ -112,7 +113,7 @@ function TaskCardsInner({ open, onClose, onOpenAll, teams }: { open: boolean; on
         extra={<button type="button" onClick={onOpenAll}>All tasks</button>}>
         {shown.map((task, index) => (
           <TaskCard key={task.id} task={task} index={index} teams={teams} open={openId === task.id}
-            onToggle={() => setOpenId((current) => current === task.id ? null : task.id)} onPopup={() => setPopupId(task.id)} />
+            onToggle={() => setOpenId((current) => current === task.id ? null : task.id)} onPopup={() => setPopupId(task.id)} onLeave={onClose} />
         ))}
         {!shown.length ? <p className="bb-clist-empty">{context.loading ? "Loading tasks…" : context.failed ? "Tasks could not be loaded." : "No open tasks."}</p> : null}
       </CardList>

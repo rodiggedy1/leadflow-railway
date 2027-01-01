@@ -43,12 +43,14 @@ export function BbCard({ tone, index = 0, open, onToggle, done = false, leaving 
   /** The mouse or keyboard is on the card (an arrival card waits while it is). */
   onHold?: (held: boolean) => void;
 }) {
-  // A click anywhere on the card (not on one of its buttons) opens or closes it.
+  // A click anywhere on the card (not on one of its buttons) opens or closes it. A finished card is the slim green line
+  // but still opens, to read the message and use its buttons (Open text, Open task), as the old rows did.
   const onClick = (event: ReactMouseEvent<HTMLElement>) => {
-    if (done || (event.target as Element).closest("button, a, input, textarea, select, [role='dialog']")) return;
+    if ((event.target as Element).closest("button, a, input, textarea, select, [role='dialog']")) return;
     onToggle();
   };
-  const expandable = Boolean(more) && !done;
+  const expandable = Boolean(more);
+  const showAll = !done || (open && expandable);
   return (
     <article className={`bb-acard is-${tone}${open && expandable ? " is-open" : ""}${done ? " is-done" : ""}${leaving ? " is-leaving" : ""}`}
       style={{ "--bb-i": index } as CSSProperties} aria-label={label} onClick={onClick}
@@ -58,11 +60,11 @@ export function BbCard({ tone, index = 0, open, onToggle, done = false, leaving 
       <div className="bb-acard-body">
         <button type="button" className="bb-acard-main" aria-expanded={expandable ? open : undefined} disabled={!expandable} onClick={onToggle}>
           <span className="bb-acard-top"><b>{name}</b>{done ? null : tag}{when ? <span className="bb-acard-when">{when}</span> : null}{done ? <span className="bb-acard-done">· Done ✓</span> : null}{side ? <span className="bb-acard-side">{side}</span> : null}</span>
-          {line && !done ? <span className="bb-acard-line">{line}</span> : null}
-          {sub && !done ? <span className="bb-acard-sub">{sub}</span> : null}
+          {line && showAll ? <span className="bb-acard-line">{line}</span> : null}
+          {sub && showAll ? <span className="bb-acard-sub">{sub}</span> : null}
         </button>
         {expandable ? <div className="bb-acard-more"><div inert={!open}>{more}</div></div> : null}
-        {buttons && !done ? <div className="bb-acard-btns">{buttons}</div> : null}
+        {buttons && showAll ? <div className="bb-acard-btns">{buttons}</div> : null}
       </div>
       {onClose && !done ? <button type="button" className="bb-acard-x" aria-label={closeLabel} title={closeLabel} onClick={onClose}><X aria-hidden="true" /></button> : null}
     </article>

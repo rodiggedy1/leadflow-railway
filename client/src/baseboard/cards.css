@@ -60,7 +60,7 @@
 .bb-root .bb-acard-error { margin: 8px 0 0; color: #c2321f; font-size: 13px; }
 
 /* Done: the card shrinks to a slim green line; it never disappears. */
-.bb-root .bb-acard.is-done { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 14px; background: #f3f9f4; box-shadow: 0 0 0 1px #cfe6d3; cursor: default; }
+.bb-root .bb-acard.is-done { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 10px 14px; background: #f3f9f4; box-shadow: 0 0 0 1px #cfe6d3; }
 .bb-root .bb-acard.is-done .bb-acard-face, .bb-root .bb-acard.is-done .bb-acard-face > * { width: 28px; height: 28px; }
 .bb-root .bb-acard.is-done .bb-acard-face svg { width: 14px; height: 14px; }
 .bb-root .bb-acard.is-done .bb-acard-top { padding-right: 0; }
@@ -76,10 +76,11 @@
 .bb-root .bb-clist.is-leaving .bb-clist-head { opacity: 0; transition: opacity .2s; }
 .bb-root .bb-clist-empty { margin: 0; padding: 14px 16px; border-radius: 16px; background: #ffffff; color: #6b6e76; font-size: 14px; box-shadow: 0 0 0 1px rgba(20, 28, 40, .07); }
 
-/* The full Leads and Tasks panels (owner-approved 2026-12-31, demo "full panels"): the same white cards on a light grey
-   panel. The cards swoop in from the right, one after another, only when the panel opens or the tab changes (a card that
-   is already there never moves again when it opens, refreshes or finishes). */
-.bb-root #bb-leads-panel, .bb-root #bb-tasks-panel { background: #f4f4f1; }
+/* The full Leads and Tasks panels (owner-approved 2026-12-31, demo "full panels"): the same white cards on light grey.
+   The header, tabs and hint line stay on white as before (owner, 2027-01-01: the headers had lost their look); only the
+   list behind the cards is grey. The cards swoop in from the right, one after another, only when the panel opens or the
+   tab changes (a card that is already there never moves again when it opens, refreshes or finishes). */
+.bb-root #bb-leads-panel .bb-tp-list, .bb-root #bb-tasks-panel .bb-tp-list { border-top: 1px solid #ecece8; background: #f4f4f1; }
 .bb-root .bb-tp-list:has(> ul > .bb-pcard) { overflow-x: hidden; }
 .bb-root .bb-tp-list > ul:has(> .bb-pcard) { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px; }
 .bb-root #bb-leads-panel .bb-tp-list > ul:has(> .bb-pcard) { padding: 4px 14px; }
