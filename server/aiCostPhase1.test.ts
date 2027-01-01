@@ -41,7 +41,9 @@ describe("the card summary: everything, except the older text messages", () => {
       salesAgentMemory: { facts: ["has a dog"] }, originalConversation: Array.from({ length: 50 }, (_, i) => turn(i, OPENED + (i - 45) * hour)) };
     const answer = { customerName: "Casey Lark", records, readingRulesForTheseRecords: "Invented rule text." };
     const brief = briefRecords(answer, OPENED).answer as { records: Record<string, unknown> };
-    for (const key of ["currentLocalDate", "currentLocalTime", "contact", "bookingContext", "openStaffTasks", "salesAgentMemory"]) expect(brief.records[key]).toEqual((records as Record<string, unknown>)[key]);
+    for (const key of ["currentLocalDate", "currentLocalTime", "contact", "bookingContext", "openStaffTasks"]) expect(brief.records[key]).toEqual((records as Record<string, unknown>)[key]);
+    // owner-2027-01-01: the salesperson's memory is one read_customer away, and the note says so.
+    expect(brief.records.salesAgentMemory).toBeUndefined();
     expect(brief.records.earlierMessagesOmitted).toBe(34);
     const note = cardBriefNote({ phone: "+13025550101", readCustomer: answer, openTasks: { tasks: [{ id: 3, title: "Save the gate code" }], total: 1 }, cardOpenedMs: OPENED });
     expect(note).toContain("Invented rule text.");
@@ -50,6 +52,8 @@ describe("the card summary: everything, except the older text messages", () => {
     expect(note).not.toContain("Invented message 20\"");
     expect(note).toContain("the 34 older ones in between are not");
     expect(note).toContain('read_customer with section "conversation"');
+    expect(note).toContain("Not shown here, one read away: the salesperson's memory of them");
+    expect(note).not.toContain("has a dog");
   });
 });
 

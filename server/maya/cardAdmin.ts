@@ -11,7 +11,7 @@
 import type { MayaActionRecord, MayaToolResult, MayaTools } from "./chat";
 import { isDecisionStep } from "../../shared/claudeCustomerTasks";
 import { leanAnswer } from "./leanAnswer";
-import { briefRecords, cardBriefNote } from "./cardBrief";
+import { briefRecords, cardBriefNote, MESSAGES_BEFORE_CARD, MESSAGES_BEFORE_LOOK } from "./cardBrief";
 
 /** A card summary longer than this is not put in the card's message: the teammate reads the records with the tool, as before. */
 export const RECORDS_FIRST_MAX_CHARS = 200_000;
@@ -32,8 +32,10 @@ export type RecordsFirst = { note: string; read: Array<{ tool: string; content: 
 /** Reads the customer's records and open tasks with the teammate's own tools, and puts the card summary (./cardBrief, AI cost
  * Phase 1) in the card's message: everything, except the older text messages, which read_customer gives in full.
  * `cardOpenedMs`: when the card was posted. Null when there is no phone, a read fails or the summary is too long: the
- * teammate then reads them itself, as before. Never throws. */
-export async function readRecordsFirst(tools: Pick<MayaTools, "definitions" | "run">, phone: string | null, cardOpenedMs: number | null = null): Promise<RecordsFirst | null> {
+ * teammate then reads them itself, as before. Never throws.
+ * Owner-approved 2027-01-01: it starts with the starter set (./cardBrief starterRecords); the rest is one read_customer away.
+ * `look`: a look at the card again; `cardOpenedMs` is then when the news began, and fewer messages before it are shown. */
+export async function readRecordsFirst(tools: Pick<MayaTools, "definitions" | "run">, phone: string | null, cardOpenedMs: number | null = null, options: { look?: boolean } = {}): Promise<RecordsFirst | null> {
   if (!phone) return null;
   const lookups = ["read_customer", "open_tasks"];
   if (!lookups.every((name) => tools.definitions.some((tool) => tool.name === name))) return null;
@@ -41,12 +43,13 @@ export async function readRecordsFirst(tools: Pick<MayaTools, "definitions" | "r
     const answers = await Promise.all(lookups.map((name) => tools.run(name, { phone })));
     if (answers.some(({ output }) => !output || typeof output !== "object" || "error" in output)) return null;
     const [customer, tasks] = answers.map((answer) => answer.output);
-    const shown = briefRecords(customer, cardOpenedMs).answer;
+    const look = Boolean(options.look);
+    const shown = briefRecords(customer, cardOpenedMs, look ? MESSAGES_BEFORE_LOOK : MESSAGES_BEFORE_CARD).answer;
     const read = [{ tool: "read_customer", content: leanAnswer(shown) }, { tool: "open_tasks", content: leanAnswer(tasks) }];
     if (read.reduce((total, answer) => total + answer.content.length, 0) > RECORDS_FIRST_MAX_CHARS) return null;
     const name = (customer as { customerName?: unknown }).customerName;
     return { read, customerName: typeof name === "string" && name.trim() ? name.trim() : null,
-      note: cardBriefNote({ phone, readCustomer: customer, openTasks: tasks, cardOpenedMs }) };
+      note: cardBriefNote({ phone, readCustomer: customer, openTasks: tasks, cardOpenedMs, look }) };
   } catch (error) {
     console.warn("[After the card] records not read first:", error instanceof Error ? error.message : error);
     return null;
@@ -55,7 +58,9 @@ export async function readRecordsFirst(tools: Pick<MayaTools, "definitions" | "r
 
 /** What the teammate reads about looking first. */
 export const LOOK_FIRST = "LOOK FIRST: read the customer's records (read_customer: their texts, calls, bookings; open_tasks) and the card's thread before you act.";
-export const LOOK_FIRST_READ = "LOOK FIRST: read the customer's records at the end of this message (their texts, calls, bookings and open tasks) and the card's thread before you act. LeadFlow read those records when this started, so they are current: don't read them again. Look up anything else you need that isn't there.";
+// Owner-approved 2027-01-01: "Start with relevant information and retrieve more when necessary. Preserve unrestricted access to the
+// full customer history when the task requires it."
+export const LOOK_FIRST_READ = "LOOK FIRST: read the customer's records at the end of this message (their recent texts, upcoming visits, today's status and open tasks) and the card's thread before you act. LeadFlow read those records when this started, so they are current: don't read the same again. Read what the question needs on top: the notes say what was left out and which read gives it, and nothing in the customer's file is off limits when the work needs it.";
 
 type Finish = { outcome: "handled" | "needs_you"; doneItems: string[] };
 const itemIds = (value: unknown): string[] => (Array.isArray(value) ? value : []).filter((id): id is string => typeof id === "string" && Boolean(id.trim())).map((id) => id.trim());

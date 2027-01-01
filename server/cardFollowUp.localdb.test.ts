@@ -107,7 +107,8 @@ describe("when a look is due", () => {
   it("finish_card keeps what it asked for; the two extra answers are optional", () => {
     const schema = FINISH_CARD_TOOL.input_schema as any;
     expect(schema.required).toEqual(["outcome", "summary"]);
-    expect(Object.keys(schema.properties)).toEqual(["outcome", "summary", "only_ok_left", "message", "done_items", "waiting_for", "check_back", "nothing_new", "drop_reminders", "same_job_as", "already_there"]);
+    expect(Object.keys(schema.properties)).toEqual(["outcome", "summary", "only_ok_left", "message", "done_items", "waiting_for", "check_back", "appointment", "nothing_new", "drop_reminders", "same_job_as", "already_there"]);
+    // owner-2027-01-01: the card's appointment (optional) makes its checks land before it.
   });
 });
 

@@ -185,7 +185,9 @@ describe("resolve_card first; acting and finishing in one call", () => {
     expect(source).toContain("put finish_card last in the same call: it counts only when everything before it worked");
     expect(source).not.toContain("call finish_card, by itself");
     expect(read("./maya/handoffs.ts")).not.toContain("call finish_card, by itself");
-    expect(LOOK_FIRST_READ).toContain("they are current: don't read them again");
+    // owner-2027-01-01: the preloaded records are current; the rest of the file is one read away when the work needs it.
+    expect(LOOK_FIRST_READ).toContain("they are current: don't read the same again");
+    expect(LOOK_FIRST_READ).toContain("nothing in the customer's file is off limits");
   });
 });
 

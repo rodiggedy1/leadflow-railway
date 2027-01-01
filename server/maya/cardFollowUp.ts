@@ -267,17 +267,47 @@ async function customerTexts(db: Db, phones: string[], forget = true): Promise<M
 }
 
 /** The newest text a person here sent each customer (LeadFlow or the phone app); AI and automatic texts are not in this list. */
-async function staffTexts(db: Db, phones: string[]): Promise<Map<string, CardEvent>> {
-  const out = new Map<string, CardEvent>();
+async function staffTexts(db: Db, phones: string[]): Promise<Map<string, CardEvent & { by: string }>> {
+  const out = new Map<string, CardEvent & { by: string }>();
   for (const keys of chunks(phones, 100)) {
     const rows = rowsOf(await db.execute(sql`SELECT phone, pausedAtMs, byName FROM instinct_conversation_pauses
       WHERE phone IN (${sql.join(keys.flatMap(phoneForms).map((form) => sql`${form}`), sql`, `)}) AND source IN ('leadflow', 'quo')`));
     for (const row of rows) {
       const key = leadPhoneKey(row.phone), at = Number(row.pausedAtMs);
-      if (key && Number.isFinite(at) && at > (out.get(key)?.at ?? 0)) out.set(key, { at, text: `${String(row.byName ?? "").trim() || "Someone in the office"} texted the customer` });
+      const by = String(row.byName ?? "").trim() || "Someone in the office";
+      if (key && Number.isFinite(at) && at > (out.get(key)?.at ?? 0)) out.set(key, { at, by, text: `${by} texted the customer` });
     }
   }
   return out;
+}
+
+/** What a person here texted (owner-approved 2027-01-01: "Both inbound and outbound messages should be treated as potentially
+ * meaningful. Suppress wake-ups when code can conclusively determine that the activity is routine, redundant, unrelated or
+ * already accounted for, such as sending the exact draft Maya prepared."):
+ * - the message waiting on this card, word for word: recorded as sent by code, no look;
+ * - a message already sent from this card, word for word: no look;
+ * - anything else: a look, as before, now with their words;
+ * - their words not found: as before. */
+const staffSeen = new Map<string, CardEvent>();
+export async function staffTextNews(db: Db, cardId: number, phone: string, staff: CardEvent & { by: string }, seen: number): Promise<CardEvent> {
+  const key = `${cardId}:${staff.at}`, known = staffSeen.get(key);
+  if (known) return known;
+  try {
+    const { staffWording, matchOnCard } = await import("./cardRepeats");
+    const words = staffWording((await textsWith(db, phone)) ?? [], staff.at, seen);
+    if (!words) return { at: staff.at, text: staff.text };
+    const { sendsOnCard } = await import("./cardSends");
+    const match = matchOnCard(await sendsOnCard(db, cardId), phone, words);
+    const recorded = match?.waiting ? await (await import("./followThrough")).recordSentByHand(db, cardId, match, staff.by) : false;
+    const event: CardEvent = !match ? { at: staff.at, text: `${staff.by} texted the customer: "${short(words)}"` }
+      : match.waiting && !recorded ? { at: staff.at, text: `${staff.by} texted the customer: "${short(words)}"` }
+      : { at: staff.at, minor: true, text: `${staff.by} texted the customer the message ${match.waiting ? "that was waiting on" : "already sent from"} this card` };
+    if (event.minor) { if (staffSeen.size > 500) staffSeen.clear(); staffSeen.set(key, event); }
+    return event;
+  } catch (error) {
+    console.warn(`[After the card] card ${cardId}: a text from the office wasn't read:`, error instanceof Error ? error.message : error);
+    return { at: staff.at, text: staff.text };
+  }
 }
 
 /** Booking changes by staff, the customer or the portal, with the customer's phone (read once each, then remembered). */
@@ -425,7 +455,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
   for (const entry of watched) if (!entry.phone && entry.email) { const known = Array.from(new Set(entry.email.from.flatMap((from) => mail.phones.get(from) ?? []))); if (known.length === 1) entry.phone = known[0]!; }
   const phones = Array.from(new Set(watched.flatMap((entry) => (entry.phone ? [entry.phone] : []))));
   const oldest = Math.min(...watched.map((entry) => entry.seen));
-  const none = { wrote: new Map<string, CardEvent[]>(), sent: new Map<string, CardEvent>(), called: [] as Awaited<ReturnType<typeof listLeadCalls>>, changed: [] as BookingChange[] };
+  const none = { wrote: new Map<string, CardEvent[]>(), sent: new Map<string, CardEvent & { by: string }>(), called: [] as Awaited<ReturnType<typeof listLeadCalls>>, changed: [] as BookingChange[] };
   if (phones.length) {
     [none.wrote, none.sent, none.called, none.changed] = await Promise.all([customerTexts(db, phones), staffTexts(db, phones),
       listLeadCalls(db, { phones, sessionIds: [], sinceMs: oldest }, now), bookingChanges(db, now)]);
@@ -451,7 +481,7 @@ export async function cardsToLookAt(db: Db, now: number): Promise<LookDue[]> {
     if (phone) {
       for (const text of wrote.get(phone) ?? []) if (text.at > seen) events.push({ ...text, text: `The customer texted: "${text.text}"` });
       const staff = sent.get(phone);
-      if (staff && staff.at > seen) events.push(staff);
+      if (staff && staff.at > seen) events.push(await staffTextNews(db, card.id, phone, staff, seen));
       for (const call of called) {
         if (leadPhoneKey(call.leadPhone) !== phone || call.startedAtMs <= seen) continue;
         events.push({ at: call.startedAtMs + (call.durationSec ?? 0) * 1000, ...(callIsMinor(call) ? { minor: true as const } : {}),

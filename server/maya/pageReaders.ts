@@ -25,10 +25,12 @@ const weekday = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString
 
 export const BOOKING_NOTES_TOOL = {
   name: "booking_notes",
-  description: "The Booking CRM Notes for a customer's LeadFlow bookings, the same as each booking's Notes tab: the general cleaning instructions (and who last changed them), the customer's own booking notes, the private office notes, the instructions on each appointment (added by staff or by an AI booking change), the imported Launch27 note, and the notes history: every note added, edited or deleted, by whom and when (New York time). Office notes are staff-only, as on the page: they never go to customers or cleaners. Give the customer's phone, or a booking number. Every booking, newest first. Read-only. A customer whose bookings are only in Launch27 has no LeadFlow notes here: their notes are in read_customer.",
+  description: "The Booking CRM Notes for a customer's LeadFlow bookings, the same as each booking's Notes tab: the general cleaning instructions (and who last changed them), the customer's own booking notes, the private office notes, the instructions on each appointment (added by staff or by an AI booking change), the imported Launch27 note, and the notes history: every note added, edited or deleted, by whom and when (New York time). Office notes are staff-only, as on the page: they never go to customers or cleaners. Give the customer's phone, or a booking number. Every booking, newest first. Read-only. A customer whose bookings are only in Launch27 has no LeadFlow notes here: their notes are in read_customer. For a door code, access, parking or what the team should know, current_only true gives just the notes as they are now, without the history.",
   input_schema: { type: "object", properties: {
     phone: { type: "string", description: "The customer's phone number." },
     bookingId: { type: "number", description: "A LeadFlow booking number, instead of the phone." },
+    // Owner-approved 2027-01-01: read what the question needs; the history stays one read away.
+    current_only: { type: "boolean", description: "true: only the notes as they are now (no notes history, no who-edited-what). Left out: everything, as always." },
   } },
 } as const;
 
@@ -41,7 +43,7 @@ const HISTORY_LABELS: Record<string, string> = {
 };
 const TARGET_LABELS: Record<string, string> = { appointment: "appointment instructions", staff: "office note", customer: "customer's booking note", launch27: "Launch27 note" };
 
-export async function bookingNotesFor(db: Db, input: { phone?: string | null; bookingId?: number | null }, today: string) {
+export async function bookingNotesFor(db: Db, input: { phone?: string | null; bookingId?: number | null; currentOnly?: boolean }, today: string) {
   const [{ bookings }, notesService] = await Promise.all([import("../../drizzle/schema"), import("../bookingNotesService")]);
   const bookingId = Number.isSafeInteger(input.bookingId) && Number(input.bookingId) > 0 ? Number(input.bookingId) : null;
   if (!bookingId && !input.phone) return { error: "Give the customer's phone or a booking number." };
@@ -57,6 +59,12 @@ export async function bookingNotesFor(db: Db, input: { phone?: string | null; bo
   for (const row of shown) {
     const notes = await notesService.bookingNotes(db, row.id, today);
     const edited = (value: { by: string; at: number } | null | undefined) => value ? { by: value.by, at: easternTime(value.at) } : null;
+    if (input.currentOnly) {
+      result.push({ bookingId: row.id, customerName: row.customerName, status: row.status, service: row.serviceName, recurrence: row.recurrence,
+        generalInstructions: notes.general.text, customerNotes: notes.customerNotes, launch27Note: notes.launch27StaffNotes,
+        officeNotes: notes.office.map((note) => note.text), appointmentInstructions: notes.appointments.map((note) => ({ appointment: note.jobDate, time: note.jobTime, text: note.text })) });
+      continue;
+    }
     result.push({
       bookingId: row.id, customerName: row.customerName, status: row.status, service: row.serviceName, firstCleaning: row.firstDate, recurrence: row.recurrence,
       generalInstructions: notes.general.text,

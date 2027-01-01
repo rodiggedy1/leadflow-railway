@@ -102,7 +102,7 @@ describe("a task card is claimed and ticked in code", () => {
   });
   it("finish_card takes the message and the finished items; the outcome and summary are still required", () => {
     const schema = FINISH_CARD_TOOL.input_schema as { properties: Record<string, unknown>; required: string[] };
-    expect(Object.keys(schema.properties)).toEqual(["outcome", "summary", "only_ok_left", "message", "done_items", "waiting_for", "check_back", "nothing_new", "drop_reminders", "same_job_as", "already_there"]);
+    expect(Object.keys(schema.properties)).toEqual(["outcome", "summary", "only_ok_left", "message", "done_items", "waiting_for", "check_back", "appointment", "nothing_new", "drop_reminders", "same_job_as", "already_there"]);
     expect(schema.required).toEqual(["outcome", "summary"]);
     expect(readFinish({ done_items: ["item-1", 4, " "], message: " Saved it. " })).toEqual({ doneItems: ["item-1"], message: "Saved it." });
     expect(readFinish({ done_items: "item-1" })).toEqual({ doneItems: [], message: "" });

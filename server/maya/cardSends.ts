@@ -111,14 +111,21 @@ export async function cardSendItem(db: Db, card: Pick<ChatRow, "metadata">, name
 
 const SAVED = "Nothing went out. It's on the card now, word for word, with buttons for a person; one click sends it or drops it, and finishes the card. Don't write it again in your message and don't say it was sent: say in one line why, and tag who should click. To change it, call the tool again. Then finish_card \"needs_you\", with only_ok_left true when this click is all that's left.";
 
-/** What one turn of a teammate puts on the card. The same kind of message to the same person: the last one counts. */
-export function createCardSends(db: Db, card: Pick<ChatRow, "metadata">, files: () => readonly CardSendFile[], check?: import("./recipientCheck").RecipientCheck) {
+/** What one turn of a teammate puts on the card. The same kind of message to the same person: the last one counts.
+ * With `repeats` (the card, when its own teammate works it): the same message again is not put on it (./cardRepeats). */
+export function createCardSends(db: Db, card: Pick<ChatRow, "metadata">, files: () => readonly CardSendFile[], check?: import("./recipientCheck").RecipientCheck,
+  repeats?: { id: number; openedAt: number }) {
   const items: CardSendItem[] = [];
+  let keptWaiting = false;
   return {
     items: () => items,
+    /** A message was not written again because the same one still waits on the card: that one stays. */
+    keptWaiting: () => keptWaiting,
     async add(name: string, input: Record<string, unknown>): Promise<MayaToolResult> {
       const item = await cardSendItem(db, card, name, input, files(), check);
       if (typeof item === "string") return { output: { error: item } };
+      const repeat = repeats ? await (await import("./cardRepeats")).repeatOf(db, repeats, item).catch(() => null) : null;
+      if (repeat) { if (repeat.waiting) keptWaiting = true; return { output: { error: repeat.why } }; }
       const same = items.findIndex((other) => isCallItem(other) === isCallItem(item) && other.contact === item.contact);
       if (same >= 0) items.splice(same, 1, item); else items.push(item);
       return { output: { onTheCard: true, sent: false, next: SAVED } };
@@ -147,6 +154,21 @@ export async function withdrawCardSends(db: Db, cardId: number, before: number):
     if (await changeSend(db, row.id, (send) => (send.state === "waiting" ? { state: "replaced", answeredAt: Date.now() } : null))) stopped++;
   }
   return stopped;
+}
+
+/** A person here texted the message waiting on the card themselves, word for word: it is recorded as sent, nothing goes out
+ * (owner-approved 2027-01-01). Returns the message as it is now, or null when it wasn't waiting anymore. */
+export async function markSentByHand(db: Db, messageId: number, index: number, by: string): Promise<CardSend | null> {
+  let after: CardSend | null = null;
+  const now = Date.now();
+  const ok = await changeSend(db, messageId, (send) => {
+    if (send.state !== "waiting" || !send.items[index] || send.items[index]!.sentAt) return null;
+    const items = send.items.map((item, at) => (at === index ? { ...item, sentAt: now } : item));
+    const next = { items, ...(items.every((item) => item.sentAt) ? { state: "sent" as const, by, answeredAt: now } : {}) };
+    after = { ...send, ...next };
+    return next;
+  });
+  return ok ? after : null;
 }
 
 let sequence = 0;

@@ -33,6 +33,7 @@ import { felixSwitch, mayStartAlone, type FelixSwitch } from "./felixPause";
 import { AGENT_TIMER_MAX_DAYS, cancelTimer, changeMetadata, newTimer, timersFromMetadata, type AgentTimer } from "./timers";
 import { checkGap, customerCheckAt, isMoneyStep, MONEY_QUESTION, quietChecks, readWaitingFor, saysMoneyDecision, WAITING_FOR, type WaitingFor } from "./cardDuty";
 import { isAiRow } from "./cardNews";
+import type { CardAppointment } from "./cardAppointment";
 import { reminderTime } from "./remindersAndTeams";
 import { asksCustomer, isCallItem, type CardSend, type CardSendItem } from "../../shared/cardSends";
 import { CARD_SEND_TOOLS, cardSendDefinitions, createCardSends, placeCardSend, waitingSends, waitingSendsNote } from "./cardSends";
@@ -406,6 +407,8 @@ export const FINISH_CARD_TOOL: Anthropic.Tool = {
     // For a card they come back to (./cardFollowUp). One tool for both, so the saved instructions are reused (cheaper).
     waiting_for: { type: "string", enum: [...WAITING_FOR], description: "With needs_you: who has the next move. customer: their answer (LeadFlow then sets a check for you, unless you set a timer yourself). approval: a person's OK on what you wrote. staff: a person has to do or decide something. date: nothing to do before a certain day. The card shows it." },
     check_back: { type: "string", description: "With waiting_for customer or date: when to look again, \"YYYY-MM-DD HH:MM\" New York time, by how urgent this is: hours when a cleaning is coming up today or tomorrow, a day or two for a change, a few days for a quote or a review. Leave it out to let LeadFlow choose by their next cleaning." },
+    // Owner-approved 2027-01-01: the card's own appointment is the deadline (./cardAppointment).
+    appointment: { type: "string", description: "When this card is about one particular cleaning: its date, \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\" New York time, as you saw it in the records. LeadFlow finds it on the schedule and makes every check on this card land early enough before it. Leave it out when the card isn't about one visit." },
     nothing_new: { type: "boolean", description: "Only when you come back to a card you already worked, with needs_you: true when what came in changes nothing on it and what you said before still stands. Nothing is posted then." },
     drop_reminders: { type: "array", items: { type: "string" }, description: "Only when you come back to a card: ids of the waiting reminders on it that are not needed anymore." },
     // One job, one card (../instinct/sameJob).
@@ -568,12 +571,12 @@ async function keepCard(db: Db, cardId: number, teammate: Pick<Teammate, "name">
 /** Saves how it went on the teammate's message (its text, the actions, how it ended). `card` is what they picked up:
  * the card, or a later portal message under it (the line on the card shows the latest). */
 export async function finishCard(db: Db, replyId: number, card: Pick<ChatRow, "id" | "threadParentId">, input: { state: FollowThroughState; text: string; summary: string | null;
-  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardRule?: CardRuleNote | null; cardSend?: CardSend | null;
+  actions?: unknown[]; timers?: unknown[]; handoff?: HandoffMeta | null; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardRule?: CardRuleNote | null; cardSend?: CardSend | null; appointment?: CardAppointment | null;
   /** Stopped partway: which try this was, and what is noted about it (./resumeWork). */
   stopped?: { tries: number; work: WorkEntry[] } }): Promise<void> {
   const metadata: Record<string, unknown> = { agentFollowThrough: { cardId: card.threadParentId ?? card.id, triggerId: card.id, state: input.state, summary: input.summary, at: Date.now(),
     ...(input.handoff ? { handoff: input.handoff } : {}), ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}),
-    ...(input.cardRule ? { cardRule: input.cardRule } : {}), ...(input.stopped ? { tries: input.stopped.tries } : {}) } };
+    ...(input.cardRule ? { cardRule: input.cardRule } : {}), ...(input.stopped ? { tries: input.stopped.tries } : {}), ...(input.appointment ? { appointment: input.appointment } : {}) } };
   if (input.stopped) metadata.agentWork = input.stopped.work;
   if (input.actions?.length) metadata.mayaActions = input.actions;
   if (input.timers?.length) metadata.agentTimers = input.timers;
@@ -631,9 +634,9 @@ type LookWork = {
 };
 
 /** Posts how a look ended as a new message in the card's thread; the card's line then shows it. */
-async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardSend?: CardSend | null }): Promise<number> {
+async function postLook(db: Db, root: CardRow, teammate: Teammate, look: LookWork, input: { state: FollowThroughState; text: string; summary: string | null; actions?: unknown[]; timers?: unknown[]; onlyOkLeft?: boolean; waitingFor?: Waiting | null; cardSend?: CardSend | null; appointment?: CardAppointment | null }): Promise<number> {
   const metadata = { agentFollowThrough: { cardId: root.id, triggerId: root.id, state: input.state, summary: input.summary, at: Date.now(), look: { seen: look.seen, afterId: look.afterId, from: look.from, ...(look.reminder ? { reminder: true, check: look.reminder.check.slice(0, 300) } : {}) },
-    ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}) },
+    ...(input.onlyOkLeft ? { onlyOkLeft: true } : {}), ...(input.waitingFor ? { waitingFor: input.waitingFor } : {}), ...(input.appointment ? { appointment: input.appointment } : {}) },
     ...(input.actions?.length ? { mayaActions: input.actions } : {}), ...(input.timers?.length ? { agentTimers: input.timers } : {}), ...(input.cardSend ? { cardSend: input.cardSend } : {}) };
   return insertId(await db.insert(opsChatMessages).values({ channel: root.channel ?? COMMAND, authorName: teammate.name, authorRole: "agent", body: input.text.slice(0, 8000),
     threadParentId: root.id, metadata: JSON.stringify(metadata) }));
@@ -667,11 +670,22 @@ export async function notFromHere(db: Db, cardId: number, itemId: string | null)
   return still ? `Not on card ${cardId}: ${still}.` : null;
 }
 
-/** LeadFlow's own check on a card that waits for the customer, by how soon their next cleaning is. */
-async function customerCheck(db: Db, input: { root: Pick<CardRow, "authorName">; phone: string | null; chosen: number | null; quiet: number; requestId: number }): Promise<AgentTimer> {
-  const { nextCleaningAt } = await import("./cardFollowUp"), now = Date.now();
-  const nextCleaning = await nextCleaningAt(db, input.phone, now).catch(() => null);
-  return { ...newTimer({ dueAt: customerCheckAt({ now, nextCleaning, chosen: input.chosen, quiet: input.quiet }), check: "See whether the customer answered", requester: input.root.authorName, requestId: input.requestId, setAt: now, sequence: 9 }), waitFor: "customer" };
+/** Where the card stands (./cardStands): its request, what was found, done and sent on it, its steps and what it waits for. */
+async function standsOf(db: Db, root: CardRow): Promise<string | null> {
+  const [{ cardThread, cardSteps }, { readCardAppointment }, { cardStandsNote }] = await Promise.all([import("./cardFollowUp"), import("./cardAppointment"), import("./cardStands")]);
+  const [rows, appointment] = await Promise.all([cardThread(db, root.id), readCardAppointment(db, root)]);
+  return cardStandsNote({ objective: root.body, rows, steps: cardSteps(root), appointment, when: easternTime });
+}
+
+/** LeadFlow's own check on a card that waits for the customer: before the card's own appointment when it has one
+ * (owner-approved 2027-01-01, ./cardAppointment), else by how soon the contact's next cleaning is, as before. `named`: the
+ * visit the teammate just named and code found. */
+async function customerCheck(db: Db, input: { root: Pick<CardRow, "id" | "authorName" | "quickAction" | "metadata">; phone: string | null; chosen: number | null; quiet: number; requestId: number; named?: CardAppointment | null }): Promise<AgentTimer> {
+  const [{ nextCleaningAt }, { readCardAppointment }] = await Promise.all([import("./cardFollowUp"), import("./cardAppointment")]), now = Date.now();
+  const found = input.named ?? await readCardAppointment(db, input.root);
+  const appointment = found && found.at > now ? found.at : null;
+  const nextCleaning = appointment ? null : await nextCleaningAt(db, input.phone, now).catch(() => null);
+  return { ...newTimer({ dueAt: customerCheckAt({ now, nextCleaning, appointment, chosen: input.chosen, quiet: input.quiet }), check: "See whether the customer answered", requester: input.root.authorName, requestId: input.requestId, setAt: now, sequence: 9 }), waitFor: "customer" };
 }
 
 /** What isn't worth a message by itself. */
@@ -748,7 +762,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     const request: ChatRow = { ...trigger, id: replyId, threadParentId, quickAction: null, metadata: null, replyToId: null, ...(look || resume ? { sequenceFrom: Date.now() % 1_000_000_000 } : {}) };
     const base = await deps.tools(request, teammate);
     const extra = deps.cardTools ? await deps.cardTools(trigger, teammate) : { definitions: [], run: async () => ({ output: { error: "Unknown tool." } }) };
-    let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null = null;
+    let finished: { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null; appointment?: CardAppointment | null } | null = null;
     // The card's paperwork is done here, not by the AI (owner-approved 2026-12-29, ./cardAdmin).
     const paperwork = createTaskPaperwork(base.run, !handoff && root.quickAction === "claude_customer_task" ? root.id : null, look?.owner ? tickFor(db, teammate) : undefined);
     const flagsOpen = async (ids: string[] | null): Promise<Map<string, string>> => root.quickAction !== "claude_customer_task" || (ids && !ids.some((id) => changeFlagOf(id))) ? new Map()
@@ -758,7 +772,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     let lastMessage: string | null = null;
     const extraNames = new Set(extra.definitions.map((tool) => tool.name));
     // What they want to send or say waits on the card for one click (./cardSends).
-    const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? [], base.recipients);
+    // The same message again is not put on the card (owner-approved 2027-01-01, ./cardRepeats).
+    const openedAt = root.createdAt instanceof Date ? root.createdAt.getTime() : new Date(root.createdAt).getTime();
+    const sends = createCardSends(db, trigger.metadata ? trigger : root, () => base.attached?.() ?? [], base.recipients, { id: root.id, openedAt: Number.isFinite(openedAt) ? openedAt : 0 });
     /** The card's tools, for resolve_card's steps (set once the list is made, below). */
     let cardTools: ReadonlySet<string> = new Set();
     const doing = work.typing ? showDoing(work.typing) : undefined;
@@ -772,6 +788,17 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
       const result = await runCardTool(name, input);
       if (key && !carriedOn && !stepProblem(result)) doneBefore.add(key);
       return result;
+    };
+    // The visit named in finish_card, only once code found it on the schedule for someone on this card (./cardAppointment).
+    const namedVisit = async (value: unknown): Promise<CardAppointment | string | null> => {
+      if (value === undefined || value === null || value === "") return null;
+      const { readAppointmentInput, findNamedVisit } = await import("./cardAppointment");
+      const named = readAppointmentInput(value);
+      if (!named) return "Not used: write the appointment as \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\". The checks on this card go by the next cleaning.";
+      const phones = [cardCustomerPhone(trigger.metadata), cardCustomerPhone(root.metadata), ...sends.items().map((item) => item.contact),
+        ...(await waitingSends(db, root.id).catch(() => [])).flatMap((row) => row.send.items.map((item) => item.contact))];
+      const found = await findNamedVisit(db, named, phones.filter((phone): phone is string => Boolean(phone) && !String(phone).includes("@"))).catch(() => null);
+      return found ?? `Not used: there is no cleaning on ${named.date} for anyone on this card. The checks on this card go by the next cleaning.`;
     };
     const runCardTool: MayaToolRunner = async (name, input) => {
       // The whole plan in one call (AI cost Phase 2, ./resolveCard): each step comes back through this same runner.
@@ -819,9 +846,10 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
         const onlyOkLeft = outcome === "needs_you" && !notTicked.length && (input.only_ok_left === true
           || (toSend && input.only_ok_left !== false && (input.outcome === "handled" || !["customer", "staff", "date"].includes(String(input.waiting_for)))));
         const back = input.check_back ? reminderTime({ at: input.check_back }, Date.now()) : null;
+        const named = await namedVisit(input.appointment);
         finished = { outcome, summary, onlyOkLeft, waitingFor: outcome === "handled" ? null : notTicked.length ? "staff" : onlyOkLeft ? "approval" : readWaitingFor(input.waiting_for),
-          checkBack: back?.ok ? Math.min(back.ms, Date.now() + AGENT_TIMER_MAX_DAYS * 86_400_000) : null };
-        return { output: { saved: true, ...(notTicked.length ? { notTicked, next: "The card stays open as needs_you. Correct it with finish_card (only what is really done), or write your message saying what is left." } : {}) }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
+          checkBack: back?.ok ? Math.min(back.ms, Date.now() + AGENT_TIMER_MAX_DAYS * 86_400_000) : null, appointment: typeof named === "string" ? null : named };
+        return { output: { saved: true, ...(typeof named === "string" ? { appointment: named } : {}), ...(notTicked.length ? { notTicked, next: "The card stays open as needs_you. Correct it with finish_card (only what is really done), or write your message saying what is left." } : {}) }, action: { tool: name, ok: true, summary: outcome === "handled" ? `Handled: ${summary}` : `Needs a person: ${summary}` } };
       }
       if ((name === "complete_task" || name === "complete_task_item") && Number(input.taskId) === root.id && !input.forPerson) {
         const [why] = Array.from((await flagsOpen(name === "complete_task" ? null : [String(input.itemId)])).entries());
@@ -856,7 +884,11 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     // The card summary (AI cost Phase 1, ./cardBrief): the records, the older text messages a read_customer away.
     const phone = cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata);
     const openedMs = new Date(root.createdAt).getTime();
-    const records = await readRecordsFirst(base, phone, Number.isFinite(openedMs) ? openedMs : null);
+    // A look at the card again starts from the news (owner-approved 2027-01-01); where the card stands comes with it (standsOf).
+    const newsMs = look?.events.length ? Math.min(...look.events.map((event) => event.at)) : NaN;
+    const records = look
+      ? await readRecordsFirst(base, phone, Number.isFinite(newsMs) ? newsMs : null, { look: true })
+      : await readRecordsFirst(base, phone, Number.isFinite(openedMs) ? openedMs : null);
     // The board's recent activity about this card and this customer; the rest is a board_history away (./boardMemory).
     const session = (await import("../boardRouting")).contactFromMetadata(root.metadata).sessionId ?? (root as { sessionId?: number | null }).sessionId ?? null;
     const focus = { cardId: root.id, phone, sessionId: session, names: records?.customerName ? [records.customerName] : [] };
@@ -865,7 +897,9 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     const staffChanges = !handoff && root.quickAction === "claude_customer_task" ? await (await import("../instinct/changeParts")).changesForStaffNote(db, root).catch(() => null) : null;
     const others = !handoff && root.quickAction === "claude_customer_task"
       ? await (async () => { const jobs = await import("../instinct/sameJob"); return jobs.otherCardsNote(await jobs.otherOpenCards(db, root.id)); })().catch(() => null) : null;
-    const note = [resume?.note, work.note(records), staffChanges, others].filter(Boolean).join("\n\n");
+    // Coming back to the card, or helping on it: where it stands, from LeadFlow's own record (owner-approved 2027-01-01, ./cardStands).
+    const stands = look || handoff ? await standsOf(db, root).catch(() => null) : null;
+    const note = [resume?.note, work.note(records), stands, staffChanges, others].filter(Boolean).join("\n\n");
     const conversation: Anthropic.MessageParam[] = [{ role: "user", content: context ? `${context}\n\n${note}` : note }];
     const tools = [...cardToolDefinitions(base.definitions, root.quickAction), ...cardSendDefinitions(askFirstDefinitions(extra.definitions, root.quickAction, true)), FINISH_CARD_TOOL, RESOLVE_CARD_TOOL];
     cardTools = new Set(tools.map((tool) => tool.name).filter((tool) => tool !== "finish_card" && tool !== RESOLVE_CARD));
@@ -906,7 +940,7 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
     result.actions.splice(0, result.actions.length, ...notes.settle(result.actions));
     if (!result.ok) { const failed = await fail(result.reason, result.actions, base.timers?.()); await after(); return failed; }
     // Ended without finish_card, with something on the card to click: it waits for that.
-    const outcome = (finished ?? (sends.items().length ? { outcome: "needs_you", summary: "", onlyOkLeft: true, waitingFor: "approval", checkBack: null } : null)) as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null } | null;
+    const outcome = (finished ?? (sends.items().length ? { outcome: "needs_you", summary: "", onlyOkLeft: true, waitingFor: "approval", checkBack: null } : null)) as { outcome: "handled" | "needs_you"; summary: string; onlyOkLeft: boolean; waitingFor: WaitingFor | null; checkBack: number | null; appointment?: CardAppointment | null } | null;
     const ended: FollowThroughState = outcome?.outcome ?? "checked";
     // A card a person has is closed by them: "handled" is a question for them.
     const state: FollowThroughState = ended === "handled" && look?.owner ? "needs_you" : ended;
@@ -923,18 +957,19 @@ async function workCard(db: Db, deps: FollowThroughDeps, work: Work): Promise<Fo
       const { waitingReminders } = await import("./cardFollowUp");
       const kept = (await waitingReminders(db, root.id)).map((entry) => entry.timer);
       if (!timers?.length && !kept.length) {
-        if (outcome.waitingFor === "customer") timers = [await customerCheck(db, { root, phone: cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata), chosen: outcome.checkBack, quiet: await checksInARow(db, root.id, look), requestId: replyId })];
+        if (outcome.waitingFor === "customer") timers = [await customerCheck(db, { root, phone: cardCustomerPhone(trigger.metadata) ?? cardCustomerPhone(root.metadata), chosen: outcome.checkBack, quiet: await checksInARow(db, root.id, look), requestId: replyId, named: outcome.appointment })];
         else if (outcome.waitingFor === "date" && outcome.checkBack) timers = [newTimer({ dueAt: outcome.checkBack, check: outcome.summary || "Look at this card again", requester: root.authorName, requestId: replyId, setAt: Date.now(), sequence: 9 })];
       }
       const due = [...(timers ?? []), ...kept].map((timer) => timer.dueAt);
       waiting = { for: outcome.waitingFor, ...(due.length ? { until: Math.min(...due) } : {}) };
     }
     // The "Done: …" line is for the green line under chat replies; a card has its own summary, so it's just taken off.
-    const cardSend = await placeCardSend(db, { card: root, author: teammate.name, items: sends.items(), only: Boolean(outcome?.onlyOkLeft), look: Boolean(look), keep: Boolean(outcome?.onlyOkLeft) });
+    // A message not written again because the same one waits on the card: that one stays waiting.
+    const cardSend = await placeCardSend(db, { card: root, author: teammate.name, items: sends.items(), only: Boolean(outcome?.onlyOkLeft), look: Boolean(look), keep: Boolean(outcome?.onlyOkLeft) || sends.keptWaiting() });
     const actions = [...notes.settle(before), ...result.actions];
     // Reminders from the first try are read again now: one may have come up meanwhile.
     if (armed.length) armed = timersFromMetadata((await readCard(db, replyId))?.metadata ?? null);
-    const how = { cardSend, state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions, timers: armed.length ? [...armed, ...(timers ?? [])] : timers, onlyOkLeft: outcome?.onlyOkLeft, waitingFor: waiting };
+    const how = { cardSend, state, text: splitDoneTitle(result.text).text, summary: outcome?.summary ?? null, actions, timers: armed.length ? [...armed, ...(timers ?? [])] : timers, onlyOkLeft: outcome?.onlyOkLeft, waitingFor: waiting, appointment: outcome?.appointment ?? null };
     let savedId = replyId;
     if (look) savedId = await postLook(db, root, teammate, look, how);
     else await finishCard(db, replyId, trigger, { ...how, handoff });
@@ -1285,7 +1320,7 @@ const AFTER_CALL_MS = 35 * 60_000;
 
 /** A person answered what waited on a card (./cardSends): the card is finished, unless a call is on its way, another teammate is
  * still on it, or this kind of card closes by its own proof only. No AI call. */
-export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teammate, "name">, input: { messageId: number; send: CardSend; sent: boolean; by: string; items: CardSendItem[]; keepOpen?: boolean }): Promise<"closed" | "left"> {
+export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teammate, "name">, input: { messageId: number; send: CardSend; sent: boolean; by: string; items: CardSendItem[]; keepOpen?: boolean; byHand?: boolean }): Promise<"closed" | "left"> {
   const { by, sent, send, items } = input, now = Date.now();
   const mine = new Set([teammate.name, ...(send.part ? [send.part] : [])]);
   const left = (await workOnCard(db, card.id)).filter((entry) => !entry.state || !ENDED_WELL.has(entry.state));
@@ -1294,7 +1329,7 @@ export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teamma
     ...(timer && index === 0 ? { agentTimers: [...(Array.isArray(metadata.agentTimers) ? metadata.agentTimers : []), timer] } : {}),
     ...(metadata.agentFollowThrough ? { agentFollowThrough: { ...metadata.agentFollowThrough, onlyOkLeft: undefined, waitingFor: undefined, at: now, ...change } } : {}) }))));
   const calls = items.filter(isCallItem), names = calls.map((item) => item.to.split(",")[0]).join(" and ");
-  const note = sent ? (calls.length ? `${by} said yes: calling ${names}.` : `${by} sent it.`) : `${by} chose not to ${calls.length === items.length ? "call" : "send it"}.`;
+  const note = input.byHand ? `${by} texted it to the customer.` : sent ? (calls.length ? `${by} said yes: calling ${names}.` : `${by} sent it.`) : `${by} chose not to ${calls.length === items.length ? "call" : "send it"}.`;
   if (sent && calls.length) {
     // The call's result comes in the thread and its teammate finishes the card from there (./cardFollowUp); this is the net.
     const timer: AgentTimer = { ...newTimer({ dueAt: now + AFTER_CALL_MS, check: `See how the call to ${names} went`, requester: card.authorName, requestId: input.messageId, setAt: now, sequence: 8 }), waitFor: "call" };
@@ -1313,6 +1348,35 @@ export async function afterCardSend(db: Db, card: CardRow, teammate: Pick<Teamma
   await said({ state: "handled", summary: note });
   if (closed && asks) await checkAfterClose(db, card, input.messageId);
   return closed ? "closed" : "left";
+}
+
+/** A person here texted the customer the very message waiting on the card (owner-approved 2027-01-01: "Sending an already
+ * prepared message, recording its delivery, ticking a completed step and updating the card to Waiting for reply should be
+ * handled by code without another AI call"): recorded as sent in their name, and the card goes on as after a click. Nothing
+ * is sent. A card whose change still needs a person stays open. Returns whether it was recorded. */
+export async function recordSentByHand(db: Db, cardId: number, match: { messageId: number; index: number }, by: string): Promise<boolean> {
+  try {
+    const [card, row] = await Promise.all([readCard(db, cardId), readCard(db, match.messageId)]);
+    const { cardIsOpen, cardSteps } = await import("./cardFollowUp");
+    const teammate = row ? handoffTeammate(row.authorName) : null;
+    if (!card || !row || row.threadParentId !== card.id || !teammate || !cardIsOpen(card)) return false;
+    const { markSentByHand } = await import("./cardSends");
+    const send = await markSentByHand(db, match.messageId, match.index, by);
+    if (!send) return false;
+    const item = send.items[match.index]!;
+    await (await import("../instinct/changeFlags")).settleUntold(db, { cardId: card.id, phone: cardCustomerPhone(card.metadata) ?? item.contact ?? null, words: item.text, sent: true, person: { id: `texted:${by}`.slice(0, 64), name: by } });
+    if (send.state !== "sent") return true;
+    const { cardSendBlocked, cardSendKeepsOpen } = await import("../../shared/cardSends");
+    const task = card.quickAction === "claude_customer_task" ? await (await import("../instinct/claudeCustomerTasksStore")).createClaudeCustomerTasksStore(db as never).get(card.id) : null;
+    const needsStaff = Boolean(task && await (await import("../instinct/changeParts")).changesNeedStaff(db, task, true));
+    const keepOpen = cardSendKeepsOpen(send, cardSteps(card)) || Boolean(cardSendBlocked(send, cardSteps(card))) || needsStaff;
+    await afterCardSend(db, card, teammate, { messageId: match.messageId, send, by, sent: true, items: send.items, keepOpen, byHand: true });
+    console.info(`[Card send] ${by} texted ${row.authorName}'s message ${match.messageId} on card ${card.id} by hand: recorded as sent`);
+    return true;
+  } catch (error) {
+    console.error(`[Card send] card ${cardId}: a message texted by hand wasn't recorded:`, error instanceof Error ? error.message : error);
+    return false;
+  }
 }
 
 /** The second try at work that was cut off partway (owner-approved 2026-12-30, ./resumeWork): the same teammate, on the same

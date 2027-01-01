@@ -122,7 +122,7 @@ export function mayaToolDefinitions(bookingSchema: Anthropic.Tool["input_schema"
   return [
     { name: "find_customer", description: "Search bookings and customers by name, phone, email, address or booking number (the Booking CRM search). Use it to find who someone means.",
       input_schema: { type: "object", properties: { query: string("What to search for.") }, required: ["query"] } },
-    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read it before you answer about a customer or act for them. Optional: section \"conversation\" for only the text conversation, or \"records\" for everything but it; since (YYYY-MM-DD, New York) for only the messages from that day on.",
+    { name: "read_customer", description: "Everything Instinct reads for this customer: saved contact, the whole text conversation, bookings, visits, customer card, today's live status, open tasks, the quote in progress and the salesperson's memory. Read what the question needs: for a door code, access, parking, times or the team, booking_notes or upcoming_visits answer it; read this when you need their conversation or history (billing, payments, prices, a complaint, rebooking), or before you act for a customer whose records you haven't seen. Nothing in it is ever off limits. Optional: section \"conversation\" for only the text conversation, or \"records\" for everything but it; since (YYYY-MM-DD, New York) for only the messages from that day on.",
       input_schema: { type: "object", properties: { phone: phoneProp,
         section: { type: "string", enum: ["everything", "conversation", "records"], description: "Which part (optional; everything when left out)." },
         since: string("Only the conversation's messages from this day on, YYYY-MM-DD New York time (optional; the older ones are counted in earlierMessagesOmitted).") }, required: ["phone"] } },
@@ -1225,7 +1225,7 @@ export async function createMayaTools(db: Db, message: ChatRow, deps: MayaToolDe
         const phone = input.phone == null || input.phone === "" ? null : await phoneOf(input.phone);
         if (input.phone && !phone && !(bookingId > 0)) return { output: { error: "That isn't a US phone number." } };
         const [{ bookingNotesFor }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);
-        return { output: await bookingNotesFor(db, { phone, bookingId: bookingId > 0 ? bookingId : null }, getEasternBusinessDate(new Date(now()))) };
+        return { output: await bookingNotesFor(db, { phone, bookingId: bookingId > 0 ? bookingId : null, currentOnly: input.current_only === true }, getEasternBusinessDate(new Date(now()))) };
       }
       case "schedule_week": {
         const [{ scheduleWeek }, { getEasternBusinessDate }] = await Promise.all([import("./pageReaders"), import("../leadflowJobsService")]);

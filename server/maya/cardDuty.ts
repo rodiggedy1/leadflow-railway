@@ -36,8 +36,33 @@ function dayTime(ms: number): number {
 export const CHECK_GAPS_MS: readonly number[] = [0, 0, 0, 2 * HOUR_MS, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
 export const checkGap = (quiet: number) => CHECK_GAPS_MS[Math.min(Math.max(0, quiet), CHECK_GAPS_MS.length - 1)]!;
 
-/** When to see whether the customer answered: the time the teammate chose, else by how soon their next cleaning is. */
-export function customerCheckAt(input: { now: number; nextCleaning: number | null; chosen?: number | null; quiet: number }): number {
+/** The latest a check about an appointment still helps (owner-approved 2027-01-01: "All appointment-related reminders must
+ * occur early enough to be useful before the appointment"): three hours before it starts; for a start before 11 AM, 5 PM the
+ * day before (nobody can be reached in time early in the morning). */
+export function latestUsefulCheck(start: number): number {
+  const before = start - 3 * HOUR_MS;
+  if (easternWallTime(before).hour >= OPEN_HOUR) return before;
+  const wall = easternWallTime(start), day = new Date(Date.UTC(wall.year, wall.month - 1, wall.day - 1, 12));
+  return easternToMs(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 17, 0);
+}
+/** A check time moved up so it lands before the appointment while it still helps. Without an appointment still ahead: as given. */
+export function beforeAppointment(at: number, now: number, appointment: number | null | undefined): number {
+  if (!appointment || appointment <= now) return at;
+  const latest = latestUsefulCheck(appointment);
+  if (latest > now) return Math.min(at, latest);
+  // Too late for that: soon, during the day if that is still before it.
+  const soon = now + Math.min(3 * HOUR_MS, (appointment - now) / 2), day = dayTime(soon);
+  return Math.min(at, day < appointment ? day : soon);
+}
+
+/** When to see whether the customer answered: the time the teammate chose, else by how soon their next cleaning is. With the
+ * card's own appointment (owner-approved 2027-01-01), it is the one that counts, and the check always lands before it. */
+export function customerCheckAt(input: { now: number; nextCleaning: number | null; chosen?: number | null; quiet: number; appointment?: number | null }): number {
+  const appointment = input.appointment && input.appointment > input.now ? input.appointment : null;
+  if (!appointment) return checkAtByCleaning(input);
+  return beforeAppointment(checkAtByCleaning({ ...input, nextCleaning: appointment }), input.now, appointment);
+}
+function checkAtByCleaning(input: { now: number; nextCleaning: number | null; chosen?: number | null; quiet: number }): number {
   const { now, chosen } = input, gap = now + checkGap(input.quiet);
   if (chosen && chosen > now) return chosen >= gap ? chosen : dayTime(gap);
   const left = input.nextCleaning && input.nextCleaning > now ? input.nextCleaning - now : null;
