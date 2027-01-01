@@ -90,11 +90,16 @@ describe("the card", () => {
 });
 
 describe("the top bar buttons", () => {
-  it("Texts, Leads and Tasks each slide in their latest 10 (one list at a time; the same button again closes it)", () => {
+  it("Texts slides in its latest 10; Leads and Tasks open their full panels straight away (owner, 2027-01-01)", () => {
     expect(SHELL).toContain("const toggleCardList = (kind: CardListKind) => setCardList((current) => current === kind ? null : kind);");
     expect(SHELL).toContain('onToggleList={() => toggleCardList("texts")}');
-    expect(SHELL).toContain('<UtilityLeadsButton onOpen={() => toggleCardList("leads")}');
-    expect(SHELL).toContain('<UtilityTasksLink onOpen={() => toggleCardList("tasks")}');
+    expect(SHELL).toContain("const toggleLeads = () => { if (leadsOpen) closeLeads(); else openLeads(); };");
+    expect(SHELL).toContain("<UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen}");
+    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
+    expect(SHELL).not.toContain('toggleCardList("leads")');
+    expect(SHELL).not.toContain('toggleCardList("tasks")');
+    // The full panels' cards still swoop in when the panel opens.
+    expect(CSS).toContain("animation: bb-pcard-swoop .55s");
     expect(SHELL).toContain('listOpen={cardList === "leads"} onCloseList={closeCardList} />');
     expect(SHELL).toContain('<TaskCardList open={cardList === "tasks"} onClose={closeCardList} onOpenConversation={openTaskConversation}');
     // Opening the full Leads or Tasks panel puts the list away.

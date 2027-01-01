@@ -23,6 +23,10 @@ Screen-only change (client code + tests). No server, database, scheduled-job, te
    - The dashed "Not claimed yet" circle is back on unclaimed tasks in the Tasks panel.
    - The slide-in Tasks card showed two Open task buttons when opened; now only one.
 
+5. **Leads and Tasks open the full panel straight away** (owner follow-up, same day). The top-bar Leads and Tasks
+   buttons no longer show the short "latest 10" list first; they open the full panels, and the cards still swoop in.
+   The Texts button keeps its slide-in list. (`BbShell.tsx`, button wiring as it was before the card-look release)
+
 ## Audit (before the card-look release vs now)
 - Leads panel: Show more, Try again, Refresh, Close, tabs, hint, Lost undo, Leads page link: all present.
 - Lead card: Call, Claim, Text, Book / Unbook, Details, Unclaim, follow-up strip (Log call, Follow up, Done,
@@ -34,6 +38,8 @@ Screen-only change (client code + tests). No server, database, scheduled-job, te
 ## Tests
 - `server/cardLook.test.ts`: new "card look fixes" block (7 tests) + 3 updated pins.
 - `server/boardLeadsLookPins.test.ts`: claimer pin updated to the shared LeadClaimer.
+- Button pins in `baseboardCommandBar`, `baseboardSameHeader`, `baseboardUtility`, `boardLeadsPanel`, `boardTasksPanel`
+  and `baseboardBoardParity` tests put back to the pre-card-look wiring.
 - Full offline suite compared with the card-look baseline; tsc 579; build OK; guard self-test 70/70;
   protected files unchanged.
 

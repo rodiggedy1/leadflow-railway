@@ -161,7 +161,7 @@ describe("tasks panel wiring", () => {
     // eight department boards) run the panel themselves; every other page lets the shell open it.
     expect(SHELL.match(/<UtilityTasksLink/g)).toHaveLength(1);
     expect(LAYOUT).toContain("onOpenTasks={toggleTasks} tasksOpen={tasksOpen}");
-    expect(SHELL).toContain("<UtilityTasksLink onOpen={() => toggleCardList(\"tasks\")} active={cardList === \"tasks\" || tasksActive} />");
+    expect(SHELL).toContain("<UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />");
     expect(SHELL).toContain("onOpenAll={() => { setCardList(null); if (!tasksActive) (onOpenTasks ?? toggleOwnTasks)(); }}");
     expect(UTILITY).not.toContain('href={TASKS_HREF}');
     expect(read("client/src/baseboard/shellModel.ts")).toContain('{ key: "tasks", label: "Tasks", href: "/admin/tasks", icon: "tasks" }');

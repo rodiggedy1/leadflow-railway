@@ -215,9 +215,9 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   // when Leads closes, and opening a new one closes Leads.
   const [leadsOpen, setLeadsOpen] = useState(false);
   const [leadsSummary, setLeadsSummary] = useState<LeadsSummary>(NO_LEADS);
-  // Card look (owner-approved 2026-12-31, "Build the card look"): the Texts, Leads and Tasks buttons slide their latest 10
-  // in as cards at the top right, one list at a time; the same button, Close or Esc slides them back out. The list's
-  // "All leads" / "All tasks" opens the panel as before.
+  // Card look (owner-approved 2026-12-31, "Build the card look"): the Texts button slides its latest 10 in as cards at
+  // the top right; the same button, Close or Esc slides them back out. Leads and Tasks skip that step and open their full
+  // panels (owner, 2027-01-01).
   const [cardList, setCardList] = useState<CardListKind | null>(null);
   const toggleCardList = (kind: CardListKind) => setCardList((current) => current === kind ? null : kind);
   const closeCardList = useCallback(() => setCardList(null), []);
@@ -230,6 +230,9 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     setLeadsOpen(true);
   }, [onOpenTasks]);
   const closeLeads = useCallback(() => setLeadsOpen(false), []);
+  // The Leads and Tasks buttons open their full panels straight away; the cards swoop in there (owner, 2027-01-01:
+  // "open full leads panel and full tasks panel but still have the cards slide in").
+  const toggleLeads = () => { if (leadsOpen) closeLeads(); else openLeads(); };
   // Opening Tasks (the board's or the page's own) closes Leads.
   const tasksWereOpen = useRef(tasksActive);
   useEffect(() => {
@@ -382,8 +385,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
             <span className="bb-utility-group">
             {signedIn && searchTexts ? <NewTextsButton texts={searchTexts} listOpen={cardList === "texts"} onToggleList={() => toggleCardList("texts")} onCloseList={closeCardList} /> : null}
             {/* Owner, 2026-12-21: a Leads button beside Tasks (since 2026-12-31 it slides in the latest 10 leads as cards). */}
-            {signedIn ? <UtilityLeadsButton onOpen={() => toggleCardList("leads")} active={cardList === "leads" || leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}
-            <UtilityTasksLink onOpen={() => toggleCardList("tasks")} active={cardList === "tasks" || tasksActive} />
+            {signedIn ? <UtilityLeadsButton onOpen={toggleLeads} active={leadsOpen} count={leadsSummary.count} ringing={leadsSummary.ringing} waitingSince={leadsSummary.waitingSince} /> : null}
+            <UtilityTasksLink onOpen={onOpenTasks ?? toggleOwnTasks} active={tasksActive} />
             </span>
             <span className="bb-utility-divider" aria-hidden="true" />
             <UtilityCallsAndAvailability />
