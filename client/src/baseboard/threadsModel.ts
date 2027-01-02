@@ -37,8 +37,11 @@ export function matchesSearch(thread: ThreadItem, query: string): boolean {
 }
 
 /** keepId: the open thread stays in its tab while it is open (like Slack's Unreads), even after opening marked it read. */
-export function filterThreads(threads: readonly ThreadItem[], tab: ThreadsTab, board: string, query: string, keepId: number | null = null): ThreadItem[] {
-  return threads.filter((thread) => (board === "all" || thread.channel === board) && (inTab(thread, tab) || thread.parentId === keepId) && matchesSearch(thread, query));
+/** `keep`: threads that stay in the tab even if they no longer fit it: the open one, and (owner, 2027-01-02: "it jumps")
+ *  every thread you opened since you picked this tab, so reading a card on Unread never pulls it out from under you. */
+export function filterThreads(threads: readonly ThreadItem[], tab: ThreadsTab, board: string, query: string, keep: number | null | ReadonlySet<number> = null): ThreadItem[] {
+  const kept = (id: number) => (typeof keep === "number" ? keep === id : keep ? keep.has(id) : false);
+  return threads.filter((thread) => (board === "all" || thread.channel === board) && (inTab(thread, tab) || kept(thread.parentId)) && matchesSearch(thread, query));
 }
 
 export type ThreadGroup = { key: "waiting" | "today" | "yesterday" | "earlier"; label: string; items: ThreadItem[] };

@@ -156,6 +156,12 @@ export default function BaseboardThreads() {
   const [unreadOverride, setUnreadOverride] = useState<Record<number, boolean>>({});
   const entering = useRef(true);
   const autoOpen = useRef(true);
+  // No jumping while you click through (owner, 2027-01-02): threads you opened since picking this tab stay in it (a card
+  // you read on Unread stays where it is, just no longer blue), and a click never scrolls the list; only J / K and the
+  // thread that opens by itself bring a card into view.
+  const [openedHere, setOpenedHere] = useState<ReadonlySet<number>>(() => new Set());
+  const scrollOnOpen = useRef(true);
+  const chooseTab = (key: ThreadsTab) => { setTab(key); setOpenedHere(new Set()); };
   const list = trpc.opsChat.threadsInbox.useQuery({ days }, { ...QUIET, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const identity = trpc.opsChat.chatIdentity.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
   const profile = trpc.opsChat.getMyProfile.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
@@ -169,7 +175,8 @@ export default function BaseboardThreads() {
   const photoFor = useMemo(() => photoLookup(((photos.data as { photos?: Record<string, string | null> } | undefined)?.photos ?? {})), [photos.data]);
   const myName = (profile.data as { name?: string } | null | undefined)?.name || (identity.data as { name?: string } | null | undefined)?.name || "";
   // The open thread stays in its tab while it is open (opening it marks it read, which would drop it from Unread).
-  const shown = useMemo(() => filterThreads(threads, tab, board, query, openId), [threads, tab, board, query, openId]);
+  const kept = useMemo(() => (openId === null ? openedHere : new Set([...Array.from(openedHere), openId])), [openedHere, openId]);
+  const shown = useMemo(() => filterThreads(threads, tab, board, query, kept), [threads, tab, board, query, kept]);
   const groups = useMemo(() => groupThreads(shown, tab), [shown, tab]);
   const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   // Tab numbers are the same as the sidebar's: threads you follow (server/threadsInbox.ts threadsCounts).
@@ -190,6 +197,7 @@ export default function BaseboardThreads() {
       setDirection(rows.findIndex((row) => row.parentId === id) < rows.findIndex((row) => row.parentId === keys.current.openId) ? "up" : "down");
     }
     setOpenId(id);
+    if (id !== null) setOpenedHere((current) => (current.has(id) ? current : new Set([...Array.from(current), id])));
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("thread", String(id)); else url.searchParams.delete("thread");
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
@@ -228,6 +236,7 @@ export default function BaseboardThreads() {
       const { ordered: rows, openId: current, open: thread, markUnread: unreadIt, toggleFollow: follow } = keys.current;
       const index = rows.findIndex((row) => row.parentId === current);
       const key = event.key.toLowerCase();
+      if ((key === "j" || key === "k") && !event.repeat) scrollOnOpen.current = true;
       if (key === "j" && rows[index + 1]) { event.preventDefault(); setClickedId(rows[index + 1].parentId); openThread(rows[index + 1].parentId, "down"); }
       else if (key === "k" && index > 0) { event.preventDefault(); setClickedId(rows[index - 1].parentId); openThread(rows[index - 1].parentId, "up"); }
       else if (key === "u" && thread) { event.preventDefault(); unreadIt(thread); }
@@ -242,7 +251,7 @@ export default function BaseboardThreads() {
   useEffect(() => {
     if (list.isLoading || !autoOpen.current || narrowScreen()) return;
     const pick = pickOpenThread(ordered, threads, openId);
-    if (pick !== openId) openThread(pick, "down");
+    if (pick !== openId) { scrollOnOpen.current = true; openThread(pick, "down"); }
   }, [ordered, threads, openId, list.isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The green ring glides to the open card.
@@ -258,7 +267,7 @@ export default function BaseboardThreads() {
       const top = row.offsetTop, height = row.offsetHeight;
       setRing((current) => (current.shown && current.top === top && current.height === height ? current : { top, height, shown: true }));
       const box = rowsRef.current;
-      if (box && scrolledFor.current !== openId && (top < box.scrollTop + 40 || top + height > box.scrollTop + box.clientHeight)) row.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      if (box && scrolledFor.current !== openId && scrollOnOpen.current && (top < box.scrollTop + 40 || top + height > box.scrollTop + box.clientHeight)) row.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
       scrolledFor.current = openId;
     };
     place();
@@ -285,7 +294,7 @@ export default function BaseboardThreads() {
             </div>
             <nav className="th-tabs" aria-label="Show">
               {THREADS_TABS.map(({ key, label }) => (
-                <button key={key} type="button" className={tab === key ? "is-on" : ""} aria-pressed={tab === key} onClick={() => setTab(key)}>
+                <button key={key} type="button" className={tab === key ? "is-on" : ""} aria-pressed={tab === key} onClick={() => chooseTab(key)}>
                   {label}{counts[key] ? <span className={key === "waiting" ? "is-warn" : ""}>{counts[key]}</span> : null}
                 </button>
               ))}
@@ -305,7 +314,7 @@ export default function BaseboardThreads() {
                 {group.items.map((thread) => (
                   <ThreadRow key={thread.parentId} thread={thread} open={thread.parentId === openId} photoFor={photoFor}
                     enterDelay={entering.current ? Math.min(400, 40 * enterIndex++) : null}
-                    onOpen={() => { autoOpen.current = true; setClickedId(thread.parentId); openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onUnread={() => markUnread(thread)} />
+                    onOpen={() => { autoOpen.current = true; scrollOnOpen.current = false; setClickedId(thread.parentId); openThread(thread.parentId); }} onFollow={() => toggleFollow(thread)} onUnread={() => markUnread(thread)} />
                 ))}
               </div>
             ))}

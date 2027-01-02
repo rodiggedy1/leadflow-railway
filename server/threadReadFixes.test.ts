@@ -80,7 +80,7 @@ describe("read means you clicked the card", () => {
   it("the Threads page marks a thread read only after you click it (or move to it with J / K), not when it opens by itself", () => {
     const page = read("client/src/pages/BaseboardThreads.tsx");
     expect(page).toContain("{clickedId === open.parentId ? <ReadMarker parentId={open.parentId} onChanged={refresh} /> : null}");
-    expect(page).toContain("onOpen={() => { autoOpen.current = true; setClickedId(thread.parentId); openThread(thread.parentId); }}");
+    expect(page).toContain("onOpen={() => { autoOpen.current = true; scrollOnOpen.current = false; setClickedId(thread.parentId); openThread(thread.parentId); }}");
     expect(page).not.toMatch(/\n\s*<ReadMarker /);
   });
 

@@ -108,3 +108,30 @@ describe("Threads page (source checks)", () => {
     expect(page).toContain("<ReadMarker parentId={open.parentId} onChanged={refresh} />");
   });
 });
+
+// No jumping while clicking through cards (owner, 2027-01-02: "when you click on a new thread card it jumps").
+describe("the list holds still while you click through it", () => {
+  const card = (parentId: number, unread: boolean): ThreadItem => ({ ...item(parentId), unread, newCount: unread ? 1 : 0 });
+
+  it("every card opened since you picked the tab stays in Unread after it is read; others still leave", () => {
+    const list = [card(1, false), card(2, false), card(3, true), card(4, false)];
+    // You read 1 and 2 on Unread and now have 3 open: 1 and 2 keep their places, 4 (never opened here) is not shown.
+    expect(filterThreads(list, "unread", "all", "", new Set([1, 2, 3])).map((t) => t.parentId)).toEqual([1, 2, 3]);
+    expect(filterThreads(list, "unread", "all", "", new Set()).map((t) => t.parentId)).toEqual([3]);
+    // The board filter and search still apply to kept cards.
+    expect(filterThreads(list, "unread", "sales", "", new Set([1, 2]))).toEqual([]);
+    expect(filterThreads(list, "unread", "all", "Thread 2", new Set([1, 2])).map((t) => t.parentId)).toEqual([2]);
+  });
+
+  it("wiring: opened cards are remembered until you pick another tab; a click never scrolls, J / K and the auto-open do", () => {
+    const page = read("client/src/pages/BaseboardThreads.tsx");
+    expect(page).toContain("const chooseTab = (key: ThreadsTab) => { setTab(key); setOpenedHere(new Set()); };");
+    expect(page).toContain("onClick={() => chooseTab(key)}>");
+    expect(page).toContain("if (id !== null) setOpenedHere((current) => (current.has(id) ? current : new Set([...Array.from(current), id])));");
+    expect(page).toContain("const shown = useMemo(() => filterThreads(threads, tab, board, query, kept), [threads, tab, board, query, kept]);");
+    expect(page).toContain("onOpen={() => { autoOpen.current = true; scrollOnOpen.current = false; setClickedId(thread.parentId); openThread(thread.parentId); }}");
+    expect(page).toContain('if ((key === "j" || key === "k") && !event.repeat) scrollOnOpen.current = true;');
+    expect(page).toContain("if (pick !== openId) { scrollOnOpen.current = true; openThread(pick, \"down\"); }");
+    expect(page).toContain("if (box && scrolledFor.current !== openId && scrollOnOpen.current && (top <");
+  });
+});
