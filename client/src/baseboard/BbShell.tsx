@@ -38,6 +38,7 @@ import { forgetSavedPages, seedSavedPages, startSavedPages } from "./savedPages"
 import { QueryClientContext } from "@tanstack/react-query";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import { liveRefresh } from "./liveRefresh";
+import { refreshChannelFeed, useLiveBoardUpdates } from "@/lib/liveBoardUpdates";
 import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } from "./boardNumbersRefresh";
 import "./baseboard.css";
 
@@ -279,15 +280,18 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
   if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
+  // Live board updates (owner-approved 2027-01-02, @/lib/liveBoardUpdates): catch up after a reconnect, download only changes.
+  const liveBoard = useLiveBoardUpdates(signedIn);
   useOpsStream({
     onNewMessage: (channel, _jobId, threadParentId) => {
       if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request();
       // Mention cards (owner-approved 2026-12-26) show within seconds on every page (same refresh as Command Chat's own).
-      if (channel === "command") liveRefresh.request("feed:command", () => utils.opsChat.listChannelMessages.invalidate({ channel: "command" }));
+      if (channel === "command") liveRefresh.request("feed:command", () => refreshChannelFeed(utils, "command", liveBoard));
     },
     onSuperAlert: () => { void utils.opsChat.getPendingSuperAlerts.invalidate(); },
-    onConnected: () => refreshBoardNumbers.current?.request(),
-  }, { enabled: signedIn, label: "BoardNumbers" });
+    // Caught up: the missed signals above already refreshed what they changed.
+    onConnected: ({ caughtUp }) => { if (!caughtUp) refreshBoardNumbers.current?.request(); },
+  }, { enabled: signedIn, label: "BoardNumbers", catchUp: liveBoard });
   // Opening a board clears its number at once (it is saved as seen on the board itself).
   const clearBoardNumber = (boardKey: string) => {
     utils.opsChat.boardUnreadCounts.setData(undefined, (counts) => counts ? { ...(counts as Record<string, number>), [boardKey]: 0 } : counts);

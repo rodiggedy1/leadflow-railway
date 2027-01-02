@@ -191,7 +191,7 @@ describe("board page", async () => {
   });
 
   it("shows the board's own team chat next to its cards, and types and sends into the board's own channel", () => {
-    expect(chat).toContain('{ channel: roomChannel ?? "command" },\n    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000');
+    expect(chat).toContain('{ channel: roomChannel ?? "command" },\n    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: liveBoard ? LIVE_BOARD_SAFETY_CHECK_MS : 8_000');
     expect(chat).toContain('channelKey={roomChannel ?? "command"}');
     expect(chat).toContain("{...(roomChannel ? { placeholder: roomPlaceholder(boardLabel(roomChannel)) } : {})}");
     expect(chat).toContain("channel: channelKey,\n      body: localMessage.body,");

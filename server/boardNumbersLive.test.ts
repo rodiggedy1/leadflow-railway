@@ -78,9 +78,9 @@ describe("sidebar wiring", () => {
     expect(shell).toContain("trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...BACKGROUND, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });");
   });
   it("listens for the live signal (and catches up after a reconnect), only when signed in", () => {
-    const stream = shell.slice(shell.indexOf("useOpsStream({"), shell.indexOf('label: "BoardNumbers" });'));
+    const stream = shell.slice(shell.indexOf("useOpsStream({"), shell.indexOf('label: "BoardNumbers", catchUp: liveBoard });'));
     expect(stream).toContain("if (signalChangesBoardNumbers(channel, threadParentId)) refreshBoardNumbers.current?.request();");
-    expect(stream).toContain("onConnected: () => refreshBoardNumbers.current?.request(),");
+    expect(stream).toContain("onConnected: ({ caughtUp }) => { if (!caughtUp) refreshBoardNumbers.current?.request(); },");
     expect(stream).toContain("{ enabled: signedIn,");
     expect(shell).toContain("useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);");
   });

@@ -190,7 +190,8 @@ describe("shared board lists: lead list, board feed, thread list (owner, 2026-12
     const leads = read("server/thumbtackLeadRouter.ts");
     expect(leads).toContain('listNative: opsChatProcedure.query(() => sharedRead("board", "thumbtackLead.listNative", async () => {');
     const ops = read("server/opsChatRouter.ts");
-    expect(ops).toContain('.query(({ input }) => sharedRead("board", `opsChat.listChannelMessages:${input.channel}`, async () => {');
+    expect(ops).toContain('.query(({ input }) => sharedChannelFeed(input.channel)),');
+    expect(ops).toContain('return sharedRead("board", `opsChat.listChannelMessages:${channel}`, () => buildChannelFeed(channel));');
     const threads = ops.slice(ops.indexOf("listActiveThreads: opsChatProcedure"), ops.indexOf("threads.sort((a, b) => b.lastReplyTs - a.lastReplyTs);"));
     const shared = threads.slice(threads.indexOf('sharedRead("board", "opsChat.listActiveThreads"'), threads.indexOf("return { replies, parents };"));
     expect(shared).not.toContain("ctx");

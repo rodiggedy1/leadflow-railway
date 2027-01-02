@@ -23,7 +23,7 @@ import { parse as parseCookieHeader } from "cookie";
 import { getAgentFromRequest } from "./_core/agentAuth";
 import { sdk } from "./_core/sdk";
 import { COOKIE_NAME } from "@shared/const";
-import { registerOpsClient, getOpsClientCount } from "./sseBroadcast";
+import { registerOpsClient, getOpsClientCount, opsEventsSince, opsStreamPosition } from "./sseBroadcast";
 
 /**
  * Verify either an agent cookie or an owner (Manus OAuth) session cookie.
@@ -66,8 +66,14 @@ export function registerOpsStreamRoute(app: Express) {
     // Register with the broadcast hub
     const unregister = registerOpsClient(res);
 
+    // Catch-up (owner-approved 2027-01-02): a board that says the last signal it saw first gets every signal it missed.
+    // Done in the same step as registering, so nothing can fall between the two. caughtUp false: reload as before.
+    const since = typeof req.query.since === "string" ? req.query.since.slice(0, 40) : "";
+    const missed = since ? opsEventsSince(since) : null;
+    if (missed) for (const payload of missed) res.write(payload);
+
     // Send an immediate "connected" event so the client knows the stream is live
-    res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), clients: getOpsClientCount() })}\n\n`);
+    res.write(`event: connected\ndata: ${JSON.stringify({ ts: Date.now(), clients: getOpsClientCount(), position: opsStreamPosition(), caughtUp: Boolean(missed) })}\n\n`);
     const r = res as unknown as { flush?: () => void };
     if (typeof r.flush === "function") r.flush();
 

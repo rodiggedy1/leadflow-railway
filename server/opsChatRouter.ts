@@ -76,6 +76,8 @@ import { buildSystemPrompt } from "./csReplyStream";
 import { computeSessionSummary } from "./sessionSummary";
 import { appendCsOutboundMessage } from "./sms/appendCsOutboundMessage";
 import { sharedRead } from "./commandChatInboxShared";
+import { feedChangesSince } from "./boardFeedVersions";
+import { liveBoardUpdatesOn } from "./liveBoardUpdates";
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -309,6 +311,165 @@ async function slackChatAction<T>(action: () => Promise<T>): Promise<T> {
 
 /** How long an unanswered Super Alert keeps popping up (owner-approved 2026-12-23). */
 export const SUPER_ALERT_SHOW_MS = 24 * 60 * 60 * 1000;
+
+/** A channel's board feed (the newest 500 messages, oldest first), built exactly as opsChat.listChannelMessages always has. */
+async function buildChannelFeed(channel: string) {
+      const db = await getDb();
+      if (!db) return [];
+
+      // Active madison_sms_draft cards sort by lastActivityAt so they resurface
+      // when a customer replies. Everything else keeps its original createdAt order.
+      const sortKey = sql<number>`CASE
+            WHEN ${opsChatMessages.quickAction} = 'madison_sms_draft'
+             AND ${opsChatMessages.cardStatus} = 'active'
+            THEN COALESCE(${opsChatMessages.lastActivityAt}, UNIX_TIMESTAMP(${opsChatMessages.createdAt}) * 1000)
+            ELSE UNIX_TIMESTAMP(${opsChatMessages.createdAt}) * 1000
+          END`;
+      // Load speed: the same 500 messages in the same order, without sorting the whole channel. Only active
+      // draft cards can rank above their creation time, so the top 500 by sortKey always lies within all active
+      // draft cards plus the newest (500 + their count) messages by createdAt (an indexed read). The order is
+      // then applied with the identical SQL expression.
+      const columns = { ...getTableColumns(opsChatMessages), sortKey };
+      const activeDraftCards = await db.select(columns).from(opsChatMessages).where(and(
+        eq(opsChatMessages.channel, channel),
+        eq(opsChatMessages.quickAction, "madison_sms_draft"),
+        eq(opsChatMessages.cardStatus, "active"),
+      ));
+      const newest = await db.select(columns).from(opsChatMessages)
+        .where(eq(opsChatMessages.channel, channel))
+        .orderBy(desc(opsChatMessages.createdAt), desc(opsChatMessages.id))
+        .limit(500 + activeDraftCards.length);
+      const msgs = orderChannelFeed([...activeDraftCards, ...newest], 500);
+
+      // Count thread replies per parent message
+      const rootMsgs = msgs.filter(m => !m.threadParentId);
+      const rootIds = rootMsgs.map(m => m.id);
+      const replyCounts: Record<number, number> = {};
+      // Command Chat polish (owner-approved 2026-12-12): who replied and when, for the "3 replies · last reply" line.
+      let replySummaries = new Map<number, slackChat.ThreadReplySummary>();
+      if (rootIds.length > 0) {
+        const replyRows = await db
+          .select({ threadParentId: opsChatMessages.threadParentId, authorName: opsChatMessages.authorName, createdAt: opsChatMessages.createdAt })
+          .from(opsChatMessages)
+          .where(
+            and(
+              eq(opsChatMessages.channel, channel),
+              inArray(opsChatMessages.threadParentId, rootIds)
+            )
+          );
+        for (const r of replyRows) {
+          if (r.threadParentId) replyCounts[r.threadParentId] = (replyCounts[r.threadParentId] ?? 0) + 1;
+        }
+        replySummaries = slackChat.threadReplySummaries(replyRows);
+      }
+
+      // Fetch parent message body/author for thread replies so the main feed
+      // can show a "replied to X" context pill without a second round-trip.
+      const threadReplyMsgs = msgs.filter(m => m.threadParentId);
+      const parentIds = Array.from(new Set(threadReplyMsgs.map(m => m.threadParentId!).filter(Boolean)));
+      const parentMap = new Map<number, { body: string; authorName: string }>();
+      if (parentIds.length > 0) {
+        const parents = await db
+          .select({ id: opsChatMessages.id, body: opsChatMessages.body, authorName: opsChatMessages.authorName })
+          .from(opsChatMessages)
+          .where(inArray(opsChatMessages.id, parentIds));
+        for (const p of parents) parentMap.set(p.id, { body: p.body, authorName: p.authorName });
+      }
+
+      // ── Filter out completed Madison cards ─────────────────────────────────
+      // SMS draft cards: hide if the draft has been SENT or DISMISSED
+      // Email draft cards: same filter against madisonEmailDrafts
+      // Call summary cards: hide if actedBy is set in metadata (dismissed/called/texted)
+      // All card types remain fully visible in the Debrief page (getDebriefCards).
+
+      // SMS drafts
+      const smsCardMsgs = msgs.filter(m => m.quickAction === 'madison_sms_draft');
+      const smsCardDraftIds: number[] = [];
+      for (const m of smsCardMsgs) {
+        try { const meta = JSON.parse(m.metadata ?? '{}'); if (meta.draftId) smsCardDraftIds.push(meta.draftId); } catch { /* ignore */ }
+      }
+      const completedSmsDraftIds = new Set<number>();
+      if (smsCardDraftIds.length > 0) {
+        const draftRows = await db
+          .select({ id: madisonSmsDrafts.id, status: madisonSmsDrafts.status })
+          .from(madisonSmsDrafts)
+          .where(inArray(madisonSmsDrafts.id, smsCardDraftIds));
+        for (const d of draftRows) {
+          if (d.status === 'SENT' || d.status === 'DISMISSED' || d.status === 'DELIVERED') {
+            completedSmsDraftIds.add(d.id);
+          }
+        }
+      }
+
+      // Email drafts
+      const emailCardMsgs = msgs.filter(m => m.quickAction === 'madison_email_draft');
+      const emailCardDraftIds: number[] = [];
+      for (const m of emailCardMsgs) {
+        try { const meta = JSON.parse(m.metadata ?? '{}'); if (meta.draftId) emailCardDraftIds.push(meta.draftId); } catch { /* ignore */ }
+      }
+      const completedEmailDraftIds = new Set<number>();
+      if (emailCardDraftIds.length > 0) {
+        const emailDraftRows = await db
+          .select({ id: madisonEmailDrafts.id, status: madisonEmailDrafts.status })
+          .from(madisonEmailDrafts)
+          .where(inArray(madisonEmailDrafts.id, emailCardDraftIds));
+        for (const d of emailDraftRows) {
+          if (d.status === 'SENT' || d.status === 'DISMISSED') {
+            completedEmailDraftIds.add(d.id);
+          }
+        }
+      }
+
+      const filteredMsgs = msgs.filter(m => {
+        if (m.quickAction === 'madison_sms_draft') {
+          try {
+            const meta = JSON.parse(m.metadata ?? '{}');
+            return !completedSmsDraftIds.has(meta.draftId);
+          } catch { return true; }
+        }
+        if (m.quickAction === 'madison_email_draft') {
+          try {
+            const meta = JSON.parse(m.metadata ?? '{}');
+            return !completedEmailDraftIds.has(meta.draftId);
+          } catch { return true; }
+        }
+        if (m.quickAction === 'madison_call_summary') {
+          try {
+            const meta = JSON.parse(m.metadata ?? '{}');
+            return !meta.actedBy; // hide once acted on (called, texted, or dismissed)
+          } catch { return true; }
+        }
+        return true;
+      });
+
+      return filteredMsgs.reverse().map((m) => ({
+        id: m.id,
+        ts: m.createdAt.getTime(),
+        from: m.authorName,
+        role: m.authorRole,
+        body: m.body,
+        mediaUrl: m.mediaUrl,
+        quickAction: m.quickAction,
+        // Edited/deleted messages: the private copy of earlier wording never leaves the server.
+        metadata: slackChat.publicChatMetadata(m.metadata),
+        replyToId: m.replyToId ?? null,
+        replyToBody: m.replyToBody ?? null,
+        replyToAuthor: m.replyToAuthor ?? null,
+        cleanerJobId: m.cleanerJobId ?? null,
+        threadParentId: m.threadParentId ?? null,
+        threadParentBody: m.threadParentId ? (parentMap.get(m.threadParentId)?.body ?? null) : null,
+        threadParentFrom: m.threadParentId ? (parentMap.get(m.threadParentId)?.authorName ?? null) : null,
+        replyCount: m.threadParentId ? 0 : (replyCounts[m.id] ?? 0),
+        lastReplyAt: m.threadParentId ? null : (replySummaries.get(m.id)?.lastReplyAt ?? null),
+        replyAuthors: m.threadParentId ? [] : (replySummaries.get(m.id)?.authors ?? []),
+        lastActivityAt: (m as any).lastActivityAt ?? null,
+      }));
+}
+
+/** One shared copy per channel for every open board (owner, 2026-12-28: database cost); see ./commandChatInboxShared. */
+function sharedChannelFeed(channel: string) {
+  return sharedRead("board", `opsChat.listChannelMessages:${channel}`, () => buildChannelFeed(channel));
+}
 
 export const opsChatRouter = router({
   /** Command Chat's team-availability icon (owner, 2026-12-16): days off / available / start times read from cleaners'
@@ -1114,158 +1275,18 @@ export const opsChatRouter = router({
   listChannelMessages: opsChatProcedure
     .input(z.object({ channel: z.string().min(1).max(64) }))
     // One shared copy per channel for every open board (owner, 2026-12-28: database cost); see ./commandChatInboxShared.
-    .query(({ input }) => sharedRead("board", `opsChat.listChannelMessages:${input.channel}`, async () => {
-      const db = await getDb();
-      if (!db) return [];
+    .query(({ input }) => sharedChannelFeed(input.channel)),
 
-      // Active madison_sms_draft cards sort by lastActivityAt so they resurface
-      // when a customer replies. Everything else keeps its original createdAt order.
-      const sortKey = sql<number>`CASE
-            WHEN ${opsChatMessages.quickAction} = 'madison_sms_draft'
-             AND ${opsChatMessages.cardStatus} = 'active'
-            THEN COALESCE(${opsChatMessages.lastActivityAt}, UNIX_TIMESTAMP(${opsChatMessages.createdAt}) * 1000)
-            ELSE UNIX_TIMESTAMP(${opsChatMessages.createdAt}) * 1000
-          END`;
-      // Load speed: the same 500 messages in the same order, without sorting the whole channel. Only active
-      // draft cards can rank above their creation time, so the top 500 by sortKey always lies within all active
-      // draft cards plus the newest (500 + their count) messages by createdAt (an indexed read). The order is
-      // then applied with the identical SQL expression.
-      const columns = { ...getTableColumns(opsChatMessages), sortKey };
-      const activeDraftCards = await db.select(columns).from(opsChatMessages).where(and(
-        eq(opsChatMessages.channel, input.channel),
-        eq(opsChatMessages.quickAction, "madison_sms_draft"),
-        eq(opsChatMessages.cardStatus, "active"),
-      ));
-      const newest = await db.select(columns).from(opsChatMessages)
-        .where(eq(opsChatMessages.channel, input.channel))
-        .orderBy(desc(opsChatMessages.createdAt), desc(opsChatMessages.id))
-        .limit(500 + activeDraftCards.length);
-      const msgs = orderChannelFeed([...activeDraftCards, ...newest], 500);
+  /**
+   * Live board updates (owner-approved 2027-01-02, ./boardFeedVersions): the same feed as listChannelMessages, but only what
+   * changed since the version the board already has (or the whole feed when the server doesn't know that version).
+   */
+  channelFeedChanges: opsChatProcedure
+    .input(z.object({ channel: z.string().min(1).max(64), since: z.string().max(64).nullable() }))
+    .query(async ({ input }) => feedChangesSince(input.channel, await sharedChannelFeed(input.channel), input.since)),
 
-      // Count thread replies per parent message
-      const rootMsgs = msgs.filter(m => !m.threadParentId);
-      const rootIds = rootMsgs.map(m => m.id);
-      const replyCounts: Record<number, number> = {};
-      // Command Chat polish (owner-approved 2026-12-12): who replied and when, for the "3 replies · last reply" line.
-      let replySummaries = new Map<number, slackChat.ThreadReplySummary>();
-      if (rootIds.length > 0) {
-        const replyRows = await db
-          .select({ threadParentId: opsChatMessages.threadParentId, authorName: opsChatMessages.authorName, createdAt: opsChatMessages.createdAt })
-          .from(opsChatMessages)
-          .where(
-            and(
-              eq(opsChatMessages.channel, input.channel),
-              inArray(opsChatMessages.threadParentId, rootIds)
-            )
-          );
-        for (const r of replyRows) {
-          if (r.threadParentId) replyCounts[r.threadParentId] = (replyCounts[r.threadParentId] ?? 0) + 1;
-        }
-        replySummaries = slackChat.threadReplySummaries(replyRows);
-      }
-
-      // Fetch parent message body/author for thread replies so the main feed
-      // can show a "replied to X" context pill without a second round-trip.
-      const threadReplyMsgs = msgs.filter(m => m.threadParentId);
-      const parentIds = Array.from(new Set(threadReplyMsgs.map(m => m.threadParentId!).filter(Boolean)));
-      const parentMap = new Map<number, { body: string; authorName: string }>();
-      if (parentIds.length > 0) {
-        const parents = await db
-          .select({ id: opsChatMessages.id, body: opsChatMessages.body, authorName: opsChatMessages.authorName })
-          .from(opsChatMessages)
-          .where(inArray(opsChatMessages.id, parentIds));
-        for (const p of parents) parentMap.set(p.id, { body: p.body, authorName: p.authorName });
-      }
-
-      // ── Filter out completed Madison cards ─────────────────────────────────
-      // SMS draft cards: hide if the draft has been SENT or DISMISSED
-      // Email draft cards: same filter against madisonEmailDrafts
-      // Call summary cards: hide if actedBy is set in metadata (dismissed/called/texted)
-      // All card types remain fully visible in the Debrief page (getDebriefCards).
-
-      // SMS drafts
-      const smsCardMsgs = msgs.filter(m => m.quickAction === 'madison_sms_draft');
-      const smsCardDraftIds: number[] = [];
-      for (const m of smsCardMsgs) {
-        try { const meta = JSON.parse(m.metadata ?? '{}'); if (meta.draftId) smsCardDraftIds.push(meta.draftId); } catch { /* ignore */ }
-      }
-      const completedSmsDraftIds = new Set<number>();
-      if (smsCardDraftIds.length > 0) {
-        const draftRows = await db
-          .select({ id: madisonSmsDrafts.id, status: madisonSmsDrafts.status })
-          .from(madisonSmsDrafts)
-          .where(inArray(madisonSmsDrafts.id, smsCardDraftIds));
-        for (const d of draftRows) {
-          if (d.status === 'SENT' || d.status === 'DISMISSED' || d.status === 'DELIVERED') {
-            completedSmsDraftIds.add(d.id);
-          }
-        }
-      }
-
-      // Email drafts
-      const emailCardMsgs = msgs.filter(m => m.quickAction === 'madison_email_draft');
-      const emailCardDraftIds: number[] = [];
-      for (const m of emailCardMsgs) {
-        try { const meta = JSON.parse(m.metadata ?? '{}'); if (meta.draftId) emailCardDraftIds.push(meta.draftId); } catch { /* ignore */ }
-      }
-      const completedEmailDraftIds = new Set<number>();
-      if (emailCardDraftIds.length > 0) {
-        const emailDraftRows = await db
-          .select({ id: madisonEmailDrafts.id, status: madisonEmailDrafts.status })
-          .from(madisonEmailDrafts)
-          .where(inArray(madisonEmailDrafts.id, emailCardDraftIds));
-        for (const d of emailDraftRows) {
-          if (d.status === 'SENT' || d.status === 'DISMISSED') {
-            completedEmailDraftIds.add(d.id);
-          }
-        }
-      }
-
-      const filteredMsgs = msgs.filter(m => {
-        if (m.quickAction === 'madison_sms_draft') {
-          try {
-            const meta = JSON.parse(m.metadata ?? '{}');
-            return !completedSmsDraftIds.has(meta.draftId);
-          } catch { return true; }
-        }
-        if (m.quickAction === 'madison_email_draft') {
-          try {
-            const meta = JSON.parse(m.metadata ?? '{}');
-            return !completedEmailDraftIds.has(meta.draftId);
-          } catch { return true; }
-        }
-        if (m.quickAction === 'madison_call_summary') {
-          try {
-            const meta = JSON.parse(m.metadata ?? '{}');
-            return !meta.actedBy; // hide once acted on (called, texted, or dismissed)
-          } catch { return true; }
-        }
-        return true;
-      });
-
-      return filteredMsgs.reverse().map((m) => ({
-        id: m.id,
-        ts: m.createdAt.getTime(),
-        from: m.authorName,
-        role: m.authorRole,
-        body: m.body,
-        mediaUrl: m.mediaUrl,
-        quickAction: m.quickAction,
-        // Edited/deleted messages: the private copy of earlier wording never leaves the server.
-        metadata: slackChat.publicChatMetadata(m.metadata),
-        replyToId: m.replyToId ?? null,
-        replyToBody: m.replyToBody ?? null,
-        replyToAuthor: m.replyToAuthor ?? null,
-        cleanerJobId: m.cleanerJobId ?? null,
-        threadParentId: m.threadParentId ?? null,
-        threadParentBody: m.threadParentId ? (parentMap.get(m.threadParentId)?.body ?? null) : null,
-        threadParentFrom: m.threadParentId ? (parentMap.get(m.threadParentId)?.authorName ?? null) : null,
-        replyCount: m.threadParentId ? 0 : (replyCounts[m.id] ?? 0),
-        lastReplyAt: m.threadParentId ? null : (replySummaries.get(m.id)?.lastReplyAt ?? null),
-        replyAuthors: m.threadParentId ? [] : (replySummaries.get(m.id)?.authors ?? []),
-        lastActivityAt: (m as any).lastActivityAt ?? null,
-      }));
-    })),
+  /** Live board updates switch (owner-approved 2027-01-02): on unless an admin turned it off in Settings. Every staff board reads it. */
+  liveBoardUpdates: opsChatProcedure.query(async () => ({ enabled: await liveBoardUpdatesOn() })),
 
   /**
    * Fetch all thread replies for a given parent message ID.

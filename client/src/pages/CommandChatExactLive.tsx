@@ -61,6 +61,7 @@ import { TeamAvailabilityButton } from "./CommandChatTeamAvailability";
 import { proxyRecordingUrl } from "@/lib/utils";
 import { useOpsStream } from "@/hooks/useOpsStream";
 import { liveRefresh, signalMayChangeThread } from "@/baseboard/liveRefresh";
+import { LIVE_BOARD_AWAY_CATCH_UP_MS, LIVE_BOARD_SAFETY_CHECK_MS, forgetFeedVersions, refreshChannelFeed, useLiveBoardUpdates } from "@/lib/liveBoardUpdates";
 import { useNotificationSound } from "@/hooks/useNotificationSound";
 import { useTabLeader } from "@/hooks/useTabLeader";
 import { IssueEngineOverlay } from "@/components/IssueEngineOverlay";
@@ -1238,9 +1239,13 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   // separately and starts once the channel feed has loaded. Polling and real-time updates are unchanged.
   const ownRequest = { trpc: { context: { batch: "none" } } } as const;
   const background = { trpc: { context: { batch: "background" } } } as const;
+  // Live board updates (owner-approved 2027-01-02, @/lib/liveBoardUpdates): with the switch on, live signals bring only what
+  // changed, so the full check runs every 2 minutes instead of 30 seconds (8 for a team chat) and not on every tab switch;
+  // coming back after 5+ minutes away catches up at once. Switch off: exactly as before.
+  const liveBoard = useLiveBoardUpdates(isAuthenticated);
   const feedQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel },
-    { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: 30_000, refetchIntervalInBackground: false, ...ownRequest },
+    { enabled: isAuthenticated && feedStreamGate !== "waiting", refetchInterval: liveBoard ? LIVE_BOARD_SAFETY_CHECK_MS : 30_000, refetchIntervalInBackground: false, ...(liveBoard ? { refetchOnWindowFocus: false } : {}), ...ownRequest },
   );  // Saved board feed (owner, 2026-12-18, "Build speed plan"; same approach as Slack and WhatsApp Web): boards show the copy
   // this browser saved last time at once, even after a reload, until the fresh feed arrives and replaces it. Boards
   // only: the old Command Chat page never sees the saved copy. Sounds, pop-ups, the "New messages" line and the
@@ -1265,11 +1270,12 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   }, [channel, feedQuery.data, savedFeedUser]);
   // Signed out (the sign-in check answered "nobody"): remove the saved copy from this browser.
   useEffect(() => { if (agentChecked && !agentMe) void forgetBoardFeeds(); }, [agentChecked, agentMe]);
+  useEffect(() => { if (agentChecked && !agentMe) forgetFeedVersions(); }, [agentChecked, agentMe]);
 
   // A department board's own team chat (its channel), shown with the cards routed to it.
   const roomMessagesQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: roomChannel ?? "command" },
-    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: 8_000, refetchIntervalInBackground: false, ...ownRequest },
+    { enabled: isAuthenticated && Boolean(roomChannel), refetchInterval: liveBoard ? LIVE_BOARD_SAFETY_CHECK_MS : 8_000, refetchIntervalInBackground: false, ...(liveBoard ? { refetchOnWindowFocus: false } : {}), ...ownRequest },
   );
   // Smooth boards (owner-approved 2026-12-20): each board's team chat is saved in this browser like the cards above, and
   // shown at once until the fresh one arrives. Cleared with the cards on sign-out (boardFeedStore.ts).
@@ -2505,7 +2511,23 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
 
   // Live signals reload only what they can change, spread over 0–3 seconds and gathered into one refresh per screen
   // (owner-approved 2026-12-23, ../baseboard/liveRefresh). Urgent alerts and anything a person does still reload at once.
-  const refreshFeed = () => liveRefresh.request(`feed:${channel}`, () => utils.opsChat.listChannelMessages.invalidate({ channel }));
+  const refreshFeed = () => liveRefresh.request(`feed:${channel}`, () => refreshChannelFeed(utils, channel, liveBoard));
+  // Live board updates: a board's own team chat follows its live signal too (it used to rely on its 8-second check).
+  const refreshRoom = () => { const room = roomChannel; if (liveBoard && room && room !== channel) liveRefresh.request(`feed:${room}`, () => refreshChannelFeed(utils, room, true)); };
+  useEffect(() => {
+    if (!liveBoard || !isAuthenticated) return;
+    let hiddenAt: number | null = document.hidden ? Date.now() : null;
+    const onVisibility = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      if (away < LIVE_BOARD_AWAY_CATCH_UP_MS) return;
+      void refreshChannelFeed(utils, channel, true);
+      if (roomChannel && roomChannel !== channel) void refreshChannelFeed(utils, roomChannel, true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [liveBoard, isAuthenticated, channel, roomChannel, utils]);
   const refreshTaskLists = () => {
     // Only the task lists a new card can change (not who is signed in, recordings or the booking-source list).
     liveRefresh.request("tasks:list", () => utils.claudeCustomerTasks.list.invalidate());
@@ -2515,6 +2537,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
   useOpsStream({
     onNewMessage: (updatedChannel, _jobId, threadParentId) => {
       if (!updatedChannel || updatedChannel === channel) refreshFeed();
+      if (!updatedChannel || updatedChannel === roomChannel) refreshRoom();
       if (!updatedChannel || updatedChannel === "command") {
         refreshTaskLists();
         liveRefresh.request("today-stats", () => utils.bookings.todayStats.invalidate());
@@ -2559,14 +2582,18 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
       void utils.opsChat.getSuperAlertMessageIds.invalidate({ channel });
     },
     onTaskUpdate: () => { refreshTaskLists(); refreshFeed(); },
-    onConnected: () => {
-      void utils.claudeCustomerTasks.invalidate();
-      // While the feed is still waiting for this first connection it has not fetched yet, so this is a no-op and
-      // the fetch it is about to start is the only one; after a timeout or on a reconnect it reloads as before.
-      void utils.opsChat.listChannelMessages.invalidate({ channel });
+    onConnected: ({ caughtUp }) => {
+      // Caught up (live board updates): every signal missed while disconnected was just replayed and refreshed what it
+      // changed, so nothing is reloaded in full.
+      if (!caughtUp) {
+        void utils.claudeCustomerTasks.invalidate();
+        // While the feed is still waiting for this first connection it has not fetched yet, so this is a no-op and
+        // the fetch it is about to start is the only one; after a timeout or on a reconnect it reloads as before.
+        void utils.opsChat.listChannelMessages.invalidate({ channel });
+      }
       setFeedStreamGate((gate) => gate === "waiting" ? "connected" : gate);
     },
-  }, { enabled: isAuthenticated, label: "CommandChatExactLive" });
+  }, { enabled: isAuthenticated, label: "CommandChatExactLive", catchUp: liveBoard });
 
   // The exact Command Chat already owns the command-channel query, so use it for
   // the established alert behavior rather than introducing a second watcher.
@@ -3797,6 +3824,18 @@ function BoardLoadingCards() {
   );
 }
 
+// No whole-board redraw (live board updates, owner-approved 2027-01-02): one card in the feed. It redraws only when something
+// it shows changes (its message, reactions, the unread line, who has seen it...); the same card as before, piece for piece.
+const NO_REACTIONS: Record<string, { count: number; names: string[] }> = {};
+const FeedMessageRow = memo(function FeedMessageRow({ message, unreadAnchor, seenNames, callerName, photoUrl, photoMap, grouped, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, superAlert, reactions, onOpenPhoto, onOpenThread, onReply, onReaction }: {
+  message: ChannelMessage; unreadAnchor: boolean; seenNames: string[] | null; callerName: string; photoUrl: string | null; photoMap: Record<string, string | null>; grouped: boolean;
+  voiceCallIdentityByVapiId: Map<string, VoiceCallerIdentity>; voiceCallEvidenceByVapiId: Map<string, VoiceCallEvidence>; mentionPattern: RegExp | null; superAlert: boolean;
+  reactions: Record<string, { count: number; names: string[] }>; onOpenPhoto: (url: string, group?: string[]) => void; onOpenThread: (messageId: number) => void;
+  onReply: (message: ChannelMessage) => void; onReaction: (messageId: number, emoji: string) => void;
+}) {
+  return <>{unreadAnchor && <UnreadDivider />}<LiveMessage message={message} callerName={callerName} photoUrl={photoUrl} photoMap={photoMap} grouped={grouped} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlert} reactions={reactions} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(message.id)} onReply={() => onReply(message)} onReaction={(emoji) => onReaction(message.id, emoji)} />{seenNames && <SeenByLine names={seenNames} />}</>;
+});
+
 const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading, renderRoute, renderLeadMoment, unreadAnchorId, seenBy, timeline, callerName, photoMap, voiceCallIdentityByVapiId, voiceCallEvidenceByVapiId, mentionPattern, dayDividers = false, loadingCards = false, superAlertMessageIdSet, reactionsByMessage, teamSmsConversations, onOpenPhoto, onOpenThread, onReply, onReaction, onOpenSmsConversation }: {
   messagesLoading: boolean;
   /** Baseboard boards only (smooth boards, owner-approved 2026-12-20): grey card outlines while the first cards load. */
@@ -3847,7 +3886,7 @@ const CommandTimelineFeed = memo(function CommandTimelineFeed({ messagesLoading,
   const dividerIds = new Set<string>();
   if (dayDividers) timeline.forEach((entry, index) => { if (index === 0 || easternDay(timeline[index - 1].ts) !== easternDay(entry.ts)) dividerIds.add(String(entry.id)); });
   const dayDivider = (entry: CommandTimelineEntry) => dividerIds.has(String(entry.id)) ? <div className="ccc-day-divider bb-board-day"><span>{boardDayLabel(entry.ts, now)}</span></div> : null;
-  return <>{timeline.map((entry) => <Fragment key={entry.id}>{dayDivider(entry)}{entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}>{entry.message.id === unreadAnchorId && <UnreadDivider />}<LiveMessage message={entry.message} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? {}} onOpenPhoto={onOpenPhoto} onThread={() => onOpenThread(entry.message.id)} onReply={() => onReply(entry.message)} onReaction={(emoji) => onReaction(entry.message.id, emoji)} />{seenBy?.messageId === entry.message.id && <SeenByLine names={seenBy.names} />}{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} conversation={teamSmsConversations.get(entry.event.sessionId)} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>}</Fragment>)}</>;
+  return <>{timeline.map((entry) => <Fragment key={entry.id}>{dayDivider(entry)}{entry.kind === "lead-moment" ? <Fragment key={entry.id}>{renderLeadMoment?.(entry.moment, entry.ts)}</Fragment> : entry.kind === "internal" ? <Fragment key={entry.id}><FeedMessageRow message={entry.message} unreadAnchor={entry.message.id === unreadAnchorId} seenNames={seenBy?.messageId === entry.message.id ? seenBy.names : null} callerName={callerName} photoUrl={photoMap[entry.message.from] ?? null} photoMap={photoMap} grouped={groupedIds.has(entry.message.id)} voiceCallIdentityByVapiId={voiceCallIdentityByVapiId} voiceCallEvidenceByVapiId={voiceCallEvidenceByVapiId} mentionPattern={mentionPattern} superAlert={superAlertMessageIdSet.has(entry.message.id)} reactions={reactionsByMessage[entry.message.id] ?? NO_REACTIONS} onOpenPhoto={onOpenPhoto} onOpenThread={onOpenThread} onReply={onReply} onReaction={onReaction} />{renderRoute?.(entry)}</Fragment> : <Fragment key={entry.id}><TeamSmsFeedMessage event={entry.event} conversation={teamSmsConversations.get(entry.event.sessionId)} onOpen={() => { const conversation = teamSmsConversations.get(entry.event.sessionId); if (conversation) onOpenSmsConversation(conversation); }} />{renderRoute?.(entry)}</Fragment>}</Fragment>)}</>;
 });
 
 

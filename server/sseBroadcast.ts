@@ -25,6 +25,7 @@
  */
 
 import type { Response } from "express";
+import { randomBytes } from "node:crypto";
 import { markCommandChatInboxChanged, markSharedChanged } from "./commandChatInboxShared";
 
 export type OpsEventType =
@@ -66,6 +67,9 @@ export interface OpsEvent {
   /** For cs_mission_update events — the conversation session that changed */
   sessionId?: number;
   ts: number;
+  /** Numbered changes: this signal's number and the server start it belongs to (not on the keepalive). */
+  seq?: number;
+  stream?: string;
 }
 
 // ── Client registry ────────────────────────────────────────────────────────────
@@ -80,6 +84,32 @@ export function getOpsClientCount(): number {
   return clients.size;
 }
 
+// ── Numbered changes (owner-approved 2027-01-02, "Build upgraded stage 2") ─────
+// Every signal except the keepalive gets the next number, and the last OPS_EVENTS_KEPT are kept in memory (only the short
+// signal itself, never customer data beyond what the signal already carries). A board that reconnects says the last number
+// it saw (/api/ops-stream?since=...) and gets exactly the signals it missed, the way Slack and Linear catch up. If the
+// server restarted (new STREAM_START) or the board missed more than is kept, it reloads as it always has.
+export const OPS_EVENTS_KEPT = 500;
+const STREAM_START = randomBytes(4).toString("hex");
+let lastSeq = 0;
+const recent: { seq: number; payload: string }[] = [];
+
+/** Where the stream is now: "<start>.<number of the last signal>". */
+export function opsStreamPosition(): string {
+  return `${STREAM_START}.${lastSeq}`;
+}
+
+/** The signals sent after `position`, oldest first, or null when they can't all be given (the board reloads instead). */
+export function opsEventsSince(position: string): string[] | null {
+  const match = /^([0-9a-f]{8})\.(\d{1,15})$/.exec(position);
+  if (!match || match[1] !== STREAM_START) return null;
+  const seen = Number(match[2]);
+  if (seen > lastSeq) return null;
+  if (seen === lastSeq) return [];
+  if (!recent.length || recent[0].seq > seen + 1) return null;
+  return recent.filter((event) => event.seq > seen).map((event) => event.payload);
+}
+
 // ── Broadcast ──────────────────────────────────────────────────────────────────
 export function broadcastOpsUpdate(
   type: OpsEventType,
@@ -89,11 +119,17 @@ export function broadcastOpsUpdate(
   if (type === "lead_update") markCommandChatInboxChanged();
   // Any other board signal (a post, card, reaction, task...) refreshes the shared board lists (owner, 2026-12-28).
   else if (type !== "ping" && type !== "agent_status") markSharedChanged("board");
+  // Numbered and kept even while nobody is connected, so boards that are reconnecting can catch up.
+  const numbered = type === "ping" ? null : { seq: ++lastSeq, stream: STREAM_START };
+  const event: OpsEvent = { type, ts: Date.now(), ...extra, ...(numbered ?? {}) };
+  const payload = `event: ops_update\ndata: ${JSON.stringify(event)}\n\n`;
+  if (numbered) {
+    recent.push({ seq: numbered.seq, payload });
+    if (recent.length > OPS_EVENTS_KEPT) recent.splice(0, recent.length - OPS_EVENTS_KEPT);
+  }
   if (clients.size === 0) return; // no-op when nobody is connected
 
-  const event: OpsEvent = { type, ts: Date.now(), ...extra };
   console.log(`[LeadAlert] Broadcasting SSE type=${type} channel=${(extra as any)?.channel ?? 'n/a'} clients=${clients.size}`);
-  const payload = `event: ops_update\ndata: ${JSON.stringify(event)}\n\n`;
 
   for (const res of Array.from(clients)) {
     try {

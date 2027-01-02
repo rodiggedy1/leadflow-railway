@@ -2,10 +2,11 @@
 // Logo and title, rows, the grey box (what came in, facts, links), and one bottom row: who has it on the left, buttons on
 // the right, and the green done line with the person's photo once it's finished. Display pieces only: each card passes in
 // its own data and its own existing actions.
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { readBoardCardState, type BoardCardState } from "@shared/boardCardState";
+import { nextBoardCardState, readBoardCardState, type BoardCardState } from "@shared/boardCardState";
+import { useLiveBoardUpdates } from "@/lib/liveBoardUpdates";
 import { useCardSendSlot } from "./cardSendSlot";
 import "./board-card.css";
 
@@ -120,16 +121,32 @@ export function useBoardCardClaim(messageId: number, metadata: string | null | u
   const [optimistic, setOptimistic] = useState<BoardCardState | null>(null);
   const saved = readBoardCardState(metadata ?? null);
   const state = optimistic && optimistic.v > saved.v ? optimistic : saved;
+  // Instant clicks (live board updates, owner-approved 2027-01-02): Claim / Take over / Mark done show at once, worked out by
+  // the same rule the server uses; if the server says otherwise or the save fails, the card goes back and says so.
+  const live = useLiveBoardUpdates();
+  const beforeClick = useRef<BoardCardState | null>(null);
   const action = trpc.opsChat.boardCardAction.useMutation({
     onSuccess: (result) => {
       if (result.state) setOptimistic(result.state);
+      else if (live) setOptimistic(beforeClick.current);
       if (!result.ok) setError(result.reason === "claimed_by_someone_else" ? `${firstName(result.state?.claimedBy) || "Someone"} already has it.`
         : result.reason === "already_done" ? "This was already marked done." : "That didn't save. Try again.");
       void utils.opsChat.listChannelMessages.invalidate();
     },
-    onError: (failure) => setError(failure.message || "That didn't save. Try again."),
+    onError: (failure) => {
+      if (live) setOptimistic(beforeClick.current);
+      setError(failure.message || "That didn't save. Try again.");
+    },
   });
-  const run = (kind: "claim" | "take_over" | "done", note?: string) => { setError(null); action.mutate({ messageId, action: kind, ...(note ? { note } : {}) }); };
+  const run = (kind: "claim" | "take_over" | "done", note?: string) => {
+    setError(null);
+    beforeClick.current = optimistic;
+    if (live && people.me) {
+      const guess = nextBoardCardState(state, kind, people.me, Date.now(), note ?? null);
+      if (guess.ok && guess.state.v > state.v) setOptimistic(guess.state);
+    }
+    action.mutate({ messageId, action: kind, ...(note ? { note } : {}) });
+  };
   return { state, mine: Boolean(state.claimedBy && state.claimedBy === people.me), busy: action.isPending, error, run };
 }
 

@@ -18,6 +18,7 @@ import {
   type ChannelMessage, type CommandLead, type NativeThumbtackLead, type SmsInboxConversation,
 } from "@/pages/CommandChatExactLive";
 import { liveRefresh } from "./liveRefresh";
+import { refreshChannelFeed, useLiveBoardUpdates } from "@/lib/liveBoardUpdates";
 import { THUMBTACK_FIRST_RESPONSE_PROMPT, buildThumbtackLeadDraftContext } from "@shared/claudeInitialLead";
 
 export type { CommandLead, SmsInboxConversation };
@@ -36,12 +37,20 @@ export function useBaseboardLeads() {
   // batched separately and start once the lead feed has loaded. Polling and live updates are unchanged.
   const ownRequest = { trpc: { context: { batch: "none" } } } as const;
   const background = { trpc: { context: { batch: "background" } } } as const;
+  // Live board updates (owner-approved 2027-01-02, @/lib/liveBoardUpdates): a live signal downloads only what changed.
+  const liveBoard = useLiveBoardUpdates(isAuthenticated);
   const channelQuery = trpc.opsChat.listChannelMessages.useQuery(
     { channel: CHANNEL },
     // New lead pops up right away (owner-approved 2026-12-21): the lead list keeps checking every 30 seconds even while
     // the tab is in the background, as a safety net behind the live "new lead" signal.
-    { enabled: isAuthenticated, refetchInterval: 30_000, refetchIntervalInBackground: true, ...ownRequest },
+    // With live board updates on, the same 30-second check runs below as a changes-only check instead of a whole reload.
+    { enabled: isAuthenticated, refetchInterval: liveBoard ? false : 30_000, refetchIntervalInBackground: true, ...ownRequest },
   );
+  useEffect(() => {
+    if (!isAuthenticated || !liveBoard) return;
+    const timer = setInterval(() => { void refreshChannelFeed(utils, CHANNEL, true); }, 30_000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, liveBoard, utils]);
   const { data: channelMessages = [], isLoading: messagesLoading } = channelQuery;
   const backgroundReady = isAuthenticated && !messagesLoading;
   const { data: profile } = trpc.opsChat.getMyProfile.useQuery(undefined, { enabled: backgroundReady, retry: false, staleTime: 5 * 60 * 1000, ...background });
@@ -167,7 +176,7 @@ export function useBaseboardLeads() {
     // Spread over 0–3 seconds and gathered into one refresh, shared with Command Chat (owner-approved 2026-12-23, ./liveRefresh).
     onNewMessage: (updatedChannel) => {
       if (!updatedChannel || updatedChannel === CHANNEL) {
-        liveRefresh.request(`feed:${CHANNEL}`, () => utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL }));
+        liveRefresh.request(`feed:${CHANNEL}`, () => refreshChannelFeed(utils, CHANNEL, liveBoard));
         // New Thumbtack leads live in their own list; refresh it on the same signal (owner-approved 2026-12-21).
         liveRefresh.request("thumbtack-leads", () => utils.thumbtackLead.listNative.invalidate());
       }

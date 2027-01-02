@@ -17,7 +17,7 @@ describe("CommandChatExactLive quoted replies", () => {
     expect(pageSource).toContain("const startQuotedReply");
     expect(pageSource).toContain("onReply={startQuotedReply}");
     expect(pageSource).toContain('className="ccc-live-quote-reply-action"');
-    expect(pageSource).toContain("onThread={() => onOpenThread(entry.message.id)}");
+    expect(pageSource).toContain("onThread={() => onOpenThread(message.id)}");
   });
 
   it("pre-fills the quoted sender as a mention and exposes a cancellable preview", () => {

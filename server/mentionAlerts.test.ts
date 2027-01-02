@@ -107,7 +107,7 @@ describe("where the cards show and what they open", () => {
   it("on every Baseboard page, and on the classic Command Chat page (not twice on the board)", () => {
     const shell = read("client/src/baseboard/BbShell.tsx");
     expect(shell).toContain("{signedIn && queryClient ? <MentionAlertLayer /> : null}");
-    expect(shell).toContain('if (channel === "command") liveRefresh.request("feed:command", () => utils.opsChat.listChannelMessages.invalidate({ channel: "command" }));');
+    expect(shell).toContain('if (channel === "command") liveRefresh.request("feed:command", () => refreshChannelFeed(utils, "command", liveBoard));');
     const chat = read("client/src/pages/CommandChatExactLive.tsx");
     expect(chat).toContain("<StaffCallLayer />\n      {/* Mention cards");
     expect(chat.match(/<MentionAlertLayer \/>/g)).toHaveLength(1);

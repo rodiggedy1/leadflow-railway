@@ -100,14 +100,16 @@ describe("new site lead list", () => {
   const source = readFileSync("client/src/baseboard/useBaseboardLeads.ts", "utf8");
   it("keeps checking every 30 seconds in a background tab", () => {
     const channel = source.slice(source.indexOf("trpc.opsChat.listChannelMessages.useQuery("), source.indexOf("const { data: channelMessages"));
-    expect(channel).toContain("refetchInterval: 30_000, refetchIntervalInBackground: true");
+    expect(channel).toContain("refetchInterval: liveBoard ? false : 30_000, refetchIntervalInBackground: true");
+    // Live board updates on: the same 30-second check, changes only (owner-approved 2027-01-02).
+    expect(source).toContain("const timer = setInterval(() => { void refreshChannelFeed(utils, CHANNEL, true); }, 30_000);");
     const native = source.slice(source.indexOf("trpc.thumbtackLead.listNative.useQuery("), source.indexOf("const { data: nativeThumbtackLeads"));
     expect(native).toContain("refetchInterval: 30_000");
     expect(native).toContain("refetchIntervalInBackground: true");
   });
   it("refreshes the lead list and the Thumbtack list on the live signal", () => {
     const handler = source.slice(source.indexOf("onNewMessage: (updatedChannel) =>"), source.indexOf("onLeadUpdate:"));
-    expect(handler).toContain("utils.opsChat.listChannelMessages.invalidate({ channel: CHANNEL })");
+    expect(handler).toContain("refreshChannelFeed(utils, CHANNEL, liveBoard)");
     expect(handler).toContain("utils.thumbtackLead.listNative.invalidate()");
   });
 });

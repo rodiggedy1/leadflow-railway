@@ -632,6 +632,17 @@ export const settingsRouter = router({
     return { enabled: input.enabled };
   }),
 
+  /** Live board updates (owner-approved 2027-01-02, ./liveBoardUpdates): on unless turned off. Admin staff only. */
+  liveBoardUpdates: adminAgentProcedure.query(async () => {
+    const { liveBoardUpdatesOn } = await import("./liveBoardUpdates");
+    return { enabled: await liveBoardUpdatesOn() };
+  }),
+  setLiveBoardUpdates: adminAgentProcedure.input(z.object({ enabled: z.boolean() })).mutation(async ({ input }) => {
+    const { saveLiveBoardUpdates } = await import("./liveBoardUpdates");
+    await saveLiveBoardUpdates(input.enabled);
+    return { enabled: input.enabled };
+  }),
+
   /** Felix on his own (owner, 2026-12-30, ./maya/felixPause): off from this release on. Off: LeadFlow never starts Felix by itself
    * (new cards, looks again, timers, hand-offs, the 7:00 AM check); a person tagging or replying to him still gets him. Admin only. */
   felixOnOwn: adminAgentProcedure.query(async () => {

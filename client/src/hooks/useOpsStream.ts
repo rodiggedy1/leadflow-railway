@@ -27,8 +27,9 @@ export type OpsStreamCallbacks = {
   onReminderUpdate?: () => void;
   /** Called when an agent's on-call status changes */
   onAgentStatus?: () => void;
-  /** Called when the SSE connection is established or re-established */
-  onConnected?: () => void;
+  /** Called when the SSE connection is established or re-established. caughtUp: every signal missed while away was just
+   *  delivered (numbered changes, options.catchUp), so nothing needs a full reload. */
+  onConnected?: (info: { caughtUp: boolean }) => void;
   /** Called when update-lead-phone successfully links a real phone to a lead */
   onPhoneUpdate?: (leadName: string, newPhone: string) => void;
   /** Called when a comment is posted on an issue thread in Command Chat */
@@ -57,7 +58,7 @@ const MAX_RETRY_MS = 60_000;
 
 export function useOpsStream(
   callbacks: OpsStreamCallbacks,
-  options?: { enabled?: boolean; label?: string }
+  options?: { enabled?: boolean; label?: string; catchUp?: boolean }
 ) {
   const cbRef = useRef(callbacks);
   cbRef.current = callbacks; // always up-to-date without re-running the effect
@@ -65,6 +66,9 @@ export function useOpsStream(
   const enabled = options?.enabled ?? true;
   const labelRef = useRef(options?.label ?? "(unlabeled)");
   labelRef.current = options?.label ?? "(unlabeled)";
+  // Live board updates (owner-approved 2027-01-02): on reconnect, ask for the signals missed while away.
+  const catchUpRef = useRef(options?.catchUp ?? false);
+  catchUpRef.current = options?.catchUp ?? false;
 
   useEffect(() => {
     if (!enabled) return; // do not connect until authenticated
@@ -74,20 +78,36 @@ export function useOpsStream(
     let retryDelay = MIN_RETRY_MS;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let unmounted = false;
+    // The last numbered signal this connection saw: "<server start>.<number>".
+    let stream = "";
+    let lastSeq = 0;
 
     function connect() {
       if (unmounted) return;
 
-      es = new EventSource("/api/ops-stream", { withCredentials: true });
+      const since = catchUpRef.current && stream ? `?since=${encodeURIComponent(`${stream}.${lastSeq}`)}` : "";
+      es = new EventSource(`/api/ops-stream${since}`, { withCredentials: true });
 
-      es.addEventListener("connected", () => {
+      es.addEventListener("connected", (e: MessageEvent) => {
         retryDelay = MIN_RETRY_MS; // reset back-off on successful connect
-        cbRef.current.onConnected?.();
+        let caughtUp = false;
+        try {
+          const info = JSON.parse(e.data) as { position?: string; caughtUp?: boolean };
+          const match = typeof info.position === "string" ? /^([0-9a-f]+)\.(\d+)$/.exec(info.position) : null;
+          if (match) {
+            lastSeq = Math.max(stream === match[1] ? lastSeq : 0, Number(match[2]));
+            stream = match[1];
+          }
+          caughtUp = catchUpRef.current && info.caughtUp === true;
+        } catch { /* older server: no numbering */ }
+        cbRef.current.onConnected?.({ caughtUp });
       });
 
       es.addEventListener("ops_update", (e: MessageEvent) => {
         try {
           const event = JSON.parse(e.data) as {
+            seq?: number;
+            stream?: string;
             type: string;
             channel?: string;
             jobId?: number;
@@ -102,6 +122,12 @@ export function useOpsStream(
             callerPhone?: string;
             phoneNumberLabel?: string;
           };
+          if (typeof event.seq === "number" && typeof event.stream === "string") {
+            // A signal this connection already handled (only possible around a catch-up): skip it.
+            if (catchUpRef.current && event.stream === stream && event.seq <= lastSeq) return;
+            if (event.stream !== stream) { stream = event.stream; lastSeq = 0; }
+            lastSeq = Math.max(lastSeq, event.seq);
+          }
 
           switch (event.type) {
             case "new_message":
