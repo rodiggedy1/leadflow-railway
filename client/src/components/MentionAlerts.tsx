@@ -9,19 +9,23 @@
  * A short mention sound plays once per new mention (one tab only; the mute button silences it), and the super-alert
  * alarm plays when a super alert comes in (same rules).
  *
+ * Quieter, the Slack way (owner-approved 2027-01-02): an AI teammate's @you makes no sound and no card (it waits in the
+ * bell); a mention you are already looking at (Command Chat on screen, or its thread open) needs no sound and no card and
+ * counts as seen; mentions close together ring once and show as one "N new mentions" card. Super alerts are unchanged.
+ *
  * Read-only: it uses the queries the bell and Command Chat already use. "Seen" is the browser-storage key Command Chat
  * and the bell share, so opening a mention in one place clears it everywhere in this browser.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { navigate } from "wouter/use-browser-location";
+import { navigate, usePathname, useSearch } from "wouter/use-browser-location";
 import { trpc } from "@/lib/trpc";
 import { MENTION_SOUND_ON, SUPER_ALERT_SOUND_ON } from "@/lib/alertSounds";
 import { BOARD_HREF, initialsOf, mentionSeenKey } from "@/baseboard/utilityModel";
 import { showBoard } from "@/baseboard/boardNav";
 import { InArrivalSlot } from "@/baseboard/arrivalStack";
 import {
-  MENTION_CARDS_SHOWN, MENTION_SOUND_KEY, OPEN_MENTION_EVENT, SUPER_ALERT_SOUND_KEY, awayGroup, claimSound, findFollowAlerts, findMentionAlerts, followHandledKey, handledKey, type FollowedReply,
-  mentionTabTitle, mentionWhen, nextSeenId, readHandled, writeHandled, type FeedMessage, type MentionAlert, type OpenMentionDetail,
+  MENTION_CARDS_SHOWN, MENTION_SOUND_KEY, OPEN_MENTION_EVENT, SUPER_ALERT_SOUND_KEY, awayGroup, burstGroup, claimSound, findFollowAlerts, findMentionAlerts, followHandledKey, handledKey, type FollowedReply,
+  loudAlerts, mentionTabTitle, mentionWhen, nextSeenId, readHandled, ringAllowed, watchingMention, writeHandled, type FeedMessage, type MentionAlert, type MentionView, type OpenMentionDetail,
 } from "@/lib/mentionAlertsModel";
 import "./mention-alerts.css";
 
@@ -131,6 +135,24 @@ export function MentionAlertLayer() {
     setVersion((value) => value + 1);
   }, [alerts, doneKey, seenKey]);
 
+  // What's on screen: a mention you are already looking at needs no sound and no card, and counts as seen at once.
+  const path = usePathname();
+  const search = useSearch();
+  const [focus, setFocus] = useState(() => ({ visible: document.visibilityState === "visible", focused: document.hasFocus() }));
+  useEffect(() => {
+    const update = () => setFocus({ visible: document.visibilityState === "visible", focused: document.hasFocus() });
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => { window.removeEventListener("focus", update); window.removeEventListener("blur", update); document.removeEventListener("visibilitychange", update); };
+  }, []);
+  const view: MentionView = { ...focus, path, thread: Number(new URLSearchParams(search).get("thread")) || null };
+  const loud = loudAlerts(alerts);
+  const watched = loud.filter((alert) => watchingMention(alert, view));
+  const shown = loud.filter((alert) => !watched.includes(alert));
+  const watchedKey = watched.map((alert) => alert.id).join(",");
+  useEffect(() => { if (watchedKey) finish(watchedKey.split(",").map(Number)); }, [watchedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Thread follow cards: only replies that come in after LeadFlow opened; Open or Dismiss hides them in this browser.
   const followDoneKey = followHandledKey(callerName);
   const followKnown = useRef<Set<number> | null>(null);
@@ -150,8 +172,9 @@ export function MentionAlertLayer() {
     else showBoard(reply.boardHref, navigate);
   };
 
-  // New mentions: one sound per batch. "While you were away": two or more that arrived while the tab was in the
-  // background, or were waiting when LeadFlow opened.
+  // New mentions: one sound per burst (a person's mention you aren't looking at; never an AI teammate's). "While you were
+  // away": two or more that arrived while the tab was in the background, or were waiting when LeadFlow opened.
+  const shownKey = shown.map((alert) => alert.id).join(",");
   const known = useRef<Set<number> | null>(null);
   const arrivedHidden = useRef<Set<number>>(new Set());
   const [awayIds, setAwayIds] = useState<Set<number>>(new Set());
@@ -163,12 +186,14 @@ export function MentionAlertLayer() {
       if (ids.length >= 2) setAwayIds(new Set(ids));
       return;
     }
+    const loudIds = new Set(shownKey ? shownKey.split(",").map(Number) : []);
     const fresh = ids.filter((id) => !known.current!.has(id));
     fresh.forEach((id) => known.current!.add(id));
-    if (!fresh.length) return;
-    if (document.visibilityState === "hidden") fresh.forEach((id) => arrivedHidden.current.add(id));
-    if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...fresh))) playMentionSound();
-  }, [alerts, feed.data, signedIn]);
+    const ringing = fresh.filter((id) => loudIds.has(id));
+    if (!ringing.length) return;
+    if (document.visibilityState === "hidden") ringing.forEach((id) => arrivedHidden.current.add(id));
+    if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...ringing)) && ringAllowed(storage(), Date.now())) playMentionSound();
+  }, [alerts, feed.data, signedIn, shownKey]);
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
@@ -192,7 +217,7 @@ export function MentionAlertLayer() {
   }, [superAlerts.data, superAlerts.isFetched]);
 
   // The tab title flashes while LeadFlow is in the background and a mention is waiting (steady with reduced motion).
-  const waiting = alerts.length;
+  const waiting = shown.length;
   useEffect(() => {
     if (!waiting) return;
     const mine = mentionTabTitle(waiting);
@@ -214,9 +239,13 @@ export function MentionAlertLayer() {
   }, [waiting]);
 
   const [expanded, setExpanded] = useState(false);
-  const away = awayGroup(alerts, awayIds);
+  const away = awayGroup(shown, awayIds);
   const awaySet = new Set(away.map((alert) => alert.id));
-  const cards = alerts.filter((alert) => !awaySet.has(alert.id));
+  const single = shown.filter((alert) => !awaySet.has(alert.id));
+  // Several that came in close together: one "N new mentions" card.
+  const burst = burstGroup(single);
+  const burstSet = new Set(burst.map((alert) => alert.id));
+  const cards = single.filter((alert) => !burstSet.has(alert.id));
   const lead = cards[0] ?? null;
   const rows = cards.slice(1, expanded ? undefined : MENTION_CARDS_SHOWN);
   const more = Math.max(0, cards.length - MENTION_CARDS_SHOWN);
@@ -224,31 +253,34 @@ export function MentionAlertLayer() {
 
   const open = (alert: MentionAlert) => { finish([alert.id]); openMention(alert); };
   const photoFor = (name: string) => photoMap[name] ?? null;
-  if (!signedIn || (!lead && !away.length && !followAlerts.length)) return null;
+  if (!signedIn || (!lead && !away.length && !burst.length && !followAlerts.length)) return null;
 
-  const oldestAway = away.length ? Math.min(...away.map((alert) => alert.ts)) : 0;
+  const since = (group: readonly MentionAlert[]) => new Date(Math.min(...group.map((alert) => alert.ts)))
+    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+  const groupCard = (group: readonly MentionAlert[], title: string) => (
+    <div className="ma-card ma-away">
+      <div className="ma-away-head">
+        <span className="ma-away-icon" aria-hidden="true">@</span>
+        <div><strong>{title}</strong><small>{group.length} mentions since {since(group)}</small></div>
+      </div>
+      {group.slice(0, MENTION_CARDS_SHOWN).map((alert) => (
+        <button type="button" key={alert.id} className="ma-away-row" onClick={() => open(alert)}>
+          <Face name={alert.from} photo={photoFor(alert.from)} small />
+          <span className="ma-row-text"><span className="ma-row-top"><strong>{alert.from}</strong><small>{mentionWhen(alert.ts, now)}</small></span><span className="ma-row-body">{alert.text}</span></span>
+        </button>
+      ))}
+      <div className="ma-actions ma-away-foot">
+        <button type="button" className="ma-open" onClick={() => { finish(group.map((alert) => alert.id)); openMention(group[0]!); }}>Open all</button>
+        <button type="button" className="ma-ghost" onClick={() => finish(group.map((alert) => alert.id))}>Dismiss</button>
+      </div>
+    </div>
+  );
   return (
     // In the boards' arrival column (owner-approved 2026-12-31), under new-lead cards and above new-text cards.
     <InArrivalSlot slot="mentions">
     <section className={`ma-stack${expanded ? " is-open" : ""}`} aria-label="Mentions" aria-live="polite">
-      {away.length ? (
-        <div className="ma-card ma-away">
-          <div className="ma-away-head">
-            <span className="ma-away-icon" aria-hidden="true">@</span>
-            <div><strong>While you were away</strong><small>{away.length} mentions since {new Date(oldestAway).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })}</small></div>
-          </div>
-          {away.slice(0, MENTION_CARDS_SHOWN).map((alert) => (
-            <button type="button" key={alert.id} className="ma-away-row" onClick={() => open(alert)}>
-              <Face name={alert.from} photo={photoFor(alert.from)} small />
-              <span className="ma-row-text"><span className="ma-row-top"><strong>{alert.from}</strong><small>{mentionWhen(alert.ts, now)}</small></span><span className="ma-row-body">{alert.text}</span></span>
-            </button>
-          ))}
-          <div className="ma-actions ma-away-foot">
-            <button type="button" className="ma-open" onClick={() => { finish(away.map((alert) => alert.id)); openMention(away[0]!); }}>Open all</button>
-            <button type="button" className="ma-ghost" onClick={() => finish(away.map((alert) => alert.id))}>Dismiss</button>
-          </div>
-        </div>
-      ) : null}
+      {away.length ? groupCard(away, "While you were away") : null}
+      {burst.length ? groupCard(burst, `${burst.length} new mentions`) : null}
       {lead ? (
         <article className="ma-card" key={lead.id}>
           <div className="ma-head">

@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  MENTION_CARD_MAX_AGE_MS, OPEN_MENTION_EVENT, awayGroup, claimSound, findMentionAlerts, mentionTabTitle, mentionWhen, nextSeenId,
-  readHandled, writeHandled, type FeedMessage,
+  MENTION_BURST_MS, MENTION_CARD_MAX_AGE_MS, MENTION_RING_AT_KEY, OPEN_MENTION_EVENT, aiAuthored, awayGroup, burstGroup, claimSound, findMentionAlerts,
+  loudAlerts, mentionTabTitle, mentionWhen, nextSeenId, readHandled, ringAllowed, watchingMention, writeHandled, type FeedMessage, type MentionAlert,
 } from "../client/src/lib/mentionAlertsModel";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -133,5 +133,74 @@ describe("where the cards show and what they open", () => {
     expect(css).toContain(".ma-stack .ma-open{flex:1;height:36px;border:1px solid #315a49;border-radius:8px;background:#315a49;color:#fff;font-weight:500;display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0 14px}"); // "Open" centred (owner, 2026-12-26)
     expect(css).toContain("border-radius:10px;object-fit:cover;display:grid;place-items:center;background:#e9efe9;color:#315a49");
     expect(css).toContain("box-shadow:0 12px 45px rgba(0,0,0,.13)");
+  });
+});
+
+// Quieter mentions, the Slack way (owner-approved 2027-01-02: "getting an alert for every mention is annoying").
+describe("quieter mentions", () => {
+  const BOARD = "/admin/boards/mib-command";
+  const looking = { visible: true, focused: true, path: BOARD, thread: null };
+  const alert = (id: number, ts: number, extra: Partial<MentionAlert> = {}): MentionAlert =>
+    ({ id, ts, from: "Casey Lin", text: "@Jordan hi", parentId: null, where: "Command Chat", fromAi: false, ...extra });
+
+  it("an AI teammate's or LeadFlow's @you is quiet (no sound, no card) but still counts, so it stays unread in the bell", () => {
+    const feed = [
+      msg(40, "Maya", "@Jordan the Parker booking is done", { role: "agent" }),
+      msg(41, "LeadFlow", "@Jordan new lead waiting", { role: "system" }),
+      msg(42, "Rita & Jo", "@Jordan card draft", { role: "office", quickAction: "madison_sms_draft" }),
+      msg(43, "Casey Lin", "@Jordan can you call back?", { role: "office" }),
+      msg(44, "Dana Reyes", "@Jordan hello"),
+    ];
+    const alerts = find(feed);
+    expect(alerts.map((item) => [item.id, item.fromAi])).toEqual([[44, false], [43, false], [42, true], [41, true], [40, true]]);
+    expect(loudAlerts(alerts).map((item) => item.id)).toEqual([44, 43]);
+    expect(aiAuthored({ role: "agent" })).toBe(true);
+    expect(aiAuthored({ role: "cleaner" })).toBe(false);
+    // The shared seen mark never jumps past an AI mention nobody has read (the bell keeps it unread).
+    expect(nextSeenId(alerts, new Set([43, 44]), 0)).toBe(0);
+  });
+
+  it("no sound and no card for what you are already looking at", () => {
+    expect(watchingMention(alert(1, NOW), looking)).toBe(true);
+    expect(watchingMention(alert(1, NOW), { ...looking, path: "/review/command-chat-crm" })).toBe(true);
+    expect(watchingMention(alert(1, NOW, { parentId: 20 }), { ...looking, thread: 20 })).toBe(true);
+    // Not looking: another thread, another page, the tab in the background, or another window in front.
+    expect(watchingMention(alert(1, NOW, { parentId: 20 }), looking)).toBe(false);
+    expect(watchingMention(alert(1, NOW, { parentId: 20 }), { ...looking, thread: 21 })).toBe(false);
+    expect(watchingMention(alert(1, NOW), { ...looking, path: "/admin/baseboard/inbox" })).toBe(false);
+    expect(watchingMention(alert(1, NOW), { ...looking, visible: false })).toBe(false);
+    expect(watchingMention(alert(1, NOW), { ...looking, focused: false })).toBe(false);
+  });
+
+  it("several close together make one card; one alone, or far apart, stay normal cards", () => {
+    const close = [alert(3, NOW), alert(2, NOW - 30_000), alert(1, NOW - MENTION_BURST_MS)];
+    expect(burstGroup(close).map((item) => item.id)).toEqual([3, 2, 1]);
+    expect(burstGroup([alert(3, NOW), alert(1, NOW - MENTION_BURST_MS - 1)])).toEqual([]);
+    expect(burstGroup([alert(3, NOW)])).toEqual([]);
+    expect(burstGroup([])).toEqual([]);
+  });
+
+  it("one sound per burst, across tabs", () => {
+    const storage = memoryStorage();
+    expect(ringAllowed(storage, NOW)).toBe(true);
+    expect(ringAllowed(storage, NOW + 30_000)).toBe(false);
+    expect(ringAllowed(storage, NOW + MENTION_BURST_MS - 1)).toBe(false);
+    expect(ringAllowed(storage, NOW + MENTION_BURST_MS)).toBe(true);
+    expect(storage.getItem(MENTION_RING_AT_KEY)).toBe(String(NOW + MENTION_BURST_MS));
+    expect(ringAllowed(null, NOW)).toBe(true);
+  });
+
+  it("wiring: cards and sound use only people's mentions you aren't looking at; super alerts, tab flash, away card and mute stay", () => {
+    const layer = read("client/src/components/MentionAlerts.tsx");
+    expect(layer).toContain("const loud = loudAlerts(alerts);");
+    expect(layer).toContain("const watched = loud.filter((alert) => watchingMention(alert, view));");
+    expect(layer).toContain("useEffect(() => { if (watchedKey) finish(watchedKey.split(\",\").map(Number)); }, [watchedKey]);");
+    expect(layer).toContain("if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...ringing)) && ringAllowed(storage(), Date.now())) playMentionSound();");
+    expect(layer).toContain("const waiting = shown.length;");
+    expect(layer).toContain("const away = awayGroup(shown, awayIds);");
+    expect(layer).toContain("{burst.length ? groupCard(burst, `${burst.length} new mentions`) : null}");
+    expect(layer).toContain('{away.length ? groupCard(away, "While you were away") : null}');
+    expect(layer).toContain("if (fresh.length && claimSound(storage(), SUPER_ALERT_SOUND_KEY, Math.max(...fresh))) playSuperAlertSound();");
+    expect(layer).toContain("if (!MENTION_SOUND_ON || muted()) return;");
   });
 });

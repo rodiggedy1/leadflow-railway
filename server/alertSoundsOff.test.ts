@@ -41,7 +41,8 @@ describe("alert sounds", () => {
     expect(mentions).toContain("if (!MENTION_SOUND_ON || muted()) return;");
     expect(mentions).toContain("if (!SUPER_ALERT_SOUND_ON || muted()) return;");
     expect(mentions).toContain('const MUTE_KEY = "ops_notification_muted";');
-    expect(mentions).toContain("if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...fresh))) playMentionSound();");
+    // Quieter mentions (owner, 2027-01-02): one sound per burst, only for people's mentions you aren't looking at.
+    expect(mentions).toContain("if (claimSound(storage(), MENTION_SOUND_KEY, Math.max(...ringing)) && ringAllowed(storage(), Date.now())) playMentionSound();");
     expect(mentions).toContain("if (fresh.length && claimSound(storage(), SUPER_ALERT_SOUND_KEY, Math.max(...fresh))) playSuperAlertSound();");
   });
 
