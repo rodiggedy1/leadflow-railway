@@ -30,7 +30,7 @@ import { registerOpsClient, getOpsClientCount } from "./sseBroadcast";
  * Uses LOCAL JWT verification only — no DB writes, no external API calls.
  * This keeps the SSE auth path cheap enough to survive frequent reconnects.
  */
-async function isAuthorizedOpsUser(req: Request): Promise<boolean> {
+export async function isAuthorizedOpsUser(req: Request): Promise<boolean> {
   // 1. Agent session — pure local JWT verify (jose jwtVerify, no DB)
   const agent = await getAgentFromRequest(req);
   if (agent) return true;

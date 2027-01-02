@@ -52,6 +52,20 @@ export async function setupVite(app: Express, server: Server) {
 // unchanged page come back as a cheap 304. Hashed bundles keep express.static's default headers.
 const HTML_CACHE_CONTROL = "no-cache";
 
+/**
+ * Speed (owner, 2027-01-02): built code files under /assets carry a fingerprint of their contents in their name
+ * (index-3VbhLPjn.js). A new release gives every changed file a new name, so browsers may keep these files for a year
+ * without asking again; the page itself (index.html, no-cache above) names the current files on every load.
+ */
+export const HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const HASHED_ASSET_NAME = /-[A-Za-z0-9_-]{8}\.(js|css|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|avif|ico|wasm|json|map)$/;
+
+export function isHashedAssetFile(distPath: string, filePath: string): boolean {
+  const relative = path.relative(path.join(distPath, "assets"), filePath);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+  return HASHED_ASSET_NAME.test(path.basename(filePath));
+}
+
 function builtClientPath() {
   return process.env.NODE_ENV === "development"
     ? path.resolve(import.meta.dirname, "../..", "dist", "public")
@@ -69,6 +83,7 @@ export function serveStatic(app: Express, distPath = builtClientPath()) {
     express.static(distPath, {
       setHeaders(res, filePath) {
         if (filePath.endsWith(".html")) res.setHeader("Cache-Control", HTML_CACHE_CONTROL);
+        else if (isHashedAssetFile(distPath, filePath)) res.setHeader("Cache-Control", HASHED_ASSET_CACHE_CONTROL);
       },
     })
   );

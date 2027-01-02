@@ -1318,7 +1318,7 @@ export default function CommandChatExactLive({ layout = "full", board }: { layou
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
-  const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false });
+  const { data: pendingSuperAlerts = [], isFetched: pendingSuperAlertsFetched } = trpc.opsChat.getPendingSuperAlerts.useQuery(undefined, { enabled: isAuthenticated, staleTime: 0, refetchInterval: 3_000, refetchIntervalInBackground: false, ...background });
   const { data: superAlertMessageIds = [] } = trpc.opsChat.getSuperAlertMessageIds.useQuery({ channel }, { enabled: backgroundReady, staleTime: 0, refetchInterval: 60_000, ...background });
   const { data: threadDetail } = trpc.opsChat.getThreadReplies.useQuery({ parentId: threadId ?? 0 }, { enabled: isAuthenticated && threadId !== null });
   // Threads open at once (owner, 2026-12-28: "threads taking a little long to load even with one message"): the first

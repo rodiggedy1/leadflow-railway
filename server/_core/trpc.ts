@@ -5,6 +5,7 @@ import type { TrpcContext } from "./context";
 import { getAgentFromRequest } from "./agentAuth";
 import { getCleanerFromRequest } from "./cleanerAuth";
 import { z } from "zod";
+import { recordSpeed } from "../speedTimings";
 
 // ── lastSeenAt throttle ───────────────────────────────────────────────────────
 // Prevents a DB write on every opsChatProcedure call.
@@ -60,6 +61,16 @@ const timingMiddleware = t.middleware(async (opts) => {
   }
   return result;
 });
+
+// Speed timing (owner-approved 2027-01-02): how long the server spent on each request, by request name only, kept in
+// memory for the admin Speed page (server/speedTimings.ts). Every procedure below starts from this one.
+const speedMiddleware = t.middleware(async (opts) => {
+  const start = performance.now();
+  const result = await opts.next();
+  recordSpeed("server", opts.path, performance.now() - start);
+  return result;
+});
+const timedProcedure = t.procedure.use(speedMiddleware);
 
 // These are the unchanged existing manual-send input shapes, used ONLY to avoid
 // cancelling an automatic first reply on a request the original handler rejects.
@@ -137,7 +148,7 @@ const customerReplyManualSendMiddleware = t.middleware(async opts => {
   return opts.next();
 });
 
-export const publicProcedure = t.procedure.use(timingMiddleware).use(thumbtackManualSendMiddleware).use(customerReplyManualSendMiddleware);
+export const publicProcedure = timedProcedure.use(timingMiddleware).use(thumbtackManualSendMiddleware).use(customerReplyManualSendMiddleware);
 
 const requireUser = t.middleware(async opts => {
   const { ctx, next } = opts;
@@ -154,9 +165,9 @@ const requireUser = t.middleware(async opts => {
   });
 });
 
-export const protectedProcedure = t.procedure.use(requireUser);
+export const protectedProcedure = timedProcedure.use(requireUser);
 
-export const adminProcedure = t.procedure.use(
+export const adminProcedure = timedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -177,7 +188,7 @@ export const adminProcedure = t.procedure.use(
  * agentProcedure — validates the agent cookie session (any logged-in agent, not just admin).
  * Use this for procedures accessible to all agents.
  */
-export const agentProcedure = t.procedure.use(
+export const agentProcedure = timedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
     const agent = await getAgentFromRequest(ctx.req);
@@ -199,7 +210,7 @@ export const agentProcedure = t.procedure.use(
  * restrictive server procedure than the page itself.
  */
 export function agentPageProcedure(pageId: string) {
-  return t.procedure.use(
+  return timedProcedure.use(
     t.middleware(async opts => {
       const { ctx, next } = opts;
       const session = await getAgentFromRequest(ctx.req);
@@ -245,7 +256,7 @@ export const bookingsAgentProcedure = agentPageProcedure("bookings");
  * adminAgentProcedure — validates the agent cookie session and requires isAdmin=true.
  * Use this for all admin-only procedures instead of protectedProcedure (which requires Manus OAuth).
  */
-export const adminAgentProcedure = t.procedure.use(
+export const adminAgentProcedure = timedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
     const agent = await getAgentFromRequest(ctx.req);
@@ -269,7 +280,7 @@ export const adminAgentProcedure = t.procedure.use(
  * Use this for all OpsChat procedures so both the owner and agents can access them.
  * Injects ctx.opsCaller = { id: string; name: string; isOwner: boolean }
  */
-export const opsChatProcedure = t.procedure.use(
+export const opsChatProcedure = timedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
 
@@ -384,7 +395,7 @@ export const opsChatProcedure = t.procedure.use(
  * cleanerProcedure — validates the cleaner cookie session.
  * Use this for all cleaner portal procedures.
  */
-export const cleanerProcedure = t.procedure.use(
+export const cleanerProcedure = timedProcedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
     const cleaner = await getCleanerFromRequest(ctx.req);

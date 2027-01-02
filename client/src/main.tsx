@@ -6,6 +6,7 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
 import { createTrpcLinks } from "@/lib/trpcLinks";
+import { startSpeedTimings } from "@/lib/speedTimings";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { getLoginUrl } from "./const";
@@ -90,6 +91,9 @@ queryClient.getMutationCache().subscribe(event => {
 });
 
 const trpcClient = trpc.createClient({ links: createTrpcLinks() });
+
+// Speed timing on staff pages only (owner, 2027-01-02): see lib/speedTimings.ts.
+startSpeedTimings();
 
 createRoot(document.getElementById("root")!).render(
   <trpc.Provider client={trpcClient} queryClient={queryClient}>

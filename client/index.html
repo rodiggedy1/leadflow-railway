@@ -128,12 +128,40 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=DM+Sans:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <!-- Wistia player -->
-    <script src="https://fast.wistia.com/player.js" async></script>
-    <script src="https://fast.wistia.com/embed/bzlt49ipk1.js" async type="module"></script>
     <style>wistia-player[media-id='bzlt49ipk1']:not(:defined){background:center/contain no-repeat url('https://fast.wistia.com/embed/medias/bzlt49ipk1/swatch');display:block;filter:blur(5px);padding-top:56.25%;}</style>
-    <script src="https://fast.wistia.com/embed/jtv8f50ale.js" async type="module"></script>
     <style>wistia-player[media-id='jtv8f50ale']:not(:defined){background:center/contain no-repeat url('https://fast.wistia.com/embed/medias/jtv8f50ale/swatch');display:block;filter:blur(5px);padding-top:56.25%;}</style>
-    <script src="https://fast.wistia.com/embed/hwmi77abbz.js" async type="module"></script>
+    <script>
+      // Speed (owner, 2027-01-02): the video scripts load at once on public pages (quote, booking, apply, payment,
+      // welcome), as before. Staff pages (/admin, /agent, /review) show no video, so there they load only after the page
+      // has opened and gone quiet; a staff member who moves on to a public page in the app still has them.
+      // Inline and plain ES5 like the startup recovery above.
+      (function () {
+        var SOURCES = [
+          ["https://fast.wistia.com/player.js", false],
+          ["https://fast.wistia.com/embed/bzlt49ipk1.js", true],
+          ["https://fast.wistia.com/embed/jtv8f50ale.js", true],
+          ["https://fast.wistia.com/embed/hwmi77abbz.js", true]
+        ];
+        function load() {
+          for (var i = 0; i < SOURCES.length; i++) {
+            var s = document.createElement("script");
+            s.src = SOURCES[i][0];
+            s.async = true;
+            if (SOURCES[i][1]) s.type = "module";
+            document.head.appendChild(s);
+          }
+        }
+        var path = window.location.pathname;
+        var staff = /^\/(admin|agent|review)(\/|$)/.test(path) && path.indexOf("/review/customer-booking-link") !== 0;
+        if (!staff) { load(); return; }
+        function later() {
+          if (window.requestIdleCallback) window.requestIdleCallback(load, { timeout: 15000 });
+          else setTimeout(load, 5000);
+        }
+        if (document.readyState === "complete") setTimeout(later, 3000);
+        else window.addEventListener("load", function () { setTimeout(later, 3000); });
+      })();
+    </script>
   </head>
 
   <body>

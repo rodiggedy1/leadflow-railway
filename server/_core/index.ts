@@ -24,6 +24,7 @@ import { registerBookingDomainRedirect } from "../bookingDomainRedirect";
 import { registerStripeWebhookRoute } from "../stripeWebhookRoute";
 import { registerSseTestRoutes } from "../sseTest";
 import { registerOpsStreamRoute } from "../opsStream";
+import { registerSpeedReportRoute } from "../speedReportRoute";
 import { registerCleanerPortalStreamRoute } from "../cleanerPortalStream";
 import { registerCsElevateStreamRoute } from "../csElevateStream";
 import { registerCsReplyStreamRoute } from "../csReplyStream";
@@ -1678,6 +1679,7 @@ async function startServer() {
   registerSseTestRoutes(app);
   // Production SSE stream for OpsChat real-time updates
   registerOpsStreamRoute(app);
+  registerSpeedReportRoute(app);
   // Cleaner-only SSE stream for generic assigned-job refresh hints
   registerCleanerPortalStreamRoute(app);
   // Streaming SSE endpoint for CS Inbox world-class elevate rewrite

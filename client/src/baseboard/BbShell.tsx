@@ -42,6 +42,9 @@ import { createThrottledRefresh, shownBoardNumber, signalChangesBoardNumbers } f
 import "./baseboard.css";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
+// Speed (owner, 2027-01-02): the sidebar's counts and routine refreshes go out in their own background batch, so they never
+// hold up what someone just clicked.
+const BACKGROUND = { ...QUIET, trpc: { context: { batch: "background" } } } as const;
 const NARROW_KEY = "bb-sidebar-narrow";
 // Smooth boards (owner-approved 2026-12-20): the sidebar looks the same from board to board. Its scroll position and the
 // open/closed Boards list are kept for this tab while you switch boards (forgotten on reload, as before).
@@ -254,7 +257,7 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     </ClaudeCustomerTasksProvider>
   ) : aside;
 
-  const me = trpc.agents.me.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  const me = trpc.agents.me.useQuery(undefined, { ...BACKGROUND, staleTime: 5 * 60_000 });
   const signedIn = Boolean((me.data as { id?: number | string } | null | undefined)?.id);
   // Saved page data (owner, 2026-12-21): shown at once for the person signed in; removed when nobody is signed in.
   const meId = (me.data as { id?: number | string } | null | undefined)?.id;
@@ -263,16 +266,16 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
     if (meId !== undefined && meId !== null) { if (queryClient) startSavedPages(queryClient, String(meId)); }
     else if (signedOut) void forgetSavedPages();
   }, [meId, signedOut, queryClient]);
-  const inbox = trpc.leads.getUnansweredCsCount.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
-  const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 60_000 });
-  const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...QUIET, staleTime: 55_000, refetchInterval: 60_000 });
+  const inbox = trpc.leads.getUnansweredCsCount.useQuery(undefined, { ...BACKGROUND, staleTime: 60_000, refetchInterval: 60_000 });
+  const overview = trpc.leadflowJobs.dashboardOverview.useQuery({ date: easternIsoDate() }, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
+  const emails = trpc.gmail.getUnreadCount.useQuery(undefined, { ...BACKGROUND, staleTime: 60_000 });
+  const missed = trpc.missedCalls.getPendingCount.useQuery(undefined, { ...BACKGROUND, staleTime: 55_000, refetchInterval: 60_000 });
   // Threads page (owner-approved 2026-12-24): followed threads with new replies.
-  const threadsUnread = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
+  const threadsUnread = trpc.opsChat.threadsUnreadCount.useQuery(undefined, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
   // New messages per board for the signed-in person (owner, 2026-12-18: "put the numbers next to the boards").
   // Board numbers update right away (owner-approved 2026-12-21): they also refresh when you come back to the tab, and on
   // the live "new message" signal (at most once every 3 seconds). The 30-second check stays as a safety net.
-  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  const boardUnread = trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...BACKGROUND, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });
   const refreshBoardNumbers = useRef<ReturnType<typeof createThrottledRefresh> | null>(null);
   if (!refreshBoardNumbers.current) refreshBoardNumbers.current = createThrottledRefresh(() => liveRefresh.request("board-numbers", () => utils.opsChat.boardUnreadCounts.invalidate()));
   useEffect(() => () => refreshBoardNumbers.current?.cancel(), []);
@@ -289,8 +292,8 @@ export function BbShell({ active, activeBoard, children, aside: pageAside, searc
   const clearBoardNumber = (boardKey: string) => {
     utils.opsChat.boardUnreadCounts.setData(undefined, (counts) => counts ? { ...(counts as Record<string, number>), [boardKey]: 0 } : counts);
   };
-  const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const statuses = trpc.opsChat.getAgentStatusList.useQuery(undefined, { ...QUIET, staleTime: 60_000, refetchInterval: 60_000 });
+  const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
+  const statuses = trpc.opsChat.getAgentStatusList.useQuery(undefined, { ...BACKGROUND, staleTime: 60_000, refetchInterval: 60_000 });
 
   const counts: Partial<Record<BbNavKey, string | null>> = {
     inbox: badge((inbox.data as { count?: number } | undefined)?.count),

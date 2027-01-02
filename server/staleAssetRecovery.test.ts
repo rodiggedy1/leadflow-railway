@@ -69,9 +69,23 @@ describe("serveStatic — HTML is always revalidated", () => {
     await request(app).get("/").set("If-None-Match", first.headers.etag).expect(304);
   });
 
-  it("leaves bundle caching unchanged", async () => {
+  it("lets browsers keep a fingerprinted bundle for a year (speed, owner 2027-01-02)", async () => {
     const res = await request(builtApp()).get("/assets/index-NEW.js").expect(200);
     expect(res.headers["cache-control"]).toBe("public, max-age=0");
+    const dist = mkdtempSync(join(tmpdir(), "leadflow-dist-"));
+    mkdirSync(join(dist, "assets"));
+    writeFileSync(join(dist, "index.html"), INDEX);
+    writeFileSync(join(dist, "assets", "index-3VbhLPjn.js"), "console.log('current build');");
+    writeFileSync(join(dist, "assets", "index-Dx_9-aQ2.css"), "body{}");
+    const app = express();
+    serveStatic(app, dist);
+    for (const file of ["/assets/index-3VbhLPjn.js", "/assets/index-Dx_9-aQ2.css"]) {
+      const hashed = await request(app).get(file).expect(200);
+      expect(hashed.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    }
+    // The page itself and a missing bundle stay uncached, as before.
+    expect((await request(app).get("/").expect(200)).headers["cache-control"]).toBe("no-cache");
+    expect((await request(app).get("/assets/index-OLD00000.js").expect(404)).headers["cache-control"]).toBe("no-store");
   });
 });
 
@@ -136,7 +150,8 @@ describe("index.html startup recovery", () => {
   it("is inline and runs before any other script", () => {
     expect(recoveryScript).toContain("lf_retry");
     expect(recoveryScript).toContain("__leadflowRetryLoad");
-    expect(html.indexOf("<script>")).toBeLessThan(html.indexOf("<script src="));
+    expect(html.indexOf("<script")).toBe(html.indexOf("<script>"));
+    expect(html.indexOf("<script>")).toBeLessThan(html.indexOf("fast.wistia.com/player.js"));
     expect(html.indexOf("<script>")).toBeLessThan(html.indexOf('<script type="module"'));
   });
 

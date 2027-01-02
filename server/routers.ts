@@ -97,6 +97,7 @@ import { emergencyCaseRouter } from "./emergencyCaseRouter";
 import { customerPortalRouter } from "./customerPortalRouter";
 import { applicantPortalRouter } from "./applicantPortalRouter";
 import { leadflowJobsRouter } from "./leadflowJobsRouter";
+import { speedRouter } from "./speedRouter";
 import { applyCsInboxPage, csInboxPageInput } from "./csInboxPage";
 import { NON_LEAD_SOURCES } from '../shared/leadSources';
 import { computeSessionSummary } from './sessionSummary';
@@ -151,6 +152,7 @@ const quoteFormSchema = z.object({
 
 export const appRouter = router({
   system: systemRouter,
+  speed: speedRouter,
   madisonMoves: madisonMovesRouter,
   smsCampaign: smsCampaignRouter,
   gmail: gmailRouter,

@@ -31,6 +31,7 @@ const CustomerBookingLinkReview = lazy(() => import("./pages/CustomerBookingLink
 const InternalBookingReview = lazy(() => import("./pages/InternalBookingReview"));
 const CustomerBookingLinkLive = lazy(() => import("./pages/CustomerBookingLinkLive"));
 const CustomerBookingLinksAdmin = lazy(() => import("./pages/CustomerBookingLinksAdmin"));
+const SpeedPage = lazy(() => import("./pages/SpeedPage"));
 const CustomerPortal = lazy(() => import("./pages/CustomerPortal"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const AgentDashboard = lazy(() => import("./pages/AgentDashboard"));
@@ -354,6 +355,7 @@ function Router() {
         <Route path={"/admin/customer-booking-links"} component={CustomerBookingLinksAdmin} />
         <Route path={"/admin/customer-profile"} component={AdminCustomerProfileExactReviewRoute} />
         <Route path={"/admin/settings"} component={AdminSettingsReviewRoute} />
+        <Route path={"/admin/speed"} component={SpeedPage} />
         <Route path={"/admin/command-center"} component={CommandCenter} />
         <Route path={"/admin/tracker-flow"} component={TrackerFlow} />
         <Route path={"/admin/field-management"} component={FieldManagement} />

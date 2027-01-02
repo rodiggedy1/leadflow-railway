@@ -197,6 +197,11 @@ export default defineConfig(({ mode }) => {
           // conflict that silently breaks createRoot. Keeping React in the main index
           // chunk ensures it loads synchronously and wins the module registry race.
           //
+          // React itself stays in one chunk that every page loads up front (as it did inside vendor-misc before), so no
+          // page-specific chunk below can pull it in and make the first screen wait for that chunk (speed, owner 2027-01-02).
+          if (/node_modules\/(react|react-dom|scheduler|use-sync-external-store)\//.test(id)) {
+            return "vendor-misc";
+          }
           // tRPC + React Query — always needed for data fetching
           if (
             id.includes("node_modules/@trpc/") ||
@@ -209,10 +214,6 @@ export default defineConfig(({ mode }) => {
           if (id.includes("node_modules/@radix-ui/")) {
             return "vendor-radix";
           }
-          // Framer Motion — animation library, only needed on animated pages
-          if (id.includes("node_modules/framer-motion")) {
-            return "vendor-framer";
-          }
           // Lucide icons — tree-shaken but still sizeable
           if (id.includes("node_modules/lucide-react")) {
             return "vendor-lucide";
@@ -220,10 +221,6 @@ export default defineConfig(({ mode }) => {
           // Date utilities
           if (id.includes("node_modules/date-fns")) {
             return "vendor-date";
-          }
-          // Recharts + D3 — only used on analytics/chart pages
-          if (id.includes("node_modules/recharts") || id.includes("node_modules/d3-") || id.includes("node_modules/victory-vendor")) {
-            return "vendor-charts";
           }
           // Emoji picker — large, only used in OpsChat composer
           if (id.includes("node_modules/emoji-picker-react")) {
@@ -236,14 +233,6 @@ export default defineConfig(({ mode }) => {
           // PDF reader — large and loaded only when a proposal preview is on screen
           if (id.includes("node_modules/pdfjs-dist")) {
             return "vendor-pdf-preview";
-          }
-          // CommandChat — very large component, split into its own chunk
-          if (id.includes("components/CommandChat")) {
-            return "CommandChat";
-          }
-          // Remaining node_modules go into a shared vendor chunk
-          if (id.includes("node_modules/")) {
-            return "vendor-misc";
           }
         },
       },

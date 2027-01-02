@@ -75,7 +75,7 @@ describe("live refresh of the board numbers", () => {
 describe("sidebar wiring", () => {
   const shell = readFileSync("client/src/baseboard/BbShell.tsx", "utf8");
   it("keeps the 30-second check and refreshes when you come back to the tab", () => {
-    expect(shell).toContain("trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...QUIET, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });");
+    expect(shell).toContain("trpc.opsChat.boardUnreadCounts.useQuery(undefined, { ...BACKGROUND, staleTime: 20_000, refetchInterval: 30_000, refetchOnWindowFocus: true });");
   });
   it("listens for the live signal (and catches up after a reconnect), only when signed in", () => {
     const stream = shell.slice(shell.indexOf("useOpsStream({"), shell.indexOf('label: "BoardNumbers" });'));

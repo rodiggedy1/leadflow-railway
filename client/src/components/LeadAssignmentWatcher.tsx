@@ -32,6 +32,8 @@ export default function LeadAssignmentWatcher() {
   const { data: agentMe } = trpc.agents.me.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
+    // Speed (owner, 2027-01-02): routine checks go out in their own background batch, never holding up a click.
+    trpc: { context: { batch: "background" } },
   });
   const isAgent = Boolean(agentMe?.id);
 
@@ -42,6 +44,7 @@ export default function LeadAssignmentWatcher() {
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: 0,
+    trpc: { context: { batch: "background" } },
   });
 
   // SSE: invalidate immediately when a lead_assignment event fires

@@ -16,13 +16,16 @@ import {
 } from "./utilityModel";
 
 const QUIET = { retry: false, throwOnError: false, refetchOnWindowFocus: false } as const;
+// Speed (owner, 2027-01-02): routine counts go out in their own background batch. The Command board's feed below keeps its
+// usual request, because the board itself asks for the very same list.
+const BACKGROUND = { ...QUIET, trpc: { context: { batch: "background" } } } as const;
 
 /** The "Tasks" counter with the real number of open tasks (the Command Chat task list's "Open" count). It opens the tasks
  *  panel beside the page, on every page (owner, 2026-12-19: "click on tasks from any page and get the task bar opening");
  *  the Tasks page stays in the left menu. Command bar (owner-approved 2026-12-22): "9 tasks" with a dot that is red only
  *  while an open task is marked Urgent (the same "Urgent" rule as the tasks panel), grey otherwise. */
 export function UtilityTasksLink({ onOpen, active = false }: { onOpen: () => void; active?: boolean }) {
-  const list = trpc.claudeCustomerTasks.list.useQuery({}, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
+  const list = trpc.claudeCustomerTasks.list.useQuery({}, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
   const openTasks = (list.data ?? []).filter((task) => task.status !== "done");
   const open = openTasks.length;
   const urgent = openTasks.some((task) => taskUrgency(task.title ?? "").urgent);
@@ -82,11 +85,11 @@ export function UtilityNotifications({ myName }: { myName: string }) {
   const [filter, setFilter] = useState<NoticeFilter>("all");
   const ref = useRef<HTMLDivElement>(null);
   const utils = trpc.useUtils();
-  const profile = trpc.opsChat.getMyProfile.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  const profile = trpc.opsChat.getMyProfile.useQuery(undefined, { ...BACKGROUND, staleTime: 5 * 60_000 });
   const messages = trpc.opsChat.listChannelMessages.useQuery({ channel: "command" }, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const threads = trpc.opsChat.listActiveThreads.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...QUIET, staleTime: 30_000, refetchInterval: 60_000 });
-  const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { ...QUIET, staleTime: 5 * 60_000 });
+  const threads = trpc.opsChat.listActiveThreads.useQuery(undefined, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
+  const dms = trpc.opsChat.directMessageInbox.useQuery(undefined, { ...BACKGROUND, staleTime: 30_000, refetchInterval: 60_000 });
+  const photos = trpc.opsChat.getAllAgentPhotoMap.useQuery(undefined, { ...BACKGROUND, staleTime: 5 * 60_000 });
   const markThreads = trpc.opsChat.markAllActiveThreadsRead.useMutation({ onSettled: () => { void utils.opsChat.listActiveThreads.invalidate(); } });
   const callerName = myName || "MIB Team";
   const seenKey = mentionSeenKey(callerName);
